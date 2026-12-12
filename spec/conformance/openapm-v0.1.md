@@ -2,7 +2,7 @@
 
 > **用途**：把 OpenAPM v0.1 的規範陳述排成「改寫一個 APM CLI 時、依實作依賴階段(build order)逐項驗收」的清單。每一列對應規範裡一條 `req-*` 錨點,勾選代表你的實作已通過該條的驗證。
 >
-> **權威來源**：`apm/docs/src/content/docs/specs/openapm-v0.1.md`(規範本體,90 條)與 `apm/docs/public/specs/manifests/openapm-v0.1.requirements.yml`(機器可讀清單)。本檔是上述的衍生投影,衝突時以規範本體為準。
+> **權威來源**：`apm/docs/src/content/docs/specs/openapm-v0.1.md`(規範本體,90 條)與 `apm/docs/public/specs/manifests/openapm-v0.1.requirements.yml`(機器可讀清單)。本檔是上述的衍生摘錄,衝突時以規範本體為準。
 >
 > **機器可讀對應**:見同目錄 `acceptance-coverage.yml`(可餵 CI 做覆蓋率檢查)。
 

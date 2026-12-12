@@ -291,12 +291,12 @@ apm-go **刻意照做對齊**（不「修正」它），因為 codex 端本來�
 > 下表最後一欄的 SHA-256 是四份自撰 schema 檔（build 兩份、bundle 兩份；上游副本
 > `claude-code-marketplace.schema.json` 與 golden/upstream-golden 檔**不**納入——它們不是
 > R3.1 所指的「schema」本體）**原始 bytes** 的雜湊，逐位元組鎖死整份檔案內容。上面/下面
-> 描述的 `TestSchemaDrift_*`/`TestSchemaSync_SpecMatchesSchema*` 等**語意投影測試是診斷層**：
-> 它們負責在雜湊轉紅時告訴你「差在哪個欄位/型別/enum」，但它們各自的投影深度終究有限
+> 描述的 `TestSchemaDrift_*`/`TestSchemaSync_SpecMatchesSchema*` 等**語意對照測試是診斷層**：
+> 它們負責在雜湊轉紅時告訴你「差在哪個欄位/型別/enum」，但它們各自的對照深度終究有限
 > （見本檔案歷史稽核紀錄逐輪收斂的過程）——**雜湊封印本身沒有這個問題**，因為它比對的是
-> 整份檔案的每一個 byte，不經過任何投影，schema 檔內容只要有一位元組不同，雜湊就不同。
-> 兩者分工：雜湊封印負責「有沒有漏改」（完備、但只回答是非題）；語意投影負責「改在哪裡、
-> 改得對不對」（診斷、但投影深度有限）。`TestSchemaSync_SchemaFileHashesMatchSpec`
+> 整份檔案的每一個 byte，不經過任何萃取，schema 檔內容只要有一位元組不同，雜湊就不同。
+> 兩者分工：雜湊封印負責「有沒有漏改」（完備、但只回答是非題）；語意對照負責「改在哪裡、
+> 改得對不對」（診斷、但對照深度有限）。`TestSchemaSync_SchemaFileHashesMatchSpec`
 > （build 與 bundle 套件各一份）即為此封印的測試本體。
 
 | 產物家族 | schema 檔 | golden（正向） | 對應 Go 型別 | SHA-256（schema 檔原始 bytes） |

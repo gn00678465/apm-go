@@ -39,7 +39,7 @@ Seen 1×
 - 2026-10-17: PR #138 body edit at 06:31:25Z, after the last edit of its issue #133 line at 05:20:29Z (edit histories).
 Seen 1×
 
-**When a change alters what a deploy writes or records, run `install -g` by symlink and then `install -g --frozen` by the copy fallback (the restricted token in the Windows sandbox), and the reverse, before handing over.**
+**When a change alters what a deploy writes or records, run `install -g` as a projection and then `install -g --frozen` as a copy deploy (the copy fallback of the restricted token in the Windows sandbox), and the reverse, before handing over.**
 - One lock has to restore under both ways of a `--global` deploy, and only a frozen install in the other mode shows a difference.
 - 2026-10-17: board 119 event 3691 (a bare CR in an agent fails the frozen install in both directions).
 Seen 1×

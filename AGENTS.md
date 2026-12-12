@@ -6,11 +6,12 @@ The upstream Python implementation is the **Oracle**: the term always means it, 
 
 ## Canonical documents — read before writing code
 
-Three files are the project's long-term memory. Read the relevant one before designing or changing anything, and treat a conflict between your plan and these files as a stop signal, not a judgment call:
+Four files are the project's long-term memory. Read the relevant one before designing or changing anything, and treat a conflict between your plan and these files as a stop signal, not a judgment call:
 
 - **`PRODUCT.md`** — product facts: users, purpose, positioning, operating constraints, output contract, and the **Terminal UI design** (status-symbol vocabulary, `init` / `plugin init` frame rules). Any user-visible output must match it.
 - **`ARCHITECTURE.md`** — package layout, layer responsibilities, the internal import graph and its dependency rules, the data flows (install, compile, pack, marketplace, init, error/exit-code path), and cross-cutting concerns. New code goes in the layer that owns the concern; a new import edge that the graph forbids is a design change and needs a ruling.
 - **`AGENTS.md`** (this file) — engineering rules and testing patterns.
+- **`GLOSSARY.md`** — the project's domain terms and the words to avoid for each. Use its terms in code comments, issues, PRs and the other three files.
 
 Each topic lives in exactly one of them; reference, do not restate. When a change alters a fact recorded there, update that file in the same change.
 
