@@ -23,7 +23,7 @@ Success: a user gets deterministic files, output, and exit codes from one binary
 
 ## Positioning
 
-**Single static binary + a tested, extended command surface.** Output bytes, exit codes, and generated file trees are kept stable and pinned by apm-go's own tests (`go test`, `tools/realexec.sh`), so scripts and agents can depend on them. The upstream Python implementation (the Oracle) is the reference design apm-go starts from; apm-go follows it where that serves its users and differs where it has a reason to. On that base apm-go ships its own additions — `pack --claude-source-style url`, `pack --json`, `--check-versions` / `--check-clean` release gates, top-level `doctor`, `normalize`, `validate`, `marketplace package update` — each documented at its site in `cmd/apm-go/*.go`. Upstream additions are ported when apm-go chooses to; `pack --strict-metadata`, the read-only `pack --check-clean`, and the Git URL rewrite safety check came from upstream 0.29.1.
+**Single static binary + a tested, extended command surface.** Output bytes, exit codes, and generated file trees are kept stable and pinned by apm-go's own tests (`go test`, `tools/realexec.sh`), so scripts and agents can depend on them. The upstream Python implementation (the Oracle) is the reference design apm-go starts from; apm-go follows it where that serves its users and differs where it has a reason to. On that base apm-go ships its own additions — `pack --claude-source-style url`, `pack --json`, `--check-versions` / `--check-clean` release gates, top-level `doctor`, `normalize`, `validate`, `marketplace package update` — each documented in its command's help text. Upstream additions are ported when apm-go chooses to; `pack --strict-metadata`, the read-only `pack --check-clean`, and the Git URL rewrite safety check came from upstream 0.29.1.
 
 ## Operating Context
 
@@ -150,7 +150,7 @@ Decided in issue #50 (ticket 32 A/B rulings): the lockfile follows the Oracle's 
 ## Product Principles
 
 1. **Output is stable.** Words, bytes, exit codes, and file trees change only on purpose, and a change an existing user sees is recorded in the release notes. The Oracle is the reference design, not a gate.
-2. **Additions are opt-in supersets.** New flags and commands default to the existing behavior and are documented at their site in code.
+2. **Additions are opt-in supersets.** New flags and commands default to the existing behavior and are documented in their help text.
 3. **One vocabulary on every stream.** Status symbols, framing, and wording are the same in interactive, piped, and CI output; the ux layer, not call sites, decides presentation.
 4. **User files are sacred.** `apm.yml` and context files are patched, never rewritten. The lockfile is machine-written in one layout, the Oracle's, and keeps every key it does not model.
 5. **Fail closed.** Unknown security policy blocks; unsafe YAML is rejected.

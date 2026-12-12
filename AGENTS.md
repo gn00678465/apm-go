@@ -2,7 +2,7 @@
 
 Go port of [microsoft/apm](https://github.com/microsoft/apm) — the Agent Package Manager — as a single static binary with no Python runtime. Compiles `.apm/` primitives (instructions, agents, chat modes, memory) into the root context files AI agents read on startup (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), and installs/uninstalls packages and MCP server configurations from a marketplace.
 
-The upstream Python implementation is the **Oracle**: the term always means it, and code comments cite Oracle file:line. The Oracle is a **reference**, not a contract: apm-go starts from its behaviour where that serves apm-go's users and departs from it where apm-go has a reason to. Its command surface is ported selectively. A command, flag or behaviour that differs from the Oracle is not a bug by itself; it is one only when it is a problem for a user of apm-go.
+The upstream Python implementation is the **Oracle**: the term always means it, and PRODUCT.md and ARCHITECTURE.md cite Oracle file:line. The Oracle is a **reference**, not a contract: apm-go starts from its behaviour where that serves apm-go's users and departs from it where apm-go has a reason to. Its command surface is ported selectively. A command, flag or behaviour that differs from the Oracle is not a bug by itself; it is one only when it is a problem for a user of apm-go.
 
 ## Canonical documents — read before writing code
 
@@ -11,7 +11,7 @@ Four files are the project's long-term memory. Read the relevant one before desi
 - **`PRODUCT.md`** — product facts: users, purpose, positioning, operating constraints, output contract, and the **Terminal UI design** (status-symbol vocabulary, `init` / `plugin init` frame rules). Any user-visible output must match it.
 - **`ARCHITECTURE.md`** — package layout, layer responsibilities, the internal import graph and its dependency rules, the data flows (install, compile, pack, marketplace, init, error/exit-code path), and cross-cutting concerns. New code goes in the layer that owns the concern; a new import edge that the graph forbids is a design change and needs a ruling.
 - **`AGENTS.md`** (this file) — engineering rules and testing patterns.
-- **`GLOSSARY.md`** — the project's domain terms and the words to avoid for each. Use its terms in code comments, issues, PRs and the other three files.
+- **`GLOSSARY.md`** — the project's domain terms and the words to avoid for each. Use its terms in issues, PRs, commit messages and the other three files.
 
 Each topic lives in exactly one of them; reference, do not restate. When a change alters a fact recorded there, update that file in the same change.
 
@@ -71,7 +71,9 @@ internal/
 
 ## Key conventions
 
-**Oracle as a reference.** When apm-go meets a case the Oracle already handles, read what the Oracle does first and take it unless apm-go has a reason to do otherwise. Cite Oracle file:line in a comment when the mapping is non-obvious. A difference from the Oracle needs no owner ruling and no issue of its own: where a user can see it, write it with its reason into the PRODUCT.md item for that behaviour, or as a comment at the site. Do not open an issue, or keep one open, only because apm-go differs from the Oracle; an issue is for a problem a user of apm-go meets.
+**Oracle as a reference.** When apm-go meets a case the Oracle already handles, read what the Oracle does first and take it unless apm-go has a reason to do otherwise. Cite Oracle file:line in ARCHITECTURE.md when the mapping is non-obvious. A difference from the Oracle needs no owner ruling and no issue of its own: where a user can see it, write it with its reason into the PRODUCT.md item for that behaviour. Do not open an issue, or keep one open, only because apm-go differs from the Oracle; an issue is for a problem a user of apm-go meets.
+
+**No code comments.** Do not write comments in code, test code included. When a change makes an existing comment out of date, delete the comment; do not rewrite it. A reason a maintainer needs goes into ARCHITECTURE.md, PRODUCT.md or the commit message. Compiler and tool directives (`//go:build`, `//go:debug`, `//go:generate`, `//nolint`) are not comments and stay.
 
 **Git subprocesses** run under `gitops.ApplySecureGitEnv` (no credential prompts, transport allow-list) — every call site, including diagnostics. A subprocess that connects to a remote (`ls-remote`, `clone`, `fetch`) first passes `gitops.ValidateURLRewriteSafety` for that URL.
 
