@@ -83,11 +83,7 @@ type DeployResult struct {
 	// file list is incomplete, so a path missing from it is not evidence that
 	// the source is gone.
 	FailedBuckets map[string]bool
-	// KeptDirs holds the deploy-root-relative path of each real skill
-	// directory a symlink deploy left in place because it holds content the
-	// package does not have. Nothing below one is this run's deploy output,
-	// and nothing below one is stale output of an earlier run either.
-	KeptDirs []string
+	KeptDirs      []string
 	// RejectedPaths holds, by the PerDep key of the bucket that was refused,
 	// the deploy-root-relative destination of each agent, command or prompt
 	// not deployed because a symlink there leads out of its directory. The
@@ -266,18 +262,6 @@ func WithMCPTargets(targets []string) RunOption {
 	return func(o *runOptions) { o.mcpTargets, o.mcpSet = targets, true }
 }
 
-// Run executes the full deploy pipeline: collect → resolve conflicts → deploy.
-// deployDir controls where target files are written (DeployPrimitive, WriteMCP,
-// FinalizeBundles and their post-write hashes). When empty it defaults to
-// projectDir, preserving the existing single-root behavior. projectDir is
-// always used for reading primitives and apm_modules.
-// global is a --global deploy: per-primitive deploys create symlinks to
-// apm_modules sources instead of copying files, unless the process cannot
-// make a symlink (canSymlink), when the whole Run copies, as the Oracle's
-// user scope always does. Merged outputs (WriteMCP, FinalizeBundles) always
-// write regardless of this flag.
-// managed, for a project deploy, leaves the files the user put where a
-// primitive deploys (Managed); nil writes over them.
 func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *resolver.ResolutionResult, filter *SkillFilter, deployDir string, global bool, managed *Managed, opts ...RunOption) (*DeployResult, error) {
 	var o runOptions
 	for _, opt := range opts {
@@ -869,8 +853,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 	}
 
-	// 5. Write merged MCP config files, one shot per target (design.md §4) --
-	// N servers merge into a single file, unlike the per-primitive copy above.
 	var mcpWinners []Primitive
 	mcpSourceByName := map[string]string{}
 	for _, p := range winners {

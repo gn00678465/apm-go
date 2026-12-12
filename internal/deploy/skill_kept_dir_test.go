@@ -13,9 +13,6 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
-// Issue #43: a symlink deploy must not delete a real skill directory that
-// holds content the package does not have.
-
 var keptDirSkillSource = map[string]string{
 	"SKILL.md":       "---\nname: s1\ndescription: d\n---\nskill\n",
 	"refs/detail.md": "detail\n",

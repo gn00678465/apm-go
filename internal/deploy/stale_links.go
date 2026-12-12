@@ -241,12 +241,6 @@ func resolveExisting(p string) string {
 	}
 }
 
-// TakenOver reports whether the lock path rel is at or below an entry the
-// user took over, so that what is there is not the deploy's any more. That is
-// a symlink on rel's directory that leads out of its target root
-// (CheckDeployPath), and also: for a copy deploy (bucketSource "") a symlink
-// at a skill's directory; for a symlink deploy a symlink, at the path itself
-// or at a skill's directory, that leads outside bucketSource.
 func TakenOver(deployRoot, bucketSource, rel string) bool {
 	if !archive.ContainedKey(deployRoot, rel) {
 		return false
@@ -262,13 +256,6 @@ func TakenOver(deployRoot, bucketSource, rel string) bool {
 	return err == nil && loc.userLink != ""
 }
 
-// LeftOutThroughLink returns a test of the lock paths of the bucket depKey
-// ("" for the project's own content), whose source is bucketSource: whether
-// one is below a skill symlink a symlink deploy made into that source and is
-// not a file the skill's deploy writes (walkSkillDir). The link still shows
-// what the deploy leaves out, the .git of a cloned package's root (#113) and
-// what the Oracle's copy leaves out (issue #126), so a lock written before
-// lists it there.
 func LeftOutThroughLink(deployRoot, bucketSource, depKey string) func(rel string) bool {
 	written := map[string]map[string]bool{}
 	return func(rel string) bool {

@@ -328,9 +328,6 @@ func commandLinks(p Primitive, destRel string) func(string) string {
 	return func(body string) string { return string(rewriteLinks(p, destRel, []byte(body))) }
 }
 
-// deployPromptCommand writes the prompt p, converted, to destPath: a file of
-// its own also for a symlink deploy, as the claude rules are
-// (deployRule).
 func deployPromptCommand(p Primitive, deployDir, destPath, target string) ([]string, []CommandNote, error) {
 	if err := checkCommandName(p.Name); err != nil {
 		return nil, nil, err

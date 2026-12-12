@@ -14,11 +14,6 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
-// activeDeployMode is set by Run() for the duration of a deploy pipeline.
-// symlink=true makes per-primitive deploys create symlinks to apm_modules
-// sources instead of copying. global is a --global deploy, by symlink or, on
-// a Windows account that cannot make one, by copy. projectDir is the
-// directory the sources are read from.
 var activeDeployMode struct {
 	symlink    bool
 	global     bool
@@ -44,13 +39,6 @@ type TargetAdapter interface {
 	DeployPrimitive(p Primitive, projectDir string) ([]string, error)
 }
 
-// MCPTarget is implemented by adapters that can write a merged MCP config
-// file. Unlike DeployPrimitive (one file-copy per primitive), WriteMCP is
-// called once per target with every TypeMCP winner, because N MCP servers
-// merge into a single config file. written names the servers that actually
-// landed in files (a server can be dropped from prims for this target
-// without erroring, e.g. refused or a non-https/unsupported transport), so
-// the caller can build accurate per-server source provenance (pr-001).
 type MCPTarget interface {
 	MCPResolveMode() manifest.ResolveMode
 	WriteMCP(prims []Primitive, projectDir string) (files []string, written []string, diags []string, err error)
@@ -318,15 +306,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 		}
 	}
 
-	// A symlink here is not the deploy's: a copy through it would write into
-	// the directory it leads to. It is replaced by the skill's own directory,
-	// as a symlink deploy replaces one (symlinkSkillTo), so nothing below it
-	// is written through it. In an existing directory every file, then every
-	// directory (an empty one has no file to catch it), is checked before the
-	// first write: a directory the user linked elsewhere would take a copy, or
-	// an os.MkdirAll, there, so it has to stay in the skill's directory. A
-	// file that is a symlink is replaced by the copy, wherever it points, as
-	// the Oracle replaces the whole directory.
 	info, err := os.Lstat(absDestDir)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if err := os.Remove(absDestDir); err != nil {
@@ -430,10 +409,6 @@ const (
 	// dependency skill, whose tree collection has checked (archive.CheckTree),
 	// so every symlink in it stays in the package and none loops.
 	followLinks
-	// fileLinks visits a symlink to a regular file as that file and skips any
-	// other. That is for the project's own skill in a --global copy deploy,
-	// which has to record the paths and hashes a symlink deploy records
-	// through its link to the skill directory, so one lock serves both.
 	fileLinks
 )
 
@@ -524,8 +499,6 @@ func deployFileToPath(p Primitive, destPath, projectDir string) ([]string, error
 		}
 		return []string{destPath}, nil
 	}
-	// os.WriteFile follows a symlink: through an earlier symlink deploy's
-	// link the copy would overwrite the package source it points at.
 	if activeDeployMode.global && isDeployLink(absDest) {
 		if err := os.Remove(absDest); err != nil {
 			return nil, fmt.Errorf("replace %s %s: %w", p.Type, p.Name, err)
@@ -548,15 +521,6 @@ func noteAdopted(destPath, abs string, want []byte, text bool) {
 	activeDeployMode.adopted[destPath] = ok && bytes.Equal(got, want)
 }
 
-// checkFileDest is the check deployFileToPath makes before it writes
-// destPath. A copy is written through a symlink there, so it takes
-// CheckDeployWrite. A --global deploy replaces a symlink there that leads into
-// apm_modules/ or .apm/, a deploy's own whichever package it was deployed for,
-// since the packages that have a primitive of this name change with their
-// order in apm.yml; a symlink deploy replaces whatever is there (os.Remove,
-// then os.Symlink). Both take CheckDeployPath. Any other symlink is the
-// user's, refused and kept when it leads out of the primitive's directory, as
-// a copy deploy refuses to write through it.
 func checkFileDest(destPath, deployDir string) error {
 	if !activeDeployMode.global {
 		return CheckDeployWrite(deployDir, destPath)

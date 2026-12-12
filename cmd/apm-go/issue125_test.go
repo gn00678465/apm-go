@@ -343,10 +343,6 @@ func TestIssue125_UserScopePaths(t *testing.T) {
 	}
 }
 
-// legacyGlobalLock turns the --global lock and files of s into what an
-// apm-go before issue #125 wrote: copilot's below ~/.github, opencode's
-// below ~/.opencode and its skill in ~/.agents/skills, each a symlink into
-// apm_modules as the symlink deploy makes them.
 func legacyGlobalLock(t *testing.T, s i125Scope) {
 	t.Helper()
 	lockPath := filepath.Join(s.home, ".apm", "apm.lock.yaml")

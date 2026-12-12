@@ -246,12 +246,6 @@ func CheckModuleDir(projectDir, identityKey string) error {
 	return archive.CheckWithin(modulesRoot, filepath.Join(modulesRoot, filepath.FromSlash(identityKey)))
 }
 
-// cleanupDanglingSymlinks walks from dir up toward projectDir, removing any
-// directory that is a dangling symlink (target no longer exists). Stops at
-// projectDir, and at a directory that leads out of its target root
-// (withinTargetRoot). This handles the case where a symlink deploy's target
-// was deleted (e.g. apm_modules removed), leaving a dangling directory
-// symlink in the deploy tree.
 func cleanupDanglingSymlinks(projectDir, dir string) {
 	root := filepath.Clean(projectDir)
 	for {
