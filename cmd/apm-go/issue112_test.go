@@ -236,9 +236,6 @@ func TestInstall112_LinkedAfterInstall(t *testing.T) {
 	}
 }
 
-// --global (run3): a rule and a command are written as files of their own,
-// so they are refused as in a project; an agent is a symlink deploy, and the
-// user's symlink there stays.
 func TestInstallGlobal112(t *testing.T) {
 	tests := []struct {
 		name, link, linkTarget string

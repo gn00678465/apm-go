@@ -317,16 +317,6 @@ func hasFileBelow(files []string, dir string) bool {
 	return false
 }
 
-// notTakenOver drops from a bucket's old lock paths each one at or below an
-// entry the user took over (deploy.TakenOver) that this run's targets govern.
-// The stale cleanup has kept it and warned once; with the record gone the
-// warning is not repeated, and a frozen install and `audit` do not check a
-// file that is the user's. bucket is "" for the project's own content.
-// For a symlink deploy it also drops a path seen through a skill's link that
-// the skill's deploy does not write (deploy.LeftOutThroughLink): a lock
-// written before #113 lists a cloned package's .git there, one written
-// before #126 the files the Oracle's copy leaves out. The stale cleanup
-// removes nothing below the deploy's own link.
 func notTakenOver(bucket, dir string, files, targets []string, deployDir string) []string {
 	kind, source := deploy.DependencyBucket, filepath.Join("apm_modules", filepath.FromSlash(dir))
 	if bucket == "" {
@@ -334,7 +324,7 @@ func notTakenOver(bucket, dir string, files, targets []string, deployDir string)
 	}
 	root := "."
 	if deployDir == "" {
-		source = "" // a copy deploy
+		source = ""
 	} else {
 		root = deployDir
 	}

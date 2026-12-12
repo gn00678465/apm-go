@@ -163,8 +163,6 @@ func TestInstallGlobal_CopyMode_StaleCleanupAndUninstall(t *testing.T) {
 	}
 }
 
-// A symlink an earlier symlink deploy left is replaced by a file, and nothing
-// is written through it into the package source it points at.
 func TestInstallGlobal_CopyMode_ReplacesEarlierDeployLinks(t *testing.T) {
 	home, src := globalStaleScope(t, copyModePackage)
 	setSymlinkProbe(t, true)
@@ -173,7 +171,7 @@ func TestInstallGlobal_CopyMode_ReplacesEarlierDeployLinks(t *testing.T) {
 	}
 	for _, rel := range []string{".claude/agents/ag.md", ".copilot/instructions/r.instructions.md", ".claude/skills/sk"} {
 		if !globalStaleIsSymlink(t, filepath.Join(home, filepath.FromSlash(rel))) {
-			t.Fatalf("precondition: %s is not a symlink after the symlink deploy", rel)
+			t.Fatalf("precondition: %s is not a symlink after the projection", rel)
 		}
 	}
 	modulesBefore := globalStaleModuleFiles(t, home)
@@ -192,10 +190,6 @@ func TestInstallGlobal_CopyMode_ReplacesEarlierDeployLinks(t *testing.T) {
 	}
 }
 
-// Two packages have an agent of one name. After the symlink deploy the
-// agent links to the first package's source; with the packages swapped, the
-// copy writes the new owner's bytes and leaves the old owner's source as it
-// was, which a write through the link would have overwritten.
 func TestInstallGlobal_CopyMode_OwnerSwapKeepsOldOwnerSource(t *testing.T) {
 	const (
 		agentA = "---\nname: ag\ndescription: a\n---\nfrom a\n"
@@ -331,11 +325,6 @@ func TestInstallGlobal_CopyMode_UninstallHandsOverSharedFile(t *testing.T) {
 	}
 }
 
-// The project's own skill holds a symlink to a file in it and one to a file
-// outside it. A symlink deploy records both through its link to the skill
-// directory; a copy deploy writes each as a file with its target's bytes, so
-// a frozen install on an account that cannot make a symlink restores the
-// lock a symlink deploy wrote, and an install leaves it as it is.
 func TestInstallGlobal_CopyMode_OwnSkillFileLinksMatchSymlinkLock(t *testing.T) {
 	const (
 		data    = "UNCHANGED SOURCE\n"
@@ -362,7 +351,7 @@ func TestInstallGlobal_CopyMode_OwnSkillFileLinksMatchSymlinkLock(t *testing.T) 
 	lockBefore := globalStaleRead(t, lockPath)
 	for _, rel := range []string{".claude/skills/local/alias.txt", ".claude/skills/local/outside.txt"} {
 		if !strings.Contains(lockBefore, rel+": sha256:") {
-			t.Fatalf("precondition: the symlink deploy's lock does not record %s:\n%s", rel, lockBefore)
+			t.Fatalf("precondition: the projection's lock does not record %s:\n%s", rel, lockBefore)
 		}
 	}
 	deployed := filepath.Join(home, ".claude", "skills", "local")

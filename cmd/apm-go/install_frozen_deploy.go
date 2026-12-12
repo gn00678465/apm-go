@@ -150,8 +150,6 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return fmt.Errorf("frozen install: create trial deploy directory: %w", err)
 	}
 	defer os.RemoveAll(trialDir)
-	// The trial takes the mode of the real deploy: a symlink deploy records
-	// the symlinks inside a skill, which a copy deploy skips.
 	// Whether a path is the user's is read in the real deploy root, so the
 	// trial leaves out what the deploy in place leaves.
 	managed := lockManaged(lock, cmp.Or(p.deployDir, "."))

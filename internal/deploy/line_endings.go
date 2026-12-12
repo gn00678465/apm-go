@@ -18,15 +18,6 @@ func copyPrimitiveFile(p Primitive, destRel, dst string) error {
 	return os.WriteFile(dst, copiedBytes(p, destRel, data), 0644)
 }
 
-// copiedBytes is what a copy of p's source data to destRel writes. An agent,
-// an instruction, a prompt and a command are written through oracleText, or,
-// by the copy a --global deploy makes when it cannot link, through
-// globalCopyText; a hook is copied as it is
-// (integration/base_integrator.py:266-270). An agent, an instruction and a
-// prompt have their links rewritten (prompt_integrator.py:39-53,
-// agent_integrator.py:348-362, instruction_integrator.py:177-202), but not
-// at --global, where a link shows the source as it is (issue #126 comment
-// 6267289737 item 1).
 func copiedBytes(p Primitive, destRel string, data []byte) []byte {
 	switch p.Type {
 	case TypeAgents, TypeInstructions, TypePrompts, TypeCommands:

@@ -484,9 +484,6 @@ func TestInstall_LockCheckedOutWithCRLF_NotRewritten(t *testing.T) {
 	}
 }
 
-// A --global lock written by a symlink deploy restores under a copy deploy and
-// the other way round (issue #118), also for sources whose bytes the copy has
-// to keep: a bare CR, a CR before a CRLF, and a NUL.
 func TestInstallGlobalFrozen_CRLFSourcesRestoreAcrossModes(t *testing.T) {
 	// copied is what a copy deploy writes; a symlink shows the source.
 	sources := map[string]struct{ content, copied string }{

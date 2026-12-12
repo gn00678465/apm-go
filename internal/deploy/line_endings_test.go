@@ -8,9 +8,6 @@ import (
 	"github.com/apm-go/apm/internal/lockfile"
 )
 
-// The copy a --global deploy makes when it cannot link writes globalCopyText's
-// bytes where a symlink deploy shows the source's, and one lock has to restore
-// under both (issue #118), so the two hash alike.
 func TestGlobalCopyText_HashesAsSource(t *testing.T) {
 	cases := []struct {
 		name, src, want string

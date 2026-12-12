@@ -117,7 +117,6 @@ func TestCheckDeployWrite(t *testing.T) {
 	}
 }
 
-// A symlink a cleanup removes, or a symlink deploy replaces, is not followed.
 func TestCheckDeployPath_LastComponentLinksOutside(t *testing.T) {
 	root := deployPathRoot(t)
 	deployPathLink(t, filepath.Join(root, "outside/precious.txt"), filepath.Join(root, "home/.claude/rules/r.md"))
@@ -322,9 +321,6 @@ func TestDeploySkill_DirLinkOutOfSkill_Refused(t *testing.T) {
 	}
 }
 
-// Feedback test 4: a symlink deploy replaces a symlink at the destination,
-// its own from an earlier run, which points out of the target root into
-// apm_modules; the file it pointed at is not touched.
 func TestDeploySymlink_ReplacesLeafLink(t *testing.T) {
 	root := deployPathRoot(t)
 	home := filepath.Join(root, "home")
@@ -349,9 +345,6 @@ func TestDeploySymlink_ReplacesLeafLink(t *testing.T) {
 	}
 }
 
-// A symlink deploy keeps a symlink the user put at the destination, one that
-// leads outside the bucket's source and out of the primitive's directory, as
-// the Oracle keeps it (measured with install -g).
 func TestDeploySymlink_UserLeafLink_Refused(t *testing.T) {
 	root := deployPathRoot(t)
 	home := filepath.Join(root, "home")

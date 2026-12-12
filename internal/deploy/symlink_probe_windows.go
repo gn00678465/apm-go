@@ -7,10 +7,6 @@ import (
 	"syscall"
 )
 
-// canSymlink tries one symlink in a temporary directory. Windows refuses one
-// with ERROR_PRIVILEGE_NOT_HELD to an account that is not an administrator
-// and has no Developer Mode, the default; any other result keeps the symlink
-// deploy, which then reports its own errors as before.
 func canSymlink() bool {
 	dir, err := os.MkdirTemp("", "apm-go-symlink-probe-")
 	if err != nil {
