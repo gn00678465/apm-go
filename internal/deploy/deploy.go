@@ -743,6 +743,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					result.CommandNotes = append(result.CommandNotes, n)
 				}
 			}
+			if target == "antigravity" && !activeDeployMode.global && p.Type == TypeAgents && len(files) == 1 && !activeDeployMode.adopted[files[0]] {
+				for _, n := range antigravityAgentNotes(p.SrcPath, filepath.Base(p.origin()), packageNames[p.DepKey]) {
+					n.DepKey, n.Path = p.DepKey, files[0]
+					result.CommandNotes = append(result.CommandNotes, n)
+				}
+			}
 
 			if written[target] == nil {
 				written[target] = make(map[primitiveID][]string)
