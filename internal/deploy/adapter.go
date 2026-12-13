@@ -358,13 +358,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	return deployed, nil
 }
 
-// symlinkSkillTo makes absDestDir a symlink to p's source. A real directory at
-// absDestDir is the user's (the deploy only ever makes a symlink there), so it
-// is deleted only when the source has every file in it with the same bytes;
-// otherwise it is left as it is and the error is a *keptSkillDirError. The
-// files it returns are those a copy deploy writes (walkSkillDir), so one lock
-// serves both; the link still shows what the copy leaves out (#113, issue
-// #126 comment 6267289737 item 1).
 func symlinkSkillTo(p Primitive, absDestDir, destDir string) ([]string, error) {
 	absSrc, err := filepath.Abs(p.SrcPath)
 	if err != nil {

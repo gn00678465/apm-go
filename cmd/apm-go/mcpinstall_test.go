@@ -993,15 +993,6 @@ func TestInstallCmd_ExplicitEmptyMCPName_DispatchesToMCPPath(t *testing.T) {
 	}
 }
 
-// TestInstallCmd_ExplicitEmptyMCPOnlyFlag_RequiresMCP is a regression test
-// (fifth codex review round): round 3 fixed --mcp "" dispatching correctly,
-// but the requires-mcp gate for the OTHER MCP-only flags was still
-// value-based (mcpTransport != "" etc.), so an explicit empty value like
-// `--registry ""` (without --mcp) was not detected as "the flag was
-// passed" and silently fell through to a normal package install instead of
-// erroring. --force was missing from the gate check entirely, so `apm
-// install --force` (no --mcp) was silently a no-op (runInstall never reads
-// it). All MCP-only flags must use cmd.Flags().Changed(...).
 func TestInstallCmd_ExplicitEmptyMCPOnlyFlag_RequiresMCP(t *testing.T) {
 	for _, args := range [][]string{
 		{"--registry", ""},

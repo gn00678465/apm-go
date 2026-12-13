@@ -10,10 +10,6 @@ import (
 	"github.com/apm-go/apm/internal/gitops"
 )
 
-// Issue #43: `install --global` deploys a skill as a directory symlink. A
-// real directory the user put in its place is deleted only when the package
-// has every file in it with the same bytes.
-
 const (
 	keptSkillDetail  = "detail\n"
 	keptSkillWarning = `keeping ".claude/skills/demo": the directory holds "user-notes.txt", which this package does not have with the same content; skill "demo" not deployed`

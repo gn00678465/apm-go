@@ -47,6 +47,7 @@ type installRun struct {
 	fetched map[string]bool
 	// diagnosed: a warning the Oracle collects as a diagnostic was printed.
 	diagnosed bool
+	force     bool
 }
 
 func (r *installRun) noteDiagnostic() {
@@ -167,7 +168,7 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 			b = &blockFiles{skills: map[string][]string{}}
 			shadow[s.DepKey] = b
 		}
-		switch shadowedOutcome(s, managed) {
+		switch shadowedOutcome(s, managed, r.force) {
 		case shadowAdopted:
 			b.adopted = append(b.adopted, s.Paths...)
 		case shadowIntegrated:
@@ -513,7 +514,7 @@ func (r *installRun) finish(o installOutcome) error {
 func (r *installRun) printDiagnostics(o installOutcome) {
 	diagnosed := r.diagnosed
 	listed := o.listed
-	if n := collisionCount(o.shadowed, o.unmanaged, listed, managedPaths(o.existingLock)); n > 0 {
+	if n := collisionCount(o.shadowed, o.unmanaged, listed, managedPaths(o.existingLock), r.force); n > 0 {
 		ux.WarnAt(os.Stdout, "  ", "%d %s skipped -- local files exist, not managed by APM", n, pluralWord(n, "file", "files"))
 		ux.Plain(os.Stdout, "    Use 'apm-go install --force' to overwrite")
 		diagnosed = true

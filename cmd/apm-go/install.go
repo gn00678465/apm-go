@@ -1163,7 +1163,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	return deployAndFinalize(m, targetFlag, deployDir, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			manifestCreated: manifestCreated, global: deployDir != "", verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched)})
+			fetched: fetchedKeys(fetched), force: deps.force})
 }
 
 // printFrozenVerifiedDeps lists every dependency a successful --frozen

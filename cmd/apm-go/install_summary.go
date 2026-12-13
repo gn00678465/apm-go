@@ -470,21 +470,13 @@ func lockManaged(oldLock *lockfile.Lockfile, root string) *deploy.Managed {
 	return &deploy.Managed{Paths: managedPaths(oldLock), Root: root}
 }
 
-// shadowedOutcome decides it as the Oracle's integrators do
-// (integration/base_integrator.py:198-241,429-495): what the Oracle compares
-// on disk adopts the file, or for a skill integrates it
-// (skill_integrator.py, measured as review122/probes/sameskill); a managed
-// path is written over, which leaves the disk as it is when the primitive
-// deploys what is there and is the owner-pick deviation otherwise; anything
-// else is a skipped file, but a claude or antigravity rule, which the Oracle
-// writes over (integration/instruction_integrator.py:450-485).
-func shadowedOutcome(s deploy.Shadowed, managed map[string]bool) shadowOutcome {
+func shadowedOutcome(s deploy.Shadowed, managed map[string]bool, force bool) shadowOutcome {
 	switch {
 	case s.Same && s.Type == deploy.TypeSkills:
 		return shadowIntegrated
-	case s.Same:
+	case s.Same && !(force && s.Rule):
 		return shadowAdopted
-	case anyManaged(s.ManagedAs, managed):
+	case force || anyManaged(s.ManagedAs, managed):
 		if s.Deployed {
 			return shadowIntegrated
 		}
@@ -518,7 +510,7 @@ func anyManaged(paths []string, managed map[string]bool) bool {
 // listed packages: each path the deploy left to the user (unmanaged), a
 // skill directory once, and each shadowed primitive that met such a file, a
 // skill once whatever its directories.
-func collisionCount(shadowed []deploy.Shadowed, unmanaged map[string][]string, listed map[string]bool, managed map[string]bool) int {
+func collisionCount(shadowed []deploy.Shadowed, unmanaged map[string][]string, listed map[string]bool, managed map[string]bool, force bool) int {
 	seen := map[string]bool{}
 	count := 0
 	for key, paths := range unmanaged {
@@ -527,7 +519,7 @@ func collisionCount(shadowed []deploy.Shadowed, unmanaged map[string][]string, l
 		}
 	}
 	for _, s := range shadowed {
-		if !listed[s.DepKey] || shadowedOutcome(s, managed) != shadowCollision {
+		if !listed[s.DepKey] || shadowedOutcome(s, managed, force) != shadowCollision {
 			continue
 		}
 		for _, p := range s.Paths {

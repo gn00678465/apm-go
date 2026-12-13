@@ -311,6 +311,33 @@ func TestInstallUnmanaged_SameAdopted(t *testing.T) {
 // A skill directory that dircmp does not find equal to the source, one with
 // the same SKILL.md and a file of the user's or an empty one, is left whole
 // and is one skipped file (run1-or/skillextra, run1-or/skillempty).
+func TestInstallUnmanaged_ForceAdoptsSame(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude, copilot", files)
+	files[".claude/commands/pr.md"] = userContent(".claude/commands/pr.md")
+	summaryProject(t, files)
+	if _, code := runCLI86(t, "install"); code != 0 {
+		t.Fatal("first install failed")
+	}
+	if err := os.Remove("apm.lock.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	runSummary(t, []summaryRun{
+		{[]string{"install", "--force"}, " > Installing dependencies from apm.yml...\n" +
+			" i Targets: claude, copilot  (source: apm.yml)\n" +
+			"   + ./m (local)\n" +
+			"  |-- 1 prompts adopted -> .github/prompts/\n" +
+			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+			"  |-- 1 commands integrated -> .claude/commands/\n" +
+			"  |-- 1 instruction(s) integrated (1 adopted) -> .claude/rules/, .github/instructions/\n" +
+			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
+			" + Installed 1 APM dependency in <t>s.\n"},
+	})
+	assertLockPaths(t, "install --force", ".agents/skills/sk", ".agents/skills/sk/SKILL.md",
+		".claude/agents/ag.md", ".claude/commands/pr.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+		".github/agents/ag.agent.md", ".github/instructions/ru.instructions.md", ".github/prompts/pr.prompt.md")
+}
+
 func TestInstallUnmanaged_SkillDirNotTheSource(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
