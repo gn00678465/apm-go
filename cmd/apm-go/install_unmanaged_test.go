@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,6 +107,7 @@ func TestInstallUnmanaged_UserFilesKept(t *testing.T) {
 			"  |-- 1 rule(s) integrated -> .claude/rules/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 6 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertUserFiles(t, "install", kept)
@@ -118,6 +120,7 @@ func TestInstallUnmanaged_UserFilesKept(t *testing.T) {
 			"  |-- 1 rule(s) adopted -> .claude/rules/\n" +
 			"  |-- (files unchanged)\n" +
 			"   ! 6 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertUserFiles(t, "second install", kept)
@@ -143,6 +146,126 @@ func TestInstallUnmanaged_UserFilesKept(t *testing.T) {
 		t.Errorf("uninstall: exit %d, stdout:\n%s\nwant exit 0 and 3 files cleaned", code, stdout)
 	}
 	assertUserFiles(t, "uninstall", kept)
+}
+
+func TestInstallUnmanaged_ForceOverwritesUserFiles(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude, copilot", files)
+	for _, rel := range userFiles {
+		files[rel] = userContent(rel)
+	}
+	summaryProject(t, files)
+	forced := []string{".agents/skills/sk", ".agents/skills/sk/SKILL.md",
+		".claude/agents/ag.md", ".claude/commands/pr.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+		".github/agents/ag.agent.md", ".github/instructions/ru.instructions.md", ".github/prompts/pr.prompt.md"}
+
+	runSummary(t, []summaryRun{
+		{[]string{"install"}, " > Installing dependencies from apm.yml...\n" +
+			" > Resolving ./m...\n" +
+			" i Targets: claude, copilot  (source: apm.yml)\n" +
+			"   + ./m (local)\n" +
+			"  |-- 1 rule(s) integrated -> .claude/rules/\n" +
+			" i Added apm_modules/ to .gitignore\n" +
+			"   ! 6 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
+			" + Installed 1 APM dependency in <t>s.\n"},
+		{[]string{"install", "--force"}, " > Installing dependencies from apm.yml...\n" +
+			" i Targets: claude, copilot  (source: apm.yml)\n" +
+			"   + ./m (local)\n" +
+			"  |-- 1 prompts integrated -> .github/prompts/\n" +
+			"  |-- 2 agents integrated -> .claude/agents/, .github/agents/\n" +
+			"  |-- 1 commands integrated -> .claude/commands/\n" +
+			"  |-- 2 instruction(s) integrated -> .claude/rules/, .github/instructions/\n" +
+			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
+			" + Installed 1 APM dependency in <t>s.\n"},
+	})
+	for rel, want := range map[string]string{
+		".claude/agents/ag.md":                    summaryAgentFile("ag", "ag"),
+		".github/agents/ag.agent.md":              summaryAgentFile("ag", "ag"),
+		".github/prompts/pr.prompt.md":            unmanagedPrompt,
+		".claude/skills/sk/SKILL.md":              unmanagedSkill,
+		".github/instructions/ru.instructions.md": unmanagedRule,
+	} {
+		if got, err := os.ReadFile(rel); err != nil || string(got) != want {
+			t.Errorf("install --force: %s = %q, %v; want the package's file", rel, got, err)
+		}
+	}
+	if got, err := os.ReadFile(".claude/commands/pr.md"); err != nil || strings.HasPrefix(string(got), "USER ") {
+		t.Errorf("install --force: .claude/commands/pr.md = %q, %v; want the converted prompt", got, err)
+	}
+	assertUserFiles(t, "install --force", []string{".claude/skills/sk/notes.md"})
+	assertLockPaths(t, "install --force", forced...)
+
+	runSummary(t, []summaryRun{
+		{[]string{"install"}, " > Installing dependencies from apm.yml...\n" +
+			" i Targets: claude, copilot  (source: apm.yml)\n" +
+			"   + ./m (local)\n" +
+			"  |-- 1 prompts adopted -> .github/prompts/\n" +
+			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+			"  |-- 1 commands integrated -> .claude/commands/\n" +
+			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
+			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
+			" + Installed 1 APM dependency in <t>s.\n"},
+	})
+	assertLockPaths(t, "install after --force", forced...)
+	runSummary(t, []summaryRun{{[]string{"install", "--frozen"}, " + Frozen install: all dependencies pinned and verified\n"}})
+}
+
+func TestInstallUnmanaged_ForceChangedAgentAfterSkip(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude, codex", files)
+	files[".claude/agents/ag.md"] = summaryAgentFile("ag", "ag")
+	files[".codex/agents/ag.toml"] = "old = 1\n"
+	root := summaryProject(t, files)
+	if _, code := runCLI86(t, "install"); code != 0 {
+		t.Fatal("first install failed")
+	}
+	writeCompileFile(t, root, "proj/m/.apm/agents/ag.agent.md", summaryAgentFile("ag", "v2"))
+	for _, args := range [][]string{{"install"}, {"install", "--force"}} {
+		if _, code := runCLI86(t, args...); code != 0 {
+			t.Fatalf("%v failed", args)
+		}
+	}
+	if got, _ := os.ReadFile(".claude/agents/ag.md"); string(got) != summaryAgentFile("ag", "v2") {
+		t.Errorf(".claude/agents/ag.md = %q; want the changed agent", got)
+	}
+	if got, _ := os.ReadFile(".codex/agents/ag.toml"); !strings.Contains(string(got), "body v2") {
+		t.Errorf(".codex/agents/ag.toml = %q; want the changed agent converted", got)
+	}
+}
+
+func TestUpdateForceOverwritesUserFiles(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude", files)
+	files[".claude/agents/ag.md"] = userContent(".claude/agents/ag.md")
+	summaryProject(t, files)
+	if _, code := runCLI86(t, "install"); code != 0 {
+		t.Fatal("install failed")
+	}
+	assertUserFiles(t, "install", []string{".claude/agents/ag.md"})
+	if stdout, code := runCLI86(t, "update", "--force"); code != 0 {
+		t.Fatalf("update --force: exit %d, stdout:\n%s", code, stdout)
+	}
+	if got, _ := os.ReadFile(".claude/agents/ag.md"); string(got) != summaryAgentFile("ag", "ag") {
+		t.Errorf("update --force: .claude/agents/ag.md = %q; want the package's agent", got)
+	}
+	if !slices.Contains(lockPaths(t), ".claude/agents/ag.md") {
+		t.Errorf("update --force: lock records %q, want .claude/agents/ag.md", lockPaths(t))
+	}
+}
+
+func TestInstallFrozenForceKeepsUserFiles(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude", files)
+	files[".claude/agents/ag.md"] = userContent(".claude/agents/ag.md")
+	summaryProject(t, files)
+	if _, code := runCLI86(t, "install"); code != 0 {
+		t.Fatal("install failed")
+	}
+	if stdout, code := runCLI86(t, "install", "--frozen", "--force"); code != 0 {
+		t.Fatalf("install --frozen --force: exit %d, stdout:\n%s", code, stdout)
+	}
+	assertUserFiles(t, "install --frozen --force", []string{".claude/agents/ag.md"})
 }
 
 func slicesWithout(list []string, drop string) []string {
@@ -177,6 +300,7 @@ func TestInstallUnmanaged_SameAdopted(t *testing.T) {
 			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
 			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
 			"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertLockPaths(t, "install", ".agents/skills/sk", ".agents/skills/sk/SKILL.md",
@@ -218,6 +342,7 @@ func TestInstallUnmanaged_SkillDirNotTheSource(t *testing.T) {
 					"  |-- 1 rule(s) integrated -> .claude/rules/\n" +
 					" i Added apm_modules/ to .gitignore\n" +
 					"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+					"    Use 'apm-go install --force' to overwrite\n" +
 					" + Installed 1 APM dependency in <t>s.\n"},
 			})
 			if entries, err := os.ReadDir(".claude/skills/sk"); err != nil || len(entries) != tc.left {
@@ -250,6 +375,7 @@ func TestInstallUnmanaged_BothSkillRoots(t *testing.T) {
 			"  |-- 2 instruction(s) integrated -> .claude/rules/, .github/instructions/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 		{[]string{"install"}, " > Installing dependencies from apm.yml...\n" +
 			" i Targets: claude, copilot  (source: apm.yml)\n" +
@@ -259,6 +385,7 @@ func TestInstallUnmanaged_BothSkillRoots(t *testing.T) {
 			"  |-- 1 commands integrated -> .claude/commands/\n" +
 			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertUserFiles(t, "install", []string{".claude/skills/sk/SKILL.md", ".agents/skills/sk/SKILL.md"})
@@ -283,12 +410,14 @@ func TestInstallUnmanaged_RootSkill(t *testing.T) {
 			"  |-- (files unchanged)\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 		{[]string{"install"}, " > Installing dependencies from apm.yml...\n" +
 			" i Targets: claude, copilot  (source: apm.yml)\n" +
 			"   + ./rs (local)\n" +
 			"  |-- (files unchanged)\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertUserFiles(t, "install", []string{".claude/skills/rs/SKILL.md", ".claude/skills/rs/notes.md", ".agents/skills/rs/SKILL.md"})
@@ -310,6 +439,7 @@ func TestInstallUnmanaged_ProjectContent(t *testing.T) {
 			"  |-- (files unchanged)\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" i No changes -- install state already up to date in <t>s.\n"},
 	})
 	assertUserFiles(t, "install", []string{".claude/agents/la.md"})
@@ -338,6 +468,7 @@ func TestInstallUnmanaged_OpencodeCodex(t *testing.T) {
 			" i Added apm_modules/ to .gitignore\n" +
 			" i Instructions installed for opencode, codex. Run 'apm-go compile' to update AGENTS.md.\n" +
 			"   ! 4 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertUserFiles(t, "install", kept)

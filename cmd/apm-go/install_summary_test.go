@@ -167,6 +167,7 @@ func TestInstallSummary_AgentCollision(t *testing.T) {
 			"  |-- 2 agents integrated -> .claude/agents/, .github/agents/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 2 APM dependencies in <t>s.\n"},
 	})
 }
@@ -196,6 +197,7 @@ func TestInstallSummary_SkillCollision(t *testing.T) {
 					"  |-- (files unchanged)\n" +
 					" i Added apm_modules/ to .gitignore\n" +
 					"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+					"    Use 'apm-go install --force' to overwrite\n" +
 					" + Installed 2 APM dependencies in <t>s.\n"},
 			})
 		})
@@ -506,7 +508,7 @@ func shadowedCases() []shadowedCase {
 		return h + " i Targets: " + targets + "  (source: --target flag)\n   + ./a (local)\n   + ./z (local)\n"
 	}
 	const gitignore = " i Added apm_modules/ to .gitignore\n"
-	const skipped = "   ! 1 file skipped -- local files exist, not managed by APM\n"
+	const skipped = "   ! 1 file skipped -- local files exist, not managed by APM\n" + "    Use 'apm-go install --force' to overwrite\n"
 	const last = " + Installed 2 APM dependencies in <t>s.\n"
 	return []shadowedCase{
 		{"crlfagent", "claude",
@@ -615,7 +617,7 @@ func TestInstallSummary_GlobalShadowed(t *testing.T) {
 		{"cr", strings.ReplaceAll(agent, "\n", "\r"),
 			func(root string) string {
 				return globalHead(root, true) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- (files unchanged)\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n   ! 1 file skipped -- local files exist, not managed by APM\n + Installed 2 APM dependencies in <t>s.\n"
+					"   + <project root> (local)\n  |-- (files unchanged)\n   ! 1 file skipped -- local files exist, not managed by APM\n    Use 'apm-go install --force' to overwrite\n + Installed 2 APM dependencies in <t>s.\n"
 			},
 			func(root string) string {
 				return globalHead(root, false) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- 1 agents integrated -> .claude/agents/\n" +
@@ -749,6 +751,7 @@ func TestInstallSummary_ShadowedSymlinkOnDisk(t *testing.T) {
 		"  |-- 1 agents integrated -> .claude/agents/\n" +
 		"  |-- (files unchanged)\n" +
 		"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		" + Installed 2 APM dependencies in <t>s.\n"
 	runSummary(t, []summaryRun{{args, want}, {args, want}})
 }

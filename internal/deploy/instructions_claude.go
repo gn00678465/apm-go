@@ -53,9 +53,9 @@ func deployRule(p Primitive, projectDir, destPath string, render func(Primitive,
 		return nil, err
 	}
 	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
-	// The Oracle adopts a rule whose bytes, read through a symlink, are
-	// the rule (integration/instruction_integrator.py:450-485).
-	noteAdopted(destPath, absDest, rule, false)
+	if !activeDeployMode.force {
+		noteAdopted(destPath, absDest, rule, false)
+	}
 	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
 		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}

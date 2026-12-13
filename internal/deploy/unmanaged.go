@@ -142,6 +142,9 @@ func (g *unmanagedGuard) skill(depKey, destDir string, rels []string, same func(
 }
 
 func (g *unmanagedGuard) note(depKey, rel string, d placement) placement {
+	if d == placeSkip && activeDeployMode.force {
+		d = placeWrite
+	}
 	if d == placeAdopt && g.managed.NoAdopt {
 		d = placeSkip
 	}

@@ -247,6 +247,11 @@ type runOptions struct {
 	mcpTargets []string
 	mcpSet     bool
 	only       map[string]bool
+	force      bool
+}
+
+func WithForce() RunOption {
+	return func(o *runOptions) { o.force = true }
 }
 
 // WithOnly has Run deploy the packages of only (by DepKey), the project's own
@@ -277,6 +282,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	activeDeployMode.symlink = global && symlinkProbe()
 	activeDeployMode.global, activeDeployMode.projectDir = global, projectDir
 	activeDeployMode.adopted = map[string]bool{}
+	activeDeployMode.force = o.force
 	if !global {
 		activeDeployMode.unmanaged = newUnmanagedGuard(managed)
 	}
@@ -296,6 +302,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		activeDeployMode.symlink, activeDeployMode.global, activeDeployMode.projectDir = false, false, ""
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
 		activeDeployMode.links = nil
+		activeDeployMode.force = false
 	}()
 	// 1. Collect primitives in priority order
 	var ordered []Primitive

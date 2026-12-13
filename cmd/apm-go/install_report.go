@@ -514,11 +514,8 @@ func (r *installRun) printDiagnostics(o installOutcome) {
 	diagnosed := r.diagnosed
 	listed := o.listed
 	if n := collisionCount(o.shadowed, o.unmanaged, listed, managedPaths(o.existingLock)); n > 0 {
-		// Deliberate deviation by owner ruling (issue #122 comment
-		// 6232421913): the Oracle's second line, "Use 'apm install --force'
-		// to overwrite" (utils/diagnostics.py:459-463), is not printed;
-		// apm-go's install --force overwrites a conflicting --mcp entry only.
 		ux.WarnAt(os.Stdout, "  ", "%d %s skipped -- local files exist, not managed by APM", n, pluralWord(n, "file", "files"))
+		ux.Plain(os.Stdout, "    Use 'apm-go install --force' to overwrite")
 		diagnosed = true
 	}
 	for _, sd := range o.skippedDeps {

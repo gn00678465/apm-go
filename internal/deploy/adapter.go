@@ -27,6 +27,7 @@ var activeDeployMode struct {
 	hookPackage string
 	// links is the link rewriting of the Run, nil outside one.
 	links *linkRun
+	force bool
 }
 
 // symlinkProbe is canSymlink, replaced in tests.
@@ -374,7 +375,7 @@ func symlinkSkillTo(p Primitive, absDestDir, destDir string) ([]string, error) {
 	case os.IsNotExist(err):
 	case err != nil:
 		return nil, fmt.Errorf("inspect skill destination: %w", err)
-	case info.IsDir():
+	case info.IsDir() && !activeDeployMode.force:
 		if mismatch, ok := firstEntryNotInSource(absDestDir, absSrc); !ok {
 			return nil, &keptSkillDirError{dir: destDir, mismatch: mismatch}
 		}

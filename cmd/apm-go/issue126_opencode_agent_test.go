@@ -40,6 +40,7 @@ func TestInstall_Issue126_OpencodeAgentWarningOnlyWhenWritten(t *testing.T) {
 		"  |-- 1 agents integrated (1 adopted) -> .opencode/agents/\n" +
 		" i Added apm_modules/ to .gitignore\n" +
 		"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		"   ! [depname] OpenCode agent 'depname/a4.agent.md' has color='red'; " + issue126ColorGreen +
 		" + Installed 1 APM dependency in <DUR>.\n"
 	if got := mustRunCLI(t, "install", "--target", "opencode"); got != want {
@@ -52,6 +53,7 @@ func TestInstall_Issue126_OpencodeAgentWarningOnlyWhenWritten(t *testing.T) {
 		"  |-- 2 agents adopted -> .opencode/agents/\n" +
 		"  |-- (files unchanged)\n" +
 		"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		" + Installed 1 APM dependency in <DUR>.\n"
 	if got := mustRunCLI(t, "install", "--target", "opencode"); got != wantRepeat {
 		t.Errorf("repeat install:\n%s\nwant:\n%s", got, wantRepeat)
@@ -84,6 +86,7 @@ func TestUninstall_Issue126_OpencodeAgentWarningOnHandover(t *testing.T) {
 		"  |-- 1 agents integrated -> .opencode/agents/\n" +
 		" i Added apm_modules/ to .gitignore\n" +
 		"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		"   ! [b] OpenCode agent 'b/y.agent.md' has color='green'; " + issue126ColorGreen +
 		" + Installed 2 APM dependencies in <DUR>.\n"
 	if got := mustRunCLI(t, "install"); got != want {

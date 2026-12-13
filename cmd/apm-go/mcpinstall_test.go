@@ -1008,7 +1008,6 @@ func TestInstallCmd_ExplicitEmptyMCPOnlyFlag_RequiresMCP(t *testing.T) {
 		{"--transport", ""},
 		{"--mcp-version", ""},
 		{"--url", ""},
-		{"--force"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			dir := t.TempDir()

@@ -191,6 +191,7 @@ func TestInstall_Issue126_UserFilesWithLinks(t *testing.T) {
 		"  |-- 2 agents integrated -> .github/agents/\n" +
 		" i Added apm_modules/ to .gitignore\n" +
 		"   ! 3 files skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		" + Installed 1 APM dependency in <DUR>.\n"
 	if got := mustRunCLI(t, "install", "./dep", "--target", "copilot"); got != want {
 		t.Errorf("install:\n%s\nwant:\n%s", got, want)

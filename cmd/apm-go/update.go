@@ -27,6 +27,7 @@ func updateCmd() *cobra.Command {
 	var noFrozen bool
 	var dryRun bool
 	var global bool
+	var force bool
 
 	cmd := &cobra.Command{
 		Use:   "update [package]",
@@ -53,6 +54,7 @@ and deploys to the home directory, as install --global does.`,
 			deps := &installDeps{
 				tags:   &gitops.RealTagLister{},
 				loader: newGitPackageLoader("apm_modules"),
+				force:  force,
 			}
 			pkg := ""
 			if len(args) == 1 {
@@ -69,6 +71,7 @@ and deploys to the home directory, as install --global does.`,
 	cmd.Flags().BoolVar(&noFrozen, "no-frozen", false, "override CI auto-frozen detection to allow a scoped update")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy")
 	cmd.Flags().BoolVarP(&global, "global", "g", false, "Refresh user-scope dependencies (~/.apm/) instead of the current project")
+	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys")
 	cmd.MarkFlagsMutuallyExclusive("frozen", "no-frozen")
 	return cmd
 }
@@ -333,7 +336,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget()
 	}
 
-	return deployAndFinalize(m, "", deployDir, effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, nil)
+	return deployAndFinalize(m, "", deployDir, effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone

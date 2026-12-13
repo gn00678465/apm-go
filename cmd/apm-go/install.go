@@ -57,7 +57,8 @@ type installDeps struct {
 	// dependencies.apm (--dev, R9/AC42-45, design.md §11). The zero value
 	// (false) keeps every call without --dev byte-identical to before this
 	// field existed (AC44's regression gate).
-	dev bool
+	dev   bool
+	force bool
 }
 
 func installCmd() *cobra.Command {
@@ -75,7 +76,7 @@ func installCmd() *cobra.Command {
 	var mcpHeaderPairs []string
 	var mcpVersion string
 	var mcpRegistry string
-	var mcpForce bool
+	var force bool
 	var allowInsecure bool
 	var allowInsecureHosts []string
 	var dev bool
@@ -123,21 +124,12 @@ func installCmd() *cobra.Command {
 				prePackages = args
 			}
 
-			// cmd.Flags().Changed, not a value/length check, for every
-			// MCP-only flag: a value-based check (e.g. mcpTransport != "")
-			// misses an explicitly-passed empty value like `--transport ""`
-			// or `--registry ""`, which would otherwise silently fall
-			// through to a normal package install instead of reporting
-			// "requires --mcp" (found by codex review; a first pass only
-			// fixed this for --mcp itself, missing the other MCP-only flags
-			// and --force entirely).
 			mcpGiven := cmd.Flags().Changed("mcp")
 			mcpFlagsGiven := cmd.Flags().Changed("transport") || cmd.Flags().Changed("url") ||
 				cmd.Flags().Changed("env") || cmd.Flags().Changed("header") ||
-				cmd.Flags().Changed("mcp-version") || cmd.Flags().Changed("registry") ||
-				cmd.Flags().Changed("force") || dashAt >= 0
+				cmd.Flags().Changed("mcp-version") || cmd.Flags().Changed("registry") || dashAt >= 0
 			if !mcpGiven && mcpFlagsGiven {
-				return fmt.Errorf("--transport, --url, --env, --header, --mcp-version, --registry, --force, and a stdio '--' command all require --mcp")
+				return fmt.Errorf("--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp")
 			}
 
 			// An explicitly-passed EMPTY value (e.g. --url "") is
@@ -169,7 +161,7 @@ func installCmd() *cobra.Command {
 				err := runMCPInstall(mcpInstallOpts{
 					Name: mcpName, Transport: mcpTransport, URL: mcpURL,
 					EnvPairs: mcpEnvPairs, HeaderPairs: mcpHeaderPairs,
-					Version: mcpVersion, Registry: mcpRegistry, Force: mcpForce,
+					Version: mcpVersion, Registry: mcpRegistry, Force: force,
 					Command: stdioCommand, PrePackages: prePackages,
 					SkillSubset: skillFlags, TargetFlag: targetFlag,
 					DeployDir: deployDir, NoProvenance: noProvenance, Dev: dev,
@@ -192,6 +184,7 @@ func installCmd() *cobra.Command {
 				allowInsecureHosts: insecureHosts,
 				verbose:            verbose,
 				dev:                dev,
+				force:              force,
 			}
 			err = runInstall(deps, frozen, noProvenance, targetFlag, deployDir, skillFlags, args)
 			// R17 (codex H8): suppress cobra's default usage dump for JUST
@@ -224,7 +217,7 @@ func installCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&mcpHeaderPairs, "header", nil, "HTTP header KEY=VALUE for a remote MCP server, repeatable (requires --mcp and --url)")
 	cmd.Flags().StringVar(&mcpVersion, "mcp-version", "", "pin the MCP registry entry to a specific version (requires --mcp)")
 	cmd.Flags().StringVar(&mcpRegistry, "registry", "", "MCP registry URL for resolving --mcp NAME (requires --mcp; not valid with --url or a stdio command)")
-	cmd.Flags().BoolVar(&mcpForce, "force", false, "overwrite a conflicting existing --mcp entry non-interactively")
+	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys; with --mcp, replace a conflicting entry non-interactively")
 	cmd.Flags().BoolVar(&allowInsecure, "allow-insecure", false, "Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.")
 	cmd.Flags().StringArrayVar(&allowInsecureHosts, "allow-insecure-host", nil, "Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.")
 	cmd.Flags().BoolVar(&dev, "dev", false, "install positional packages into devDependencies.apm instead of dependencies.apm")
@@ -1167,7 +1160,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	}
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
-	return deployAndFinalize(m, targetFlag, deployDir, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false,
+	return deployAndFinalize(m, targetFlag, deployDir, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			manifestCreated: manifestCreated, global: deployDir != "", verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched)})
@@ -2109,7 +2102,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, manifestChanged, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly bool, run *installRun) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, manifestChanged, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
 	detectRoot := "."
 	if deployDir != "" {
 		detectRoot = deployDir
@@ -2200,7 +2193,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 		}
 
 		beforeDeploy := hashesOnDisk(existingLock, detectRoot)
-		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, deployDir, deployDir != "", lockManaged(existingLock, detectRoot), deploy.WithMCPTargets(chosen.mcp), deploy.WithOnly(only))
+		runOpts := []deploy.RunOption{deploy.WithMCPTargets(chosen.mcp), deploy.WithOnly(only)}
+		if force {
+			runOpts = append(runOpts, deploy.WithForce())
+		}
+		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, deployDir, deployDir != "", lockManaged(existingLock, detectRoot), runOpts...)
 		var rejected *deploy.RejectedInstructionError
 		if run != nil && errors.As(err, &rejected) {
 			printTargets()
