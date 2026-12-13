@@ -17,6 +17,8 @@ Each topic lives in exactly one of them; reference, do not restate. When a chang
 
 **`LESSONS.md`** holds the candidate rules that reviews of merged work found, each with one sentence of why, one checkable reference for each day it was seen, and the count. Breaking a lesson does not block a PR, but read them before changing code, follow each one that applies, and say in the PR description what you did. A lesson becomes a mandatory rule only when it moves into "Promoted rules" below.
 
+**`REVIEW.md`** defines the gates a PR passes before it merges (the G0 contract, the machine checks, the cross-model review) and the two-round limit of a review. A review follows the version on the target branch (`git show origin/<target branch>:REVIEW.md`), not the one on the PR branch; a PR that adds `REVIEW.md` to a target branch that has none follows its own.
+
 ## Build & test
 
 ```sh
@@ -30,7 +32,7 @@ Release-size build (same flags CI uses):
 go build -trimpath -ldflags "-s -w" -o bin/apm-go ./cmd/apm-go
 ```
 
-No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository checks are one command, `sh .claude/skills/verify-apm-go/scripts/verify.sh check`: build, the suite in a shuffled order, `go vet`, `gofmt`, `staticcheck` (the list in `staticcheck.conf`), `govulncheck`, and `tools/realexec.sh`. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.scratch/verify/check/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it.
+No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository checks are one command, `sh .claude/skills/verify-apm-go/scripts/verify.sh check`: build, the suite in a shuffled order, `go vet`, `gofmt`, `staticcheck` (the list in `staticcheck.conf`), `tools/realexec.sh`, and `govulncheck`, which only reports. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.scratch/verify/check/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it.
 
 ## Release
 
