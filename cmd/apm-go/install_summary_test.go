@@ -12,20 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/deploy"
 )
-
-// Issue #122: the install transcript is Oracle 0.33.0's. Each want below is
-// the Oracle's stdout for the same project and commands (the directory
-// named with it, under the card's evidence), with apm-go's status symbols,
-// apm-go in hint text, and without the lines the rulings drop: the two
-// experimental-resolver lines (issue #50 ruling R10) and the collision
-// warning's "Use 'apm install --force' to overwrite" (issue #122 comment
-// 6232421913 item 2).
 
 const (
 	summaryAgent = "---\nname: %s\ndescription: d\n---\nbody %s\n"
@@ -167,6 +160,7 @@ func TestInstallSummary_AgentCollision(t *testing.T) {
 			"  |-- 2 agents integrated -> .claude/agents/, .github/agents/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
 			"   ! 2 files skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 2 APM dependencies in <t>s.\n"},
 	})
 }
@@ -196,6 +190,7 @@ func TestInstallSummary_SkillCollision(t *testing.T) {
 					"  |-- (files unchanged)\n" +
 					" i Added apm_modules/ to .gitignore\n" +
 					"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+					"    Use 'apm-go install --force' to overwrite\n" +
 					" + Installed 2 APM dependencies in <t>s.\n"},
 			})
 		})
@@ -506,7 +501,7 @@ func shadowedCases() []shadowedCase {
 		return h + " i Targets: " + targets + "  (source: --target flag)\n   + ./a (local)\n   + ./z (local)\n"
 	}
 	const gitignore = " i Added apm_modules/ to .gitignore\n"
-	const skipped = "   ! 1 file skipped -- local files exist, not managed by APM\n"
+	const skipped = "   ! 1 file skipped -- local files exist, not managed by APM\n" + "    Use 'apm-go install --force' to overwrite\n"
 	const last = " + Installed 2 APM dependencies in <t>s.\n"
 	return []shadowedCase{
 		{"crlfagent", "claude",
@@ -615,7 +610,7 @@ func TestInstallSummary_GlobalShadowed(t *testing.T) {
 		{"cr", strings.ReplaceAll(agent, "\n", "\r"),
 			func(root string) string {
 				return globalHead(root, true) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- (files unchanged)\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n   ! 1 file skipped -- local files exist, not managed by APM\n + Installed 2 APM dependencies in <t>s.\n"
+					"   + <project root> (local)\n  |-- (files unchanged)\n   ! 1 file skipped -- local files exist, not managed by APM\n    Use 'apm-go install --force' to overwrite\n + Installed 2 APM dependencies in <t>s.\n"
 			},
 			func(root string) string {
 				return globalHead(root, false) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- 1 agents integrated -> .claude/agents/\n" +
@@ -749,6 +744,7 @@ func TestInstallSummary_ShadowedSymlinkOnDisk(t *testing.T) {
 		"  |-- 1 agents integrated -> .claude/agents/\n" +
 		"  |-- (files unchanged)\n" +
 		"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		" + Installed 2 APM dependencies in <t>s.\n"
 	runSummary(t, []summaryRun{{args, want}, {args, want}})
 }
@@ -1074,6 +1070,53 @@ func TestInstallSummary_GitContainmentRefused(t *testing.T) {
 			if code != 1 || !strings.HasPrefix(stdout, want) || !regexp.MustCompile(`\n x Install failed after \d+\.\ds\.\n$`).MatchString(stdout) ||
 				strings.Count(stdout, "\n") != strings.Count(want, "\n")+1 {
 				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s x Install failed after <t>s.", code, stdout, want)
+			}
+		})
+	}
+}
+
+func TestInstallSummary_ForceShadowed(t *testing.T) {
+	head := " > Installing dependencies from apm.yml...\n" +
+		" i Targets: claude  (source: apm.yml)\n" +
+		"   + ./a (local)\n" +
+		"   + ./z (local)\n"
+	for _, tc := range []struct {
+		name, rel, want string
+		files           map[string]string
+	}{
+		{"agent", ".claude/agents/ag.md",
+			"  |-- 1 agents integrated -> .claude/agents/\n" +
+				"  |-- (files unchanged)\n",
+			map[string]string{
+				"a/.apm/agents/ag.agent.md": "---\nname: ag\n---\nfrom a\n",
+				"z/.apm/agents/ag.agent.md": "---\nname: ag\n---\nfrom z\n",
+				".claude/agents/ag.md":      "user file\n",
+			}},
+		{"rule", ".claude/rules/ru.md",
+			"  |-- 1 rule(s) integrated -> .claude/rules/\n" +
+				"  |-- 1 rule(s) integrated -> .claude/rules/\n",
+			map[string]string{
+				"a/.apm/instructions/ru.instructions.md": "---\napplyTo: '**/*.go'\n---\nsame rule\n",
+				"z/.apm/instructions/ru.instructions.md": "---\napplyTo: '**/*.go'\n---\nsame rule\n",
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"apm.yml":   "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./a\n    - ./z\n",
+				"a/apm.yml": "name: a\nversion: 1.0.0\n",
+				"z/apm.yml": "name: z\nversion: 1.0.0\n",
+			}
+			for rel, content := range tc.files {
+				files[rel] = content
+			}
+			summaryProject(t, files)
+			if _, code := runCLI86(t, "install"); code != 0 {
+				t.Fatal("install failed")
+			}
+			runSummary(t, []summaryRun{{[]string{"install", "--force"}, head + tc.want +
+				" + Installed 2 APM dependencies in <t>s.\n"}})
+			if !slices.Contains(lockPaths(t), tc.rel) {
+				t.Errorf("lock does not record %s: %v", tc.rel, lockPaths(t))
 			}
 		})
 	}

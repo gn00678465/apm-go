@@ -6,11 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-)
 
-// Issue #43: `install --global` deploys a skill as a directory symlink. A
-// real directory the user put in its place is deleted only when the package
-// has every file in it with the same bytes.
+	"github.com/apm-go/apm/internal/gitops"
+)
 
 const (
 	keptSkillDetail  = "detail\n"
@@ -133,6 +131,30 @@ func TestInstallGlobal_KeepsRealSkillDirWithExtraFile(t *testing.T) {
 		t.Errorf("want no change and the warning once:\n%s", out)
 	}
 	assertGlobalStaleLock(t, home, false, ".claude/skills/demo")
+}
+
+func TestInstallGlobal_ForceReplacesKeptSkillDir(t *testing.T) {
+	home, _, skill, _ := keptSkillInstalled(t, keptSkillUserFiles())
+	assertKeptSkillDir(t, skill, keptSkillUserFiles())
+
+	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}, force: true}
+	out := captureUninstallStdout(t, func() {
+		deployDir, err := enterGlobalScope()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runInstall(deps, false, true, "claude", deployDir, nil, nil); err != nil {
+			t.Fatalf("install --global --force: %v", err)
+		}
+	})
+
+	if !globalStaleIsSymlink(t, skill) {
+		t.Errorf(".claude/skills/demo is not the skill symlink after install --global --force:\n%s", out)
+	}
+	if strings.Contains(out, "keeping") {
+		t.Errorf("want no keeping warning under --force:\n%s", out)
+	}
+	assertGlobalStaleLock(t, home, true, ".claude/skills/demo/SKILL.md")
 }
 
 func TestInstallGlobal_KeepsRealSkillDirWithEditedFile(t *testing.T) {

@@ -157,13 +157,6 @@ func TestInstall_Issue126_RewrittenFilesSecondInstall(t *testing.T) {
 	}
 }
 
-// link/r12: a prompt, an instruction and a skill the user put there with
-// the source's bytes. The Oracle keeps the prompt and the skill with their
-// links as they are (1 prompts adopted, 1 skill(s) integrated, measured in
-// impl/H-r12skill); apm-go leaves all three to the user, since neither is what the deploy writes, links
-// rewritten, and a frozen install of a clean clone restores the lock (issue
-// #126 comment 6270876048 item 1). The Oracle's "Use 'apm install --force'"
-// line is not printed (issue #122 comment 6232421913 item 2).
 func TestInstall_Issue126_UserFilesWithLinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the want is Oracle 0.33.0's output on Linux; on Windows a \\ separates and a name is spelled as the disk spells it (TestRun_LinksOnWindows, link/win)")
@@ -191,6 +184,7 @@ func TestInstall_Issue126_UserFilesWithLinks(t *testing.T) {
 		"  |-- 2 agents integrated -> .github/agents/\n" +
 		" i Added apm_modules/ to .gitignore\n" +
 		"   ! 3 files skipped -- local files exist, not managed by APM\n" +
+		"    Use 'apm-go install --force' to overwrite\n" +
 		" + Installed 1 APM dependency in <DUR>.\n"
 	if got := mustRunCLI(t, "install", "./dep", "--target", "copilot"); got != want {
 		t.Errorf("install:\n%s\nwant:\n%s", got, want)
