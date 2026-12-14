@@ -48,10 +48,6 @@ func opencodeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 	return e, true, ""
 }
 
-// translateOpencodeHeaders rewrites ${VAR} / ${env:VAR} placeholders to
-// OpenCode's own {env:VAR} runtime-substitution syntax (opencode.json), so a
-// credential stays a runtime reference instead of being baked to disk.
-// Non-placeholder (static) header values pass through unchanged.
 func translateOpencodeHeaders(headers map[string]string) map[string]string {
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
