@@ -92,8 +92,6 @@ func agyAgentFields(block []byte) (hasName, hasDesc, ok bool) {
 		}
 		seen[id] = true
 	}
-	lastLine := block[strings.LastIndexByte(string(block), '\n')+1:]
-	blankTail := len(lastLine) > 0 && strings.Trim(string(lastLine), " ") == ""
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, val := root.Content[i], root.Content[i+1]
 		if key.Kind != yaml.ScalarNode || key.Value != "name" && key.Value != "description" {
@@ -103,9 +101,10 @@ func agyAgentFields(block []byte) (hasName, hasDesc, ok bool) {
 			return false, false, false
 		}
 		set := val.Tag != "!!null" && val.Value != ""
-		if blankTail && i+2 == len(root.Content) && val.Value == "\n" &&
-			val.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
-			set = false
+		if val.Value == "\n" {
+			if v, found := valueWithoutFinalBlankLine(block, key.Value); found && v == "" {
+				set = false
+			}
 		}
 		if key.Value == "name" {
 			hasName = set
@@ -114,4 +113,22 @@ func agyAgentFields(block []byte) (hasName, hasDesc, ok bool) {
 		}
 	}
 	return hasName, hasDesc, true
+}
+
+func valueWithoutFinalBlankLine(block []byte, name string) (string, bool) {
+	cut := strings.LastIndexByte(string(block), '\n')
+	if cut < 0 || cut+1 == len(block) || strings.Trim(string(block[cut+1:]), " ") != "" {
+		return "", false
+	}
+	doc, err := yamlcore.SafeLoad(block[:cut+1])
+	if err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return "", false
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if key := root.Content[i]; key.Kind == yaml.ScalarNode && key.Value == name {
+			return root.Content[i+1].Value, true
+		}
+	}
+	return "", false
 }

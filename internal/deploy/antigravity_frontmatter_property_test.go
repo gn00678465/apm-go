@@ -27,6 +27,7 @@ var agyNameVariants = []agyFieldVariant{
 	{"name: |+\n  ", true, false},
 	{"name: >+\n   ", true, false},
 	{"name: |+\n  hi", true, true},
+	{"name: >+\n", true, false},
 }
 
 var agyDescVariants = []agyFieldVariant{
@@ -43,6 +44,7 @@ var agyDescVariants = []agyFieldVariant{
 	{"description: |2+\n    ", true, true},
 	{"description: |+\n\n  ", true, true},
 	{"description: |\n  ", false, false},
+	{"description: |+\n", true, false},
 }
 
 func TestAntigravityAgentNotes_PropertyMatchesAgyModel(t *testing.T) {
@@ -70,7 +72,8 @@ func TestAntigravityAgentNotes_PropertyMatchesAgyModel(t *testing.T) {
 		default:
 			name := agyNameVariants[rng.Intn(len(agyNameVariants))]
 			desc := agyDescVariants[rng.Intn(len(agyDescVariants))]
-			extra := pick("", "foo: bar", "# comment", "foo: 1\nfoo: 2")
+			extra := pick("", "foo: bar", "# comment", " # comment", "foo: 1\nfoo: 2")
+			tail := pick("", "", " ", "  ")
 			var parts []agyFieldVariant
 			for _, v := range []agyFieldVariant{name, desc, {extra, true, true}} {
 				if v.line != "" {
@@ -87,7 +90,7 @@ func TestAntigravityAgentNotes_PropertyMatchesAgyModel(t *testing.T) {
 				lines = append(lines, strings.ReplaceAll(v.line, "\n", nl))
 			}
 			valueSet := func(v agyFieldVariant) bool {
-				if nl == "\n" && len(parts) > 0 && parts[len(parts)-1].line == v.line {
+				if nl == "\n" && tail == "" && len(parts) > 0 && parts[len(parts)-1].line == v.line {
 					return v.lastLF
 				}
 				return v.set
@@ -97,6 +100,9 @@ func TestAntigravityAgentNotes_PropertyMatchesAgyModel(t *testing.T) {
 				content = prefix + pick("---", "--- ") + nl + closing + nl + body
 				want = agyNoFM
 				break
+			}
+			if tail != "" {
+				lines = append(lines, tail)
 			}
 			content = prefix + pick("---", "--- ") + nl + strings.Join(lines, nl) + nl + closing
 			if body != "" || rng.Intn(2) == 0 {
