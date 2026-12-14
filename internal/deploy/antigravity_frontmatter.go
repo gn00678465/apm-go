@@ -80,6 +80,20 @@ func agyAgentFields(block []byte) (hasName, hasDesc, ok bool) {
 	if root.Kind != yaml.MappingNode {
 		return false, false, false
 	}
+	type keyID struct {
+		kind  yaml.Kind
+		value string
+	}
+	seen := map[keyID]bool{}
+	for i := 0; i < len(root.Content); i += 2 {
+		id := keyID{root.Content[i].Kind, root.Content[i].Value}
+		if seen[id] {
+			return false, false, false
+		}
+		seen[id] = true
+	}
+	lastLine := block[strings.LastIndexByte(string(block), '\n')+1:]
+	blankTail := len(lastLine) > 0 && strings.Trim(string(lastLine), " ") == ""
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, val := root.Content[i], root.Content[i+1]
 		if key.Kind != yaml.ScalarNode || key.Value != "name" && key.Value != "description" {
@@ -89,6 +103,10 @@ func agyAgentFields(block []byte) (hasName, hasDesc, ok bool) {
 			return false, false, false
 		}
 		set := val.Tag != "!!null" && val.Value != ""
+		if blankTail && i+2 == len(root.Content) && val.Value == "\n" &&
+			val.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+			set = false
+		}
 		if key.Value == "name" {
 			hasName = set
 		} else {
