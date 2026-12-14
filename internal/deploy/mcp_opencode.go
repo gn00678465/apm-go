@@ -19,7 +19,7 @@ func (a *opencodeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]stri
 	// Headers keep ${VAR} verbatim (envMode bakes env dict as before); the
 	// entry builder rewrites header placeholders to OpenCode's {env:VAR}
 	// runtime-substitution syntax (M8).
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.ResolveTranslate, opencodeMCPEntry)
+	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, opencodeMCPEntry)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}

@@ -42,7 +42,7 @@ func envLookup(name string) (string, bool) {
 // practice and pass through unresolved. In translate mode, an authored env
 // value with no placeholder is rewritten to ${<key>} so secrets never bake
 // into a translate-mode target's config (design.md §3).
-func resolveMCPServer(s *manifest.MCPDependency, mode, headerMode manifest.ResolveMode) *ResolvedMCPServer {
+func resolveMCPServer(s *manifest.MCPDependency, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode) *ResolvedMCPServer {
 	r := &ResolvedMCPServer{Name: s.Name, Transport: s.Transport, Command: s.Command, Enabled: s.Enabled}
 
 	if s.Args != nil {
@@ -60,7 +60,7 @@ func resolveMCPServer(s *manifest.MCPDependency, mode, headerMode manifest.Resol
 		r.Env = map[string]string{}
 		for _, k := range sortedKeys(s.Env) {
 			v := s.Env[k]
-			out, diags, refuse, omit := manifest.ResolvePlaceholders(v, mode, manifest.PosEnvDict, envLookup)
+			out, diags, refuse, omit := manifest.ResolvePlaceholders(v, mode, envPos, envLookup)
 			r.Diags = append(r.Diags, diags...)
 			if refuse {
 				r.Refused = true
@@ -158,11 +158,11 @@ type mcpEntryBuilder func(r *ResolvedMCPServer) (entry map[string]any, ok bool, 
 // buildMCPEntries resolves every self-defined MCP primitive via mf-013 for
 // mode, drops refused and non-https-remote servers with diagnostics, and
 // delegates the remaining per-server shape to build.
-func buildMCPEntries(prims []Primitive, mode, headerMode manifest.ResolveMode, build mcpEntryBuilder) (entries map[string]map[string]any, diags []string) {
+func buildMCPEntries(prims []Primitive, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode, build mcpEntryBuilder) (entries map[string]map[string]any, diags []string) {
 	entries = map[string]map[string]any{}
 	for _, p := range prims {
 		s := p.MCP
-		r := resolveMCPServer(s, mode, headerMode)
+		r := resolveMCPServer(s, mode, envPos, headerMode)
 		diags = append(diags, r.Diags...)
 		if r.Refused {
 			diags = append(diags, fmt.Sprintf("mcp %q: refused (unresolved placeholder)", s.Name))
@@ -211,21 +211,22 @@ func placeholderAtStart(s string) bool {
 	return false
 }
 
-// managedMCPKeys are the per-server keys any writer in this package might
-// set. A key on an existing entry that is NOT in this set is treated as
-// user/foreign and always preserved across redeploys; a managed key that is
-// no longer produced this run (e.g. an env var became undefined and was
-// omitted) is dropped rather than left stale from a prior successful run.
-// No writer sets "id" any more; it stays listed so a redeploy drops the id
-// that older codex entries carry, and "httpUrl" so it drops the URL key the
-// Oracle writes for antigravity where apm-go writes serverUrl
-// (adapters/client/gemini.py:190-194).
 var managedMCPKeys = map[string]bool{
 	"command": true, "args": true, "env": true, "headers": true,
 	"url": true, "serverUrl": true, "httpUrl": true, "type": true, "id": true, "http_headers": true,
 	"bearer_token_env_var": true, "env_http_headers": true,
 	"environment": true, "enabled": true,
 }
+
+var codexManagedMCPKeys = func() map[string]bool {
+	keys := map[string]bool{}
+	for k := range managedMCPKeys {
+		if k != "enabled" {
+			keys[k] = true
+		}
+	}
+	return keys
+}()
 
 // mergeMCPServers folds this run's entries into the existing servers map.
 // considered is every server name evaluated this run, whether it ended up in

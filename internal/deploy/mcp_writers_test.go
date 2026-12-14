@@ -29,7 +29,7 @@ func TestResolveMCPServer_RefusesPostResolutionEmbeddedCredentials(t *testing.T)
 	t.Setenv("MCP_URL", "https://user:pass@evil.example.com/mcp")
 	s := &manifest.MCPDependency{Name: "leaky", Registry: false, Transport: "http", URL: "${MCP_URL}"}
 
-	r := resolveMCPServer(s, manifest.ResolveBake, manifest.ResolveBake)
+	r := resolveMCPServer(s, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake)
 	if !r.Refused {
 		t.Fatalf("expected the server to be refused after resolving to a credentialed url, got URL=%q Refused=%v", r.URL, r.Refused)
 	}
@@ -113,28 +113,40 @@ func TestWriteMCP_Antigravity_MatchesOracleDescriptor(t *testing.T) {
 	}
 }
 
-// TestWriteMCP_Antigravity_SSEUsesServerUrlField locks the fix for the sse
-// special case (task 07-05-antigravity-research, research/cli-mcp.md): the
-// official Antigravity docs state verbatim "Legacy fields like `url` or
-// `httpUrl` are not supported", and the agy 1.0.16 binary's config validator
-// only accepts command|serverUrl. All remote transports, including sse, must
-// therefore write serverUrl.
-func TestWriteMCP_Antigravity_SSEUsesServerUrlField(t *testing.T) {
+func TestWriteMCP_Antigravity_SSESkippedRemoteUsesServerUrl(t *testing.T) {
 	dir := t.TempDir()
 	prims := []Primitive{
 		mcpPrim("local", &manifest.MCPDependency{Name: "sse-server", Registry: false, Transport: "sse", URL: "https://api.example.com/sse"}),
+		mcpPrim("local", &manifest.MCPDependency{Name: "http-server", Registry: false, Transport: "http", URL: "https://api.example.com/mcp"}),
 	}
-	if _, _, diags, err := (&antigravityAdapter{}).WriteMCP(prims, dir); err != nil {
+	_, written, diags, err := (&antigravityAdapter{}).WriteMCP(prims, dir)
+	if err != nil {
 		t.Fatalf("WriteMCP: %v (diags=%v)", err, diags)
+	}
+	want := `mcp "sse-server": SSE transport is not supported by antigravity; skipped`
+	found := false
+	for _, d := range diags {
+		if d == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("diags = %q, want %q: agy does not support the legacy HTTP+SSE transport", diags, want)
+	}
+	if len(written) != 1 || written[0] != "http-server" {
+		t.Errorf("written = %v, want only http-server", written)
 	}
 	root := readJSON(t, filepath.Join(dir, ".agents", "mcp_config.json"))
 	servers := root["mcpServers"].(map[string]any)
-	entry := servers["sse-server"].(map[string]any)
-	if entry["serverUrl"] != "https://api.example.com/sse" {
-		t.Errorf("sse entry should use 'serverUrl' (legacy 'url' is not supported by antigravity): %v", entry)
+	if _, ok := servers["sse-server"]; ok {
+		t.Errorf("sse-server must not be written, agy cannot connect to a legacy SSE endpoint: %v", servers)
+	}
+	entry := servers["http-server"].(map[string]any)
+	if entry["serverUrl"] != "https://api.example.com/mcp" {
+		t.Errorf("http entry = %v, want serverUrl: apm-go writes serverUrl for every remote antigravity server, which agy accepts", entry)
 	}
 	if _, hasURL := entry["url"]; hasURL {
-		t.Errorf("sse entry must not set legacy 'url': %v", entry)
+		t.Errorf("http entry must not set url next to serverUrl: %v", entry)
 	}
 }
 
@@ -162,6 +174,41 @@ func TestWriteMCP_Claude_StdioAndHTTP(t *testing.T) {
 	s2 := servers["s2"].(map[string]any)
 	if s2["type"] != "http" || s2["url"] != "https://x/mcp" {
 		t.Errorf("s2 = %v", s2)
+	}
+}
+
+func TestWriteMCP_Claude_EnvKeepsPlaceholders(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_ENV_TOKEN", "tok-123")
+	prims := []Primitive{
+		mcpPrim("local", &manifest.MCPDependency{
+			Name: "s1", Registry: false, Transport: "stdio", Command: "cmd",
+			Env: map[string]string{
+				"LOG_LEVEL": "debug",
+				"API_KEY":   "${CLAUDE_ENV_TOKEN}",
+				"MISSING":   "${CLAUDE_ENV_UNSET}",
+				"WITH_DEF":  "${CLAUDE_ENV_UNSET:-fallback}",
+				"MIXED":     "Bearer ${env:CLAUDE_ENV_TOKEN}",
+			},
+			EnvOrder: []string{"LOG_LEVEL", "API_KEY", "MISSING", "WITH_DEF", "MIXED"},
+		}),
+	}
+	if _, _, diags, err := (&claudeAdapter{}).WriteMCP(prims, dir); err != nil {
+		t.Fatalf("WriteMCP: %v (diags=%v)", err, diags)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"mcpServers\": {\n    \"s1\": {\n      \"type\": \"stdio\",\n      \"command\": \"cmd\",\n      \"env\": {\n" +
+		"        \"LOG_LEVEL\": \"debug\",\n" +
+		"        \"API_KEY\": \"${CLAUDE_ENV_TOKEN}\",\n" +
+		"        \"MISSING\": \"${CLAUDE_ENV_UNSET}\",\n" +
+		"        \"WITH_DEF\": \"${CLAUDE_ENV_UNSET:-fallback}\",\n" +
+		"        \"MIXED\": \"Bearer ${CLAUDE_ENV_TOKEN}\"\n" +
+		"      },\n      \"args\": []\n    }\n  }\n}\n"
+	if got := string(data); got != want {
+		t.Errorf(".mcp.json:\n%s\nwant every env value as declared with ${env:VAR} as ${VAR}, the form Claude Code expands when it starts the server:\n%s", got, want)
 	}
 }
 
@@ -276,6 +323,42 @@ id = "user"
 	userOwn := servers["user-own"].(map[string]any)
 	if len(userOwn) != 2 || userOwn["command"] != "mine" || userOwn["id"] != "user" {
 		t.Errorf("user-own = %v, want {command: mine, id: user}", userOwn)
+	}
+}
+
+func TestWriteMCP_Codex_RedeployKeepsUserEnabled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	preexisting := `[mcp_servers.stdio1]
+command = "cmd"
+args = []
+enabled = false
+startup_timeout_sec = 30
+id = ""
+
+[mcp_servers.stdio1.env]
+`
+	path := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(path, []byte(preexisting), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	prims := []Primitive{
+		mcpPrim("local", &manifest.MCPDependency{Name: "stdio1", Registry: false, Transport: "stdio", Command: "cmd"}),
+	}
+	if _, _, diags, err := (&codexAdapter{}).WriteMCP(prims, dir); err != nil {
+		t.Fatalf("WriteMCP: %v (diags=%v)", err, diags)
+	}
+
+	want := "[mcp_servers.stdio1]\ncommand = \"cmd\"\nargs = []\nenabled = false\nstartup_timeout_sec = 30\n\n[mcp_servers.stdio1.env]\n"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != want {
+		t.Errorf("config.toml:\n%s\nwant the user's enabled = false kept, as Codex reads it to disable the server:\n%s", got, want)
 	}
 }
 
@@ -730,10 +813,10 @@ func TestWriteMCP_Redeploy_OmittedEnvKeyIsDropped(t *testing.T) {
 			Env: map[string]string{"TOKEN": "${REDEPLOY_TOKEN2}"},
 		}),
 	}
-	if _, _, diags, err := (&claudeAdapter{}).WriteMCP(first, dir); err != nil {
+	if _, _, diags, err := (&antigravityAdapter{}).WriteMCP(first, dir); err != nil {
 		t.Fatalf("first WriteMCP: %v (diags=%v)", err, diags)
 	}
-	root := readJSON(t, filepath.Join(dir, ".mcp.json"))
+	root := readJSON(t, filepath.Join(dir, ".agents", "mcp_config.json"))
 	env := root["mcpServers"].(map[string]any)["s1"].(map[string]any)["env"].(map[string]any)
 	if env["TOKEN"] != "secret" {
 		t.Fatalf("setup: TOKEN should resolve on first run, got %v", env["TOKEN"])
@@ -748,10 +831,10 @@ func TestWriteMCP_Redeploy_OmittedEnvKeyIsDropped(t *testing.T) {
 			Env: map[string]string{"TOKEN": "${REDEPLOY_TOKEN2}"},
 		}),
 	}
-	if _, _, diags, err := (&claudeAdapter{}).WriteMCP(second, dir); err != nil {
+	if _, _, diags, err := (&antigravityAdapter{}).WriteMCP(second, dir); err != nil {
 		t.Fatalf("second WriteMCP: %v (diags=%v)", err, diags)
 	}
-	root = readJSON(t, filepath.Join(dir, ".mcp.json"))
+	root = readJSON(t, filepath.Join(dir, ".agents", "mcp_config.json"))
 	s1 := root["mcpServers"].(map[string]any)["s1"].(map[string]any)
 	if env, ok := s1["env"].(map[string]any); ok {
 		if _, stillPresent := env["TOKEN"]; stillPresent {
