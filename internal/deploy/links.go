@@ -240,9 +240,6 @@ func (s *linkSource) locate(dir, link string) (string, bool) {
 	return diskCase(p), true
 }
 
-// diskCase is p with each component named as its directory lists it, as
-// Path.resolve() names it on Windows (link/win/out-links126.txt); elsewhere
-// p as it is.
 func diskCase(p string) string {
 	if !windowsPaths {
 		return p
@@ -253,13 +250,7 @@ func diskCase(p string) string {
 		if part == "" {
 			continue
 		}
-		name := part
-		if entries, err := os.ReadDir(cur); err == nil {
-			if i := slices.IndexFunc(entries, func(e os.DirEntry) bool { return strings.EqualFold(e.Name(), part) }); i >= 0 {
-				name = entries[i].Name()
-			}
-		}
-		cur = filepath.Join(cur, name)
+		cur = filepath.Join(cur, diskName(cur, part))
 	}
 	return cur
 }
