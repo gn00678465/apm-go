@@ -14,8 +14,8 @@ import (
 
 const agyAgentSkipped = "Antigravity CLI will not load this agent."
 
-func antigravityAgentNotes(src, file, pkg string) []CommandNote {
-	content, err := os.ReadFile(src)
+func antigravityAgentNotes(deployed, file, pkg string) []CommandNote {
+	content, err := os.ReadFile(deployed)
 	if err != nil || !utf8.Valid(content) {
 		return nil
 	}
