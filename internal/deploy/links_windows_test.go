@@ -1,8 +1,11 @@
 package deploy
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,6 +45,51 @@ func TestRun_LinksOnWindows(t *testing.T) {
 	}
 }
 
+func TestRun_LinksOnWindows_TrailingDotDirectory(t *testing.T) {
+	dir := t.TempDir()
+	mod := filepath.Join(dir, "apm_modules", "_local", "dep")
+	mkFile(t, mod, "apm.yml", "name: dep\nversion: 1.0.0\n")
+	mkFile(t, mod, "Docs/D.md", "# d\n")
+	mkFile(t, mod, "Docs/CC.context.md", "# c\n")
+	mkFile(t, mod, ".apm/prompts/p.prompt.md", "---\ndescription: p\n---\n[dot](../../docs./d.md)\n[context](../../docs./cc.context.md)\n")
+	m, resolved := depManifest("_local/dep")
+	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ndescription: p\n---\n[dot](../../apm_modules/_local/dep/docs./D.md)\n[context](../../apm_modules/_local/dep/docs./CC.context.md)\n"
+	if got := readDeployed(t, dir, ".github/prompts/p.prompt.md"); got != want {
+		t.Errorf("p.prompt.md = %q, want %q", got, want)
+	}
+}
+
+func TestRun_LinksOnWindows_UnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	mod := filepath.Join(dir, "apm_modules", "_local", "dep")
+	mkFile(t, mod, "apm.yml", "name: dep\nversion: 1.0.0\n")
+	mkFile(t, mod, "Denied.md", "# d\n")
+	mkFile(t, mod, ".apm/prompts/p.prompt.md", "---\ndescription: p\n---\n[acl](../../denied.md)\n")
+	denied := filepath.Join(mod, "Denied.md")
+	u, err := user.Current()
+	if err != nil {
+		t.Skipf("cannot determine the current user: %v", err)
+	}
+	if out, err := exec.Command("icacls", denied, "/deny", u.Username+":(R)").CombinedOutput(); err != nil {
+		t.Skipf("icacls could not deny reading %s: %v: %s", denied, err, bytes.TrimSpace(out))
+	}
+	t.Cleanup(func() { exec.Command("icacls", denied, "/remove:d", u.Username).Run() })
+	if _, err := os.ReadFile(denied); err == nil {
+		t.Skip("the deny entry does not stop this process from reading the file")
+	}
+	m, resolved := depManifest("_local/dep")
+	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ndescription: p\n---\n[acl](../../apm_modules/_local/dep/Denied.md)\n"
+	if got := readDeployed(t, dir, ".github/prompts/p.prompt.md"); got != want {
+		t.Errorf("p.prompt.md = %q, want %q", got, want)
+	}
+}
+
 func TestDiskCase_NamesFromDisk(t *testing.T) {
 	base := t.TempDir()
 	mkFile(t, base, "Pkg/Docs/D.md", "# d\n")
@@ -64,14 +112,16 @@ func TestDiskCase_NamesFromDisk(t *testing.T) {
 func TestDiskCase_CostDoesNotGrowWithSiblings(t *testing.T) {
 	base := t.TempDir()
 	mkFile(t, base, "sparse/leaf.md", "")
+	mkFile(t, base, "sparse/child/leaf.md", "")
 	mkFile(t, base, "crowded/leaf.md", "")
+	mkFile(t, base, "crowded/child/leaf.md", "")
 	for i := range 3000 {
 		if err := os.Mkdir(filepath.Join(base, "crowded", fmt.Sprintf("d%04d", i)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	through := func(dir string) string {
-		return base + `\` + strings.Repeat(dir+`\..\`, 300) + dir + `\leaf.md`
+		return base + `\` + strings.Repeat(dir+`\child\..\..\`, 300) + dir + `\leaf.md`
 	}
 	timed := func(p string) time.Duration {
 		start := time.Now()
