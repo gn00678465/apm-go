@@ -82,3 +82,44 @@ func TestInstall_AntigravityAgentFrontmatterWarnings_NotGlobal(t *testing.T) {
 		t.Errorf("install -g:\n%s\nwant the agents deployed and no frontmatter warning", got)
 	}
 }
+
+func TestInstall_AntigravityAgentFrontmatterWarnings_CRLFSource(t *testing.T) {
+	t.Setenv("APM_CONFIG_DIR", t.TempDir())
+	setTestHome(t, t.TempDir())
+	dir := chdirTemp(t)
+	writeCompileFile(t, dir, "dep/apm.yml", "name: depname\nversion: 1.0.0\n")
+	writeCompileFile(t, dir, "dep/.apm/agents/crlf.agent.md", "---\r\nname: crlf\r\ndescription: |+\r\n  \r\n---\r\nbody\r\n")
+	writeCompileFile(t, dir, "dep/.apm/agents/cr.agent.md", "---\rname: cr\rdescription: |+\r  \r---\rbody\r")
+	writeCompileFile(t, dir, "dep/.apm/agents/ok.agent.md", "---\r\nname: ok\r\ndescription: d\r\n---\r\nbody\r\n")
+	writeCompileFile(t, dir, ".apm/agents/own.agent.md", "---\r\nname: own\r\ndescription: |+\r\n  \r\n---\r\nbody\r\n")
+	writeCompileFile(t, dir, "apm.yml", "name: proj\nversion: 1.0.0\ntargets: [antigravity]\ndependencies:\n  apm:\n    - ./dep\n")
+
+	want := " > Installing dependencies from apm.yml...\n" +
+		" > Resolving ./dep...\n" +
+		" i Targets: antigravity  (source: apm.yml)\n" +
+		"   + ./dep (local)\n" +
+		"  |-- 4 file(s) integrated -> .agents/plugins/dep/agents/cr/\n" +
+		"   + <project root> (local)\n" +
+		"  |-- 1 file(s) integrated -> .agents/agents/own/\n" +
+		" i Added apm_modules/ to .gitignore\n" +
+		"   ! [depname] Antigravity agent 'depname/cr.agent.md' has no description in its frontmatter; Antigravity CLI will not load this agent. Fix: add 'description' to the frontmatter.\n" +
+		"   ! [depname] Antigravity agent 'depname/crlf.agent.md' has no description in its frontmatter; Antigravity CLI will not load this agent. Fix: add 'description' to the frontmatter.\n" +
+		"   ! [_local] Antigravity agent '_local/own.agent.md' has no description in its frontmatter; Antigravity CLI will not load this agent. Fix: add 'description' to the frontmatter.\n" +
+		" + Installed 2 APM dependencies in <DUR>.\n"
+	if got := mustRunCLI(t, "install"); got != want {
+		t.Errorf("install:\n%s\nwant:\n%s", got, want)
+	}
+	for deployed, content := range map[string]string{
+		".agents/plugins/dep/agents/crlf/agent.md": "---\nname: crlf\ndescription: |+\n  \n---\nbody\n",
+		".agents/plugins/dep/agents/cr/agent.md":   "---\nname: cr\ndescription: |+\n  \n---\nbody\n",
+		".agents/agents/own/agent.md":              "---\nname: own\ndescription: |+\n  \n---\nbody\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, deployed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != content {
+			t.Errorf("%s = %q, want %q", deployed, got, content)
+		}
+	}
+}
