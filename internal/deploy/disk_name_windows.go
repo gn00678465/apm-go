@@ -11,16 +11,21 @@ func diskName(dir, part string) string {
 	if part == "." || part == ".." || strings.ContainsAny(part, `*?<>"`) {
 		return part
 	}
-	name, err := win32Path(filepath.Join(dir, part))
-	if err != nil {
-		return part
-	}
-	found, ok := openedName(name)
-	if !ok {
-		found, ok = entryName(name)
-	}
-	if ok && strings.EqualFold(found, part) {
-		return found
+	for _, p := range win32Paths(filepath.Join(dir, part)) {
+		name, err := windows.UTF16PtrFromString(p)
+		if err != nil {
+			return part
+		}
+		found, ok := openedName(name)
+		if !ok {
+			found, ok = entryName(name)
+		}
+		if ok {
+			if strings.EqualFold(found, part) {
+				return found
+			}
+			return part
+		}
 	}
 	return part
 }
@@ -50,15 +55,13 @@ func entryName(name *uint16) (string, bool) {
 	return windows.UTF16ToString(data.FileName[:]), true
 }
 
-func win32Path(p string) (*uint16, error) {
-	u, err := windows.UTF16FromString(p)
-	if err != nil {
-		return nil, err
+func win32Paths(p string) []string {
+	if u, err := windows.UTF16FromString(p); err == nil && len(u) > windows.MAX_PATH {
+		if ext := extendedPath(p); ext != p {
+			return []string{p, ext}
+		}
 	}
-	if len(u) > windows.MAX_PATH {
-		return windows.UTF16PtrFromString(extendedPath(p))
-	}
-	return &u[0], nil
+	return []string{p}
 }
 
 func extendedPath(p string) string {
