@@ -14,6 +14,7 @@ import (
 type orderedMCPFile struct {
 	// keyOrder names every key an entry can have, in the order written.
 	keyOrder []string
+	managed  map[string]bool
 	perm     os.FileMode
 	// toml: codex's config.toml, written as tomlkit.dumps writes it.
 	toml bool
@@ -23,11 +24,11 @@ type orderedMCPFile struct {
 }
 
 var (
-	claudeMCPFile = orderedMCPFile{keyOrder: claudeMCPKeyOrder, perm: mcpPermKeep}
+	claudeMCPFile = orderedMCPFile{keyOrder: claudeMCPKeyOrder, managed: managedMCPKeys, perm: mcpPermKeep}
 	// adapters/client/gemini.py:106-111: json.dumps with no newline, 0600.
-	antigravityMCPFile = orderedMCPFile{keyOrder: antigravityMCPKeyOrder, perm: 0600, noNewline: true}
+	antigravityMCPFile = orderedMCPFile{keyOrder: antigravityMCPKeyOrder, managed: managedMCPKeys, perm: 0600, noNewline: true}
 	// adapters/client/codex.py:126: tomlkit.dumps, 0600.
-	codexMCPFile = orderedMCPFile{keyOrder: codexMCPKeyOrder, perm: 0600, toml: true}
+	codexMCPFile = orderedMCPFile{keyOrder: codexMCPKeyOrder, managed: codexManagedMCPKeys, perm: 0600, toml: true}
 )
 
 // mcpPermKeep, as the perm of an MCP config writer, keeps the mode of an
@@ -43,11 +44,6 @@ func writeMCPBytes(rw *rootfs.RootWriter, rel string, data []byte, perm os.FileM
 	return rw.WriteFileAtomicMode(rel, data, perm)
 }
 
-// writeOrderedMCP is writeMergedMCPJSON for a file of shape f. The document
-// and the servers it already has keep their order; a server written for the
-// first time goes last, in the order of names; the keys of a written server
-// follow f.keyOrder, then the keys of the existing entry that no writer
-// manages. An object inside an entry is an *orderedObject.
 func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string]bool, names []string, f orderedMCPFile) error {
 	rw, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {
@@ -98,7 +94,7 @@ func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[stri
 		}
 		if prev, ok := servers.vals[name].(*orderedObject); ok {
 			for _, key := range prev.keys {
-				if !managedMCPKeys[key] {
+				if !f.managed[key] {
 					out.set(key, prev.vals[key])
 				}
 			}

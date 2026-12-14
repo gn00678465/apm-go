@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"strings"
+
 	"github.com/apm-go/apm/internal/manifest"
 )
 
@@ -9,10 +11,7 @@ func (a *claudeAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.
 // WriteMCP writes .mcp.json (apm-cli parity: key mcpServers, type+url for
 // remote transports).
 func (a *claudeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
-	// env bakes (parity with the Python original), but headers keep ${VAR}
-	// verbatim: Claude Code .mcp.json natively expands ${VAR}/${VAR:-default}
-	// in headers at runtime, so a credential must not be baked to disk (M8).
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.ResolveTranslate, claudeMCPEntry)
+	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosArgs, manifest.ResolveTranslate, claudeMCPEntry)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}
@@ -41,7 +40,11 @@ func claudeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 		}
 		e := map[string]any{"type": "stdio", "command": r.Command, "args": args}
 		if len(r.Env) > 0 {
-			e["env"] = r.Env
+			env := make(map[string]string, len(r.Env))
+			for k, v := range r.Env {
+				env[k] = claudeEnvPlaceholders(v)
+			}
+			e["env"] = env
 		}
 		return e, true, ""
 	}
@@ -58,6 +61,18 @@ func claudeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 		e["headers"] = r.Headers
 	}
 	return e, true, ""
+}
+
+func claudeEnvPlaceholders(v string) string {
+	var b strings.Builder
+	last := 0
+	for _, span := range manifest.ActionsRe.FindAllStringIndex(v, -1) {
+		b.WriteString(manifest.EnvVarRe.ReplaceAllString(v[last:span[0]], "$${$1}"))
+		b.WriteString(v[span[0]:span[1]])
+		last = span[1]
+	}
+	b.WriteString(manifest.EnvVarRe.ReplaceAllString(v[last:], "$${$1}"))
+	return b.String()
 }
 
 // keepPrimOrder keeps, in each written entry, the declared order of the
