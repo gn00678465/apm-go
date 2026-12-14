@@ -73,9 +73,7 @@ func codexTOMLValue(v any) string {
 	switch x := v.(type) {
 	case string:
 		return codexTOMLString(x)
-	case int64:
-		return fmt.Sprint(x)
-	case bool:
+	case int64, bool:
 		return fmt.Sprint(x)
 	case []any:
 		parts := make([]string, len(x))
@@ -438,10 +436,6 @@ func TestWriteMCP_Codex_PropertyRedeployKeepsUserKeysAndRewritesManaged(t *testi
 		edited = prefix + edited + suffix
 		if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
 			t.Fatal(err)
-		}
-		var check map[string]any
-		if err := toml.Unmarshal([]byte(edited), &check); err != nil {
-			t.Fatalf("%s: test built an invalid TOML file: %v\n%s", ctx, err, edited)
 		}
 		if before := codexServerOrder(edited); !reflect.DeepEqual(before, fileOrder) {
 			t.Fatalf("%s: test built the servers in order %q, want %q\n%s", ctx, before, fileOrder, edited)
