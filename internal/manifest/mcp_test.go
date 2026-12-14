@@ -476,6 +476,9 @@ func TestRecognizePlaceholders(t *testing.T) {
 		{"Bearer ${env:API_KEY}", 1, 0, 0},
 		{"no placeholders here", 0, 0, 0},
 		{"${A} and ${input:b} and ${{ c }}", 1, 1, 1},
+		{"${{ contains('}}', '${env:A}') }}-${env:A}", 1, 0, 1},
+		{"${{ format(\n'${input:b}') }}", 0, 0, 1},
+		{"${{ 'x''}} ${A}' }} ${{ y }}", 0, 0, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {

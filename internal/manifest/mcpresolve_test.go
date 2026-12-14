@@ -40,6 +40,13 @@ func TestResolvePlaceholders_Bake(t *testing.T) {
 		{"env-shaped text inside actions is not resolved", "${{ '${TOKEN}' }}", PosEnvDict, "${{ '${TOKEN}' }}", 0, false, false},
 		{"input-shaped text inside actions does not refuse", "${{ '${input:x}' }}", PosEnvDict, "${{ '${input:x}' }}", 0, false, false},
 		{"no placeholder passthrough", "plain-value", PosEnvDict, "plain-value", 0, false, false},
+		{"}} inside a string literal does not end the expression", "${{ contains('}}', '${env:TOKEN}') }}-${env:TOKEN}", PosEnvDict, "${{ contains('}}', '${env:TOKEN}') }}-secret123", 0, false, false},
+		{"expression across lines", "${{ format(\n  '{0}', '${TOKEN}') }}-${TOKEN}", PosEnvDict, "${{ format(\n  '{0}', '${TOKEN}') }}-secret123", 0, false, false},
+		{"'' is an escaped quote inside a string literal", "${{ 'it''s }} ${env:TOKEN}' }}-${env:TOKEN}", PosEnvDict, "${{ 'it''s }} ${env:TOKEN}' }}-secret123", 0, false, false},
+		{"input-shaped text after }} in a string literal does not refuse", "${{ '}} ${input:x}' }}", PosEnvDict, "${{ '}} ${input:x}' }}", 0, false, false},
+		{"url keeps the expression and resolves after it", "https://x/${{ '}}${TOKEN}' }}/${TOKEN}", PosURL, "https://x/${{ '}}${TOKEN}' }}/secret123", 0, false, false},
+		{"unclosed expression with no }} is plain text", "${{ secrets.X ${TOKEN}", PosEnvDict, "${{ secrets.X secret123", 0, false, false},
+		{"unclosed expression whose }} is in a string literal is plain text", "${{ '}} ${TOKEN}", PosEnvDict, "${{ '}} secret123", 0, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -119,6 +126,8 @@ func TestHasPlaceholder(t *testing.T) {
 		{"${env:TOKEN}", true},
 		{"${input:api-key}", true},
 		{"${{ secrets.TOKEN }}", true},
+		{"${{ '}}' }}", true},
+		{"${{\n}}", true},
 		{"plain-literal-secret", false},
 		{"", false},
 	}
