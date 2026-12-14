@@ -208,6 +208,30 @@ func TestWriteMCP_Claude_EnvKeepsPlaceholders(t *testing.T) {
 	}
 }
 
+func TestWriteMCP_Claude_EnvKeepsActionsExpression(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("REVIEW02", "demo-value")
+	prims := []Primitive{
+		mcpPrim("local", &manifest.MCPDependency{
+			Name: "s1", Registry: false, Transport: "stdio", Command: "cmd",
+			Env: map[string]string{"MIX": "${{ '${env:REVIEW02}' }}-${env:REVIEW02}"},
+		}),
+	}
+	if _, _, diags, err := (&claudeAdapter{}).WriteMCP(prims, dir); err != nil {
+		t.Fatalf("WriteMCP: %v (diags=%v)", err, diags)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"mcpServers\": {\n    \"s1\": {\n      \"type\": \"stdio\",\n      \"command\": \"cmd\",\n      \"env\": {\n" +
+		"        \"MIX\": \"${{ '${env:REVIEW02}' }}-${REVIEW02}\"\n" +
+		"      },\n      \"args\": []\n    }\n  }\n}\n"
+	if got := string(data); got != want {
+		t.Errorf(".mcp.json:\n%s\nwant ${env:VAR} rewritten outside the ${{ ... }} expression only:\n%s", got, want)
+	}
+}
+
 // ── codex: TOML, SSE unsupported ──
 
 func TestWriteMCP_Codex_TOMLShapeAndSSESkipped(t *testing.T) {
