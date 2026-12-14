@@ -15,7 +15,7 @@ func (a *codexAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string,
 	// Headers keep ${VAR} verbatim (envMode bakes env dict as before); the
 	// entry builder re-encodes header placeholders into Codex's own
 	// bearer_token_env_var / env_http_headers fields (M8).
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.ResolveTranslate, codexMCPEntry)
+	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, codexMCPEntry)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}

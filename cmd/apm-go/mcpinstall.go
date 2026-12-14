@@ -160,7 +160,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 
 	if status == "unchanged" && opts.Registry != "" {
 		ux.Info(os.Stdout, "MCP server %q unchanged", opts.Name)
-		return syncLockProvenance(opts.NoProvenance)
+		return syncLockProvenance(opts.NoProvenance, nil)
 	}
 
 	deployDep, diags, err := buildDeployDep(opts)
@@ -201,7 +201,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 
 	// The transcript is the Oracle's (integration/mcp_integrator_install.py:
 	// 825, :950-1081, :1175), issue #50 ruling R10.
-	deployed, skipped, err := deployMCPEntry(chosen.mcp, chosen.diags, deployDep, deployRoot, opts.DeployDir != "")
+	deployed, skipped, dropped, err := deployMCPEntry(chosen.mcp, chosen.diags, deployDep, deployRoot, opts.DeployDir != "")
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	if len(deployed) == 0 {
 		ux.Warn(os.Stdout, "MCP server %q declared in apm.yml but not deployed to any target; see diagnostics above", opts.Name)
-		return syncLockProvenance(opts.NoProvenance)
+		return syncLockProvenance(opts.NoProvenance, func(lock *lockfile.Lockfile) bool {
+			return dropMCPTargetServer(lock, opts.Name, dropped)
+		})
 	}
 
 	lock, lockNode, err := readUninstallLockfile()
@@ -243,6 +245,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	declared := declaredMCPEntry(entryNode, deployDep)
 	recordMCPServer(lock, declared, deployed)
+	dropMCPTargetServer(lock, opts.Name, dropped)
 	ensureClaudeDir(deployRoot, targetSet)
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
 		map[string]map[string]bool{opts.Name: targetSet}, deployed, opts.TargetFlag != "", len(m.Target) > 0, nil)
@@ -363,6 +366,24 @@ func recordMCPServer(lock *lockfile.Lockfile, dep *manifest.MCPDependency, targe
 			lock.MCPTargetServers[t] = append(lock.MCPTargetServers[t], dep.Name)
 		}
 	}
+}
+
+func dropMCPTargetServer(lock *lockfile.Lockfile, name string, targets []string) bool {
+	changed := false
+	for _, t := range targets {
+		servers := lock.MCPTargetServers[t]
+		i := slices.Index(servers, name)
+		if i < 0 {
+			continue
+		}
+		changed = true
+		if servers = slices.Delete(slices.Clone(servers), i, i+1); len(servers) == 0 {
+			delete(lock.MCPTargetServers, t)
+		} else {
+			lock.MCPTargetServers[t] = servers
+		}
+	}
+	return changed
 }
 
 func validateMCPConflicts(opts mcpInstallOpts) error {
@@ -811,7 +832,7 @@ func nodeToValue(n *yamllib.Node) any {
 // MCP, reusing the existing per-target writers (internal/deploy/mcp_*.go)
 // unmodified -- this is not a new deploy path, just a single-Primitive call
 // into the same one regular `apm install` uses.
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, userScope bool) (deployedTargets, skippedTargets []string, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, userScope bool) (deployedTargets, skippedTargets, droppedTargets []string, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -832,13 +853,15 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			ux.Warn(os.Stderr, "%s", d)
 		}
 		if werr != nil {
-			return deployedTargets, skippedTargets, fmt.Errorf("deploy to %s: %w", t, werr)
+			return deployedTargets, skippedTargets, droppedTargets, fmt.Errorf("deploy to %s: %w", t, werr)
 		}
 		if len(written) > 0 {
 			deployedTargets = append(deployedTargets, t)
+		} else {
+			droppedTargets = append(droppedTargets, t)
 		}
 	}
-	return deployedTargets, skippedTargets, nil
+	return deployedTargets, skippedTargets, droppedTargets, nil
 }
 
 // ── small yaml.Node / map builders, shared by the functions above ──
