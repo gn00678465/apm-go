@@ -1,9 +1,12 @@
 package deploy
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // link/win/out-links126.txt, Oracle 0.33.0 on Windows: "\" separates, the
@@ -36,6 +39,52 @@ func TestRun_LinksOnWindows(t *testing.T) {
 		if got := readDeployed(t, dir, path); got != want {
 			t.Errorf("%s = %q, want %q", path, got, want)
 		}
+	}
+}
+
+func TestDiskCase_NamesFromDisk(t *testing.T) {
+	base := t.TempDir()
+	mkFile(t, base, "Pkg/Docs/D.md", "# d\n")
+	long := strings.Repeat(`Segment0123456789\`, 16)
+	mkFile(t, base, filepath.ToSlash(long)+"L.md", "")
+	for _, tc := range []struct{ in, want string }{
+		{strings.ToLower(long) + "l.md", `\` + long + "L.md"},
+		{`pkg\docs\d.md`, `\Pkg\Docs\D.md`},
+		{`PKG\..\pkg\DOCS\d.MD`, `\Pkg\Docs\D.md`},
+		{`pkg\missing\X.md`, `\Pkg\missing\X.md`},
+		{`pkg\do*s\d.md`, `\Pkg\do*s\d.md`},
+	} {
+		got := diskCase(base + `\` + tc.in)
+		if !strings.HasSuffix(got, tc.want) || !strings.EqualFold(got[:len(got)-len(tc.want)], base) {
+			t.Errorf("diskCase(%s) = %s, want %s%s", tc.in, got, base, tc.want)
+		}
+	}
+}
+
+func TestDiskCase_CostDoesNotGrowWithSiblings(t *testing.T) {
+	base := t.TempDir()
+	mkFile(t, base, "sparse/leaf.md", "")
+	mkFile(t, base, "crowded/leaf.md", "")
+	for i := range 3000 {
+		if err := os.Mkdir(filepath.Join(base, "crowded", fmt.Sprintf("d%04d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	through := func(dir string) string {
+		return base + `\` + strings.Repeat(dir+`\..\`, 300) + dir + `\leaf.md`
+	}
+	timed := func(p string) time.Duration {
+		start := time.Now()
+		diskCase(p)
+		return time.Since(start)
+	}
+	sparse, crowded := time.Duration(1<<63-1), time.Duration(1<<63-1)
+	for range 5 {
+		sparse = min(sparse, timed(through("sparse")))
+		crowded = min(crowded, timed(through("crowded")))
+	}
+	if crowded > 2*sparse {
+		t.Errorf("diskCase below a directory of 3000 entries took %v, below one of 1 entry %v", crowded, sparse)
 	}
 }
 
