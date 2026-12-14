@@ -6,11 +6,6 @@ import (
 
 func (a *antigravityAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
-// WriteMCP writes .agents/mcp_config.json per the oracle descriptor
-// (targets/expected/antigravity.yaml): key mcpServers, HTTP field serverUrl.
-// The servers, their keys and env and headers keep the order the Oracle's
-// Gemini-family adapter writes them in (adapters/client/gemini.py:93-111,
-// 125-205): a server already in the file keeps its place.
 func (a *antigravityAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
 	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake, antigravityMCPEntry)
 	if len(prims) == 0 {

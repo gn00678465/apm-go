@@ -57,8 +57,6 @@ func readJSON(t *testing.T, path string) map[string]any {
 	return m
 }
 
-// ── antigravity: bake mode, oracle-driven field names (AC7) ──
-
 func TestWriteMCP_Antigravity_MatchesOracleDescriptor(t *testing.T) {
 	exp := loadOracle(t, "antigravity")
 	if exp.MCP == nil {
@@ -149,8 +147,6 @@ func TestWriteMCP_Antigravity_SSESkippedRemoteUsesServerUrl(t *testing.T) {
 		t.Errorf("http entry must not set url next to serverUrl: %v", entry)
 	}
 }
-
-// ── claude: bake mode ──
 
 func TestWriteMCP_Claude_StdioAndHTTP(t *testing.T) {
 	dir := t.TempDir()

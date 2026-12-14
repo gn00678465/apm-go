@@ -10,11 +10,6 @@ import (
 
 func (a *opencodeAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
-// WriteMCP writes opencode.json (apm-cli parity: top-level key "mcp", not
-// mcpServers -- see design.md and research/opencode-mcp-parity.md). Remote
-// transports (http/sse/streamable-http) are unified into a single "remote"
-// shape, unlike codex (which skips SSE) or antigravity (which switches the
-// URL field name per transport).
 func (a *opencodeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
 	// Headers keep ${VAR} verbatim (envMode bakes env dict as before); the
 	// entry builder rewrites header placeholders to OpenCode's {env:VAR}

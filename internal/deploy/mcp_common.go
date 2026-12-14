@@ -34,14 +34,6 @@ func envLookup(name string) (string, bool) {
 	return os.LookupEnv(name)
 }
 
-// resolveMCPServer runs mf-013 resolution over one server's args/env/headers/
-// url. args/env/url use envMode; headers use headerMode -- decoupled so a
-// target that bakes env can still keep header placeholders verbatim (M8: the
-// Python original always preserves ${VAR} in headers, issue #1152, even when
-// it bakes env). Command and Transport are not placeholder-bearing fields in
-// practice and pass through unresolved. In translate mode, an authored env
-// value with no placeholder is rewritten to ${<key>} so secrets never bake
-// into a translate-mode target's config (design.md §3).
 func resolveMCPServer(s *manifest.MCPDependency, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode) *ResolvedMCPServer {
 	r := &ResolvedMCPServer{Name: s.Name, Transport: s.Transport, Command: s.Command, Enabled: s.Enabled}
 
@@ -155,9 +147,6 @@ func sortedKeys(m map[string]string) []string {
 // caller already diagnosed it (used for the shared refuse/https checks).
 type mcpEntryBuilder func(r *ResolvedMCPServer) (entry map[string]any, ok bool, skipReason string)
 
-// buildMCPEntries resolves every self-defined MCP primitive via mf-013 for
-// mode, drops refused and non-https-remote servers with diagnostics, and
-// delegates the remaining per-server shape to build.
 func buildMCPEntries(prims []Primitive, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode, build mcpEntryBuilder) (entries map[string]map[string]any, diags []string) {
 	entries = map[string]map[string]any{}
 	for _, p := range prims {
