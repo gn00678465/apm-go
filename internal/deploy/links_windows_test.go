@@ -109,6 +109,19 @@ func TestDiskCase_NamesFromDisk(t *testing.T) {
 	}
 }
 
+func TestDiskCase_LongPathTrailingDotDirectory(t *testing.T) {
+	base := t.TempDir()
+	long := strings.Repeat(`Segment0123456789\`, 16)
+	mkFile(t, base, filepath.ToSlash(long)+"Docs/L.md", "")
+	if _, err := os.Stat(base + `\` + long + `docs.\L.md`); err != nil {
+		t.Skipf("this process does not open a path over MAX_PATH as written: %v", err)
+	}
+	want := `\` + long + `docs.\L.md`
+	if got := diskCase(base + `\` + strings.ToLower(long) + `docs.\l.md`); !strings.HasSuffix(got, want) {
+		t.Errorf("diskCase = %s, want %s%s", got, base, want)
+	}
+}
+
 func TestDiskCase_CostDoesNotGrowWithSiblings(t *testing.T) {
 	base := t.TempDir()
 	mkFile(t, base, "sparse/leaf.md", "")
