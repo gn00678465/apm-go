@@ -83,6 +83,16 @@ func checkActionsValues(t *testing.T, where string, got map[string]string, keyPr
 	}
 }
 
+func checkDeclaredValues(t *testing.T, where string, got map[string]string, keyPrefix string) {
+	t.Helper()
+	for k, v := range actionsEnvValues {
+		g, ok := got[keyPrefix+k]
+		if !ok || g != v {
+			t.Errorf("%s %s = %q (present %v), want it as declared %q", where, keyPrefix+k, g, ok, v)
+		}
+	}
+}
+
 func TestWriteMCP_ActionsExpressionKeptVerbatimInEveryTarget(t *testing.T) {
 	t.Setenv("AXDEMO", "SECRET123")
 	writers := map[string]interface {
@@ -105,11 +115,7 @@ func TestWriteMCP_ActionsExpressionKeptVerbatimInEveryTarget(t *testing.T) {
 
 	claude := readJSONMap(t, filepath.Join(dirs["claude"], ".mcp.json"))
 	checkActionsValues(t, ".mcp.json env", stringsAt(t, claude, "mcpServers", "local1", "env"), "", "${AXDEMO}")
-	for k, v := range stringsAt(t, claude, "mcpServers", "remote1", "headers") {
-		if v != actionsEnvValues[k[len("X-"):]] {
-			t.Errorf(".mcp.json headers %s = %q, want it as declared %q", k, v, actionsEnvValues[k[len("X-"):]])
-		}
-	}
+	checkDeclaredValues(t, ".mcp.json headers", stringsAt(t, claude, "mcpServers", "remote1", "headers"), "X-")
 
 	codexData, err := os.ReadFile(filepath.Join(dirs["codex"], ".codex", "config.toml"))
 	if err != nil {
@@ -120,18 +126,11 @@ func TestWriteMCP_ActionsExpressionKeptVerbatimInEveryTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkActionsValues(t, ".codex/config.toml env", stringsAt(t, codex, "mcp_servers", "local1", "env"), "", "SECRET123")
-	for k, v := range stringsAt(t, codex, "mcp_servers", "remote1", "http_headers") {
-		if v != actionsEnvValues[k[len("X-"):]] {
-			t.Errorf(".codex/config.toml http_headers %s = %q, want it as declared %q", k, v, actionsEnvValues[k[len("X-"):]])
-		}
-	}
+	checkDeclaredValues(t, ".codex/config.toml http_headers", stringsAt(t, codex, "mcp_servers", "remote1", "http_headers"), "X-")
 
 	copilot := readJSONMap(t, filepath.Join(dirs["copilot"], ".github", "mcp-config.json"))
-	for k, v := range stringsAt(t, copilot, "mcpServers", "local1", "env") {
-		if v != actionsEnvValues[k] {
-			t.Errorf(".github/mcp-config.json env %s = %q, want it as declared %q", k, v, actionsEnvValues[k])
-		}
-	}
+	checkDeclaredValues(t, ".github/mcp-config.json env", stringsAt(t, copilot, "mcpServers", "local1", "env"), "")
+	checkDeclaredValues(t, ".github/mcp-config.json headers", stringsAt(t, copilot, "mcpServers", "remote1", "headers"), "X-")
 
 	agy := readJSONMap(t, filepath.Join(dirs["antigravity"], ".agents", "mcp_config.json"))
 	checkActionsValues(t, ".agents/mcp_config.json env", stringsAt(t, agy, "mcpServers", "local1", "env"), "", "SECRET123")
