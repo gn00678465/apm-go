@@ -29,7 +29,19 @@ const (
 // rewritten to ${<key>} before being written to disk, so secrets never bake
 // into a translate-mode target's config.
 func HasPlaceholder(s string) bool {
-	return ActionsRe.MatchString(s) || InputVarRe.MatchString(s) || EnvVarRe.MatchString(s)
+	return len(ActionsSpans(s)) > 0 || InputVarRe.MatchString(s) || EnvVarRe.MatchString(s)
+}
+
+func ReplaceEnvOutsideActions(value, repl string) string {
+	var b strings.Builder
+	last := 0
+	for _, sp := range ActionsSpans(value) {
+		b.WriteString(EnvVarRe.ReplaceAllString(value[last:sp[0]], repl))
+		b.WriteString(value[sp[0]:sp[1]])
+		last = sp[1]
+	}
+	b.WriteString(EnvVarRe.ReplaceAllString(value[last:], repl))
+	return b.String()
 }
 
 // outsideActions filters submatch-index results (as returned by
@@ -40,7 +52,7 @@ func HasPlaceholder(s string) bool {
 // rewrites value itself, so it cannot corrupt authored bytes that happen to
 // collide with a sentinel.
 func outsideActions(value string, matches [][]int) [][]int {
-	spans := ActionsRe.FindAllStringIndex(value, -1)
+	spans := ActionsSpans(value)
 	if len(spans) == 0 {
 		return matches
 	}

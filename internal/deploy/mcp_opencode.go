@@ -55,7 +55,7 @@ func opencodeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 func translateOpencodeHeaders(headers map[string]string) map[string]string {
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		out[k] = manifest.EnvVarRe.ReplaceAllString(v, "{env:$1}")
+		out[k] = manifest.ReplaceEnvOutsideActions(v, "{env:$1}")
 	}
 	return out
 }

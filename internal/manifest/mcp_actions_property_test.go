@@ -131,8 +131,13 @@ func TestActionsExpression_Property(t *testing.T) {
 
 		var exprs, envs, inputs []string
 		undefined := false
-		var baked strings.Builder
+		var baked, rewritten strings.Builder
 		for _, s := range segs {
+			if s.kind == "env" {
+				rewritten.WriteString("{env:" + s.name + "}")
+			} else {
+				rewritten.WriteString(s.text)
+			}
 			switch s.kind {
 			case "expr":
 				exprs = append(exprs, s.text)
@@ -190,6 +195,10 @@ func TestActionsExpression_Property(t *testing.T) {
 			if out != baked.String() || refuse || omit || diags != nil {
 				t.Fatalf("bake %q = %q %v refuse=%v omit=%v, want %q: each expression as declared, each variable outside one expanded", value, out, diags, refuse, omit, baked.String())
 			}
+		}
+
+		if got := ReplaceEnvOutsideActions(value, "{env:$1}"); got != rewritten.String() {
+			t.Fatalf("ReplaceEnvOutsideActions(%q) = %q, want %q: each variable outside an expression rewritten, each expression as declared", value, got, rewritten.String())
 		}
 
 		if HasPlaceholder(value) != (len(exprs)+len(envs)+len(inputs) > 0) {

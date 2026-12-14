@@ -293,8 +293,37 @@ func isHexDigit(b byte) bool {
 var (
 	EnvVarRe   = regexp.MustCompile(`\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}`)
 	InputVarRe = regexp.MustCompile(`\$\{input:([^}]+)\}`)
-	ActionsRe  = regexp.MustCompile(`\$\{\{.*?\}\}`)
 )
+
+func ActionsSpans(s string) [][]int {
+	var spans [][]int
+	for from := 0; ; {
+		i := strings.Index(s[from:], "${{")
+		if i < 0 {
+			return spans
+		}
+		start := from + i
+		end := actionsEnd(s, start+len("${{"))
+		if end < 0 {
+			return spans
+		}
+		spans = append(spans, []int{start, end})
+		from = end
+	}
+}
+
+func actionsEnd(s string, i int) int {
+	quoted := false
+	for ; i < len(s); i++ {
+		switch {
+		case s[i] == '\'':
+			quoted = !quoted
+		case !quoted && s[i] == '}' && s[i-1] == '}':
+			return i + 1
+		}
+	}
+	return -1
+}
 
 type PlaceholderType int
 
@@ -313,14 +342,14 @@ type Placeholder struct {
 func RecognizePlaceholders(s string) []Placeholder {
 	var result []Placeholder
 
-	for _, m := range ActionsRe.FindAllString(s, -1) {
-		result = append(result, Placeholder{Type: PlaceholderActions, Raw: m})
+	for _, sp := range ActionsSpans(s) {
+		result = append(result, Placeholder{Type: PlaceholderActions, Raw: s[sp[0]:sp[1]]})
 	}
-	for _, m := range InputVarRe.FindAllStringSubmatch(s, -1) {
-		result = append(result, Placeholder{Type: PlaceholderInput, Raw: m[0], VarName: m[1]})
+	for _, m := range outsideActions(s, InputVarRe.FindAllStringSubmatchIndex(s, -1)) {
+		result = append(result, Placeholder{Type: PlaceholderInput, Raw: s[m[0]:m[1]], VarName: s[m[2]:m[3]]})
 	}
-	for _, m := range EnvVarRe.FindAllStringSubmatch(s, -1) {
-		result = append(result, Placeholder{Type: PlaceholderEnv, Raw: m[0], VarName: m[1]})
+	for _, m := range outsideActions(s, EnvVarRe.FindAllStringSubmatchIndex(s, -1)) {
+		result = append(result, Placeholder{Type: PlaceholderEnv, Raw: s[m[0]:m[1]], VarName: s[m[2]:m[3]]})
 	}
 	return result
 }
