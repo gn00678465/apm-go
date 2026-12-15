@@ -104,7 +104,14 @@ func TestAntigravityAgentNotes_PropertyMatchesAgyModel(t *testing.T) {
 			if tail != "" {
 				lines = append(lines, tail)
 			}
-			content = prefix + pick("---", "--- ") + nl + strings.Join(lines, nl) + nl + closing
+			lead := ""
+			if rng.Intn(3) == 0 {
+				lead = pick("----", "--- x", "---x", "---- title", "-----------") + nl
+				for n := rng.Intn(3); n > 0; n-- {
+					lead += pick("", "# Title", "some text", "x: 1", "name: other", "...") + nl
+				}
+			}
+			content = prefix + lead + pick("---", "--- ") + nl + strings.Join(lines, nl) + nl + closing
 			if body != "" || rng.Intn(2) == 0 {
 				content += nl + body
 			}
