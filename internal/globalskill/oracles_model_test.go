@@ -476,6 +476,9 @@ func (m *model) apply(op oOp) mResult {
 		if !ok {
 			return r
 		}
+		if op.Anchor == "pending" {
+			m.rmFailing[op.Target] = false
+		}
 		m.tEnabled[op.Target] = true
 		m.nested[op.Target] = true
 		r.scope = union(r.scope, m.reconcile(onTarget(op.Target), false))

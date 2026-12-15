@@ -886,6 +886,9 @@ func (w *oWorld) nest(op oOp) error {
 	if aerr != nil || anchor == "" {
 		return errors.Join(err, aerr)
 	}
+	if op.Anchor == "pending" {
+		w.rmFailing[op.Target] = false
+	}
 	prev, perr := w.override(op.Target)
 	if perr != nil {
 		return errors.Join(err, perr)
