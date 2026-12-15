@@ -1,0 +1,37 @@
+schema_version: 1
+
+skills:
+  anti-slop:
+    kind: skill                          # reserved for other primitives
+    name: anti-slop
+    enabled: true
+    tags: [writing, quality]
+    source:
+      type: git
+      ref: https://github.com/org/repo
+      subpath: skills/anti-slop
+      branch: main
+  my-local-skill:
+    kind: skill
+    name: my-local-skill
+    enabled: true
+    tags: [local]
+    source:
+      type: local-link
+      ref: D:/Projects/my-skills/my-local-skill
+
+targets:
+  claude:
+    enabled: true
+    skills: [anti-slop]
+  codex:
+    enabled: true
+    skills: [anti-slop]
+  antigravity:
+    enabled: true
+    skills: [my-local-skill]
+
+# reserved for Phase 2
+# scenarios:
+#   go-dev:
+#     name: Go Development
