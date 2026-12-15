@@ -115,6 +115,7 @@ func TestDriver_ReadersNeverMissAReplacedSymlink(t *testing.T) {
 	if n := missing.Load(); n != 0 {
 		t.Errorf("%d of %d reads found no %s during 40 swaps", n, reads.Load(), skill)
 	}
+	t.Logf("40 swaps; %d of %d reads found no %s", missing.Load(), reads.Load(), skill)
 }
 
 func versionTree(v string) map[string]string {
