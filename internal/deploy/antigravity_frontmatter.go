@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -48,10 +49,16 @@ func antigravityAgentNotes(deployed, file, pkg string) []CommandNote {
 }
 
 func agyFrontmatter(content []byte) ([]byte, bool) {
-	lines := strings.Split(strings.TrimSpace(strings.TrimPrefix(string(content), "\ufeff")), "\n")
-	if strings.TrimSpace(lines[0]) != "---" {
+	text := strings.TrimSpace(strings.TrimPrefix(string(content), "\ufeff"))
+	if !strings.HasPrefix(text, "---") {
 		return nil, false
 	}
+	lines := strings.Split(text, "\n")
+	open := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "---" })
+	if open < 0 {
+		return nil, false
+	}
+	lines = lines[open:]
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != "---" {
 			continue
