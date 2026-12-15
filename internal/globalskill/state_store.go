@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/rootfs"
 )
 
@@ -295,10 +296,10 @@ func (st State) validate() error {
 		if err := checkDigests(field, sk.ActiveRev, sk.ContentHash); err != nil {
 			return err
 		}
-		seen := map[Digest]bool{}
+		seen := map[projector.Digest]bool{}
 		for i, r := range sk.Revisions {
 			f := fmt.Sprintf("%s.revisions[%d]", field, i)
-			if err := checkText(f+".rev", r.Rev, new(Digest)); err != nil {
+			if err := checkText(f+".rev", r.Rev, new(projector.Digest)); err != nil {
 				return err
 			}
 			if seen[r.Rev] {
@@ -316,7 +317,7 @@ func (st State) validate() error {
 			return fmt.Errorf("projections: entry %s holds skill_id %q and target %q", name, p.SkillID, p.Target)
 		}
 		field := "projections." + name
-		if err := checkText(field+".mode", p.Mode, new(Mode)); err != nil {
+		if err := checkText(field+".mode", p.Mode, new(projector.Mode)); err != nil {
 			return err
 		}
 		if err := checkText(field+".status", p.Status, new(ProjectionStatus)); err != nil {
@@ -327,7 +328,7 @@ func (st State) validate() error {
 		}
 	}
 	for i, d := range st.Discovered {
-		if err := checkText(fmt.Sprintf("discovered[%d].target", i), d.Target, new(TargetKey)); err != nil {
+		if err := checkText(fmt.Sprintf("discovered[%d].target", i), d.Target, new(projector.TargetKey)); err != nil {
 			return err
 		}
 	}
@@ -344,12 +345,12 @@ func checkText[T ~string](field string, v T, dst interface{ UnmarshalText([]byte
 	return nil
 }
 
-func checkDigests(field string, ds ...Digest) error {
+func checkDigests(field string, ds ...projector.Digest) error {
 	for _, d := range ds {
 		if d == "" {
 			continue
 		}
-		if _, err := ParseDigest(string(d)); err != nil {
+		if _, err := projector.ParseDigest(string(d)); err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
 	}

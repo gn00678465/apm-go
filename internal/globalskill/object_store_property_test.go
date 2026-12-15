@@ -12,6 +12,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 type modelFile struct {
@@ -205,18 +207,18 @@ func TestHashTree_Property_SameTreeSameDigest(t *testing.T) {
 		b := filepath.Join(base, fmt.Sprintf("%d-b", i))
 		materialize(t, rng, a, m, false)
 		materialize(t, rng, b, m, true)
-		da, err := HashTree(a)
+		da, err := projector.HashTree(a)
 		if err != nil {
 			t.Fatal(err)
 		}
-		db, err := HashTree(b)
+		db, err := projector.HashTree(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if da != db {
 			t.Fatalf("law: one tree has one digest; tree %v built in two orders with other mtimes hashed %s and %s", m.expected(), da, db)
 		}
-		again, err := HashTree(a)
+		again, err := projector.HashTree(a)
 		if err != nil || again != da {
 			t.Fatalf("law: hashing is repeatable; %s then %s, %v", da, again, err)
 		}
@@ -236,11 +238,11 @@ func TestHashTree_Property_DifferentTreesDifferentDigests(t *testing.T) {
 		b := filepath.Join(base, fmt.Sprintf("%d-b", i))
 		materialize(t, rng, a, m, true)
 		materialize(t, rng, b, changed, true)
-		da, err := HashTree(a)
+		da, err := projector.HashTree(a)
 		if err != nil {
 			t.Fatal(err)
 		}
-		db, err := HashTree(b)
+		db, err := projector.HashTree(b)
 		if err != nil {
 			t.Fatal(err)
 		}

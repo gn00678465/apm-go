@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
@@ -43,7 +44,7 @@ type ConfigStore struct {
 func NewConfigStore(p Paths) ConfigStore { return ConfigStore{paths: p} }
 
 func NewConfig() Config {
-	return Config{Skills: map[SkillID]SkillConfig{}, Targets: map[TargetKey]TargetConfig{}}
+	return Config{Skills: map[SkillID]SkillConfig{}, Targets: map[projector.TargetKey]TargetConfig{}}
 }
 
 func (s ConfigStore) Load() (Config, error) {
@@ -328,13 +329,13 @@ func (p configParser) source(n *yaml.Node, field string) (Source, error) {
 	return src, nil
 }
 
-func (p configParser) targets(n *yaml.Node, out map[TargetKey]TargetConfig) error {
+func (p configParser) targets(n *yaml.Node, out map[projector.TargetKey]TargetConfig) error {
 	entries, err := p.pairs(n, "targets")
 	if err != nil {
 		return err
 	}
 	for _, kv := range entries {
-		var key TargetKey
+		var key projector.TargetKey
 		if err := p.text(kv.key, "targets", &key); err != nil {
 			return err
 		}
@@ -347,7 +348,7 @@ func (p configParser) targets(n *yaml.Node, out map[TargetKey]TargetConfig) erro
 	return nil
 }
 
-func (p configParser) target(key TargetKey, n *yaml.Node) (TargetConfig, error) {
+func (p configParser) target(key projector.TargetKey, n *yaml.Node) (TargetConfig, error) {
 	field := "targets." + string(key)
 	if n.Kind != yaml.MappingNode {
 		return TargetConfig{}, p.fail(n, field, "want a mapping")
@@ -420,7 +421,7 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s.source.subpath: %w", field, err)
 		}
 	}
-	for _, key := range TargetKeys() {
+	for _, key := range projector.TargetKeys() {
 		tc, ok := c.Targets[key]
 		if !ok {
 			continue
@@ -437,7 +438,7 @@ func (c Config) Validate() error {
 		}
 	}
 	for key := range c.Targets {
-		if !slices.Contains(TargetKeys(), key) {
+		if !slices.Contains(projector.TargetKeys(), key) {
 			return fmt.Errorf("targets: unknown target %q", key)
 		}
 	}
@@ -505,16 +506,16 @@ func mergeConfig(root *yaml.Node, cfg Config) {
 		got, err := p.skill(id, n)
 		return err == nil && sameSkill(got, cfg.Skills[id])
 	}, func(id SkillID) *yaml.Node { return skillNode(cfg.Skills[id]) })
-	var keys []TargetKey
-	for _, k := range TargetKeys() {
+	var keys []projector.TargetKey
+	for _, k := range projector.TargetKeys() {
 		if _, ok := cfg.Targets[k]; ok {
 			keys = append(keys, k)
 		}
 	}
-	mergeSection(lookupOrAppend(root, "targets"), keys, func(k TargetKey, n *yaml.Node) bool {
+	mergeSection(lookupOrAppend(root, "targets"), keys, func(k projector.TargetKey, n *yaml.Node) bool {
 		got, err := p.target(k, n)
 		return err == nil && sameTarget(got, cfg.Targets[k])
-	}, func(k TargetKey) *yaml.Node { return targetNode(cfg.Targets[k]) })
+	}, func(k projector.TargetKey) *yaml.Node { return targetNode(cfg.Targets[k]) })
 }
 
 func lookupOrAppend(m *yaml.Node, key string) *yaml.Node {

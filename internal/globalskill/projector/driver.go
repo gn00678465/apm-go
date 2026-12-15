@@ -1,0 +1,221 @@
+package projector
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type Driver struct {
+	registry   TargetRegistry
+	canSymlink bool
+	symlink    func(target, link string) error
+	junction   func(target, link string) error
+}
+
+func NewDriver(r TargetRegistry, symlinkProbe func() bool) Driver {
+	if symlinkProbe == nil {
+		symlinkProbe = probeSymlink
+	}
+	return Driver{registry: r, canSymlink: symlinkProbe(), symlink: createSymlink, junction: createJunction}
+}
+
+type Request struct {
+	Target TargetKey
+	Name   string
+	Source string
+	Policy ReplacePolicy
+}
+
+type Result struct {
+	Path       string
+	Mode       Mode
+	SourceHash Digest
+	Changed    bool
+	Fallback   error
+	Leftover   string
+}
+
+func (d Driver) Project(req Request) (Result, error) {
+	dst, profile, err := d.dest(req)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Path: dst}
+	src, err := checkSource(req.Source)
+	if err != nil {
+		return res, err
+	}
+	c, err := authorize(dst, src, req.Policy)
+	if err != nil {
+		return res, err
+	}
+	if c.State == LinkToSource {
+		if m, err := linkMode(dst); err == nil && slices.Contains(profile.AllowedModes, m) {
+			res.Mode = m
+			return res, nil
+		}
+	}
+	if c.diskHash != "" && slices.Contains(profile.AllowedModes, ModeCopy) {
+		h, err := HashTree(src)
+		if err != nil {
+			return res, fmt.Errorf("hash %s: %w", src, err)
+		}
+		if h == c.diskHash {
+			res.Mode, res.SourceHash = ModeCopy, h
+			return res, nil
+		}
+	}
+	stage, err := d.stageDir(dst)
+	if err != nil {
+		return res, err
+	}
+	fresh := filepath.Join(stage, "new")
+	b, err := d.build(profile.AllowedModes, src, fresh)
+	if err != nil {
+		return res, errors.Join(err, removeStage(stage))
+	}
+	res.Fallback = b.fallback
+	old := filepath.Join(stage, "old")
+	if c.State != Absent {
+		if err := os.Rename(dst, old); err != nil {
+			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), discard(fresh), removeStage(stage))
+		}
+	}
+	if err := os.Rename(fresh, dst); err != nil {
+		err = fmt.Errorf("put the new %s in place at %s: %w", b.mode, dst, err)
+		if c.State != Absent {
+			if rerr := os.Rename(old, dst); rerr != nil {
+				res.Leftover = stage
+				return res, errors.Join(err, fmt.Errorf("restore %s from %s: %w", dst, old, rerr))
+			}
+		}
+		return res, errors.Join(err, discard(fresh), removeStage(stage))
+	}
+	res.Mode, res.SourceHash, res.Changed = b.mode, b.hash, true
+	if discard(old) != nil || removeStage(stage) != nil {
+		res.Leftover = stage
+	}
+	return res, nil
+}
+
+func (d Driver) Remove(req Request) (Result, error) {
+	dst, _, err := d.dest(req)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Path: dst}
+	if !filepath.IsAbs(req.Source) {
+		return res, fmt.Errorf("skill source %q is not an absolute path", req.Source)
+	}
+	c, err := authorize(dst, filepath.Clean(req.Source), req.Policy)
+	if err != nil {
+		return res, err
+	}
+	switch c.State {
+	case Absent:
+		return res, nil
+	case LinkToSource, ForeignLink, RealFile:
+		if err := os.Remove(dst); err != nil {
+			return res, err
+		}
+		res.Changed = true
+		return res, nil
+	}
+	stage, err := d.stageDir(dst)
+	if err != nil {
+		return res, err
+	}
+	old := filepath.Join(stage, "old")
+	if err := os.Rename(dst, old); err != nil {
+		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), removeStage(stage))
+	}
+	res.Changed = true
+	if discard(old) != nil || removeStage(stage) != nil {
+		res.Leftover = stage
+	}
+	return res, nil
+}
+
+type built struct {
+	mode     Mode
+	hash     Digest
+	fallback error
+}
+
+func (d Driver) build(allowed []Mode, src, fresh string) (built, error) {
+	var tried []error
+	for _, m := range allowed {
+		var err error
+		var h Digest
+		switch m {
+		case ModeSymlink:
+			if !d.canSymlink {
+				tried = append(tried, fmt.Errorf("symlink: this account cannot make symbolic links"))
+				continue
+			}
+			err = d.symlink(src, fresh)
+		case ModeJunction:
+			err = d.junction(src, fresh)
+		case ModeCopy:
+			h, err = stageCopy(src, fresh)
+		default:
+			err = fmt.Errorf("unknown mode")
+		}
+		if err == nil {
+			return built{mode: m, hash: h, fallback: errors.Join(tried...)}, nil
+		}
+		tried = append(tried, fmt.Errorf("%s: %w", m, err))
+		if derr := discard(fresh); derr != nil {
+			return built{}, errors.Join(append(tried, derr)...)
+		}
+	}
+	return built{}, fmt.Errorf("no allowed projection mode worked: %w", errors.Join(tried...))
+}
+
+func (d Driver) dest(req Request) (string, TargetProfile, error) {
+	profile, err := d.registry.Profile(req.Target)
+	if err != nil {
+		return "", TargetProfile{}, err
+	}
+	if req.Name == "" || req.Name == "." || req.Name == ".." || strings.ContainsAny(req.Name, `/\:`) || filepath.Base(req.Name) != req.Name {
+		return "", TargetProfile{}, fmt.Errorf("skill name %q is not a single directory name", req.Name)
+	}
+	dir, err := d.registry.skillsDir(profile)
+	if err != nil {
+		return "", TargetProfile{}, err
+	}
+	return filepath.Join(dir, req.Name), profile, nil
+}
+
+func (d Driver) stageDir(dst string) (string, error) {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	stage, err := os.MkdirTemp(dir, ".apm-stage-")
+	if err != nil {
+		return "", fmt.Errorf("create a staging directory in %s: %w", dir, err)
+	}
+	return stage, nil
+}
+
+func removeStage(stage string) error { return os.Remove(stage) }
+
+func checkSource(source string) (string, error) {
+	if !filepath.IsAbs(source) {
+		return "", fmt.Errorf("skill source %q is not an absolute path", source)
+	}
+	src := filepath.Clean(source)
+	info, err := os.Stat(src)
+	if err != nil {
+		return "", fmt.Errorf("skill source %s: %w", source, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("skill source %s is not a directory", source)
+	}
+	return src, nil
+}

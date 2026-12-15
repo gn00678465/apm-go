@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 func writeConfig(t *testing.T, p Paths, data string) {
@@ -64,10 +66,10 @@ func TestConfigStore_ReadsSpecExample(t *testing.T) {
 			"my-local-skill": {Kind: KindSkill, Name: "my-local-skill", Enabled: true, Tags: []string{"local"},
 				Source: Source{Type: SourceLocalLink, Ref: "D:/Projects/my-skills/my-local-skill"}},
 		},
-		Targets: map[TargetKey]TargetConfig{
-			TargetClaude:      {Enabled: true, Skills: []SkillID{"anti-slop"}},
-			TargetCodex:       {Enabled: true, Skills: []SkillID{"anti-slop"}},
-			TargetAntigravity: {Enabled: true, Skills: []SkillID{"my-local-skill"}},
+		Targets: map[projector.TargetKey]TargetConfig{
+			projector.TargetClaude:      {Enabled: true, Skills: []SkillID{"anti-slop"}},
+			projector.TargetCodex:       {Enabled: true, Skills: []SkillID{"anti-slop"}},
+			projector.TargetAntigravity: {Enabled: true, Skills: []SkillID{"my-local-skill"}},
 		},
 	}
 	if !reflect.DeepEqual(cfg, want) {
@@ -101,9 +103,9 @@ func TestConfigStore_RoundTrip(t *testing.T) {
 				Source: Source{Type: SourceGit, Ref: "https://example.com/r.git", Subpath: "s/a", Branch: "dev"}},
 			"c": {Kind: KindSkill, Name: "c", Enabled: true, Source: Source{Type: SourceLocalCopy, Ref: "~/skills/c: odd # name"}},
 		},
-		Targets: map[TargetKey]TargetConfig{
-			TargetCodex:       {Enabled: false, Skills: []SkillID{"b", "a"}, OverrideSkillsDir: "~/alt/skills"},
-			TargetAntigravity: {Enabled: true},
+		Targets: map[projector.TargetKey]TargetConfig{
+			projector.TargetCodex:       {Enabled: false, Skills: []SkillID{"b", "a"}, OverrideSkillsDir: "~/alt/skills"},
+			projector.TargetAntigravity: {Enabled: true},
 		},
 	}
 	if err := s.Save(want); err != nil {
@@ -160,7 +162,7 @@ scenarios:
 	cfg.Skills["change"] = ch
 	delete(cfg.Skills, "drop")
 	cfg.Skills["added"] = SkillConfig{Kind: KindSkill, Name: "added", Enabled: true, Source: Source{Type: SourceLocalLink, Ref: "/src/added"}}
-	cfg.Targets[TargetClaude] = TargetConfig{Enabled: true, Skills: []SkillID{"keep", "change"}}
+	cfg.Targets[projector.TargetClaude] = TargetConfig{Enabled: true, Skills: []SkillID{"keep", "change"}}
 	if err := s.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +249,7 @@ func TestConfigStore_SaveRefusesInvalidConfigAndBadExistingFile(t *testing.T) {
 	p := testPaths(t)
 	s := NewConfigStore(p)
 	bad := NewConfig()
-	bad.Targets[TargetClaude] = TargetConfig{Skills: []SkillID{"ghost"}}
+	bad.Targets[projector.TargetClaude] = TargetConfig{Skills: []SkillID{"ghost"}}
 	if err := s.Save(bad); err == nil {
 		t.Fatal("Save accepted a target naming an unknown skill")
 	}

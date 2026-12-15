@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 func testPaths(t *testing.T) Paths {
@@ -36,20 +38,20 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 func readTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	entries, err := listTree(dir)
+	entries, err := projector.ListTree(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.dir {
-			out[e.rel+"/"] = ""
+		if e.Dir {
+			out[e.Rel+"/"] = ""
 			continue
 		}
-		data, err := os.ReadFile(e.abs)
+		data, err := os.ReadFile(e.Abs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out[e.rel] = string(data)
+		out[e.Rel] = string(data)
 	}
 	return out
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 type SkillID string
@@ -47,32 +49,6 @@ func checkDirName(s string) error {
 	return nil
 }
 
-type Digest string
-
-const digestPrefix = "sha256-"
-
-func ParseDigest(s string) (Digest, error) {
-	hexPart, ok := strings.CutPrefix(s, digestPrefix)
-	if !ok || len(hexPart) != 64 {
-		return "", fmt.Errorf("invalid digest %q: want %s followed by 64 lowercase hex digits", s, digestPrefix)
-	}
-	for _, r := range hexPart {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
-			return "", fmt.Errorf("invalid digest %q: want %s followed by 64 lowercase hex digits", s, digestPrefix)
-		}
-	}
-	return Digest(s), nil
-}
-
-func (d *Digest) UnmarshalText(b []byte) error {
-	v, err := ParseDigest(string(b))
-	if err != nil {
-		return err
-	}
-	*d = v
-	return nil
-}
-
 type Kind string
 
 const KindSkill Kind = "skill"
@@ -96,34 +72,6 @@ const (
 
 func (t *SourceType) UnmarshalText(b []byte) error {
 	return parseEnum(t, string(b), "source type", SourceGit, SourceRegistry, SourceLocalCopy, SourceLocalLink)
-}
-
-type TargetKey string
-
-const (
-	TargetClaude      TargetKey = "claude"
-	TargetCodex       TargetKey = "codex"
-	TargetAntigravity TargetKey = "antigravity"
-)
-
-func TargetKeys() []TargetKey {
-	return []TargetKey{TargetClaude, TargetCodex, TargetAntigravity}
-}
-
-func (t *TargetKey) UnmarshalText(b []byte) error {
-	return parseEnum(t, string(b), "target", TargetKeys()...)
-}
-
-type Mode string
-
-const (
-	ModeSymlink  Mode = "symlink"
-	ModeJunction Mode = "junction"
-	ModeCopy     Mode = "copy"
-)
-
-func (m *Mode) UnmarshalText(b []byte) error {
-	return parseEnum(m, string(b), "projection mode", ModeSymlink, ModeJunction, ModeCopy)
 }
 
 type SkillStatus string
@@ -201,41 +149,41 @@ type TargetConfig struct {
 
 type Config struct {
 	Skills  map[SkillID]SkillConfig
-	Targets map[TargetKey]TargetConfig
+	Targets map[projector.TargetKey]TargetConfig
 }
 
 type SkillRevision struct {
-	Rev         Digest    `json:"rev"`
-	ResolvedRef string    `json:"resolved_ref"`
-	Commit      string    `json:"commit,omitempty"`
-	ObjectPath  string    `json:"object_path,omitempty"`
-	InstalledAt time.Time `json:"installed_at"`
+	Rev         projector.Digest `json:"rev"`
+	ResolvedRef string           `json:"resolved_ref"`
+	Commit      string           `json:"commit,omitempty"`
+	ObjectPath  string           `json:"object_path,omitempty"`
+	InstalledAt time.Time        `json:"installed_at"`
 }
 
 type SkillState struct {
-	Description       string          `json:"description,omitempty"`
-	SourceRefResolved string          `json:"source_ref_resolved"`
-	SourceRevision    string          `json:"source_revision"`
-	RemoteRevision    string          `json:"remote_revision"`
-	ActiveRev         Digest          `json:"active_rev,omitempty"`
-	ContentHash       Digest          `json:"content_hash,omitempty"`
-	Status            SkillStatus     `json:"status"`
-	UpdateStatus      UpdateStatus    `json:"update_status"`
-	LastCheckedAt     time.Time       `json:"last_checked_at,omitzero"`
-	LastCheckError    *string         `json:"last_check_error"`
-	Revisions         []SkillRevision `json:"revisions"`
+	Description       string           `json:"description,omitempty"`
+	SourceRefResolved string           `json:"source_ref_resolved"`
+	SourceRevision    string           `json:"source_revision"`
+	RemoteRevision    string           `json:"remote_revision"`
+	ActiveRev         projector.Digest `json:"active_rev,omitempty"`
+	ContentHash       projector.Digest `json:"content_hash,omitempty"`
+	Status            SkillStatus      `json:"status"`
+	UpdateStatus      UpdateStatus     `json:"update_status"`
+	LastCheckedAt     time.Time        `json:"last_checked_at,omitzero"`
+	LastCheckError    *string          `json:"last_check_error"`
+	Revisions         []SkillRevision  `json:"revisions"`
 }
 
 type SkillProjection struct {
-	SkillID    SkillID          `json:"skill_id"`
-	Target     TargetKey        `json:"target"`
-	TargetPath string           `json:"target_path"`
-	SourcePath string           `json:"source_path"`
-	Mode       Mode             `json:"mode"`
-	Status     ProjectionStatus `json:"status"`
-	SourceHash Digest           `json:"source_hash,omitempty"`
-	SyncedAt   time.Time        `json:"synced_at,omitzero"`
-	LastError  *string          `json:"last_error"`
+	SkillID    SkillID             `json:"skill_id"`
+	Target     projector.TargetKey `json:"target"`
+	TargetPath string              `json:"target_path"`
+	SourcePath string              `json:"source_path"`
+	Mode       projector.Mode      `json:"mode"`
+	Status     ProjectionStatus    `json:"status"`
+	SourceHash projector.Digest    `json:"source_hash,omitempty"`
+	SyncedAt   time.Time           `json:"synced_at,omitzero"`
+	LastError  *string             `json:"last_error"`
 }
 
 func (p SkillProjection) Key() ProjectionKey {
@@ -243,7 +191,7 @@ func (p SkillProjection) Key() ProjectionKey {
 }
 
 type ProjectionKey struct {
-	Target TargetKey
+	Target projector.TargetKey
 	Skill  SkillID
 }
 
@@ -268,12 +216,12 @@ func (k *ProjectionKey) UnmarshalText(b []byte) error {
 }
 
 type DiscoveredSkill struct {
-	ID              string    `json:"id"`
-	Target          TargetKey `json:"target"`
-	FoundPath       string    `json:"found_path"`
-	NameGuess       string    `json:"name_guess"`
-	Fingerprint     string    `json:"fingerprint"`
-	ImportedSkillID *SkillID  `json:"imported_skill_id,omitempty"`
+	ID              string              `json:"id"`
+	Target          projector.TargetKey `json:"target"`
+	FoundPath       string              `json:"found_path"`
+	NameGuess       string              `json:"name_guess"`
+	Fingerprint     string              `json:"fingerprint"`
+	ImportedSkillID *SkillID            `json:"imported_skill_id,omitempty"`
 }
 
 type State struct {
@@ -286,14 +234,4 @@ type Skill struct {
 	ID      SkillID
 	Desired SkillConfig
 	Actual  *SkillState
-}
-
-type TargetProfile struct {
-	Key                TargetKey
-	DisplayName        string
-	SkillsDir          string
-	DetectDirs         []string
-	AdditionalScanDirs []string
-	AllowedModes       []Mode
-	OverrideSkillsDir  string
 }
