@@ -212,6 +212,11 @@ func TestConfigStore_RejectsBadFiles(t *testing.T) {
 		{"unknown target skill", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [b]}\n", "is not a skill", false},
 		{"repeated target skill", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [a, a]}\n", "listed twice", false},
 		{"duplicate key", "schema_version: 1\nskills:\n" + skill + skill, "appears twice", false},
+		{"duplicate top-level key", "schema_version: 1\nschema_version: 1\n", "appears twice", false},
+		{"duplicate skill field", "schema_version: 1\nskills:\n  a:\n    name: a\n    name: b\n    source: {type: git, ref: r}\n", "appears twice", false},
+		{"duplicate source field", "schema_version: 1\nskills:\n  a:\n    source: {type: git, ref: r, ref: s}\n", "appears twice", false},
+		{"duplicate target", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [a]}\n  claude: {skills: []}\n", "appears twice", false},
+		{"duplicate target field", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {enabled: true, enabled: false}\n", "appears twice", false},
 		{"scenarios not a mapping", "schema_version: 1\nscenarios: [x]\n", "scenarios", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

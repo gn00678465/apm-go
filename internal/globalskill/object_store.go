@@ -12,26 +12,78 @@ import (
 )
 
 type ObjectStore struct {
-	paths Paths
+	paths     Paths
+	removeAll func(string) error
 }
 
-func NewObjectStore(p Paths) ObjectStore { return ObjectStore{paths: p} }
+func NewObjectStore(p Paths) ObjectStore { return ObjectStore{paths: p, removeAll: os.RemoveAll} }
+
+type StoreDirError struct {
+	Path string
+	Type fs.FileMode
+}
+
+func (e *StoreDirError) Error() string {
+	what := "is not a directory"
+	if e.Type&fs.ModeSymlink != 0 {
+		what = "is a symbolic link or junction"
+	}
+	return fmt.Sprintf("%s %s; the global skill store writes only into real directories below its root", e.Path, what)
+}
+
+type StagingCleanupError struct {
+	Dir string
+	Err error
+}
+
+func (e *StagingCleanupError) Error() string {
+	return fmt.Sprintf("remove staging directory %s: %v", e.Dir, e.Err)
+}
+
+func (e *StagingCleanupError) Unwrap() error { return e.Err }
 
 func (s ObjectStore) CreateStaging() (string, error) {
-	if err := os.MkdirAll(s.paths.StagingDir(), 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", s.paths.StagingDir(), err)
-	}
-	if err := archive.CheckWithin(s.paths.Root(), s.paths.StagingDir()); err != nil {
+	staging, _, err := s.realDir(true, "staging")
+	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp(s.paths.StagingDir(), "stage-")
+	dir, err := os.MkdirTemp(staging, "stage-")
 	if err != nil {
 		return "", fmt.Errorf("create staging directory: %w", err)
 	}
 	return dir, nil
 }
 
-func (s ObjectStore) Ingest(id SkillID, src string) (Digest, error) {
+func (s ObjectStore) realDir(create bool, parts ...string) (string, bool, error) {
+	dir := s.paths.Root()
+	if create {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", false, fmt.Errorf("create %s: %w", dir, err)
+		}
+	}
+	for _, part := range parts {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			if !create {
+				return dir, false, nil
+			}
+			if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+				return "", false, fmt.Errorf("create %s: %w", dir, err)
+			}
+			info, err = os.Lstat(dir)
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("inspect %s: %w", dir, err)
+		}
+		if info.Mode().Type() != fs.ModeDir {
+			return "", false, &StoreDirError{Path: dir, Type: info.Mode().Type()}
+		}
+	}
+	return dir, true, nil
+}
+
+func (s ObjectStore) Ingest(id SkillID, src string) (rev Digest, err error) {
 	if _, err := ParseSkillID(string(id)); err != nil {
 		return "", err
 	}
@@ -47,7 +99,11 @@ func (s ObjectStore) Ingest(id SkillID, src string) (Digest, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(stage)
+	defer func() {
+		if rmErr := s.removeAll(stage); rmErr != nil {
+			err = errors.Join(err, &StagingCleanupError{Dir: stage, Err: rmErr})
+		}
+	}()
 	tree := filepath.Join(stage, "tree")
 	if err := os.Mkdir(tree, 0o755); err != nil {
 		return "", err
@@ -55,7 +111,7 @@ func (s ObjectStore) Ingest(id SkillID, src string) (Digest, error) {
 	if err := copyTree(entries, tree); err != nil {
 		return "", fmt.Errorf("stage skill source %s: %w", src, err)
 	}
-	rev, err := HashTree(tree)
+	rev, err = HashTree(tree)
 	if err != nil {
 		return "", fmt.Errorf("hash staged skill %s: %w", src, err)
 	}
@@ -66,14 +122,11 @@ func (s ObjectStore) Ingest(id SkillID, src string) (Digest, error) {
 }
 
 func (s ObjectStore) commit(id SkillID, rev Digest, tree string) error {
-	parent := s.paths.SkillObjectsDir(id)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", parent, err)
-	}
-	if err := archive.CheckWithin(s.paths.ObjectsDir(), parent); err != nil {
+	parent, _, err := s.realDir(true, "objects", string(id))
+	if err != nil {
 		return err
 	}
-	dest := s.paths.ObjectDir(id, rev)
+	dest := filepath.Join(parent, string(rev))
 	if ok, err := isObjectDir(dest); ok || err != nil {
 		return err
 	}
@@ -101,7 +154,17 @@ func isObjectDir(dest string) (bool, error) {
 }
 
 func (s ObjectStore) Has(id SkillID, rev Digest) (bool, error) {
-	return isObjectDir(s.paths.ObjectDir(id, rev))
+	if _, err := ParseSkillID(string(id)); err != nil {
+		return false, err
+	}
+	if _, err := ParseDigest(string(rev)); err != nil {
+		return false, err
+	}
+	parent, ok, err := s.realDir(false, "objects", string(id))
+	if !ok || err != nil {
+		return false, err
+	}
+	return isObjectDir(filepath.Join(parent, string(rev)))
 }
 
 func (s ObjectStore) ResolveLink(home, ref string) (string, error) {

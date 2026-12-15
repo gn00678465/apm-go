@@ -139,6 +139,14 @@ func TestStateStore_RejectsBadFiles(t *testing.T) {
 		{"missing status", strings.Replace(example, `"status": "ok",
       "update_status"`, `"update_status"`, 1), true},
 		{"repeated revision", strings.Replace(example, `"rev": "sha256-a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4"`, `"rev": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8"`, 1), true},
+		{"duplicate top-level key", strings.Replace(example, `"discovered": []`, `"discovered": [], "discovered": []`, 1), true},
+		{"duplicate schema_version", strings.Replace(example, `"schema_version": 1`, `"schema_version": 2, "schema_version": 1`, 1), true},
+		{"duplicate skill", strings.Replace(example, `"skills": {`, `"skills": {"anti-slop": {"source_ref_resolved": "", "source_revision": "", "remote_revision": "", "status": "missing", "update_status": "unknown", "last_check_error": null, "revisions": []},`, 1), true},
+		{"duplicate projection", strings.Replace(example, `"projections": {`, `"projections": {"claude:anti-slop": {"skill_id": "anti-slop", "target": "claude", "target_path": "", "source_path": "", "mode": "copy", "status": "ok", "last_error": null},`, 1), true},
+		{"duplicate field of a skill", strings.Replace(example, `"status": "ok",`, `"status": "ok", "status": "error",`, 1), true},
+		{"duplicate field of a revision", strings.Replace(example, `"resolved_ref": "v1.1.0",`, `"resolved_ref": "v1.1.0", "resolved_ref": "v9",`, 1), true},
+		{"duplicate field of a projection", strings.Replace(example, `"mode": "symlink",`, `"mode": "symlink", "mode": "copy",`, 1), true},
+		{"duplicate field of a discovered skill", strings.Replace(example, `"discovered": []`, `"discovered": [{"id": "d", "id": "e", "target": "claude", "found_path": "", "name_guess": "", "fingerprint": ""}]`, 1), true},
 		{"future schema", strings.Replace(example, `"schema_version": 1`, `"schema_version": 2`, 1), false},
 		{"no schema", strings.Replace(example, `"schema_version": 1,`, ``, 1), false},
 		{"string schema", strings.Replace(example, `"schema_version": 1`, `"schema_version": "1"`, 1), false},
@@ -245,5 +253,58 @@ func TestStateStore_ReadersNeverSeeAPartialFile(t *testing.T) {
 	wg.Wait()
 	if saved.Load() == 0 || reads == 0 {
 		t.Fatalf("no overlap: %d saves, %d reads", saved.Load(), reads)
+	}
+}
+
+func TestStateStore_SaveRefusesWhatLoadRejects(t *testing.T) {
+	p := testPaths(t)
+	s := NewStateStore(p)
+	if err := s.Save(fullState()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(p.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := SkillID("bad id")
+	st := fullState()
+	st.Discovered = []DiscoveredSkill{{ID: "d", Target: TargetClaude, FoundPath: t.TempDir(), ImportedSkillID: &bad}}
+	if err := s.Save(st); err == nil {
+		t.Fatal("Save accepted a discovered skill whose imported_skill_id Load rejects")
+	}
+	after, err := os.ReadFile(p.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("the refused Save changed %s", p.StateFile())
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load after the refused Save: %v", err)
+	}
+	if !reflect.DeepEqual(got, fullState()) {
+		t.Errorf("Load after the refused Save = %+v", got)
+	}
+	if left := staleTempFiles(t, p.Root()); len(left) != 0 {
+		t.Errorf("the refused Save left %v", left)
+	}
+}
+
+func TestCheckDuplicateKeys_NamesTheObject(t *testing.T) {
+	for _, tt := range []struct{ data, want string }{
+		{`{"a": 1, "a": 2}`, `key "a" appears twice at the top level`},
+		{`{"skills": {"x": {"status": "ok", "status": "error"}}}`, `key "status" appears twice in skills.x`},
+		{`{"skills": {"x": {"revisions": [{"rev": "r"}, {"rev": "r", "rev": "s"}]}}}`, `key "rev" appears twice in skills.x.revisions[1]`},
+		{`{"discovered": [[], {"id": "d", "id": "e"}]}`, `key "id" appears twice in discovered[1]`},
+		{`{"a": {"k": 1}, "b": {"k": 1}, "c": [{"k": 1}, {"k": 2}]}`, ``},
+	} {
+		err := checkDuplicateKeys([]byte(tt.data))
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("checkDuplicateKeys(%s) = %v, want nil", tt.data, err)
+		case tt.want != "" && (err == nil || err.Error() != tt.want):
+			t.Errorf("checkDuplicateKeys(%s) = %v, want %q", tt.data, err, tt.want)
+		}
 	}
 }

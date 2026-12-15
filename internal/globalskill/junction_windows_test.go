@@ -39,3 +39,10 @@ func TestObjectStore_JunctionInSourceIsCheckedLikeASymlink(t *testing.T) {
 		t.Errorf("object holds %v, want %v", got, want)
 	}
 }
+
+func dirLinkKinds() map[string]func(t *testing.T, target, link string) {
+	return map[string]func(t *testing.T, target, link string){
+		"junction": func(t *testing.T, target, link string) { junction(t, link, target) },
+		"symlink":  symlink,
+	}
+}

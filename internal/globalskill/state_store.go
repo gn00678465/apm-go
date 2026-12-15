@@ -78,6 +78,9 @@ func decodeState(path string, data []byte) (State, error) {
 	if err := json.Unmarshal(data, &head); err != nil {
 		return State{}, &CorruptStateError{Path: path, Err: err}
 	}
+	if err := checkDuplicateKeys(data); err != nil {
+		return State{}, &CorruptStateError{Path: path, Err: err}
+	}
 	if string(head.SchemaVersion) != fmt.Sprint(stateSchemaVersion) {
 		return State{}, &SchemaVersionError{Path: path, Version: string(head.SchemaVersion), Want: stateSchemaVersion}
 	}
@@ -110,6 +113,84 @@ func decodeState(path string, data []byte) (State, error) {
 		return State{}, &CorruptStateError{Path: path, Err: err}
 	}
 	return st, nil
+}
+
+type jsonFrame struct {
+	object  bool
+	wantKey bool
+	keys    map[string]bool
+	path    string
+	key     string
+	index   int
+}
+
+func (f *jsonFrame) child() string {
+	switch {
+	case !f.object:
+		return fmt.Sprintf("%s[%d]", f.path, f.index)
+	case f.path == "":
+		return f.key
+	default:
+		return f.path + "." + f.key
+	}
+}
+
+func checkDuplicateKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var stack []*jsonFrame
+	valueDone := func() {
+		if len(stack) == 0 {
+			return
+		}
+		top := stack[len(stack)-1]
+		if top.object {
+			top.wantKey = true
+		} else {
+			top.index++
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(stack) > 0 {
+			if top := stack[len(stack)-1]; top.object && top.wantKey {
+				if key, ok := tok.(string); ok {
+					if top.keys[key] {
+						if top.path == "" {
+							return fmt.Errorf("key %q appears twice at the top level", key)
+						}
+						return fmt.Errorf("key %q appears twice in %s", key, top.path)
+					}
+					top.keys[key] = true
+					top.key = key
+					top.wantKey = false
+					continue
+				}
+			}
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			valueDone()
+			continue
+		}
+		switch delim {
+		case '{', '[':
+			path := ""
+			if len(stack) > 0 {
+				path = stack[len(stack)-1].child()
+			}
+			stack = append(stack, &jsonFrame{object: delim == '{', wantKey: true, keys: map[string]bool{}, path: path})
+		default:
+			stack = stack[:len(stack)-1]
+			valueDone()
+		}
+	}
 }
 
 func (st State) validate() error {
@@ -190,9 +271,7 @@ func checkDigests(field string, ds ...Digest) error {
 }
 
 func (s StateStore) Save(st State) error {
-	if err := st.validate(); err != nil {
-		return fmt.Errorf("refusing to write %s: %w", s.paths.StateFile(), err)
-	}
+	path := s.paths.StateFile()
 	f := stateFile{
 		SchemaVersion: stateSchemaVersion,
 		Skills:        make(map[SkillID]SkillState, len(st.Skills)),
@@ -213,9 +292,17 @@ func (s StateStore) Save(st State) error {
 	}
 	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", s.paths.StateFile(), err)
+		return fmt.Errorf("encode %s: %w", path, err)
 	}
-	return writeRootFile(s.paths, stateFileName, append(data, '\n'))
+	data = append(data, '\n')
+	if _, err := decodeState(path, data); err != nil {
+		var corrupt *CorruptStateError
+		if errors.As(err, &corrupt) {
+			err = corrupt.Err
+		}
+		return fmt.Errorf("refusing to write %s: %w", path, err)
+	}
+	return writeRootFile(s.paths, stateFileName, data)
 }
 
 func writeRootFile(p Paths, name string, data []byte) error {

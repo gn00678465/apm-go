@@ -227,10 +227,7 @@ func TestObjectStore_SkillObjectsDirLinkedOutsideIsRefused(t *testing.T) {
 	}
 	symlink(t, outside, p.SkillObjectsDir("demo"))
 	_, err := NewObjectStore(p).Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x"}))
-	var ce *archive.ContainmentError
-	if !errors.As(err, &ce) {
-		t.Fatalf("Ingest through a symlinked objects/demo = %v, want a *archive.ContainmentError", err)
-	}
+	wantStoreDirError(t, err, p.SkillObjectsDir("demo"))
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("Ingest wrote %d entries outside the root", len(entries))
 	}
