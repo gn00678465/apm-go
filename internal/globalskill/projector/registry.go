@@ -1,9 +1,7 @@
 package projector
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -157,7 +155,7 @@ func (r TargetRegistry) skillsDir(p TargetProfile) (string, error) {
 
 func (r TargetRegistry) checkSkillsDirs() error {
 	shared := filepath.Join(r.home, filepath.FromSlash(sharedSkillsDir))
-	sharedReal, err := resolveExisting(shared)
+	sharedReal, err := Resolve(shared)
 	if err != nil {
 		return err
 	}
@@ -169,7 +167,7 @@ func (r TargetRegistry) checkSkillsDirs() error {
 			return err
 		}
 		dirs[i] = dir
-		if reals[i], err = resolveExisting(dir); err != nil {
+		if reals[i], err = Resolve(dir); err != nil {
 			return err
 		}
 		if overlap(dir, shared) || overlap(reals[i], sharedReal) {
@@ -186,25 +184,6 @@ func (r TargetRegistry) checkSkillsDirs() error {
 
 func overlap(a, b string) bool {
 	return archive.Within(a, b) || archive.Within(b, a)
-}
-
-func resolveExisting(p string) (string, error) {
-	rest := ""
-	for cur := p; ; {
-		real, err := archive.RealPath(cur)
-		if err == nil {
-			return filepath.Join(real, rest), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("resolve %s: %w", p, err)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return p, nil
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-		cur = parent
-	}
 }
 
 func samePath(a, b string) bool {

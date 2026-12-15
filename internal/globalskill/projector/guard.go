@@ -126,13 +126,16 @@ type clearance struct {
 }
 
 func Authorize(dst, source string, policy ReplacePolicy) (Observation, error) {
-	c, err := authorize(dst, source, policy)
+	c, err := authorize(dst, source, policy, Fence{})
 	return c.Observation, err
 }
 
-func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
+func authorize(dst, source string, policy ReplacePolicy, f Fence) (clearance, error) {
 	if policy == nil {
 		return clearance{}, fmt.Errorf("no replace policy given for %s", dst)
+	}
+	if err := f.Check(dst); err != nil {
+		return clearance{}, err
 	}
 	if err := checkOverlap(source, dst); err != nil {
 		return clearance{}, err
@@ -184,18 +187,17 @@ func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
 }
 
 func checkOverlap(source, dst string) error {
-	src := filepath.Clean(source)
-	dstParent, err := resolveExisting(filepath.Dir(dst))
+	t, err := Locate(dst)
 	if err != nil {
 		return err
 	}
-	srcReal, err := resolveExisting(src)
+	srcReal, err := Resolve(source)
 	if err != nil {
 		return err
 	}
 	pairs := [][2]string{
-		{src, filepath.Clean(dst)},
-		{srcReal, filepath.Join(dstParent, filepath.Base(dst))},
+		{filepath.Clean(source), filepath.Clean(dst)},
+		{srcReal, t.At()},
 	}
 	for _, p := range pairs {
 		if archive.Within(p[0], p[1]) || archive.Within(p[1], p[0]) {

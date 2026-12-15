@@ -329,8 +329,12 @@ func TestDriver_AFailedRestoreNamesWhereTheOldEntryIs(t *testing.T) {
 			}
 			holdsOld(t, kept)
 			entries, err := os.ReadDir(res.Leftover)
-			if err != nil || len(entries) != 1 || entries[0].Name() != "old" {
-				t.Errorf("Leftover %s holds %v, %v; want the old entry alone", res.Leftover, entries, err)
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			if err != nil || !slices.Equal(names, []string{StageMarker, "old"}) {
+				t.Errorf("Leftover %s holds %v, %v; want the marker and the old entry", res.Leftover, names, err)
 			}
 		})
 	}
