@@ -78,6 +78,18 @@ func checkActionsSpans(t *testing.T, s string) {
 	}
 
 	out := ReplaceEnvOutsideActions(s, "$${$1}")
+	var claudeForm strings.Builder
+	last := 0
+	for _, loc := range EnvVarRe.FindAllStringIndex(maskSpans(s, want), -1) {
+		if strings.HasPrefix(s[loc[0]:], "${env:") {
+			claudeForm.WriteString(s[last : loc[0]+2])
+			last = loc[0] + len("${env:")
+		}
+	}
+	claudeForm.WriteString(s[last:])
+	if out != claudeForm.String() {
+		t.Fatalf("ReplaceEnvOutsideActions(%q) = %q, want %q: each ${env:VAR} outside an expression written as ${VAR}, every other byte kept", s, out, claudeForm.String())
+	}
 	var outExprs []string
 	outSpans := modelActionsSpans(out)
 	for _, sp := range outSpans {
