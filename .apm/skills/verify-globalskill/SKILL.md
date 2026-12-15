@@ -26,7 +26,7 @@ From the repository root:
 go test -count=1 -run TestOracles -v ./internal/globalskill/
 ```
 
-It runs 100 histories of 30 steps with the seed 20261215, about 11 minutes on Windows and 8 s on Linux (measured at the sync commit below). These environment variables change the run:
+It runs 100 histories of 30 steps with the seed 20261215, about 100 s on Windows and 8 s on Linux (measured at the sync commit below). The histories run on `GOMAXPROCS` workers, each in its own directory, and a failure reports the lowest failing history, so the result does not depend on the order they finish in. These environment variables change the run:
 
 | variable | default | what it sets |
 |---|---|---|
@@ -99,4 +99,4 @@ Each must fail with its expected line and the suite must pass again without the 
 
 ## Sync record
 
-The suite and the model were last confirmed to describe the code at commit `ba110cd4cb4c812b6b098160b47b088f4c567d8e`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
+The suite and the model were last confirmed to describe the code at commit `2de9beee2fa1077127c88390ff439e48a3677014`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
