@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"strings"
-
 	"github.com/apm-go/apm/internal/manifest"
 )
 
@@ -42,7 +40,7 @@ func claudeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 		if len(r.Env) > 0 {
 			env := make(map[string]string, len(r.Env))
 			for k, v := range r.Env {
-				env[k] = claudeEnvPlaceholders(v)
+				env[k] = manifest.ReplaceEnvOutsideActions(v, "$${$1}")
 			}
 			e["env"] = env
 		}
@@ -61,18 +59,6 @@ func claudeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 		e["headers"] = r.Headers
 	}
 	return e, true, ""
-}
-
-func claudeEnvPlaceholders(v string) string {
-	var b strings.Builder
-	last := 0
-	for _, span := range manifest.ActionsRe.FindAllStringIndex(v, -1) {
-		b.WriteString(manifest.EnvVarRe.ReplaceAllString(v[last:span[0]], "$${$1}"))
-		b.WriteString(v[span[0]:span[1]])
-		last = span[1]
-	}
-	b.WriteString(manifest.EnvVarRe.ReplaceAllString(v[last:], "$${$1}"))
-	return b.String()
 }
 
 // keepPrimOrder keeps, in each written entry, the declared order of the

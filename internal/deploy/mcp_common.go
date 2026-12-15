@@ -188,7 +188,7 @@ func remoteURLDeferredToRuntime(mode manifest.ResolveMode, rawURL string) bool {
 }
 
 func placeholderAtStart(s string) bool {
-	if loc := manifest.ActionsRe.FindStringIndex(s); loc != nil && loc[0] == 0 {
+	if spans := manifest.ActionsSpans(s); len(spans) > 0 && spans[0][0] == 0 {
 		return true
 	}
 	if loc := manifest.InputVarRe.FindStringIndex(s); loc != nil && loc[0] == 0 {
