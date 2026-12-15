@@ -1,0 +1,102 @@
+---
+name: verify-globalskill
+description: Check a change to the global skill store, its reconciler, services, GC, doctor or projector against the six Laws with the Oracles suite (random histories against an independent reference model). Use before handing over any change under internal/globalskill/, a change to its projector, or a change to how state.json, config.yaml or objects/ are read or written.
+---
+
+# Verify globalskill
+
+The global skill store (`internal/globalskill`) projects skills from `~/.apm/global/objects/` into three skills directories: `~/.claude/skills`, `~/.codex/skills` and `~/.gemini/config/skills`. A bug there deletes a user's own skill, writes into `~/.agents/skills`, deletes an object a projection still uses, or leaves `state.json` saying something the disk does not hold. Unit tests check the cases someone wrote. The Oracles suite runs random histories of operations and tampering against the real services in a temporary HOME. After every step it checks six Laws and compares the disk, `state.json` and `config.yaml` with a reference model written apart from the code.
+
+## When to run it
+
+Run it when a change touches any of these:
+
+- `internal/globalskill/reconciler.go`, `service.go`, `gc.go`, `doctor.go`, `policy.go`, `fetch.go`
+- `internal/globalskill/state_store.go`, `config_store.go`, `object_store.go`, `lock.go`, `paths.go`, `types.go`
+- `internal/globalskill/projector/` (all of it: `locate.go`, `driver.go`, `guard.go`, `registry.go`, `copy.go`, `tree.go`, `link_*.go`)
+- the suite itself: `internal/globalskill/oracles_test.go`, `oracles_model_test.go`, `oracles_linkkind_*_test.go`
+
+A change elsewhere does not need it.
+
+## The command
+
+From the repository root:
+
+```sh
+go test -count=1 -run TestOracles -v ./internal/globalskill/
+```
+
+It runs 100 histories of 30 steps with the seed 20261215, about 11 minutes on Windows and 8 s on Linux (measured at the sync commit below). These environment variables change the run:
+
+| variable | default | what it sets |
+|---|---|---|
+| `APM_ORACLES_SEED` | `20261215` | the seed of every history; the same seed gives the same histories |
+| `APM_ORACLES_HISTORIES` | `100` | how many histories |
+| `APM_ORACLES_STEPS` | `30` | steps per history |
+
+A pass ends with one line: `seed=... histories=... steps=... symlinks=... elapsed=... ops: ...`. The `ran:` counts at its end say what the path steps did: `ran:<place>/<N>-links[/parent]` counts the steps of `skills-dir-under-a-reserved-place` that found their place and ran, by the place (`entry`, `pending`, `object`, `link-source`, `store`) and by the links on the way to it, `/parent` when the links lead to the place's parent; `ran:then-<op>` counts the operation run while the skills directory was there; `ran:unrelated-loop` counts the steps of `unrelated-record-loops`. Every `ran:<place>` count has to be above 0 on both systems; a zero means the generator no longer reaches that place. `symlinks=false` means the machine cannot make symlinks (Windows without Developer Mode), so the run covered junctions and copy deploys but no symlink projection. Run it on Windows and on Linux (WSL): junctions exist only on Windows, and Linux has the single-rename replace of `link_unix.go`.
+
+To try more histories once, set `APM_ORACLES_SEED` to another number or raise `APM_ORACLES_HISTORIES`.
+
+## Reading a failure
+
+A failure prints the seed, the history and the step, a shortened history that still fails, and one line per broken check. Rerun the shortened history with the printed seed. Each line starts with the Law it broke:
+
+| prefix | the property |
+|---|---|
+| `Law 1 (Idempotence)` | a second reconcile of the same scope changes no projection, writes no file under HOME and saves `state.json` zero times (counted through `Service.stateSaves`), and every `ok` projection in `state.json` is on disk as recorded, with `source_path` equal to the link target |
+| `Law 2 (Target Isolation)` | an operation changes only the skills directories of its own targets and skill, and never writes `~/.agents/skills` |
+| `Law 3 (No-Clobber Safety)` | without `--force` a user's directory, file or link keeps its bytes and stays where it is |
+| `Law 4 (Immutable Upgrade & Rollback)` | an object never changes once stored (its fingerprint is compared with the one seen at an earlier step) and holds exactly the files of the version it was stored as (`objectDiff`, so the line names `objects/<id>/<rev>` and the entry that is not part of it), a rollback fetches nothing, and a target that failed keeps its old revision in `state.json` until a rerun converges |
+| `Law 5 (AllowedModes Enforcement)` | antigravity is never a junction, on disk or in the ledger |
+| `Law 6 (GC Reachability Safety)` | `active_rev` and every object a projection names can still be read after GC |
+| `reference model` | the disk, `state.json` or `config.yaml` differs from what the model predicts |
+
+A real bug or a model error? Read the shortened history step by step in the terms of the code: what `Service` was called with, what `Reconciler.Apply` should do for each key, what the fence (`projector/locate.go`, `Locate` and `Fence.Check`) refuses on the way to the new place, and what the driver's ownership check (`projector/guard.go`, `authorize`) allows. A path step is the one to read slowly: print the `Trail` that `Locate` gives the skills directory of the step and compare each place on it with the store, the recorded entries and the `local-link` sources. When the harness itself changes what is reserved during a step (the step's own reconcile removes the record it nests below), the model is the one to fix: the generator only picks places that stay reserved through the step. Then:
+
+- When a Law line fails, the code is wrong unless the Law itself no longer describes what the product promises. A Law changes only by a decision of the owner, not to make a run pass.
+- When only `reference model` lines fail, compare the step with the rules in `oracles_model_test.go` (`model.apply`, `reconcile`, `remove`, `project`, `gc`). If the code does what the specification asks and the model predicts something else, the model is wrong: fix the model, and say so in the PR. If the model follows the specification, the code is wrong.
+- Never weaken a check, lower the history count or change the seed to get a pass.
+
+The model is independent of the code on purpose. It does not import or call the reconciler, the services or the projector. It reads the disk through its own observers (`observe`, `fingerprint`, `observedLinkKind` in `oracles_test.go` and `oracles_linkkind_*_test.go`) and the ledger as plain JSON. Keep it that way when you change it.
+
+## What it covers and what it does not
+
+Covered, as the services call them: `Service.Install`, `Upgrade`, `Rollback`, `Enable`, `Disable`, `Uninstall`, `GC`, `Doctor` with and without `--fix`, `Reconcile`; `Reconciler.Apply`, `remove`, `unproject`, `project`, `pruneSkills`, `recordedPolicy`; `projector.Driver.Project`, `Check` and `Remove`, `authorize`, `Locate`, `SameLocation`, `Fence.Check`, `Inspect`, `build`; `ObjectStore.Ingest` and `Has`; `StateStore` and `ConfigStore` `Load` and `Save`; `TargetListPolicy.Desired`. The histories mix those operations with four more: an uninstall, which may fail on one target, followed by an install of the same name from the other source; a change of a target's `override_skills_dir` between its default directory and another one, followed by a reconcile of that target, where in a third of the moves every removal on that target fails from then on, so the old place can be neither removed nor taken back until a later step clears the fault; a change of `override_skills_dir` to a link that names the directory the target uses now (on Windows half of them a junction), which is no move; an edit of `config.yaml` that gives a skill the other source, followed by an install from that source; `skills-dir-under-a-reserved-place`, which sets a target's `override_skills_dir` below a place apm-go must not write into, reconciles the target, runs an install, an upgrade, a rollback or an edit-source-then-install of a skill, and sets the directory back; and `unrelated-record-loops`, which moves a target to its other skills directory without a reconcile, turns the directory it left, where its records still point, into a link to itself (a junction on Windows when symlinks cannot be made), installs a skill on the other targets, and puts both back. The place of `skills-dir-under-a-reserved-place` is one of: a recorded entry (a link into `objects/<id>/<rev>/`, a link to the `local-link` source, or a copy), a `pending` entry (made first by a move whose removals fail; in half of them the user then replaces it with a directory of their own), the active object of the skill, the `local-link` source directory, or the store root. The directory is `<place>/sub`, or reached through one or two new links (junctions on Windows in half of them) that point at the place or at its parent; on Windows a third of the steps with no link spell the place in upper case. The model refuses every projection of the target while its directory is there, without looking at how the code decides: the key keeps its record, marked `error`, and nothing is written. Law 3 holds the `local-link` source directories and the targets of the user's links as the user's, and Law 4 checks every name directly below the store root and `objects/`, so a write into any of these places is named by the Law it breaks. A `pending` at the place of its own record, which only a user who joins two skills directories by a link makes, is not in the histories; `regression_test.go` and `reconciler_fence_test.go` cover it. They also mix in upstream changes, a deleted projection, a user's directory, file or link put at a projection path in either skills directory of a target, a failed symlink probe, a target whose driver calls fail, and a target whose removals alone fail. The model decides whether an install or an upgrade fetches, and which source a projection holds, from the source the ledger recorded and the steps that succeeded, never from what an earlier install left in `objects/`. It also keeps the entry an unfinished move left (`pending` in `state.json`) and checks it against the disk and against GC.
+
+Sources: each skill has two, `local-copy` for three skills and `local-link` for one, and in about a third of the histories the first source of one skill is `git` from a local repository. The git commands of the suite run under `gitops.ApplySecureGitEnv` with no global or system git configuration, and `config.yaml` is read through `yamlcore.SafeLoad`. The registry fetcher, `Upgrade --check`, `Rollback --rev`, a lock held by another process and a Windows file held open are covered by unit tests in the same package, not by the histories. Concurrency between processes is not modelled.
+
+## How to see it fail
+
+The suite was shown to fail on each of these changes, and to pass once they were undone. Use one to check the suite still catches a break after you change it. Inject it with `go test -overlay <file>.json`, whose `Replace` maps the real file to a changed copy, so the worktree is not edited:
+
+| name | change | file | expected line |
+|---|---|---|---|
+| skip-ownership-guard | `authorize` allows every state (`\|\| true` after `LinkToSource`) | `projector/guard.go` | `Law 3` |
+| antigravity-allows-junction | antigravity's modes include `ModeJunction` | `projector/registry.go` | `Law 5` (Windows only; Linux makes no junction) |
+| gc-deletes-active-rev | `keptRevs` does not keep `active_rev` | `gc.go` | `Law 6` |
+| unchanged-also-commits | `run` commits a key whose result did not change (`if true` in place of `if changed`) | `reconciler.go`, `Apply` | `Law 1` (`wrote state.json <N> times`) |
+| reinstall-reuses-old-object | `fresh := known && ...`, so an install of a skill the config does not have reuses the ledger's object | `service.go`, `Install` | `reference model` (`fetched 0 times, want 1`) |
+| install-ignores-ledger-source | `fresh := !known` | `service.go`, `Install` | `reference model` (`fetched 0 times, want 1` after `edit-source-then-install`) |
+| move-removes-old-first | `retire(rec)` before `put(policy)` on a move | `reconciler.go`, `project` | `reference model` and `Law 1` |
+| move-compares-strings-only | `samePath` in place of `projector.SameLocation` for the move test | `reconciler.go`, `project` | `Law 1` (a skills directory named through a link is taken for a move) |
+| move-keeps-no-pending | `moving.Pending = nil` | `reconciler.go`, `project` | `reference model` and `Law 1` |
+| failed-projection-records-new-rev | a failed projection records the new `source_path` | `reconciler.go`, `project` | `Law 4` |
+| fence-compares-only-the-parent | `Fence.Check` compares the path and its parent as written, not each place of the trail | `projector/locate.go` | `Law 3` or `Law 4` |
+| fence-without-pending | `entries()` leaves out the `pending` | `reconciler.go` | `Law 3` or `Law 4` |
+| fence-without-local-link-sources | `fence` returns no `Sources` | `reconciler.go` | `Law 3` (the `local-link` source changed) |
+| move-drops-pending-before-check | the `pending` is removed before `Driver.Check` of the new place | `reconciler.go`, `project` | `Law 3` or `reference model` |
+| unrelated-resolve-failure-blocks-all | an entry that cannot be resolved fails `zones` | `projector/locate.go` | `Law 1` or `reference model` after `unrelated-record-loops` |
+
+`scripts/mutants.py` writes each change as an overlay, from the worktree it is run in, so a row that no longer applies fails there and names the row:
+
+```sh
+python .claude/skills/verify-globalskill/scripts/mutants.py <out dir>
+go test -count=1 -overlay <out dir>/<name>/overlay.json -run TestOracles ./internal/globalskill/
+```
+
+Each must fail with its expected line and the suite must pass again without the overlay.
+
+## Sync record
+
+The suite and the model were last confirmed to describe the code at commit `b67e72181a4a0a93492f92c9e2cefec6ec742e88`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
