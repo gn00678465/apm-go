@@ -326,8 +326,33 @@ func (st State) validate() error {
 		if err := checkDigests(field, p.SourceHash); err != nil {
 			return err
 		}
+		if p.Mode == projector.ModeCopy && p.SourceHash == "" {
+			return fmt.Errorf("%s.source_hash is missing; a copy needs the digest apm-go copied", field)
+		}
+		if q := p.Pending; q != nil {
+			if q.TargetPath == "" || q.SourcePath == "" {
+				return fmt.Errorf("%s.pending needs a target_path and a source_path", field)
+			}
+			if err := checkText(field+".pending.mode", q.Mode, new(projector.Mode)); err != nil {
+				return err
+			}
+			if err := checkDigests(field+".pending", q.SourceHash); err != nil {
+				return err
+			}
+			if q.Mode == projector.ModeCopy && q.SourceHash == "" {
+				return fmt.Errorf("%s.pending.source_hash is missing; a copy needs the digest apm-go copied", field)
+			}
+		}
 	}
+	ids := map[string]int{}
 	for i, d := range st.Discovered {
+		if d.ID == "" {
+			return fmt.Errorf("discovered[%d].id is missing", i)
+		}
+		if j, dup := ids[d.ID]; dup {
+			return fmt.Errorf("discovered[%d].id: %q is also the id of discovered[%d]", i, d.ID, j)
+		}
+		ids[d.ID] = i
 		if err := checkText(fmt.Sprintf("discovered[%d].target", i), d.Target, new(projector.TargetKey)); err != nil {
 			return err
 		}

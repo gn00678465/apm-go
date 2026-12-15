@@ -1,0 +1,585 @@
+package globalskill
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
+)
+
+type Projector interface {
+	Project(projector.Request) (projector.Result, error)
+	Remove(projector.Request) (projector.Result, error)
+	Check(projector.Request) error
+}
+
+type Reconciler struct {
+	Paths        Paths
+	Home         string
+	Registry     projector.TargetRegistry
+	NewProjector func(projector.TargetRegistry) Projector
+	Policy       PolicyResolver
+	Now          func() time.Time
+	Commit       func(State) error
+	projector    Projector
+}
+
+type Outcome string
+
+const (
+	OutcomeUnchanged Outcome = "unchanged"
+	OutcomeProjected Outcome = "projected"
+	OutcomeRemoved   Outcome = "removed"
+	OutcomeReleased  Outcome = "released"
+	OutcomeConflict  Outcome = "conflict"
+	OutcomeFailed    Outcome = "failed"
+)
+
+type ProjectionResult struct {
+	Key      ProjectionKey
+	Outcome  Outcome
+	Path     string
+	Mode     projector.Mode
+	Fallback error
+	Leftover string
+	Err      error
+}
+
+type ReconcileReport struct {
+	Results []ProjectionResult
+}
+
+func (r ReconcileReport) Problems() []ProjectionResult {
+	var out []ProjectionResult
+	for _, res := range r.Results {
+		if res.Err != nil {
+			out = append(out, res)
+		}
+	}
+	return out
+}
+
+func (r Reconciler) Apply(cfg Config, st State, scope Scope, force bool) (State, ReconcileReport, error) {
+	st = st.clone()
+	r.projector = r.NewProjector(r.Registry)
+	policy := r.Policy
+	if policy == nil {
+		policy = TargetListPolicy{}
+	}
+	desired := policy.Desired(cfg)
+	var keys []ProjectionKey
+	for k := range desired {
+		if scope.Contains(k) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range st.Projections {
+		if scope.Contains(k) && !desired[k] {
+			keys = append(keys, k)
+		}
+	}
+	slices.SortFunc(keys, compareKeys)
+	var rep ReconcileReport
+	commit := func() error {
+		if r.Commit == nil {
+			return nil
+		}
+		return r.Commit(st)
+	}
+	run := func(res ProjectionResult, changed bool) error {
+		rep.Results = append(rep.Results, res)
+		if changed {
+			return commit()
+		}
+		return nil
+	}
+	for _, k := range keys {
+		rec, has := st.Projections[k]
+		if !has || desired[k] {
+			continue
+		}
+		res, changed := r.remove(&st, cfg, rec, force)
+		if err := run(res, changed); err != nil {
+			return st, rep, err
+		}
+	}
+	for _, k := range keys {
+		if !desired[k] {
+			continue
+		}
+		res, changed, err := r.project(&st, cfg, k, force, commit)
+		if err != nil {
+			rep.Results = append(rep.Results, res)
+			return st, rep, err
+		}
+		if err := run(res, changed); err != nil {
+			return st, rep, err
+		}
+	}
+	if pruneSkills(&st, cfg, scope) && r.Commit != nil {
+		return st, rep, r.Commit(st)
+	}
+	return st, rep, nil
+}
+
+func pruneSkills(st *State, cfg Config, scope Scope) bool {
+	pruned := false
+	for id := range st.Skills {
+		if _, ok := cfg.Skills[id]; ok || !scopeCoversSkill(scope, id) || deployed(*st, id) {
+			continue
+		}
+		delete(st.Skills, id)
+		pruned = true
+	}
+	return pruned
+}
+
+func scopeCoversSkill(scope Scope, id SkillID) bool {
+	return slices.ContainsFunc(projector.TargetKeys(), func(t projector.TargetKey) bool {
+		return scope.Contains(ProjectionKey{Target: t, Skill: id})
+	})
+}
+
+func deployed(st State, id SkillID) bool {
+	for k := range st.Projections {
+		if k.Skill == id {
+			return true
+		}
+	}
+	return false
+}
+
+func compareKeys(a, b ProjectionKey) int {
+	ta, tb := slices.Index(projector.TargetKeys(), a.Target), slices.Index(projector.TargetKeys(), b.Target)
+	if ta != tb {
+		return ta - tb
+	}
+	return strings.Compare(string(a.Skill), string(b.Skill))
+}
+
+func (r Reconciler) targetPath(cfg Config, k ProjectionKey) (string, error) {
+	sk, ok := cfg.Skills[k.Skill]
+	if !ok {
+		return "", fmt.Errorf("skill %s is not in the config", k.Skill)
+	}
+	dir, err := r.Registry.SkillsDir(k.Target)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, sk.Name), nil
+}
+
+func (r Reconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func recordedPolicy(rec SkillProjection, force bool) projector.ReplacePolicy {
+	if force {
+		return projector.UserConfirmed{}
+	}
+	return projector.Recorded{Mode: rec.Mode, SourceHash: rec.SourceHash, SourcePath: rec.SourcePath}
+}
+
+func (r Reconciler) fence(st State, cfg Config, k ProjectionKey, own ...string) projector.Fence {
+	f := projector.Fence{Store: r.Paths.Root(), Own: own}
+	for _, key := range slices.SortedFunc(maps.Keys(st.Projections), compareKeys) {
+		p := st.Projections[key]
+		f.Sources = append(f.Sources, p.SourcePath)
+		if p.Pending != nil {
+			f.Sources = append(f.Sources, p.Pending.SourcePath)
+		}
+		if key == k {
+			for _, e := range p.entries() {
+				if !slices.ContainsFunc(own, func(o string) bool { return projector.SameLocation(o, e) }) {
+					f.Entries = append(f.Entries, e)
+				}
+			}
+			continue
+		}
+		f.Entries = append(f.Entries, p.entries()...)
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Skills)) {
+		if sk := cfg.Skills[id]; sk.Source.Type == SourceLocalLink {
+			if p, err := r.linkSource(sk.Source); err == nil {
+				f.Sources = append(f.Sources, p)
+			}
+		}
+	}
+	return f
+}
+
+func (p SkillProjection) entries() []string {
+	out := []string{p.TargetPath}
+	if p.Pending != nil {
+		out = append(out, p.Pending.TargetPath)
+	}
+	return out
+}
+
+func (r Reconciler) remove(st *State, cfg Config, rec SkillProjection, force bool) (ProjectionResult, bool) {
+	k := rec.Key()
+	out := ProjectionResult{Key: k, Path: rec.TargetPath, Mode: rec.Mode}
+	fail := func(err error) (ProjectionResult, bool) {
+		out.Outcome, out.Err = OutcomeFailed, err
+		next := rec
+		next.Status = ProjectionError
+		next.LastError = errText(err.Error())
+		return out, putRecord(st, next)
+	}
+	if rec.Pending != nil {
+		pending := rec.pendingRecord()
+		gone, res, err := r.unproject(*st, cfg, pending, force)
+		out.Leftover = res.Leftover
+		if !gone {
+			return fail(fmt.Errorf("remove the projection an unfinished move left at %s: %w", pending.TargetPath, err))
+		}
+		rec.Pending = nil
+	}
+	gone, res, err := r.unproject(*st, cfg, rec, force)
+	if out.Leftover == "" {
+		out.Leftover = res.Leftover
+	}
+	if !gone {
+		return fail(err)
+	}
+	out.Outcome = OutcomeRemoved
+	if err != nil {
+		out.Outcome, out.Err = OutcomeReleased, err
+	}
+	delete(st.Projections, k)
+	return out, true
+}
+
+func putRecord(st *State, next SkillProjection) bool {
+	if prev, ok := st.Projections[next.Key()]; ok && sameRecord(prev, next) {
+		return false
+	}
+	st.Projections[next.Key()] = next
+	return true
+}
+
+func (p SkillProjection) pendingRecord() SkillProjection {
+	return SkillProjection{SkillID: p.SkillID, Target: p.Target, TargetPath: p.Pending.TargetPath, SourcePath: p.Pending.SourcePath, Mode: p.Pending.Mode, SourceHash: p.Pending.SourceHash}
+}
+
+func (r Reconciler) unproject(st State, cfg Config, rec SkillProjection, force bool) (bool, projector.Result, error) {
+	driver, err := r.projectorAt(rec.Target, filepath.Dir(rec.TargetPath))
+	if err != nil {
+		return false, projector.Result{}, err
+	}
+	req := projector.Request{Target: rec.Target, Name: filepath.Base(rec.TargetPath), Source: rec.SourcePath, Policy: recordedPolicy(rec, force), Fence: r.fence(st, cfg, rec.Key(), rec.TargetPath)}
+	res, err := driver.Remove(req)
+	var conflict *projector.ConflictError
+	switch {
+	case err == nil:
+		return true, res, nil
+	case errors.As(err, &conflict):
+		return true, res, err
+	}
+	return false, res, err
+}
+
+func settlePending(rec SkillProjection) (SkillProjection, error) {
+	switch held, err := holds(rec.pendingRecord()); {
+	case err != nil:
+		return rec, err
+	case held:
+		p := rec.pendingRecord()
+		p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
+		return p, nil
+	}
+	o, err := projector.Inspect(rec.TargetPath, rec.SourcePath)
+	if err != nil {
+		return rec, err
+	}
+	held, err := holds(rec)
+	if err != nil {
+		return rec, err
+	}
+	if held || o.State == projector.Absent {
+		rec.Pending = nil
+		return rec, nil
+	}
+	return rec, &projector.ConflictError{Observation: o, Policy: recordedPolicy(rec, false), Reason: "it is neither the projection recorded there nor the one an unfinished move left at " + rec.Pending.TargetPath}
+}
+
+func holds(rec SkillProjection) (bool, error) {
+	o, err := projector.Authorize(rec.TargetPath, rec.SourcePath, recordedPolicy(rec, false))
+	var conflict *projector.ConflictError
+	switch {
+	case errors.As(err, &conflict):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return o.State != projector.Absent, nil
+}
+
+func (r Reconciler) projectorAt(t projector.TargetKey, dir string) (Projector, error) {
+	current, err := r.Registry.SkillsDir(t)
+	if err != nil {
+		return nil, err
+	}
+	if samePath(current, dir) {
+		return r.projector, nil
+	}
+	reg, err := projector.NewTargetRegistry(r.Home, map[projector.TargetKey]string{t: dir})
+	if err != nil {
+		return nil, fmt.Errorf("the recorded skills directory %s of target %s: %w", dir, t, err)
+	}
+	return r.NewProjector(reg), nil
+}
+
+func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, commit func() error) (ProjectionResult, bool, error) {
+	rec, has := st.Projections[k]
+	out := ProjectionResult{Key: k}
+	changed := false
+	save := func(next SkillProjection) error {
+		if putRecord(st, next) {
+			changed = true
+			return commit()
+		}
+		return nil
+	}
+	mark := func(outcome Outcome, status ProjectionStatus, err error) (ProjectionResult, bool, error) {
+		out.Outcome, out.Err = outcome, err
+		if !has {
+			return out, changed, nil
+		}
+		next := rec
+		next.Status = status
+		next.LastError = errText(err.Error())
+		return out, putRecord(st, next) || changed, nil
+	}
+	failed := func(err error) (ProjectionResult, bool, error) {
+		var conflict *projector.ConflictError
+		if errors.As(err, &conflict) {
+			return mark(OutcomeConflict, ProjectionConflict, err)
+		}
+		return mark(OutcomeFailed, ProjectionError, err)
+	}
+	path, err := r.targetPath(cfg, k)
+	if err != nil {
+		return mark(OutcomeFailed, ProjectionError, err)
+	}
+	out.Path = path
+	src, hash, err := r.source(cfg, *st, k.Skill)
+	if err != nil {
+		return mark(OutcomeFailed, ProjectionError, err)
+	}
+	if has && rec.Pending != nil && projector.SameLocation(rec.Pending.TargetPath, rec.TargetPath) {
+		settled, err := settlePending(rec)
+		if err != nil {
+			return failed(err)
+		}
+		rec = settled
+	}
+	name := cfg.Skills[k.Skill].Name
+	request := func(policy projector.ReplacePolicy) projector.Request {
+		var own []string
+		if has {
+			own = rec.entries()
+		}
+		return projector.Request{Target: k.Target, Name: name, Source: src, Policy: policy, Fence: r.fence(*st, cfg, k, own...)}
+	}
+	put := func(policy projector.ReplacePolicy) (SkillProjection, projector.Result, error) {
+		if force {
+			policy = projector.UserConfirmed{}
+		}
+		res, err := r.projector.Project(request(policy))
+		out.Mode, out.Fallback = res.Mode, res.Fallback
+		if out.Leftover == "" {
+			out.Leftover = res.Leftover
+		}
+		next := SkillProjection{SkillID: k.Skill, Target: k.Target, TargetPath: res.Path, SourcePath: src, Mode: res.Mode, Status: ProjectionOK, SourceHash: hash}
+		if res.Mode == projector.ModeCopy {
+			next.SourceHash = res.SourceHash
+		}
+		return next, res, err
+	}
+	finish := func(next SkillProjection, res projector.Result) (ProjectionResult, bool, error) {
+		out.Outcome = OutcomeProjected
+		if !res.Changed {
+			out.Outcome = OutcomeUnchanged
+			if prev, ok := st.Projections[k]; ok && sameRecord(prev, next) {
+				return out, changed, nil
+			}
+		}
+		next.SyncedAt = r.now()
+		st.Projections[k] = next
+		return out, true, nil
+	}
+	retire := func(old SkillProjection) (bool, error) {
+		gone, res, err := r.unproject(*st, cfg, old, force)
+		if out.Leftover == "" {
+			out.Leftover = res.Leftover
+		}
+		if !gone {
+			return false, fmt.Errorf("remove the projection at %s: %w", old.TargetPath, err)
+		}
+		return true, nil
+	}
+	if !has {
+		next, res, err := put(projector.NoClobber{})
+		if err != nil {
+			return failed(err)
+		}
+		return finish(next, res)
+	}
+	if projector.SameLocation(rec.TargetPath, path) {
+		next, res, err := put(recordedPolicy(rec, false))
+		if err != nil {
+			return failed(err)
+		}
+		if rec.Pending == nil {
+			return finish(next, res)
+		}
+		interim := next
+		interim.Pending = rec.Pending
+		if samePlacement(interim, rec) {
+			interim = rec
+		}
+		if err := save(interim); err != nil {
+			return out, true, err
+		}
+		rec = interim
+		if _, err := retire(rec.pendingRecord()); err != nil {
+			return mark(OutcomeFailed, ProjectionError, err)
+		}
+		next.Pending = nil
+		res.Changed = true
+		return finish(next, res)
+	}
+	var policy projector.ReplacePolicy = projector.NoClobber{}
+	if rec.Pending != nil && projector.SameLocation(rec.Pending.TargetPath, path) {
+		policy = recordedPolicy(rec.pendingRecord(), false)
+	} else if rec.Pending != nil {
+		check := policy
+		if force {
+			check = projector.UserConfirmed{}
+		}
+		if err := r.projector.Check(request(check)); err != nil {
+			return failed(err)
+		}
+		if _, err := retire(rec.pendingRecord()); err != nil {
+			return mark(OutcomeFailed, ProjectionError, err)
+		}
+		rec.Pending = nil
+		if err := save(rec); err != nil {
+			return out, true, err
+		}
+	}
+	next, res, err := put(policy)
+	var conflict *projector.ConflictError
+	if err != nil && rec.Pending != nil && errors.As(err, &conflict) {
+		rec.Pending = nil
+		if serr := save(rec); serr != nil {
+			return out, true, serr
+		}
+		if cerr := r.projector.Check(request(projector.NoClobber{})); cerr != nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		return failed(err)
+	}
+	moving := rec
+	moving.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
+	if err := save(moving); err != nil {
+		return out, true, err
+	}
+	rec = moving
+	if _, err := retire(rec); err != nil {
+		return mark(OutcomeFailed, ProjectionError, err)
+	}
+	res.Changed = true
+	return finish(next, res)
+}
+
+func (r Reconciler) linkSource(src Source) (string, error) {
+	ref := src.Ref
+	if src.Subpath != "" {
+		ref = filepath.Join(ref, filepath.FromSlash(src.Subpath))
+	}
+	return NewObjectStore(r.Paths).ResolveLink(r.Home, ref)
+}
+
+func (r Reconciler) source(cfg Config, st State, id SkillID) (string, projector.Digest, error) {
+	sk := cfg.Skills[id]
+	if sk.Source.Type == SourceLocalLink {
+		p, err := r.linkSource(sk.Source)
+		return p, "", err
+	}
+	s, ok := st.Skills[id]
+	if !ok || s.ActiveRev == "" {
+		return "", "", fmt.Errorf("skill %s has no active revision in the object store; install or upgrade it", id)
+	}
+	ok, err := NewObjectStore(r.Paths).Has(id, s.ActiveRev)
+	if err != nil {
+		return "", "", err
+	}
+	if !ok {
+		return "", "", fmt.Errorf("revision %s of skill %s is not in the object store; upgrade it to fetch it again", s.ActiveRev, id)
+	}
+	return r.Paths.ObjectDir(id, s.ActiveRev), s.ActiveRev, nil
+}
+
+func sameRecord(a, b SkillProjection) bool {
+	return a.SkillID == b.SkillID && a.Target == b.Target && a.TargetPath == b.TargetPath &&
+		a.SourcePath == b.SourcePath && a.Mode == b.Mode && a.Status == b.Status &&
+		a.SourceHash == b.SourceHash && textOf(a.LastError) == textOf(b.LastError) &&
+		(a.Pending == nil) == (b.Pending == nil) && (a.Pending == nil || *a.Pending == *b.Pending)
+}
+
+func samePlacement(a, b SkillProjection) bool {
+	c := a
+	c.Status, c.LastError, c.SyncedAt = b.Status, b.LastError, b.SyncedAt
+	return sameRecord(c, b)
+}
+
+func errText(s string) *string { return &s }
+
+func textOf(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func (st State) clone() State {
+	out := State{
+		Skills:      maps.Clone(st.Skills),
+		Projections: maps.Clone(st.Projections),
+		Discovered:  slices.Clone(st.Discovered),
+	}
+	if out.Skills == nil {
+		out.Skills = map[SkillID]SkillState{}
+	}
+	if out.Projections == nil {
+		out.Projections = map[ProjectionKey]SkillProjection{}
+	}
+	if out.Discovered == nil {
+		out.Discovered = []DiscoveredSkill{}
+	}
+	for id, sk := range out.Skills {
+		sk.Revisions = slices.Clone(sk.Revisions)
+		out.Skills[id] = sk
+	}
+	return out
+}
+
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if filepath.Separator == '\\' {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}

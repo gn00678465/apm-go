@@ -1,0 +1,314 @@
+package globalskill
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/globalskill/projector"
+)
+
+type FindingKind string
+
+const (
+	FindingDanglingLink        FindingKind = "dangling-link"
+	FindingMissingProjection   FindingKind = "missing-projection"
+	FindingOrphanProjection    FindingKind = "orphan-projection"
+	FindingCrossToolShadow     FindingKind = "cross-tool-shadow"
+	FindingDegradedCopy        FindingKind = "degraded-copy"
+	FindingDiscoveredUnmanaged FindingKind = "discovered-unmanaged"
+)
+
+func (k FindingKind) Fixable() bool {
+	return k == FindingDanglingLink || k == FindingMissingProjection || k == FindingOrphanProjection
+}
+
+type Finding struct {
+	Kind   FindingKind
+	Key    ProjectionKey
+	Path   string
+	Detail string
+}
+
+type DoctorReport struct {
+	Findings   []Finding
+	Leftovers  []string
+	Unowned    []string
+	Fixed      *ReconcileReport
+	Cleaned    []string
+	Warnings   []error
+	Discovered []DiscoveredSkill
+}
+
+func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
+	err = s.locked(func(ss *session) error {
+		reg, err := ss.registry()
+		if err != nil {
+			return err
+		}
+		rep.Findings, err = ss.diagnose(reg)
+		if err != nil {
+			return err
+		}
+		leftovers, unowned, err := ss.leftovers(reg)
+		if err != nil {
+			return err
+		}
+		rep.Leftovers, rep.Unowned = leftovers, unowned
+		if fix {
+			var keys []ProjectionKey
+			for _, f := range rep.Findings {
+				if f.Kind.Fixable() && !slices.Contains(keys, f.Key) {
+					keys = append(keys, f.Key)
+				}
+			}
+			if len(keys) > 0 {
+				fixed, err := ss.reconcile(Scope{Keys: keys}, false)
+				rep.Fixed = &fixed
+				if err != nil {
+					return err
+				}
+			}
+			for _, l := range leftovers {
+				if err := removeEntry(l); err != nil {
+					rep.Warnings = append(rep.Warnings, err)
+					continue
+				}
+				rep.Cleaned = append(rep.Cleaned, l)
+			}
+		}
+		discovered, err := ss.discover(reg)
+		if err != nil {
+			return err
+		}
+		for _, d := range discovered {
+			rep.Findings = append(rep.Findings, Finding{Kind: FindingDiscoveredUnmanaged, Key: ProjectionKey{Target: d.Target}, Path: d.FoundPath, Detail: d.NameGuess})
+		}
+		rep.Discovered = discovered
+		if slices.EqualFunc(discovered, ss.st.Discovered, sameDiscovered) {
+			return nil
+		}
+		ss.st.Discovered = discovered
+		return ss.saveState()
+	})
+	return rep, err
+}
+
+func sameDiscovered(a, b DiscoveredSkill) bool {
+	return a.ID == b.ID && a.Target == b.Target && a.FoundPath == b.FoundPath && a.NameGuess == b.NameGuess &&
+		a.Fingerprint == b.Fingerprint && (a.ImportedSkillID == nil) == (b.ImportedSkillID == nil) &&
+		(a.ImportedSkillID == nil || *a.ImportedSkillID == *b.ImportedSkillID)
+}
+
+func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
+	policy := ss.svc.Policy
+	if policy == nil {
+		policy = TargetListPolicy{}
+	}
+	desired := policy.Desired(ss.cfg)
+	var out []Finding
+	for _, k := range sortedProjectionKeys(ss.st.Projections) {
+		rec := ss.st.Projections[k]
+		if rec.Mode == projector.ModeSymlink || rec.Mode == projector.ModeJunction {
+			if info, err := os.Lstat(rec.TargetPath); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				if _, err := os.Stat(rec.TargetPath); err != nil {
+					out = append(out, Finding{Kind: FindingDanglingLink, Key: k, Path: rec.TargetPath, Detail: rec.SourcePath})
+				}
+			}
+		}
+		if !desired[k] {
+			out = append(out, Finding{Kind: FindingOrphanProjection, Key: k, Path: rec.TargetPath})
+		}
+	}
+	keys := make([]ProjectionKey, 0, len(desired))
+	for k := range desired {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareKeys)
+	for _, k := range keys {
+		dir, err := reg.SkillsDir(k.Target)
+		if err != nil {
+			return nil, err
+		}
+		p := filepath.Join(dir, ss.cfg.Skills[k.Skill].Name)
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, Finding{Kind: FindingMissingProjection, Key: k, Path: p})
+		}
+	}
+	var scanned []string
+	for _, t := range projector.TargetKeys() {
+		dirs, err := reg.ScanDirs(t)
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			if slices.ContainsFunc(scanned, func(s string) bool { return samePath(s, dir) }) {
+				continue
+			}
+			scanned = append(scanned, dir)
+			for _, id := range sortedKeys(ss.cfg.Skills) {
+				p := filepath.Join(dir, ss.cfg.Skills[id].Name)
+				if _, err := os.Lstat(p); err == nil {
+					out = append(out, Finding{Kind: FindingCrossToolShadow, Key: ProjectionKey{Skill: id}, Path: p})
+				}
+			}
+		}
+	}
+	for _, k := range sortedProjectionKeys(ss.st.Projections) {
+		rec := ss.st.Projections[k]
+		if rec.Mode != projector.ModeCopy {
+			continue
+		}
+		p, err := reg.Profile(k.Target)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(p.AllowedModes, projector.ModeSymlink) || slices.Contains(p.AllowedModes, projector.ModeJunction) {
+			out = append(out, Finding{Kind: FindingDegradedCopy, Key: k, Path: rec.TargetPath, Detail: "a copy deploy; turn on Windows Developer Mode so apm-go can link instead"})
+		}
+	}
+	return out, nil
+}
+
+func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
+	keys := make([]ProjectionKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareKeys)
+	return keys
+}
+
+func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []string, err error) {
+	store, err := archive.RealPath(ss.svc.Paths.Root())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	for _, t := range projector.TargetKeys() {
+		dir, err := reg.SkillsDir(t)
+		if err != nil {
+			return nil, nil, err
+		}
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("read %s: %w", dir, err)
+		}
+		real, err := archive.RealPath(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		inStore := store != "" && archive.Within(store, real)
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), projector.StagePrefix) {
+				continue
+			}
+			p := filepath.Join(dir, e.Name())
+			if !inStore && driverStage(p) {
+				owned = append(owned, p)
+			} else {
+				unowned = append(unowned, p)
+			}
+		}
+	}
+	staging, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
+	if err != nil || !ok {
+		return owned, unowned, err
+	}
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", staging, err)
+	}
+	for _, e := range entries {
+		owned = append(owned, filepath.Join(staging, e.Name()))
+	}
+	return owned, unowned, nil
+}
+
+func driverStage(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	marker, err := os.Lstat(filepath.Join(dir, projector.StageMarker))
+	if err != nil || !marker.Mode().IsRegular() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != "new" && e.Name() != "old" && e.Name() != projector.StageMarker {
+			return false
+		}
+	}
+	return true
+}
+
+func removeEntry(p string) error {
+	info, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink == 0 && info.IsDir():
+		if err := os.RemoveAll(p); err != nil {
+			return fmt.Errorf("remove %s: %w", p, err)
+		}
+		return nil
+	}
+	if err := os.Remove(p); err != nil {
+		return fmt.Errorf("remove %s: %w", p, err)
+	}
+	return nil
+}
+
+func (ss *session) discover(reg projector.TargetRegistry) ([]DiscoveredSkill, error) {
+	out := []DiscoveredSkill{}
+	for _, t := range projector.TargetKeys() {
+		dir, err := reg.SkillsDir(t)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", dir, err)
+		}
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if strings.HasPrefix(e.Name(), projector.StagePrefix) || ss.managedPath(p) {
+				continue
+			}
+			if info, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			fingerprint := ""
+			if d, err := projector.HashTree(p); err == nil {
+				fingerprint = string(d)
+			}
+			out = append(out, DiscoveredSkill{ID: string(t) + ":" + e.Name(), Target: t, FoundPath: p, NameGuess: e.Name(), Fingerprint: fingerprint})
+		}
+	}
+	return out, nil
+}
+
+func (ss *session) managedPath(p string) bool {
+	for _, rec := range ss.st.Projections {
+		if projector.SameLocation(rec.TargetPath, p) || rec.Pending != nil && projector.SameLocation(rec.Pending.TargetPath, p) {
+			return true
+		}
+	}
+	return false
+}
