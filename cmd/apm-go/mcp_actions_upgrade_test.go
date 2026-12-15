@@ -34,6 +34,8 @@ func actionsUpgradeCopilot(value string) string {
 
 const actionsUpgradeNoClaude = "{\n  \"mcpServers\": {}\n}\n"
 
+const actionsUpgradeNoServerLock = "lockfile_version: '1'\napm_version: dev\ndependencies: []\ndeployments: []\n"
+
 func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 	quotedInput := "${{ '}} ${input:x}' }}"
 	unclosedInput := "${{ '${input:x}}}"
@@ -45,6 +47,7 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 
 	cases := []struct {
 		name    string
+		cmd     string
 		targets string
 		value   string
 		before  map[string]string
@@ -53,6 +56,7 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 	}{
 		{
 			name:    "a server an earlier release refused for claude is configured for it",
+			cmd:     "install",
 			targets: "claude, copilot",
 			value:   quotedInput,
 			before: map[string]string{
@@ -69,6 +73,7 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 		},
 		{
 			name:    "a server whose only }} is in an unclosed string literal is refused for claude",
+			cmd:     "install",
 			targets: "claude, copilot",
 			value:   unclosedInput,
 			before: map[string]string{
@@ -85,6 +90,7 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 		},
 		{
 			name:    "an env key an earlier release left out is written and the lock stays",
+			cmd:     "install",
 			targets: "codex",
 			value:   quotedUnset,
 			before: map[string]string{
@@ -95,6 +101,36 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 			after: map[string]string{
 				"apm.lock.yaml":      actionsUpgradeLock(quotedUnset, "codex"),
 				".codex/config.toml": "[mcp_servers.demo]\ncommand = \"echo\"\nargs = []\n\n[mcp_servers.demo.env]\nMSG = \"" + quotedUnset + "\"\n",
+			},
+		},
+		{
+			name:    "install over a server an earlier release wrote for claude alone, which refuses it now, drops it from the lock",
+			cmd:     "install",
+			targets: "claude",
+			value:   unclosedInput,
+			before: map[string]string{
+				"apm.lock.yaml": actionsUpgradeLock(unclosedInput, "claude"),
+				".mcp.json":     actionsUpgradeClaude(unclosedInput),
+			},
+			wantOut: " > Installing dependencies from apm.yml...\n" + refused + "\n i No changes -- install state already up to date in <DUR>.\n",
+			after: map[string]string{
+				"apm.lock.yaml": actionsUpgradeNoServerLock,
+				".mcp.json":     actionsUpgradeNoClaude,
+			},
+		},
+		{
+			name:    "update over a server an earlier release wrote for claude alone, which refuses it now, drops it from the lock",
+			cmd:     "update",
+			targets: "claude",
+			value:   unclosedInput,
+			before: map[string]string{
+				"apm.lock.yaml": actionsUpgradeLock(unclosedInput, "claude"),
+				".mcp.json":     actionsUpgradeClaude(unclosedInput),
+			},
+			wantOut: refused + " + MCP/LSP configuration reconciled. No APM dependencies to update.\n",
+			after: map[string]string{
+				"apm.lock.yaml": actionsUpgradeNoServerLock,
+				".mcp.json":     actionsUpgradeNoClaude,
 			},
 		},
 	}
@@ -109,8 +145,8 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 				writeCompileFile(t, dir, rel, content)
 			}
 
-			if out := mustRunCLI(t, "install"); out != tc.wantOut {
-				t.Errorf("install output:\n%s\nwant:\n%s", out, tc.wantOut)
+			if out := mustRunCLI(t, tc.cmd); out != tc.wantOut {
+				t.Errorf("%s output:\n%s\nwant:\n%s", tc.cmd, out, tc.wantOut)
 			}
 			for rel, want := range tc.after {
 				if got := readText(t, filepath.Join(dir, rel)); got != want {
