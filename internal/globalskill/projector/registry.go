@@ -155,10 +155,7 @@ func (r TargetRegistry) skillsDir(p TargetProfile) (string, error) {
 
 func (r TargetRegistry) checkSkillsDirs() error {
 	shared := filepath.Join(r.home, filepath.FromSlash(sharedSkillsDir))
-	sharedReal, err := Resolve(shared)
-	if err != nil {
-		return err
-	}
+	sharedReal := resolvedOrAsWritten(shared)
 	dirs := make([]string, len(r.profiles))
 	reals := make([]string, len(r.profiles))
 	for i, p := range r.profiles {
@@ -166,10 +163,7 @@ func (r TargetRegistry) checkSkillsDirs() error {
 		if err != nil {
 			return err
 		}
-		dirs[i] = dir
-		if reals[i], err = Resolve(dir); err != nil {
-			return err
-		}
+		dirs[i], reals[i] = dir, resolvedOrAsWritten(dir)
 		if overlap(dir, shared) || overlap(reals[i], sharedReal) {
 			return &SkillsDirError{Target: p.Key, Dir: dir, Reason: "overlaps the shared " + shared + ", which apm-go only reads"}
 		}
@@ -180,6 +174,13 @@ func (r TargetRegistry) checkSkillsDirs() error {
 		}
 	}
 	return nil
+}
+
+func resolvedOrAsWritten(dir string) string {
+	if real, err := Resolve(dir); err == nil {
+		return real
+	}
+	return dir
 }
 
 func overlap(a, b string) bool {

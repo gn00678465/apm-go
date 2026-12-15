@@ -212,6 +212,9 @@ func (d Driver) dest(req Request) (string, TargetProfile, error) {
 	if err != nil {
 		return "", TargetProfile{}, err
 	}
+	if _, err := Resolve(dir); err != nil {
+		return "", TargetProfile{}, &SkillsDirError{Target: profile.Key, Dir: dir, Reason: "cannot be resolved: " + err.Error()}
+	}
 	return filepath.Join(dir, req.Name), profile, nil
 }
 

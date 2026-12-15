@@ -167,11 +167,27 @@ func TestTargetRegistry_ProfilesAreCopies(t *testing.T) {
 	}
 }
 
-func TestTargetRegistry_ALinkLoopOnASkillsDirFailsClosed(t *testing.T) {
+func TestTargetRegistry_ALinkLoopOnASkillsDirFailsClosedForThatTargetAlone(t *testing.T) {
 	home := testHome(t)
 	makeSymlink(t, filepath.Join(home, ".claude-b"), filepath.Join(home, ".claude"))
 	makeSymlink(t, filepath.Join(home, ".claude"), filepath.Join(home, ".claude-b"))
-	if _, err := NewTargetRegistry(home, nil); err == nil {
-		t.Error("NewTargetRegistry with ~/.claude in a link loop = nil error")
+	r, err := NewTargetRegistry(home, nil)
+	if err != nil {
+		t.Fatalf("NewTargetRegistry with ~/.claude in a link loop: %v", err)
+	}
+	src := filepath.Join(home, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDriver(r, func() bool { return false })
+	var de *SkillsDirError
+	if _, err := d.Project(Request{Target: TargetClaude, Name: "demo", Source: src, Policy: NoClobber{}}); !errors.As(err, &de) || de.Target != TargetClaude {
+		t.Errorf("Project on claude through the loop = %v, want a *SkillsDirError for claude", err)
+	}
+	if _, err := d.Project(Request{Target: TargetCodex, Name: "demo", Source: src, Policy: NoClobber{}}); err != nil {
+		t.Errorf("Project on codex next to claude's loop: %v", err)
 	}
 }
