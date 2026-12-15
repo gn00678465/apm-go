@@ -185,8 +185,8 @@ func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
 }
 
 func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []string, err error) {
-	store, err := archive.RealPath(ss.svc.Paths.Root())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	store, err := projector.Resolve(ss.svc.Paths.Root())
+	if err != nil {
 		return nil, nil, err
 	}
 	for _, t := range projector.TargetKeys() {
@@ -201,11 +201,11 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []str
 		if err != nil {
 			return nil, nil, fmt.Errorf("read %s: %w", dir, err)
 		}
-		real, err := archive.RealPath(dir)
+		real, err := projector.Resolve(dir)
 		if err != nil {
 			return nil, nil, err
 		}
-		inStore := store != "" && archive.Within(store, real)
+		inStore := archive.Within(store, real)
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name(), projector.StagePrefix) {
 				continue
