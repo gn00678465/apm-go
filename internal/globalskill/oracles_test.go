@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1717,6 +1718,34 @@ func oraclesSetting(name string, def uint64) uint64 {
 	return def
 }
 
+type oRun struct {
+	fail  *oFailure
+	steps int
+	err   error
+	nests map[string]int
+}
+
+func runHistories(parent string, seed uint64, histories, steps int) []oRun {
+	runs := make([]oRun, histories)
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), histories) {
+		wg.Go(func() {
+			for i := range next {
+				r := oRun{nests: map[string]int{}}
+				r.fail, r.steps, r.err = runHistory(parent, genHistory(seed, i, steps), r.nests)
+				runs[i] = r
+			}
+		})
+	}
+	for i := range histories {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	return runs
+}
+
 func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 	seed := oraclesSetting("APM_ORACLES_SEED", 20261215)
 	histories := int(oraclesSetting("APM_ORACLES_HISTORIES", 100))
@@ -1727,17 +1756,20 @@ func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 	}
 	start := time.Now()
 	ran, counts, nests := 0, map[opKind]int{}, map[string]int{}
-	for i := range histories {
+	runs := runHistories(parent, seed, histories, steps)
+	for i, r := range runs {
 		h := genHistory(seed, i, steps)
 		for _, op := range h.ops {
 			counts[op.Kind]++
 		}
-		fail, n, err := runHistory(parent, h, nests)
-		ran += n
-		if err != nil {
-			t.Fatalf("seed %d history %d: %v", seed, i, err)
+		for k, n := range r.nests {
+			nests[k] += n
 		}
-		if fail != nil {
+		ran += r.steps
+		if r.err != nil {
+			t.Fatalf("seed %d history %d: %v", seed, i, r.err)
+		}
+		if fail := r.fail; fail != nil {
 			small, sf := shrink(parent, h, fail)
 			var b strings.Builder
 			fmt.Fprintf(&b, "seed %d history %d failed at step %d (rerun: APM_ORACLES_SEED=%d go test -run TestOracles ./internal/globalskill)\n", seed, i, fail.step, seed)
