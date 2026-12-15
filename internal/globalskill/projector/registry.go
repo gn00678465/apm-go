@@ -85,8 +85,6 @@ func NewTargetRegistry(home string, overrides map[TargetKey]string) (TargetRegis
 	return r, nil
 }
 
-func (r TargetRegistry) Home() string { return r.home }
-
 func (r TargetRegistry) Profiles() []TargetProfile {
 	out := make([]TargetProfile, len(r.profiles))
 	for i, p := range r.profiles {
@@ -159,7 +157,10 @@ func (r TargetRegistry) skillsDir(p TargetProfile) (string, error) {
 
 func (r TargetRegistry) checkSkillsDirs() error {
 	shared := filepath.Join(r.home, filepath.FromSlash(sharedSkillsDir))
-	sharedReal := resolveExisting(shared)
+	sharedReal, err := resolveExisting(shared)
+	if err != nil {
+		return err
+	}
 	dirs := make([]string, len(r.profiles))
 	reals := make([]string, len(r.profiles))
 	for i, p := range r.profiles {
@@ -167,7 +168,10 @@ func (r TargetRegistry) checkSkillsDirs() error {
 		if err != nil {
 			return err
 		}
-		dirs[i], reals[i] = dir, resolveExisting(dir)
+		dirs[i] = dir
+		if reals[i], err = resolveExisting(dir); err != nil {
+			return err
+		}
 		if overlap(dir, shared) || overlap(reals[i], sharedReal) {
 			return &SkillsDirError{Target: p.Key, Dir: dir, Reason: "overlaps the shared " + shared + ", which apm-go only reads"}
 		}
@@ -184,19 +188,19 @@ func overlap(a, b string) bool {
 	return archive.Within(a, b) || archive.Within(b, a)
 }
 
-func resolveExisting(p string) string {
+func resolveExisting(p string) (string, error) {
 	rest := ""
 	for cur := p; ; {
 		real, err := archive.RealPath(cur)
 		if err == nil {
-			return filepath.Join(real, rest)
+			return filepath.Join(real, rest), nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return p
+			return "", fmt.Errorf("resolve %s: %w", p, err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return p
+			return p, nil
 		}
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent

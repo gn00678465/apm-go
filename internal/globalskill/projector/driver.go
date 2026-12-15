@@ -20,7 +20,7 @@ func NewDriver(r TargetRegistry, symlinkProbe func() bool) Driver {
 	if symlinkProbe == nil {
 		symlinkProbe = probeSymlink
 	}
-	return Driver{registry: r, canSymlink: symlinkProbe(), symlink: createSymlink, junction: createJunction}
+	return Driver{registry: r, canSymlink: symlinkProbe(), symlink: os.Symlink, junction: createJunction}
 }
 
 type Request struct {
@@ -76,13 +76,13 @@ func (d Driver) Project(req Request) (Result, error) {
 	fresh := filepath.Join(stage, "new")
 	b, err := d.build(profile.AllowedModes, src, fresh)
 	if err != nil {
-		return res, errors.Join(err, removeStage(stage))
+		return res, errors.Join(err, os.Remove(stage))
 	}
 	res.Fallback = b.fallback
 	old := filepath.Join(stage, "old")
 	if c.State != Absent {
 		if err := os.Rename(dst, old); err != nil {
-			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), discard(fresh), removeStage(stage))
+			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), discard(fresh), os.Remove(stage))
 		}
 	}
 	if err := os.Rename(fresh, dst); err != nil {
@@ -93,10 +93,10 @@ func (d Driver) Project(req Request) (Result, error) {
 				return res, errors.Join(err, fmt.Errorf("restore %s from %s: %w", dst, old, rerr))
 			}
 		}
-		return res, errors.Join(err, discard(fresh), removeStage(stage))
+		return res, errors.Join(err, discard(fresh), os.Remove(stage))
 	}
 	res.Mode, res.SourceHash, res.Changed = b.mode, b.hash, true
-	if discard(old) != nil || removeStage(stage) != nil {
+	if discard(old) != nil || os.Remove(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
@@ -131,10 +131,10 @@ func (d Driver) Remove(req Request) (Result, error) {
 	}
 	old := filepath.Join(stage, "old")
 	if err := os.Rename(dst, old); err != nil {
-		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), removeStage(stage))
+		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), os.Remove(stage))
 	}
 	res.Changed = true
-	if discard(old) != nil || removeStage(stage) != nil {
+	if discard(old) != nil || os.Remove(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
@@ -202,8 +202,6 @@ func (d Driver) stageDir(dst string) (string, error) {
 	}
 	return stage, nil
 }
-
-func removeStage(stage string) error { return os.Remove(stage) }
 
 func checkSource(source string) (string, error) {
 	if !filepath.IsAbs(source) {

@@ -185,10 +185,17 @@ func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
 
 func checkOverlap(source, dst string) error {
 	src := filepath.Clean(source)
-	dstParent := resolveExisting(filepath.Dir(dst))
+	dstParent, err := resolveExisting(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	srcReal, err := resolveExisting(src)
+	if err != nil {
+		return err
+	}
 	pairs := [][2]string{
 		{src, filepath.Clean(dst)},
-		{resolveExisting(src), filepath.Join(dstParent, filepath.Base(dst))},
+		{srcReal, filepath.Join(dstParent, filepath.Base(dst))},
 	}
 	for _, p := range pairs {
 		if archive.Within(p[0], p[1]) || archive.Within(p[1], p[0]) {

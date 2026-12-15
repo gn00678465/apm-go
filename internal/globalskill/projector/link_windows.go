@@ -12,8 +12,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func createSymlink(target, link string) error { return os.Symlink(target, link) }
-
 func createJunction(target, link string) (err error) {
 	if !filepath.IsAbs(target) || len(filepath.VolumeName(target)) != 2 {
 		return fmt.Errorf("junction %s: target %s is not an absolute path on a drive", link, target)

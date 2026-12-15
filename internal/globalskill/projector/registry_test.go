@@ -166,3 +166,12 @@ func TestTargetRegistry_ProfilesAreCopies(t *testing.T) {
 		t.Errorf("antigravity AllowedModes after a caller changed its copy = %v", got.AllowedModes)
 	}
 }
+
+func TestTargetRegistry_ALinkLoopOnASkillsDirFailsClosed(t *testing.T) {
+	home := testHome(t)
+	makeSymlink(t, filepath.Join(home, ".claude-b"), filepath.Join(home, ".claude"))
+	makeSymlink(t, filepath.Join(home, ".claude"), filepath.Join(home, ".claude-b"))
+	if _, err := NewTargetRegistry(home, nil); err == nil {
+		t.Error("NewTargetRegistry with ~/.claude in a link loop = nil error")
+	}
+}

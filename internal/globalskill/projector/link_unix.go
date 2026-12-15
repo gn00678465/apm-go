@@ -2,12 +2,7 @@
 
 package projector
 
-import (
-	"fmt"
-	"os"
-)
-
-func createSymlink(target, link string) error { return os.Symlink(target, link) }
+import "fmt"
 
 func createJunction(target, link string) error {
 	return fmt.Errorf("junction %s: directory junctions exist only on Windows", link)

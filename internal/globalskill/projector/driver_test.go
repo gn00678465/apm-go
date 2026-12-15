@@ -398,3 +398,11 @@ func TestDriver_RejectsBadRequests(t *testing.T) {
 		t.Errorf("a refused request created ~/.claude: %v", err)
 	}
 }
+
+func TestNewDriver_DefaultProbeMatchesWhatTheAccountCanDo(t *testing.T) {
+	dir := t.TempDir()
+	can := os.Symlink(dir, filepath.Join(dir, "l")) == nil
+	if got := NewDriver(mustRegistry(t, testHome(t)), nil).canSymlink; got != can {
+		t.Errorf("the default probe says %v, os.Symlink in a temporary directory says %v", got, can)
+	}
+}
