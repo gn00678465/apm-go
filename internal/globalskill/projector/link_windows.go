@@ -100,3 +100,5 @@ func probeSymlink() bool {
 	defer os.RemoveAll(dir)
 	return os.Symlink(dir, filepath.Join(dir, "l")) == nil
 }
+
+func renameReplaces(TargetState, Mode) bool { return false }

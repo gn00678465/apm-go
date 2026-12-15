@@ -32,7 +32,7 @@ func stageCopy(source, dst string) (Digest, error) {
 	return want, nil
 }
 
-func discard(path string) error {
+func (d Driver) discard(path string) error {
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -40,10 +40,10 @@ func discard(path string) error {
 	case err != nil:
 		return err
 	case info.Mode()&fs.ModeSymlink != 0:
-		return os.Remove(path)
+		return d.remove(path)
 	case info.IsDir():
-		return os.RemoveAll(path)
+		return d.removeAll(path)
 	default:
-		return os.Remove(path)
+		return d.remove(path)
 	}
 }

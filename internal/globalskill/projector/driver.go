@@ -14,13 +14,16 @@ type Driver struct {
 	canSymlink bool
 	symlink    func(target, link string) error
 	junction   func(target, link string) error
+	rename     func(from, to string) error
+	remove     func(path string) error
+	removeAll  func(path string) error
 }
 
 func NewDriver(r TargetRegistry, symlinkProbe func() bool) Driver {
 	if symlinkProbe == nil {
 		symlinkProbe = probeSymlink
 	}
-	return Driver{registry: r, canSymlink: symlinkProbe(), symlink: os.Symlink, junction: createJunction}
+	return Driver{registry: r, canSymlink: symlinkProbe(), symlink: os.Symlink, junction: createJunction, rename: os.Rename, remove: os.Remove, removeAll: os.RemoveAll}
 }
 
 type Request struct {
@@ -76,27 +79,28 @@ func (d Driver) Project(req Request) (Result, error) {
 	fresh := filepath.Join(stage, "new")
 	b, err := d.build(profile.AllowedModes, src, fresh)
 	if err != nil {
-		return res, errors.Join(err, os.Remove(stage))
+		return res, errors.Join(err, d.remove(stage))
 	}
 	res.Fallback = b.fallback
 	old := filepath.Join(stage, "old")
-	if c.State != Absent {
-		if err := os.Rename(dst, old); err != nil {
-			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), discard(fresh), os.Remove(stage))
+	movedAside := c.State != Absent && !renameReplaces(c.State, b.mode)
+	if movedAside {
+		if err := d.rename(dst, old); err != nil {
+			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.discard(fresh), d.remove(stage))
 		}
 	}
-	if err := os.Rename(fresh, dst); err != nil {
+	if err := d.rename(fresh, dst); err != nil {
 		err = fmt.Errorf("put the new %s in place at %s: %w", b.mode, dst, err)
-		if c.State != Absent {
-			if rerr := os.Rename(old, dst); rerr != nil {
+		if movedAside {
+			if rerr := d.rename(old, dst); rerr != nil {
 				res.Leftover = stage
-				return res, errors.Join(err, fmt.Errorf("restore %s from %s: %w", dst, old, rerr))
+				return res, errors.Join(err, fmt.Errorf("restore %s from %s: %w", dst, old, rerr), d.discard(fresh))
 			}
 		}
-		return res, errors.Join(err, discard(fresh), os.Remove(stage))
+		return res, errors.Join(err, d.discard(fresh), d.remove(stage))
 	}
 	res.Mode, res.SourceHash, res.Changed = b.mode, b.hash, true
-	if discard(old) != nil || os.Remove(stage) != nil {
+	if d.discard(old) != nil || d.remove(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
@@ -119,7 +123,7 @@ func (d Driver) Remove(req Request) (Result, error) {
 	case Absent:
 		return res, nil
 	case LinkToSource, ForeignLink, RealFile:
-		if err := os.Remove(dst); err != nil {
+		if err := d.remove(dst); err != nil {
 			return res, err
 		}
 		res.Changed = true
@@ -130,11 +134,11 @@ func (d Driver) Remove(req Request) (Result, error) {
 		return res, err
 	}
 	old := filepath.Join(stage, "old")
-	if err := os.Rename(dst, old); err != nil {
-		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), os.Remove(stage))
+	if err := d.rename(dst, old); err != nil {
+		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.remove(stage))
 	}
 	res.Changed = true
-	if discard(old) != nil || os.Remove(stage) != nil {
+	if d.discard(old) != nil || d.remove(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
@@ -169,7 +173,7 @@ func (d Driver) build(allowed []Mode, src, fresh string) (built, error) {
 			return built{mode: m, hash: h, fallback: errors.Join(tried...)}, nil
 		}
 		tried = append(tried, fmt.Errorf("%s: %w", m, err))
-		if derr := discard(fresh); derr != nil {
+		if derr := d.discard(fresh); derr != nil {
 			return built{}, errors.Join(append(tried, derr)...)
 		}
 	}
