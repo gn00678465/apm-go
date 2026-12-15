@@ -299,12 +299,107 @@ func TestCheckDuplicateKeys_NamesTheObject(t *testing.T) {
 		{`{"discovered": [[], {"id": "d", "id": "e"}]}`, `key "id" appears twice in discovered[1]`},
 		{`{"a": {"k": 1}, "b": {"k": 1}, "c": [{"k": 1}, {"k": 2}]}`, ``},
 	} {
-		err := checkDuplicateKeys([]byte(tt.data))
+		err := checkKeys([]byte(tt.data), nil)
 		switch {
 		case tt.want == "" && err != nil:
-			t.Errorf("checkDuplicateKeys(%s) = %v, want nil", tt.data, err)
+			t.Errorf("checkKeys(%s, nil) = %v, want nil", tt.data, err)
 		case tt.want != "" && (err == nil || err.Error() != tt.want):
-			t.Errorf("checkDuplicateKeys(%s) = %v, want %q", tt.data, err, tt.want)
+			t.Errorf("checkKeys(%s, nil) = %v, want %q", tt.data, err, tt.want)
+		}
+	}
+}
+
+func TestStateStore_RejectsFieldNamesInAnotherCase(t *testing.T) {
+	good, err := os.ReadFile(filepath.Join("testdata", "state_example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := string(good)
+	for _, tt := range []struct{ name, data, key string }{
+		{"review: skills overwritten by SKILLS", `{"schema_version":1,"skills":{"a":{"status":"ok","update_status":"unknown","source_revision":"one"}},"SKILLS":null}`, "SKILLS"},
+		{"review: schema_version overwritten by SCHEMA_VERSION", `{"schema_version":2,"SCHEMA_VERSION":1,"skills":{}}`, "SCHEMA_VERSION"},
+		{"review: source_revision overwritten by SOURCE_REVISION", `{"schema_version":1,"skills":{"a":{"status":"ok","update_status":"unknown","source_revision":"one","SOURCE_REVISION":"two"}}}`, "SOURCE_REVISION"},
+		{"schema_version only in another case", `{"SCHEMA_VERSION":1,"skills":{}}`, "SCHEMA_VERSION"},
+		{"top level", strings.Replace(example, `"discovered": []`, `"Discovered": []`, 1), "Discovered"},
+		{"top level projections", strings.Replace(example, `"projections": {`, `"Projections": {`, 1), "Projections"},
+		{"skill", strings.Replace(example, `"source_revision": "9f8e7d6c",`, `"Source_Revision": "9f8e7d6c",`, 1), "Source_Revision"},
+		{"skill revisions", strings.Replace(example, `"revisions": [`, `"REVISIONS": [`, 1), "REVISIONS"},
+		{"revision", strings.Replace(example, `"resolved_ref": "v1.0.0",`, `"resolved_ref": "v1.0.0", "RESOLVED_REF": "v9",`, 1), "RESOLVED_REF"},
+		{"projection", strings.Replace(example, `"mode": "symlink",`, `"mode": "symlink", "Mode": "copy",`, 1), "Mode"},
+		{"discovered", strings.Replace(example, `"discovered": []`, `"discovered": [{"id": "d", "ID": "e", "target": "claude", "found_path": "", "name_guess": "", "fingerprint": ""}]`, 1), "ID"},
+		{"discovered imported_skill_id", strings.Replace(example, `"discovered": []`, `"discovered": [{"id": "d", "target": "claude", "found_path": "", "name_guess": "", "fingerprint": "", "Imported_Skill_ID": "x"}]`, 1), "Imported_Skill_ID"},
+		{"skill key with a long s", strings.Replace(example, `"source_revision": "9f8e7d6c",`, `"source_revision": "9f8e7d6c", "\u017fource_revision": "x",`, 1), "\u017fource_revision"},
+		{"top-level key with the Kelvin sign", strings.Replace(example, `"discovered": []`, `"discovered": [], "s\u212aills": null`, 1), "s\u212aills"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.data == example {
+				t.Fatal("the case did not change the example")
+			}
+			p := testPaths(t)
+			if err := os.MkdirAll(p.Root(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p.StateFile(), []byte(tt.data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := NewStateStore(p).Load()
+			var corrupt *CorruptStateError
+			if !errors.As(err, &corrupt) {
+				t.Fatalf("Load() = %v, want a *CorruptStateError", err)
+			}
+			if !strings.Contains(err.Error(), fmt.Sprintf("%q", tt.key)) || !strings.Contains(err.Error(), p.StateFile()) {
+				t.Errorf("Load() = %v, want an error naming %s and the key %q", err, p.StateFile(), tt.key)
+			}
+		})
+	}
+}
+
+func TestCheckFieldNames_NamesTheObject(t *testing.T) {
+	for _, tt := range []struct{ data, want string }{
+		{`{"Skills": {}}`, `unknown field "Skills" at the top level; field names are case-sensitive, want "skills"`},
+		{`{"skills": {"x": {"STATUS": "ok"}}}`, `unknown field "STATUS" in skills.x; field names are case-sensitive, want "status"`},
+		{`{"skills": {"x": {"revisions": [{"rev": "r"}, {"Rev": "s"}]}}}`, `unknown field "Rev" in skills.x.revisions[1]; field names are case-sensitive, want "rev"`},
+		{`{"projections": {"claude:x": {"modes": "copy"}}}`, `unknown field "modes" in projections.claude:x`},
+		{`{"discovered": [{"id": "d", "Target": "claude"}]}`, `unknown field "Target" in discovered[0]; field names are case-sensitive, want "target"`},
+		{`{"skills": {"X": {"status": "ok"}, "x": {"status": "ok"}}, "projections": {"claude:X": {}, "claude:x": {}}}`, ``},
+		{`{"skills": {"x": {"last_checked_at": "2026-12-15T08:30:00Z", "last_check_error": null, "revisions": null}}}`, ``},
+	} {
+		err := checkKeys([]byte(tt.data), reflect.TypeFor[stateFile]())
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("checkKeys(%s) = %v, want nil", tt.data, err)
+		case tt.want != "" && (err == nil || err.Error() != tt.want):
+			t.Errorf("checkKeys(%s) = %v, want %q", tt.data, err, tt.want)
+		}
+	}
+}
+
+func TestCheckKeys_FollowsTheGoType(t *testing.T) {
+	type nested struct {
+		Ptr   *SkillRevision            `json:"ptr"`
+		List  []*SkillRevision          `json:"list"`
+		ByKey map[string]*SkillRevision `json:"by_key"`
+		At    time.Time                 `json:"at"`
+		Key   ProjectionKey             `json:"key"`
+		Plain string
+		Gone  string `json:"-"`
+	}
+	typ := reflect.TypeFor[nested]()
+	for _, tt := range []struct{ data, want string }{
+		{`{"ptr": {"Rev": "r"}}`, `unknown field "Rev" in ptr; field names are case-sensitive, want "rev"`},
+		{`{"list": [null, {"REV": "r"}]}`, `unknown field "REV" in list[1]; field names are case-sensitive, want "rev"`},
+		{`{"by_key": {"A": {"Commit": "c"}}}`, `unknown field "Commit" in by_key.A; field names are case-sensitive, want "commit"`},
+		{`{"plain": "x"}`, `unknown field "plain" at the top level; field names are case-sensitive, want "Plain"`},
+		{`{"Gone": "x"}`, `unknown field "Gone" at the top level`},
+		{`{"ptr": {"rev": "r"}, "list": [{"commit": "c"}], "by_key": {"A": {"Commit2": 1}}}`, `unknown field "Commit2" in by_key.A`},
+		{`{"ptr": null, "list": [], "by_key": {"A": {"rev": "r", "object_path": "o"}}, "at": {"X": 1}, "key": {"Y": 2}, "Plain": "x"}`, ``},
+	} {
+		err := checkKeys([]byte(tt.data), typ)
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("checkKeys(%s) = %v, want nil", tt.data, err)
+		case tt.want != "" && (err == nil || err.Error() != tt.want):
+			t.Errorf("checkKeys(%s) = %v, want %q", tt.data, err, tt.want)
 		}
 	}
 }

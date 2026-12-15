@@ -218,6 +218,12 @@ func TestConfigStore_RejectsBadFiles(t *testing.T) {
 		{"duplicate target", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [a]}\n  claude: {skills: []}\n", "appears twice", false},
 		{"duplicate target field", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {enabled: true, enabled: false}\n", "appears twice", false},
 		{"scenarios not a mapping", "schema_version: 1\nscenarios: [x]\n", "scenarios", false},
+		{"top-level key in another case", "schema_version: 1\nSKILLS: {}\n", `unknown key "SKILLS"`, false},
+		{"schema_version in another case", "SCHEMA_VERSION: 1\n", `unknown key "SCHEMA_VERSION"`, false},
+		{"schema_version and a variant", "schema_version: 2\nSchema_Version: 1\n", `unknown key "Schema_Version"`, false},
+		{"skill key in another case", "schema_version: 1\nskills:\n  a:\n    Name: b\n    source: {type: git, ref: r}\n", `unknown key "Name"`, false},
+		{"source key in another case", "schema_version: 1\nskills:\n  a:\n    source: {type: git, ref: r, REF: s}\n", `unknown key "REF"`, false},
+		{"target key in another case", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {Enabled: false}\n", `unknown key "Enabled"`, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := testPaths(t)
