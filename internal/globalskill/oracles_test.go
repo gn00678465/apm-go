@@ -49,6 +49,9 @@ const (
 	opEditSource
 	opNest
 	opLoop
+	opBusy
+	opSaveFail
+	opHashless
 )
 
 var opNames = map[opKind]string{
@@ -57,7 +60,7 @@ var opNames = map[opKind]string{
 	opTamperDelete: "tamper-delete", opTamperUser: "tamper-user-entry", opSymFail: "symlink-failure", opTargetFail: "target-failure",
 	opReinstall: "reinstall-other-source", opMove: "move-skills-dir", opRemoveFail: "remove-failure",
 	opAlias: "skills-dir-through-link", opEditSource: "edit-source-then-install", opNest: "skills-dir-under-a-reserved-place",
-	opLoop: "unrelated-record-loops",
+	opLoop: "unrelated-record-loops", opBusy: "content-unreadable", opSaveFail: "state-save-failure", opHashless: "drop-copy-source-hash",
 }
 
 type oOp struct {
@@ -80,6 +83,10 @@ type oOp struct {
 	Layers   int
 	Parent   bool
 	Upper    bool
+	Explicit bool
+	N        int
+	Rev      int
+	RevID    string
 }
 
 var oAnchors = []string{"entry", "entry", "pending", "object", "link-source", "store"}
@@ -131,7 +138,19 @@ func (o oOp) String() string {
 		s += fmt.Sprintf(", then %s of that skill --target %s (source %d), then the skills directory back", opNames[o.Then], strings.Join(o.Targets, ","), o.Src)
 	case opLoop:
 		s += fmt.Sprintf(" %s moves to its other skills directory and the one it leaves becomes a link to itself, then install %s --target %s (source %d), then both back", o.Target, o.Skill, strings.Join(o.Targets, ","), o.Src)
-	case opUpgrade, opRollback, opUninstall:
+	case opBusy, opSaveFail, opHashless:
+		what := map[opKind]string{opBusy: "the content of %s's copies apm-go recorded cannot be read", opSaveFail: "commit %[2]d of state.json fails on %[1]s", opHashless: "the source_hash of a copy record on %s is gone"}[o.Kind]
+		s = opNames[o.Kind] + ": " + fmt.Sprintf(what, o.Target, o.N)
+		if o.Kind == opHashless && o.Fail {
+			s += " (a pending one when there is one)"
+		}
+		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then the fault is gone and a reconcile runs", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src)
+	case opRollback:
+		s += " " + o.Skill
+		if o.Explicit {
+			s += fmt.Sprintf(" --rev <a revision that is not the previous one, pick %d>", o.Keep)
+		}
+	case opUpgrade, opUninstall:
 		s += " " + o.Skill
 	case opGC:
 		s += fmt.Sprintf(" --keep %d", o.Keep)
@@ -186,6 +205,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		{opInstall, 14}, {opEnable, 10}, {opDisable, 10}, {opUpgrade, 8}, {opUpstream, 8}, {opRollback, 7},
 		{opUninstall, 5}, {opGC, 6}, {opDoctor, 8}, {opTamperDelete, 7}, {opTamperUser, 7}, {opSymFail, 5}, {opTargetFail, 5},
 		{opReinstall, 5}, {opMove, 5}, {opRemoveFail, 4}, {opAlias, 4}, {opEditSource, 5}, {opNest, 9}, {opLoop, 3},
+		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4},
 	}
 	total := 0
 	for _, w := range weights {
@@ -253,6 +273,20 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.Src = rng.IntN(oSources)
 		case opRemoveFail:
 			op.On = rng.IntN(3) == 0
+		case opBusy:
+			op.Then = []opKind{opDisable, opUninstall, opMove, opUpgrade, opRollback, opDoctor, opEnable}[rng.IntN(7)]
+			op.Targets = []string{op.Target}
+		case opSaveFail:
+			op.Then = []opKind{opInstall, opEnable, opDisable, opUpgrade, opRollback, opMove}[rng.IntN(6)]
+			op.N = 1 + rng.IntN(3)
+			op.Targets = pickTargets()
+		case opHashless:
+			op.Then = []opKind{opDisable, opUpgrade, opUninstall, opMove, opEnable, opRollback, opDoctor}[rng.IntN(7)]
+			op.Fail = rng.IntN(2) == 0
+			op.Targets = []string{op.Target}
+		case opRollback:
+			op.Explicit = rng.IntN(2) == 0
+			op.Keep = rng.IntN(3)
 		case opUninstall:
 			op.Force = rng.IntN(10) == 0
 		case opGC:
@@ -315,6 +349,8 @@ type oWorld struct {
 	objectsSeen                   map[string]string
 	gitS2                         bool
 	userSeq                       int
+	unproven                      map[dKey]string
+	canBusy                       bool
 	nestRan                       string
 	nestSeq                       int
 	loopRan                       bool
@@ -457,8 +493,10 @@ func newWorld(parent string, h oHistory) (*oWorld, error) {
 		base: base, home: filepath.Join(base, "home"), srcRoot: filepath.Join(base, "src"), userRoot: filepath.Join(base, "user"),
 		symOK: true, failing: map[string]bool{}, rmFailing: map[string]bool{}, dir: map[string]int{}, clock: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
 		users: map[string]string{}, userKinds: map[string]string{}, objectsSeen: map[string]string{}, gitS2: h.gitS2,
+		unproven: map[dKey]string{},
 	}
 	w.canSym = canMakeSymlinks(base)
+	w.canBusy = canHoldUnreadable(base)
 	w.m = newModel(runtime.GOOS == "windows", w.canSym)
 	if err := writeFiles(filepath.Join(w.home, ".agents", "skills"), map[string]string{"s1/SKILL.md": "shared s1\n", "other/SKILL.md": "shared other\n"}); err != nil {
 		return nil, err
@@ -659,6 +697,7 @@ func (w *oWorld) applyEnv(op oOp) error {
 		if err := removeEntry2(p); err != nil {
 			return err
 		}
+		delete(w.unproven, k)
 		delete(w.users, p)
 		w.m.disk[k] = mEntry{}
 	case opTamperUser:
@@ -674,6 +713,7 @@ func (w *oWorld) applyEnv(op oOp) error {
 		if err := removeEntry2(p); err != nil {
 			return err
 		}
+		delete(w.unproven, k)
 		if err := w.makeUser(k, kind); err != nil {
 			return err
 		}
@@ -1005,7 +1045,7 @@ func (w *oWorld) runSUT(op oOp) error {
 			err = errors.Join(err, u.Err)
 		}
 	case opRollback:
-		_, err = w.svc.Rollback(id, "")
+		_, err = w.svc.Rollback(id, projector.Digest(op.RevID))
 	case opUninstall:
 		_, err = w.svc.Uninstall(id, op.Force)
 	case opGC:
@@ -1135,12 +1175,14 @@ type oLedger struct {
 		TargetPath string  `json:"target_path"`
 		SourcePath string  `json:"source_path"`
 		Mode       string  `json:"mode"`
+		SourceHash string  `json:"source_hash"`
 		Status     string  `json:"status"`
 		LastError  *string `json:"last_error"`
 		Pending    *struct {
 			TargetPath string `json:"target_path"`
 			SourcePath string `json:"source_path"`
 			Mode       string `json:"mode"`
+			SourceHash string `json:"source_hash"`
 		} `json:"pending"`
 	} `json:"projections"`
 	Discovered []struct {
@@ -1247,6 +1289,12 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 				continue
 			}
 			bad("Law 3 (No-Clobber Safety): %s changed the user's entry %s without --force: was %q, now %q", op, p, fp, got)
+		}
+	}
+	for k, fp := range w.unproven {
+		p := w.pathAt(k)
+		if got := fingerprint(p); got != fp && !forcedScope[p] {
+			bad("Law 3 (No-Clobber Safety): %s changed %s, a copy whose ledger record lost its source_hash, without --force: was %q, now %q", op, p, fp, got)
 		}
 	}
 	allowed := map[string]bool{}
@@ -1459,6 +1507,34 @@ func unionKeys(a, b map[string]string) []string {
 	return out
 }
 
+func (w *oWorld) recordDiffs(led oLedger) []string {
+	var v []string
+	for _, k := range w.m.keysFor() {
+		key := k.t + ":" + k.s
+		rec, has := led.Projections[key]
+		mrec, mhas := w.m.recs[k]
+		switch {
+		case has != mhas:
+			v = append(v, fmt.Sprintf("reference model: projection %s in state.json: %v, the model expects one: %v", key, has, mhas))
+		case has:
+			got := mRec{dir: w.dirOf(k, rec.TargetPath), version: w.recordVersion(k.s, rec.SourcePath), mode: rec.Mode, status: rec.Status, nohash: rec.Mode == "copy" && rec.SourceHash == ""}
+			if p := rec.Pending; p != nil {
+				got.pend, got.pdir, got.pver, got.pmode, got.pnohash = true, w.dirOf(k, p.TargetPath), w.recordVersion(k.s, p.SourcePath), p.Mode, p.Mode == "copy" && p.SourceHash == ""
+			}
+			if got.unproven() {
+				got.status = "conflict"
+			}
+			if mrec.status != "ok" && got.version != mrec.version {
+				v = append(v, fmt.Sprintf("Law 4 (Immutable Upgrade & Rollback): the failed projection %s records v%d, it has to keep v%d until a rerun converges", key, got.version, mrec.version))
+			}
+			if got != mrec {
+				v = append(v, fmt.Sprintf("reference model: projection %s is %+v, the model expects %+v", key, got, mrec))
+			}
+		}
+	}
+	return v
+}
+
 func (w *oWorld) compareModel(led oLedger) []string {
 	var v []string
 	bad := func(format string, args ...any) { v = append(v, "reference model: "+fmt.Sprintf(format, args...)) }
@@ -1474,25 +1550,8 @@ func (w *oWorld) compareModel(led oLedger) []string {
 				bad("%s is %s, the model expects %s", w.pathAt(at), entryString(o.entry), entryString(want))
 			}
 		}
-		key := k.t + ":" + k.s
-		rec, has := led.Projections[key]
-		mrec, mhas := m.recs[k]
-		switch {
-		case has != mhas:
-			bad("projection %s in state.json: %v, the model expects one: %v", key, has, mhas)
-		case has:
-			got := mRec{dir: w.dirOf(k, rec.TargetPath), version: w.recordVersion(k.s, rec.SourcePath), mode: rec.Mode, status: rec.Status}
-			if p := rec.Pending; p != nil {
-				got.pend, got.pdir, got.pver, got.pmode = true, w.dirOf(k, p.TargetPath), w.recordVersion(k.s, p.SourcePath), p.Mode
-			}
-			if mrec.status != "ok" && got.version != mrec.version {
-				v = append(v, fmt.Sprintf("Law 4 (Immutable Upgrade & Rollback): the failed projection %s records v%d, it has to keep v%d until a rerun converges", key, got.version, mrec.version))
-			}
-			if got != mrec {
-				bad("projection %s is %+v, the model expects %+v", key, got, mrec)
-			}
-		}
 	}
+	v = append(v, w.recordDiffs(led)...)
 	for _, s := range oSkills {
 		var got []int
 		entries, _ := os.ReadDir(filepath.Join(w.objectsDir(), s))
@@ -1672,8 +1731,24 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 			if err := w.applyEnv(op); err != nil {
 				return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 			}
+		case opBusy, opSaveFail, opHashless:
+			then, wantThen, msgs, err := w.runComposite(op, nests)
+			sutErr, want = err, wantThen
+			msgs = append(msgs, w.checkStep(then, sutErr, want, before, agentsBefore, fetches)...)
+			if sutErr != nil && want.err && op.Kind == opSaveFail && then.reconciles() && len(want.scope) > 0 {
+				msgs = append(msgs, w.checkSecondReconcile(then, want.scope)...)
+			}
+			w.pruneUnproven()
+			if len(msgs) > 0 {
+				return &oFailure{step: i, msgs: msgs}, i + 1, nil
+			}
+			continue
 		default:
 			w.nestRan, w.loopRan = "", false
+			w.pickRollback(&op)
+			if nests != nil && op.RevID != "" {
+				nests["rollback-explicit"]++
+			}
 			sutErr = w.runSUT(op)
 			want = w.m.apply(op)
 			if nests != nil && w.nestRan != "" {
@@ -1684,7 +1759,9 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 				nests["unrelated-loop"]++
 			}
 		}
-		if msgs := w.checkStep(op, sutErr, want, before, agentsBefore, fetches); len(msgs) > 0 {
+		msgs := w.checkStep(op, sutErr, want, before, agentsBefore, fetches)
+		w.pruneUnproven()
+		if len(msgs) > 0 {
 			return &oFailure{step: i, msgs: msgs}, i + 1, nil
 		}
 	}
@@ -1782,11 +1859,194 @@ func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 		}
 	}
 	var kinds []string
-	for k := opInstall; k <= opLoop; k++ {
+	for k := opInstall; k <= opHashless; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
 	for _, k := range slices.Sorted(maps.Keys(nests)) {
 		kinds = append(kinds, fmt.Sprintf("ran:%s=%d", k, nests[k]))
 	}
 	t.Logf("seed=%d histories=%d steps=%d symlinks=%v elapsed=%s ops: %s", seed, histories, ran, canMakeSymlinks(parent), time.Since(start).Round(time.Millisecond), strings.Join(kinds, " "))
+}
+
+func canHoldUnreadable(dir string) bool {
+	p := filepath.Join(dir, "probe-busy")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		return false
+	}
+	defer os.Remove(p)
+	release, err := holdUnreadable(p)
+	if err != nil {
+		return false
+	}
+	_, readErr := os.ReadFile(p)
+	return release() == nil && readErr != nil
+}
+
+var errCommitFault = errors.New("injected failure: state.json cannot be written")
+
+func (w *oWorld) thenOp(op oOp, s string) oOp {
+	t := oOp{Kind: op.Then, Skill: s, Targets: op.Targets, Src: op.Src, Target: op.Target}
+	if t.Kind == opDoctor {
+		t.Fix = true
+	}
+	return t
+}
+
+func (w *oWorld) pickRollback(op *oOp) {
+	if op.Kind != opRollback || !op.Explicit {
+		return
+	}
+	revs := w.m.explicitRevs(op.Skill)
+	if len(revs) == 0 {
+		return
+	}
+	led, err := w.ledger()
+	if err != nil {
+		return
+	}
+	want := revs[op.Keep%len(revs)]
+	for _, r := range led.Skills[op.Skill].Revisions {
+		if readVersion(filepath.Join(w.objectsDir(), op.Skill, r.Rev), op.Skill) == want {
+			op.Rev, op.RevID = want, r.Rev
+			return
+		}
+	}
+}
+
+func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []string, error) {
+	var v []string
+	switch op.Kind {
+	case opBusy:
+		s, locks := w.m.lockable(op.Target, op.Skill)
+		then := w.thenOp(op, s)
+		w.pickRollback(&then)
+		var releases []func() error
+		if w.canBusy {
+			for _, k := range locks {
+				release, err := holdUnreadable(filepath.Join(w.pathAt(k), "SKILL.md"))
+				if err != nil {
+					v = append(v, fmt.Sprintf("the harness cannot make %s unreadable: %v", w.pathAt(k), err))
+					continue
+				}
+				releases = append(releases, release)
+				w.m.busy[k] = true
+			}
+		}
+		if nests != nil && len(releases) > 0 {
+			nests["busy-locked"]++
+			nests["busy-then-"+opNames[then.Kind]]++
+		}
+		sutErr := w.runSUT(then)
+		want := w.m.apply(then)
+		if led, err := w.ledger(); err != nil {
+			v = append(v, fmt.Sprintf("state.json cannot be read while the content is unreadable: %v", err))
+		} else {
+			for _, d := range w.recordDiffs(led) {
+				v = append(v, "while the content cannot be read: "+d)
+			}
+		}
+		for _, release := range releases {
+			if err := release(); err != nil {
+				v = append(v, fmt.Sprintf("release the unreadable content: %v", err))
+			}
+		}
+		w.m.busy = map[dKey]bool{}
+		return then, w.recover(then, want, &v), v, sutErr
+	case opSaveFail:
+		then := w.thenOp(op, op.Skill)
+		w.pickRollback(&then)
+		count := 0
+		w.svc.commitFault = func() error {
+			count++
+			if count == op.N {
+				return errCommitFault
+			}
+			return nil
+		}
+		sutErr := w.runSUT(then)
+		w.svc.commitFault = nil
+		want := w.m.apply(then)
+		if count >= op.N {
+			want.err = true
+			if nests != nil {
+				nests["save-failure-fired"]++
+				nests["save-failure-then-"+opNames[then.Kind]]++
+			}
+			if !errors.Is(sutErr, errCommitFault) {
+				v = append(v, fmt.Sprintf("%s did not report the failed write of state.json: %v", then, sutErr))
+			}
+		}
+		return then, w.recover(then, want, &v), v, sutErr
+	}
+	s, at, pending := w.m.hashless(op.Target, op.Skill, op.Fail)
+	if s == "" {
+		s = op.Skill
+	} else {
+		k := mKey{op.Target, s}
+		if err := w.dropHash(k, pending); err != nil {
+			v = append(v, err.Error())
+		}
+		rec := w.m.recs[k]
+		if pending {
+			rec.pnohash = true
+		} else {
+			rec.nohash = true
+		}
+		rec.status = "conflict"
+		w.m.recs[k] = rec
+		w.unproven[at] = fingerprint(w.pathAt(at))
+		if nests != nil {
+			nests["hashless-"+map[bool]string{false: "main", true: "pending"}[pending]]++
+		}
+	}
+	then := w.thenOp(op, s)
+	w.pickRollback(&then)
+	sutErr := w.runSUT(then)
+	return then, w.m.apply(then), v, sutErr
+}
+
+func (w *oWorld) recover(then oOp, want mResult, v *[]string) mResult {
+	scope := union(want.scope, nil)
+	if !then.reconciles() || len(scope) == 0 && then.Kind == opDoctor {
+		return want
+	}
+	if _, err := w.svc.Reconcile(then.sutScope(scope), false); err != nil {
+		*v = append(*v, fmt.Sprintf("Law 1 (Idempotence): the reconcile after %s, once the fault is gone, failed: %v", then, err))
+	}
+	want.scope = union(want.scope, w.m.reconcile(then.modelScope(scope), false))
+	return want
+}
+
+func (w *oWorld) dropHash(k mKey, pending bool) error {
+	path := filepath.Join(w.home, ".apm", "global", "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	rec, _ := doc["projections"].(map[string]any)[k.t+":"+k.s].(map[string]any)
+	if pending {
+		rec, _ = rec["pending"].(map[string]any)
+	}
+	if rec == nil {
+		return fmt.Errorf("state.json has no record %s:%s to drop the source_hash of", k.t, k.s)
+	}
+	delete(rec, "source_hash")
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0o644)
+}
+
+func (w *oWorld) pruneUnproven() {
+	for k := range w.unproven {
+		rec, has := w.m.recs[mKey{k.t, k.s}]
+		if !has || !(rec.nohash && rec.mode == "copy" && rec.dir == k.d || rec.pend && rec.pnohash && rec.pmode == "copy" && rec.pdir == k.d) {
+			delete(w.unproven, k)
+		}
+	}
 }

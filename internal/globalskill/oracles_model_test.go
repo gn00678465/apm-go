@@ -48,9 +48,30 @@ type mRec struct {
 	pdir    int
 	pver    int
 	pmode   string
+	nohash  bool
+	pnohash bool
 }
 
-func (r mRec) pending() mRec { return mRec{dir: r.pdir, version: r.pver, mode: r.pmode} }
+func (r mRec) pending() mRec {
+	return mRec{dir: r.pdir, version: r.pver, mode: r.pmode, nohash: r.pnohash}
+}
+
+func (r mRec) unproven() bool {
+	return r.nohash && r.mode == "copy" || r.pend && r.pnohash && r.pmode == "copy"
+}
+
+func (r mRec) marked(status string) mRec {
+	if !r.unproven() {
+		r.status = status
+	}
+	return r
+}
+
+const (
+	pOK = iota
+	pConflict
+	pError
+)
 
 type mSkill struct {
 	link   bool
@@ -67,6 +88,7 @@ type model struct {
 	rmFailing  map[string]bool
 	alias      map[string]bool
 	nested     map[string]bool
+	busy       map[dKey]bool
 	cfg        map[string]bool
 	cfgSrc     map[string]int
 	enabled    map[string]map[string]bool
@@ -83,7 +105,7 @@ type model struct {
 func newModel(windows, canSym bool) *model {
 	m := &model{
 		windows: windows, canSym: canSym, symOK: true,
-		failing: map[string]bool{}, rmFailing: map[string]bool{}, alias: map[string]bool{}, nested: map[string]bool{}, cfg: map[string]bool{}, cfgSrc: map[string]int{}, enabled: map[string]map[string]bool{},
+		failing: map[string]bool{}, rmFailing: map[string]bool{}, alias: map[string]bool{}, nested: map[string]bool{}, busy: map[dKey]bool{}, cfg: map[string]bool{}, cfgSrc: map[string]int{}, enabled: map[string]map[string]bool{},
 		tEnabled: map[string]bool{}, dir: map[string]int{},
 		st: map[string]*mSkill{}, objects: map[string]map[int]bool{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
@@ -164,13 +186,17 @@ func (m *model) reconcile(in func(mKey) bool, force bool) []mKey {
 			keys = append(keys, k)
 		}
 	}
+	skip := func(k mKey) bool {
+		rec, has := m.recs[k]
+		return has && !force && rec.unproven()
+	}
 	for _, k := range keys {
-		if _, has := m.recs[k]; has && !m.desired(k) {
+		if _, has := m.recs[k]; has && !m.desired(k) && !skip(k) {
 			m.remove(k, force)
 		}
 	}
 	for _, k := range keys {
-		if m.desired(k) {
+		if m.desired(k) && !skip(k) {
 			m.project(k, force)
 		}
 	}
@@ -198,132 +224,149 @@ func matchesRecord(e mEntry, rec mRec) bool {
 	return e.kind == eOurs && e.version == rec.version && isLinkMode(e.mode) == isLinkMode(rec.mode)
 }
 
-func (m *model) unproject(k mKey, rec mRec, force bool) (removed bool) {
+func (m *model) unproject(k mKey, rec mRec, force bool) int {
+	if m.failing[k.t] || m.rmFailing[k.t] {
+		return pError
+	}
 	at := dKey{k.t, k.s, rec.dir}
 	e := m.disk[at]
-	if e.kind == eAbsent {
-		return true
-	}
-	if force || matchesRecord(e, rec) {
+	switch {
+	case e.kind == eAbsent:
+		return pOK
+	case force:
 		m.disk[at] = mEntry{}
-		return true
+		return pOK
+	case m.busy[at] && e.kind == eOurs && e.mode == "copy" && rec.mode == "copy":
+		return pError
+	case matchesRecord(e, rec):
+		m.disk[at] = mEntry{}
 	}
-	return false
+	return pOK
 }
 
 func (m *model) remove(k mKey, force bool) {
 	rec := m.recs[k]
-	if m.failing[k.t] || m.rmFailing[k.t] {
-		rec.status = "error"
-		m.recs[k] = rec
+	if rec.pend {
+		if m.unproject(k, rec.pending(), force) != pOK {
+			m.recs[k] = rec.marked("error")
+			return
+		}
+		rec.dropPending()
+	}
+	if m.unproject(k, rec, force) != pOK {
+		m.recs[k] = rec.marked("error")
 		return
 	}
-	if rec.pend {
-		m.unproject(k, rec.pending(), force)
-	}
-	m.unproject(k, rec, force)
 	delete(m.recs, k)
 }
 
-func (m *model) place(t string, e mEntry, ver int, rec *mRec, force bool) (mEntry, bool) {
+func (m *model) place(at dKey, ver int, rec *mRec, force bool) (mEntry, int) {
+	e := m.disk[at]
 	linkHere := e.kind == eOurs && isLinkMode(e.mode) && e.version == ver
+	fresh := mEntry{kind: eOurs, version: ver, mode: m.newMode(at.t)}
 	switch {
 	case e.kind == eAbsent:
-		return mEntry{kind: eOurs, version: ver, mode: m.newMode(t)}, true
-	case linkHere && m.allowed(t, e.mode):
-		return e, true
+		return fresh, pOK
+	case linkHere && m.allowed(at.t, e.mode):
+		return e, pOK
 	case linkHere, force:
-		return mEntry{kind: eOurs, version: ver, mode: m.newMode(t)}, true
+		return fresh, pOK
 	case rec == nil:
-		return e, false
+		return e, pConflict
 	case e.kind == eOurs && isLinkMode(e.mode) && isLinkMode(rec.mode) && e.version == rec.version:
-		return mEntry{kind: eOurs, version: ver, mode: m.newMode(t)}, true
+		return fresh, pOK
+	case m.busy[at] && e.kind == eOurs && e.mode == "copy" && rec.mode == "copy":
+		return e, pError
 	case e.kind == eOurs && e.mode == "copy" && rec.mode == "copy" && e.version == rec.version:
 		if e.version == ver {
-			return e, true
+			return e, pOK
 		}
-		return mEntry{kind: eOurs, version: ver, mode: m.newMode(t)}, true
+		return fresh, pOK
 	}
-	return e, false
+	return e, pConflict
 }
 
-func (r *mRec) dropPending() { r.pend, r.pdir, r.pver, r.pmode = false, 0, 0, "" }
+func (r *mRec) dropPending() { r.pend, r.pdir, r.pver, r.pmode, r.pnohash = false, 0, 0, "", false }
 
 func (m *model) project(k mKey, force bool) {
 	rec, has := m.recs[k]
-	fail := func(status string) {
+	fail := func(outcome int) {
 		if has {
-			rec.status = status
-			m.recs[k] = rec
+			m.recs[k] = rec.marked(map[int]string{pConflict: "conflict", pError: "error"}[outcome])
 		}
 	}
 	ver, ok := m.sourceVersion(k.s)
 	if !ok {
-		fail("error")
+		fail(pError)
 		return
 	}
 	at := m.here(k)
 	if m.failing[k.t] || at.d == dNested {
-		fail("error")
+		fail(pError)
 		return
 	}
-	if has && at.d == rec.dir {
-		e, ok := m.place(k.t, m.disk[at], ver, &rec, force)
-		if !ok {
-			fail("conflict")
-			return
-		}
-		m.disk[at] = e
-		next := mRec{dir: at.d, version: ver, mode: e.mode, status: "ok"}
-		if rec.pend {
-			next.pend, next.pdir, next.pver, next.pmode = true, rec.pdir, rec.pver, rec.pmode
-			if m.rmFailing[k.t] {
-				next.status = "error"
-				m.recs[k] = next
+	if has && rec.pend {
+		switch at.d {
+		case rec.dir:
+			if _, st := m.place(at, ver, &rec, force); st != pOK {
+				fail(st)
 				return
 			}
-			m.unproject(k, rec.pending(), force)
-			next.dropPending()
+			if m.unproject(k, rec.pending(), force) != pOK {
+				fail(pError)
+				return
+			}
+		case rec.pdir:
+			p := rec.pending()
+			if _, st := m.place(at, ver, &p, force); st != pOK {
+				if st == pConflict {
+					rec.dropPending()
+					m.recs[k] = rec
+				}
+				fail(st)
+				return
+			}
+			if m.unproject(k, rec, force) != pOK {
+				fail(pError)
+				return
+			}
+			status := rec.status
+			rec = p
+			rec.status = status
+			m.recs[k] = rec
+		default:
+			if _, st := m.place(at, ver, nil, force); st != pOK {
+				fail(st)
+				return
+			}
+			if m.unproject(k, rec.pending(), force) != pOK {
+				fail(pError)
+				return
+			}
 		}
-		m.recs[k] = next
-		return
-	}
-	if has && rec.pend && rec.pdir != at.d {
-		if _, ok := m.place(k.t, m.disk[at], ver, nil, force); !ok {
-			fail("conflict")
-			return
-		}
-		if m.rmFailing[k.t] {
-			fail("error")
-			return
-		}
-		m.unproject(k, rec.pending(), force)
 		rec.dropPending()
 		m.recs[k] = rec
 	}
+	inPlace := has && at.d == rec.dir
 	var recorded *mRec
-	if has && rec.pend {
-		p := rec.pending()
-		recorded = &p
+	if inPlace {
+		recorded = &rec
 	}
-	e, ok := m.place(k.t, m.disk[at], ver, recorded, force)
-	if !ok {
-		if recorded != nil {
-			rec.dropPending()
-		}
-		fail("conflict")
+	e, st := m.place(at, ver, recorded, force)
+	if st != pOK {
+		fail(st)
 		return
 	}
 	m.disk[at] = e
-	if has {
-		rec.pend, rec.pdir, rec.pver, rec.pmode = true, at.d, ver, e.mode
-		if m.rmFailing[k.t] {
-			fail("error")
+	next := mRec{dir: at.d, version: ver, mode: e.mode, status: "ok"}
+	if has && !inPlace {
+		rec.pend, rec.pdir, rec.pver, rec.pmode, rec.pnohash = true, at.d, ver, e.mode, false
+		if m.unproject(k, rec, force) != pOK {
+			fail(pError)
 			return
 		}
-		m.unproject(k, rec, force)
 	}
-	m.recs[k] = mRec{dir: at.d, version: ver, mode: e.mode, status: "ok"}
+	m.recs[k] = next
 }
 
 func (m *model) fetch(s string, fresh bool) {
@@ -440,13 +483,9 @@ func (m *model) apply(op oOp) mResult {
 			return r
 		}
 		sk := m.st[op.Skill]
-		start := slices.Index(sk.revs, sk.active) + 1
-		found := 0
-		for _, v := range sk.revs[start:] {
-			if v != sk.active && m.objects[op.Skill][v] {
-				found = v
-				break
-			}
+		found := m.previous(op.Skill)
+		if op.Rev != 0 {
+			found = op.Rev
 		}
 		if found == 0 {
 			r.err = true
@@ -517,6 +556,73 @@ func (m *model) apply(op oOp) mResult {
 		}
 	}
 	return r
+}
+
+func (m *model) previous(s string) int {
+	sk := m.st[s]
+	start := slices.Index(sk.revs, sk.active) + 1
+	for _, v := range sk.revs[start:] {
+		if v != sk.active && m.objects[s][v] {
+			return v
+		}
+	}
+	return 0
+}
+
+func (m *model) explicitRevs(s string) []int {
+	sk, ok := m.st[s]
+	if !ok || sk.link || !m.cfg[s] || sk.src != m.cfgSrc[s] {
+		return nil
+	}
+	prev := m.previous(s)
+	var out []int
+	for _, v := range sk.revs {
+		if v != sk.active && v != prev && m.objects[s][v] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (m *model) lockable(t string, first string) (string, []dKey) {
+	for _, s := range nestCandidates(first) {
+		rec, has := m.recs[mKey{t, s}]
+		if !has {
+			continue
+		}
+		var out []dKey
+		for _, r := range []mRec{rec, rec.pending()} {
+			if r.mode == "" {
+				continue
+			}
+			at := dKey{t, s, r.dir}
+			if e := m.disk[at]; e.kind == eOurs && e.mode == "copy" {
+				out = append(out, at)
+			}
+		}
+		if len(out) > 0 {
+			return s, out
+		}
+	}
+	return first, nil
+}
+
+func (m *model) hashless(t string, first string, pending bool) (string, dKey, bool) {
+	for _, s := range nestCandidates(first) {
+		rec, has := m.recs[mKey{t, s}]
+		if !has {
+			continue
+		}
+		mainOK := rec.mode == "copy" && !rec.nohash
+		pendOK := rec.pend && rec.pmode == "copy" && !rec.pnohash
+		switch {
+		case pending && pendOK, !mainOK && pendOK:
+			return s, dKey{t, s, rec.pdir}, true
+		case mainOK:
+			return s, dKey{t, s, rec.dir}, false
+		}
+	}
+	return "", dKey{}, false
 }
 
 func (m *model) preparePending(op oOp) mResult {
@@ -620,6 +726,7 @@ func (m *model) clone() *model {
 	c.rmFailing = cloneMap(m.rmFailing)
 	c.alias = cloneMap(m.alias)
 	c.nested = cloneMap(m.nested)
+	c.busy = cloneMap(m.busy)
 	c.cfg = cloneMap(m.cfg)
 	c.cfgSrc = cloneMap(m.cfgSrc)
 	c.enabled = map[string]map[string]bool{}
