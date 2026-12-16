@@ -102,9 +102,15 @@ run_gofmt() {
   silent gofmt -l $files
 }
 
+run_vet() {
+  go mod download >/dev/null 2>&1 || return 1
+  silent go vet ./...
+}
+
 run_staticcheck() {
   checks=$(sed -n 's/^checks *= *\[\(.*\)\].*/\1/p' staticcheck.conf | tr -d ' "')
   [ -n "$checks" ] || { echo "staticcheck.conf has no checks list"; return 2; }
+  go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" -version >/dev/null 2>&1 || return 1
   silent go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" -checks "$checks" ./...
 }
 
@@ -237,7 +243,7 @@ seed=$(date +%s)
 record "toolchain $GOTOOLCHAIN, shuffle seed $seed, race=${race:-0}, logs in $out"
 
 step gofmt run_gofmt
-step vet silent go vet ./...
+step vet run_vet
 step staticcheck run_staticcheck
 step build go build ./...
 step test run_test
