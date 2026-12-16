@@ -61,10 +61,9 @@ func newGlobalEnv(t *testing.T) *globalEnv {
 func (e *globalEnv) run(args ...string) (stdout, stderr string, code int) {
 	e.t.Helper()
 	root := buildRootCmdWith(e.deps)
-	root.SetArgs(args)
 	stderr = captureStderr(e.t, func() {
 		stdout = captureStdout(e.t, func() {
-			cmd, err := root.ExecuteC()
+			cmd, err := executeRoot(root, args)
 			if err != nil {
 				code = renderRootError(cmd, err)
 			}

@@ -91,7 +91,7 @@ func renderRootError(cmd *cobra.Command, err error) int {
 func main() {
 	ux.Init()
 	root := buildRootCmd()
-	cmd, err := root.ExecuteC()
+	cmd, err := executeRoot(root, os.Args[1:])
 	if err != nil {
 		os.Exit(renderRootError(cmd, err))
 	}

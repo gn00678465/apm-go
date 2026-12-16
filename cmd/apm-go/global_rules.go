@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/apm-go/apm/internal/globalskill"
@@ -39,26 +41,28 @@ func updateBridgeFlags() []string { return []string{"global"} }
 func uninstallBridgeFlags() []string { return []string{"global"} }
 
 func checkBridgeFlags(cmd *cobra.Command, allowed, args []string) error {
-	var refused []string
-	var err error
+	var names, refused []string
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		if err != nil || slices.Contains(allowed, f.Name) {
-			return
-		}
-		switch {
-		case cmd.Name() == "install" && f.Name == "mcp":
-			err = withUsageError(fmt.Errorf("--mcp cannot be used with --global: %s; nothing was changed", phase2Hint))
-		case cmd.Name() == "update" && f.Name == "dry-run":
-			err = withUsageError(fmt.Errorf("--dry-run cannot be used with --global; to check for updates without installing them, run '%s'", upgradeCheckHint(args)))
-		default:
+		names = append(names, f.Name)
+		if !slices.Contains(allowed, f.Name) {
 			refused = append(refused, "--"+f.Name)
 		}
 	})
-	if err != nil {
+	if err := bridgeFlagRefusal(cmd.Name(), names, args); err != nil {
 		return err
 	}
 	if len(refused) > 0 {
 		return withUsageError(fmt.Errorf("%s cannot be used with --global", strings.Join(refused, ", ")))
+	}
+	return nil
+}
+
+func bridgeFlagRefusal(cmdName string, names, args []string) error {
+	switch {
+	case cmdName == "install" && slices.Contains(names, "mcp"):
+		return withUsageError(fmt.Errorf("--mcp cannot be used with --global: %s; nothing was changed", phase2Hint))
+	case cmdName == "update" && slices.Contains(names, "dry-run"):
+		return withUsageError(fmt.Errorf("--dry-run cannot be used with --global; to check for updates without installing them, run '%s'", upgradeCheckHint(args)))
 	}
 	return nil
 }
@@ -103,12 +107,90 @@ func bridgeArgs(allowed []string, count func([]string) error, project cobra.Posi
 	}
 }
 
+type rawArgsKey struct{}
+
+func executeRoot(root *cobra.Command, args []string) (*cobra.Command, error) {
+	root.SetArgs(args)
+	return root.ExecuteContextC(context.WithValue(context.Background(), rawArgsKey{}, args))
+}
+
+type rawFlagScan struct {
+	global bool
+	names  []string
+	args   []string
+}
+
+func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
+	var r rawFlagScan
+	take := func(f *pflag.Flag, value string) {
+		r.names = append(r.names, f.Name)
+		if f.Name == "global" {
+			r.global, _ = strconv.ParseBool(value)
+		}
+	}
+	for i := 0; i < len(raw); i++ {
+		a := raw[i]
+		switch {
+		case a == "--":
+			return r
+		case strings.HasPrefix(a, "--"):
+			name, value, hasValue := strings.Cut(a[2:], "=")
+			f := fs.Lookup(name)
+			if f == nil {
+				continue
+			}
+			if !hasValue {
+				if f.NoOptDefVal != "" {
+					value = f.NoOptDefVal
+				} else if i+1 < len(raw) {
+					i++
+					value = raw[i]
+				}
+			}
+			take(f, value)
+		case len(a) > 1 && a[0] == '-':
+			for s := a[1:]; s != ""; {
+				f := fs.ShorthandLookup(s[:1])
+				if f == nil {
+					break
+				}
+				var value string
+				switch rest := s[1:]; {
+				case strings.HasPrefix(rest, "="):
+					value, s = rest[1:], ""
+				case f.NoOptDefVal != "":
+					value, s = f.NoOptDefVal, rest
+				case rest != "":
+					value, s = rest, ""
+				default:
+					s = ""
+					if i+1 < len(raw) {
+						i++
+						value = raw[i]
+					}
+				}
+				take(f, value)
+			}
+		default:
+			r.args = append(r.args, a)
+		}
+	}
+	return r
+}
+
 func bridgeFlagErrors(cmd *cobra.Command) {
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		if bridgeRequested(c) {
-			return bridgeUsageError(c, err)
+		raw, _ := c.Context().Value(rawArgsKey{}).([]string)
+		r := scanRawFlags(c.Flags(), raw)
+		if !r.global {
+			return err
 		}
-		return err
+		depth := len(strings.Fields(c.CommandPath())) - 1
+		args := r.args[min(depth, len(r.args)):]
+		if refusal := bridgeFlagRefusal(c.Name(), r.names, args); refusal != nil {
+			return bridgeUsageError(c, refusal)
+		}
+		return bridgeUsageError(c, err)
 	})
 }
 

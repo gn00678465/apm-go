@@ -360,3 +360,89 @@ func TestUpdateGlobalBridge_DryRunHintRuns(t *testing.T) {
 		e.mustRun(strings.Fields(strings.TrimPrefix(tc.hint, "apm-go "))...)
 	}
 }
+
+func TestGlobalBridge_FlagErrorsExitTwoInAnyOrder(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"install", "--dry-run", "-g", "./demo"}, "unknown flag: --dry-run"},
+		{[]string{"install", "--dry-run", "--global", "./demo"}, "unknown flag: --dry-run"},
+		{[]string{"install", "-g", "--dry-run", "./demo"}, "unknown flag: --dry-run"},
+		{[]string{"update", "--xyz", "-g"}, "unknown flag: --xyz"},
+		{[]string{"update", "-g", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"uninstall", "--xyz", "--global", "demo"}, "unknown flag: --xyz"},
+		{[]string{"uninstall", "-g", "--xyz", "demo"}, "unknown flag: --xyz"},
+		{[]string{"install", "-g", "--mcp"}, "planned for Phase 2"},
+		{[]string{"install", "-g", "--mcp", "srv"}, "planned for Phase 2"},
+		{[]string{"install", "--mcp", "srv", "--xyz", "-g"}, "planned for Phase 2"},
+		{[]string{"update", "--dry-run", "--xyz", "-g", "demo"}, "apm-go global upgrade --check demo"},
+		{[]string{"install", "--xyz", "-gt", "claude", "./demo"}, "unknown flag: --xyz"},
+		{[]string{"install", "-g", "--target"}, "flag needs an argument: --target"},
+		{[]string{"install", "--target", "-g", "--global", "--xyz"}, "unknown flag: --xyz"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			e := newGlobalEnv(t)
+			base := t.TempDir()
+			writeSkillPackage(t, filepath.Join(base, "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
+			t.Chdir(base)
+			e.mustRun("global", "install", "./demo")
+			cfg, st := readGlobalFiles(t, e)
+			out, errOut, code := e.run(tc.args...)
+			if code != 2 || !strings.Contains(out+errOut, tc.want) {
+				t.Fatalf("exit %d, want 2 and %q\nstdout:\n%s\nstderr:\n%s", code, tc.want, out, errOut)
+			}
+			if strings.Contains(out+errOut, "Flags:") {
+				t.Errorf("output holds cobra's flag list:\n%s%s", out, errOut)
+			}
+			if gotCfg, gotSt := readGlobalFiles(t, e); gotCfg != cfg || gotSt != st {
+				t.Errorf("the usage error changed config.yaml or state.json")
+			}
+			if _, err := os.Lstat(filepath.Join(base, "apm.yml")); !os.IsNotExist(err) {
+				t.Errorf("apm.yml was written (err %v)", err)
+			}
+		})
+	}
+}
+
+func TestProjectMode_FlagErrorsWithoutGlobalExitOne(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"install", "--dry-run", "./demo"}, "unknown flag: --dry-run"},
+		{[]string{"update", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"uninstall", "--xyz", "demo"}, "unknown flag: --xyz"},
+		{[]string{"install", "--mcp"}, "flag needs an argument: --mcp"},
+		{[]string{"install", "--target", "-g", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"install", "-tg", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"install", "--global=false", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"install", "-g=false", "--xyz"}, "unknown flag: --xyz"},
+		{[]string{"uninstall", "--xyz", "--", "-g"}, "unknown flag: --xyz"},
+		{[]string{"install", "--mcp", "-g", "--xyz"}, "unknown flag: --xyz"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			e := newGlobalEnv(t)
+			t.Chdir(t.TempDir())
+			out, errOut, code := e.run(tc.args...)
+			if code != 1 || !strings.Contains(out+errOut, tc.want) || strings.Contains(out+errOut, "Phase 2") {
+				t.Fatalf("exit %d, want 1 and %q\nstdout:\n%s\nstderr:\n%s", code, tc.want, out, errOut)
+			}
+			if _, err := os.Lstat(e.paths().Root()); !os.IsNotExist(err) {
+				t.Errorf("the project error made %s (err %v)", e.paths().Root(), err)
+			}
+		})
+	}
+}
+
+func readGlobalFiles(t *testing.T, e *globalEnv) (config, state string) {
+	t.Helper()
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	return read(filepath.Join(e.paths().Root(), "config.yaml")), read(e.paths().StateFile())
+}
