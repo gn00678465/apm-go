@@ -58,8 +58,14 @@ M.update({
  'record-after-write': [(G+'reconciler.go', '	res, err := r.projector.Project(req)\n', '	req.BeforeSwap = nil\n	res, err := r.projector.Project(req)\n')],
  'remove-skips-pending': [(G+'reconciler.go', '	if rec.Pending != nil {\n		pending := rec.pendingRecord()', '	if false && rec.Pending != nil {\n		pending := rec.pendingRecord()')],
  'rollback-ignores-rev': [(G+'service.go', 'target, err := ss.rollbackTarget(id, sk, to)', 'target, err := ss.rollbackTarget(id, sk, "")')],
- 'load-fails-on-missing-hash': [(G+'state_store.go', '	if degrade {\n', '	if false && degrade {\n')],
+ 'load-fails-on-missing-hash': [(G+'state_store.go', '			if p.unproven() {\n				p.Status, p.LastError', '			if false && p.unproven() {\n				p.Status, p.LastError')],
  'hashless-copy-is-ours': [(G+'reconciler.go', '		if !has || force || !rec.unproven() {\n			return false\n		}', '		if _, _ = rec, has; true {\n			return false\n		}'), (G+'reconciler.go', 'func recordedPolicy(rec SkillProjection, force bool) projector.ReplacePolicy {\n	if force {', 'func recordedPolicy(rec SkillProjection, force bool) projector.ReplacePolicy {\n	if force || rec.unproven() {')],
+})
+M.update({
+ 'fence-ignores-extended-prefix': [(P+'locate.go', '	p, err := plainVolume(filepath.Clean(p))\n	if err != nil {\n		return nil, "", err\n	}\n', '	p, err := filepath.Clean(p), error(nil)\n	_ = err\n'), (P+'locate.go', '	c := places{}\n	for _, z := range zones {', '	c := stringPlaces{}\n	for _, z := range zones {'), (P+'place.go', 'func Inside(dir, p string) bool {', 'type stringPlaces struct{}\n\nfunc (stringPlaces) same(a, b string) bool { return samePath(a, b) }\n\nfunc (stringPlaces) within(dir, p string) bool { return archive.Within(dir, p) }\n\nfunc Inside(dir, p string) bool {')],
+ 'absent-pending-retires-first': [(G+'reconciler.go', '				if unwritten = o.State == projector.Absent; unwritten {\n					break\n				}\n', '				_ = o\n')],
+ 'save-trusts-status': [(G+'state_store.go', '		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)', '		mainLoaded, pendingLoaded := p.degraded(), p.degraded()')],
+ 'reuse-ignores-version': [(G+'service.go', '!sk.activeMatches(src.Version)', 'false')],
 })
 for name, edits in M.items():
     d = os.path.join(out, name)

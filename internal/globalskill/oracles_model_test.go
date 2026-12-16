@@ -86,6 +86,7 @@ type model struct {
 	symOK      bool
 	failing    map[string]bool
 	rmFailing  map[string]bool
+	pjFailing  map[string]bool
 	alias      map[string]bool
 	nested     map[string]bool
 	busy       map[dKey]bool
@@ -105,7 +106,7 @@ type model struct {
 func newModel(windows, canSym bool) *model {
 	m := &model{
 		windows: windows, canSym: canSym, symOK: true,
-		failing: map[string]bool{}, rmFailing: map[string]bool{}, alias: map[string]bool{}, nested: map[string]bool{}, busy: map[dKey]bool{}, cfg: map[string]bool{}, cfgSrc: map[string]int{}, enabled: map[string]map[string]bool{},
+		failing: map[string]bool{}, rmFailing: map[string]bool{}, pjFailing: map[string]bool{}, alias: map[string]bool{}, nested: map[string]bool{}, busy: map[dKey]bool{}, cfg: map[string]bool{}, cfgSrc: map[string]int{}, enabled: map[string]map[string]bool{},
 		tEnabled: map[string]bool{}, dir: map[string]int{},
 		st: map[string]*mSkill{}, objects: map[string]map[int]bool{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
@@ -306,6 +307,7 @@ func (m *model) project(k mKey, force bool) {
 		return
 	}
 	if has && rec.pend {
+		unwritten := false
 		switch at.d {
 		case rec.dir:
 			if _, st := m.place(at, ver, &rec, force); st != pOK {
@@ -326,6 +328,9 @@ func (m *model) project(k mKey, force bool) {
 				fail(st)
 				return
 			}
+			if unwritten = m.disk[at].kind == eAbsent; unwritten {
+				break
+			}
 			if m.unproject(k, rec, force) != pOK {
 				fail(pError)
 				return
@@ -344,8 +349,14 @@ func (m *model) project(k mKey, force bool) {
 				return
 			}
 		}
-		rec.dropPending()
-		m.recs[k] = rec
+		if !unwritten {
+			rec.dropPending()
+			m.recs[k] = rec
+		}
+	}
+	if m.pjFailing[k.t] {
+		fail(pError)
+		return
 	}
 	inPlace := has && at.d == rec.dir
 	var recorded *mRec
@@ -724,6 +735,7 @@ func (m *model) clone() *model {
 	c := *m
 	c.failing = cloneMap(m.failing)
 	c.rmFailing = cloneMap(m.rmFailing)
+	c.pjFailing = cloneMap(m.pjFailing)
 	c.alias = cloneMap(m.alias)
 	c.nested = cloneMap(m.nested)
 	c.busy = cloneMap(m.busy)

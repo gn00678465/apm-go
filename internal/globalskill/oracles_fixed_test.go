@@ -3,11 +3,12 @@ package globalskill
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func fixedHistories() map[string][]oOp {
+func fixedHistories() map[string]oHistory {
 	ag := "antigravity"
 	on := []string{ag}
 	copies := oOp{Kind: opSymFail, On: true}
@@ -71,7 +72,28 @@ func fixedHistories() map[string][]oOp {
 			{Kind: opHashless, Then: then, Skill: "s0", Target: ag, Targets: on}, {Kind: opUpgrade, Skill: "s1"}, {Kind: opDisable, Skill: "s1", Targets: on},
 			{Kind: opEnable, Skill: "s0", Targets: on, Force: true}}
 	}
-	return out
+	for _, then := range []opKind{opEnable, opUpgrade, opInstall, opRollback} {
+		for _, copy := range []bool{false, true} {
+			h := []oOp{install("s0"), upstream(2), {Kind: opUpgrade, Skill: "s0"}}
+			mode := "symlink"
+			if copy {
+				h, mode = append([]oOp{copies}, h...), "copy"
+			}
+			out[fmt.Sprintf("%s: the new place of a pending move emptied, then %s while writes fail", mode, opNames[then])] = append(h,
+				oOp{Kind: opEmptyPending, Then: then, Skill: "s0", Target: ag, Targets: on})
+		}
+	}
+	all := map[string]oHistory{}
+	for name, ops := range out {
+		all[name] = oHistory{ops: ops}
+	}
+	all["the user takes over a pending entry, then a skills directory below its parent through two junctions"] = oHistory{gitS2: true,
+		preUser: []dKey{{"claude", "s1", 1}, {"codex", "s0", 1}, {"antigravity", "s2", 1}},
+		ops: []oOp{
+			{Kind: opEditSource, Skill: "s0", Targets: []string{"codex", "antigravity"}},
+			{Kind: opNest, Target: ag, Skill: "s1", Anchor: "pending", Layers: 2, Parent: true, Junction: runtime.GOOS == "windows", Fail: true, Then: opInstall, Targets: []string{"claude", "codex"}, Src: 1},
+		}}
+	return all
 }
 
 func TestOracles_FixedHistoriesKeepTheSixLaws(t *testing.T) {
@@ -79,10 +101,11 @@ func TestOracles_FixedHistoriesKeepTheSixLaws(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, ops := range fixedHistories() {
+	for name, h := range fixedHistories() {
 		t.Run(name, func(t *testing.T) {
+			ops := h.ops
 			ran := map[string]int{}
-			fail, _, err := runHistory(parent, oHistory{ops: ops}, ran)
+			fail, _, err := runHistory(parent, h, ran)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,9 +116,9 @@ func TestOracles_FixedHistoriesKeepTheSixLaws(t *testing.T) {
 				}
 				t.Fatalf("failed at step %d:\n%s%s", fail.step+1, b.String(), strings.Join(fail.msgs, "\n"))
 			}
-			for _, want := range []string{"busy", "save-failure", "hashless", "rollback"} {
-				if strings.Contains(name, map[string]string{"busy": "unreadable", "save-failure": "commit 1 ", "hashless": "source_hash", "rollback": "rollback to"}[want]) &&
-					!hasPrefixKey(ran, map[string]string{"busy": "busy-locked", "save-failure": "save-failure-fired", "hashless": "hashless-", "rollback": "rollback-explicit"}[want]) {
+			for _, want := range []string{"busy", "save-failure", "hashless", "rollback", "empty-pending", "nest"} {
+				if strings.Contains(name, map[string]string{"busy": "unreadable", "save-failure": "commit 1 ", "hashless": "source_hash", "rollback": "rollback to", "empty-pending": "emptied", "nest": "two junctions"}[want]) &&
+					!hasPrefixKey(ran, map[string]string{"busy": "busy-locked", "save-failure": "save-failure-fired", "hashless": "hashless-", "rollback": "rollback-explicit", "empty-pending": "empty-pending-fired", "nest": "pending/2-links/parent"}[want]) {
 					t.Errorf("the history did not reach its fault: ran %v", ran)
 				}
 			}
