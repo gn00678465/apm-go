@@ -10,18 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/manifest"
 )
 
 var activeDeployMode struct {
-	symlink    bool
-	global     bool
 	projectDir string
 	adopted    map[string]bool
-	// unmanaged is the project deploy's guard of the files it does not
-	// manage, nil for a --global deploy and when Run is given no Managed.
-	unmanaged *unmanagedGuard
+	unmanaged  *unmanagedGuard
 	// hookPackage is the package a copilot hook of the project's own
 	// content is named after (projectHookPackage).
 	hookPackage string
@@ -29,9 +24,6 @@ var activeDeployMode struct {
 	links *linkRun
 	force bool
 }
-
-// symlinkProbe is canSymlink, replaced in tests.
-var symlinkProbe = canSymlink
 
 type TargetAdapter interface {
 	Name() string
@@ -151,37 +143,6 @@ func ResolveInstallTargets(flagTarget string, manifestTargets []string, projectD
 	return filterSupported(filterExplicitOnly(detected)), nil, nil
 }
 
-// UserScopeTargets is ResolveTargets for a --global deploy, the Oracle's
-// active_targets_user_scope (integration/targets.py:1204-1280): with no
-// --target and no targets: in ~/.apm/apm.yml, each target whose user-scope
-// root is a directory below home (userScopeRoots), else copilot, which is
-// then fallback.
-func UserScopeTargets(flagTarget string, manifestTargets []string, home string) (targets, diags []string, fallback bool) {
-	if targets, diags, named := namedTargets(flagTarget, manifestTargets); named {
-		return targets, diags, false
-	}
-	for _, r := range userScopeRoots {
-		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(r.dir))); err == nil && info.IsDir() {
-			targets = append(targets, r.target)
-		}
-	}
-	if len(targets) == 0 {
-		return []string{"copilot"}, nil, true
-	}
-	return targets, nil, false
-}
-
-// userScopeRoots are the user-scope roots by which the Oracle detects the
-// targets apm-go has an adapter for, sorted by target: effective_root(
-// user_scope=True) of each profile with detect_by_dir (integration/
-// targets.py:538-700). antigravity and agent-skills are not detected.
-var userScopeRoots = []struct{ target, dir string }{
-	{"claude", ".claude"},
-	{"codex", ".codex"},
-	{"copilot", ".copilot"},
-	{"opencode", ".config/opencode"},
-}
-
 // namedTargets is the targets --target or apm.yml's targets: names, all
 // expanded, each once at its first place; named is false when neither names
 // any.
@@ -282,10 +243,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 		return nil, err
 	}
 
-	if activeDeployMode.symlink {
-		return symlinkSkillTo(p, absDestDir, destDir)
-	}
-
 	links, filter := skillLinksOf(p), skillCopyRulesOf(p)
 	if g := activeDeployMode.unmanaged; g != nil {
 		var rels []string
@@ -358,40 +315,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	return deployed, nil
 }
 
-func symlinkSkillTo(p Primitive, absDestDir, destDir string) ([]string, error) {
-	absSrc, err := filepath.Abs(p.SrcPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolve source: %w", err)
-	}
-	info, err := os.Lstat(absDestDir)
-	switch {
-	case os.IsNotExist(err):
-	case err != nil:
-		return nil, fmt.Errorf("inspect skill destination: %w", err)
-	case info.IsDir() && !activeDeployMode.force:
-		if mismatch, ok := firstEntryNotInSource(absDestDir, absSrc); !ok {
-			return nil, &keptSkillDirError{dir: destDir, mismatch: mismatch}
-		}
-	}
-	if err := os.RemoveAll(absDestDir); err != nil {
-		return nil, fmt.Errorf("replace skill destination: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(absDestDir), 0755); err != nil {
-		return nil, fmt.Errorf("create parent dir: %w", err)
-	}
-	if err := os.Symlink(absSrc, absDestDir); err != nil {
-		return nil, fmt.Errorf("symlink skill: %w", err)
-	}
-	var deployed []string
-	_ = walkSkillDir(p.SrcPath, skillLinksOf(p), skillCopyRulesOf(p), func(_, rel string, isDir bool) error {
-		if !isDir {
-			deployed = append(deployed, path.Join(destDir, rel))
-		}
-		return nil
-	})
-	return deployed, nil
-}
-
 // skillLinks is what walkSkillDir does with a symlink in a skill.
 type skillLinks int
 
@@ -403,16 +326,12 @@ const (
 	// dependency skill, whose tree collection has checked (archive.CheckTree),
 	// so every symlink in it stays in the package and none loops.
 	followLinks
-	fileLinks
 )
 
 // skillLinksOf is how a copy deploy walks the skill p.
 func skillLinksOf(p Primitive) skillLinks {
-	switch {
-	case p.DepKey != "":
+	if p.DepKey != "" {
 		return followLinks
-	case activeDeployMode.global:
-		return fileLinks
 	}
 	return skipLinks
 }
@@ -436,10 +355,6 @@ func walkSkillTree(srcDir, relPrefix string, links skillLinks, skipRootGit bool,
 			switch links {
 			case skipLinks:
 				continue
-			case fileLinks:
-				if info, err := os.Stat(src); err != nil || !info.Mode().IsRegular() {
-					continue
-				}
 			case followLinks:
 				info, err := os.Stat(src)
 				if err != nil {
@@ -482,22 +397,6 @@ func deployFileToPath(p Primitive, destPath, projectDir string) ([]string, error
 	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
 		return nil, err
 	}
-	if activeDeployMode.symlink {
-		absSrc, err := filepath.Abs(p.SrcPath)
-		if err != nil {
-			return nil, fmt.Errorf("resolve source: %w", err)
-		}
-		os.Remove(absDest)
-		if err := os.Symlink(absSrc, absDest); err != nil {
-			return nil, fmt.Errorf("symlink %s %s: %w", p.Type, p.Name, err)
-		}
-		return []string{destPath}, nil
-	}
-	if activeDeployMode.global && isDeployLink(absDest) {
-		if err := os.Remove(absDest); err != nil {
-			return nil, fmt.Errorf("replace %s %s: %w", p.Type, p.Name, err)
-		}
-	}
 	if err := copyPrimitiveFile(p, destPath, absDest); err != nil {
 		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
@@ -516,51 +415,5 @@ func noteAdopted(destPath, abs string, want []byte, text bool) {
 }
 
 func checkFileDest(destPath, deployDir string) error {
-	if !activeDeployMode.global {
-		return CheckDeployWrite(deployDir, destPath)
-	}
-	if err := CheckDeployPath(deployDir, destPath); err != nil {
-		return err
-	}
-	abs := filepath.Join(deployDir, filepath.FromSlash(destPath))
-	if isDeployLink(abs) {
-		return nil
-	}
-	if _, err := os.Readlink(abs); err != nil && activeDeployMode.symlink {
-		return nil
-	}
 	return CheckDeployWrite(deployDir, destPath)
-}
-
-// isDeployLink reports whether abs is a symlink into apm_modules/ or .apm/ of
-// the global project directory, dangling or not.
-func isDeployLink(abs string) bool {
-	return IsDeployLink(activeDeployMode.projectDir, abs)
-}
-
-// IsDeployLink reports whether abs is a symlink into apm_modules/ or .apm/
-// of the global project directory projectDir, dangling or not: one a --global
-// deploy made, not the user's.
-func IsDeployLink(projectDir, abs string) bool {
-	target, err := os.Readlink(abs)
-	if err != nil {
-		return false
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(abs), target)
-	}
-	for _, source := range []string{"apm_modules", ".apm"} {
-		source = filepath.Join(projectDir, source)
-		if archive.Contained(source, target) || containedReal(source, target) {
-			return true
-		}
-	}
-	return false
-}
-
-// UserScopeMCP reports whether target takes MCP servers at user scope: the
-// Oracle refuses opencode and agent-skills there (commands/install.py:
-// 769-805, integration/mcp_integrator_install.py:585-605).
-func UserScopeMCP(target string) bool {
-	return target != "opencode" && target != "agent-skills"
 }

@@ -18,6 +18,10 @@ import (
 // command-level regression test needs a real root.ExecuteC() to reproduce
 // cobra's own flag-parse errors, not a re-derivation of them).
 func buildRootCmd() *cobra.Command {
+	return buildRootCmdWith(defaultGlobalDeps())
+}
+
+func buildRootCmdWith(gd globalDeps) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "apm-go",
 		Short:   "Agent Package Manager (Go)",
@@ -33,9 +37,10 @@ func buildRootCmd() *cobra.Command {
 	root.AddCommand(normalizeCmd())
 	root.AddCommand(initCmd())
 	root.AddCommand(pluginCmd())
-	root.AddCommand(installCmd())
-	root.AddCommand(updateCmd())
-	root.AddCommand(uninstallCmd())
+	root.AddCommand(newInstallCmd(gd))
+	root.AddCommand(newUpdateCmd(gd))
+	root.AddCommand(newUninstallCmd(gd))
+	root.AddCommand(globalCmd(gd))
 	root.AddCommand(depsCmd())
 	root.AddCommand(auditCmd())
 	root.AddCommand(experimentalCmd())

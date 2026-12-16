@@ -72,10 +72,7 @@ func shadowedPrimitives(targets []string, ordered []Primitive, targetSubsets map
 			if p.Type == TypeSkills {
 				dir := filepath.Join(deployDir, filepath.FromSlash(s.Paths[0]))
 				s.Same = skillSameOnDisk(p, s.Paths[0], dir)
-				s.Deployed = s.Same
-				if !activeDeployMode.symlink {
-					s.Deployed = skillCopyOnDisk(p, dir)
-				}
+				s.Deployed = skillCopyOnDisk(p, dir)
 			} else if same, deployed, text, err := shadowedContent(adapter, p, s.Paths[0]); err == nil {
 				s.Same = onDisk(same, s.Paths, deployDir, text)
 				s.Deployed = onDisk(deployed, s.Paths, deployDir, text)
@@ -119,31 +116,19 @@ func shadowedContent(adapter TargetAdapter, p Primitive, destRel string) (same, 
 		deployed, _, err = convertPromptToCommand(p.Name, adapter.Name(), src, commandLinks(p, destRel))
 	case p.Type == TypeAgents && adapter.Name() == "codex":
 		deployed, err = codexAgentTOML(p)
-	case activeDeployMode.symlink:
-		deployed, text = src, copiedAsText(p.Type)
 	default:
 		deployed, text = copiedBytes(p, destRel, src), copiedAsText(p.Type)
-	}
-	if text && activeDeployMode.global {
-		// What the Oracle's user scope writes over the winner's copy.
-		deployed = oracleText(src)
 	}
 	return comparedContent(p, destRel, src), deployed, text, err
 }
 
-// writesRule tells whether adapter writes the instruction p as a rule
-// (deployRule): claude's, and antigravity's in a project.
 func writesRule(adapter TargetAdapter, p Primitive) bool {
 	if p.Type != TypeInstructions {
 		return false
 	}
-	return adapter.Name() == "claude" || adapter.Name() == "antigravity" && convertsAntigravityRules()
+	return adapter.Name() == "claude" || adapter.Name() == "antigravity"
 }
 
-// copiedAsText tells whether deployFileToPath writes a primitive of type t
-// as oracleText gives it in a project, where the Oracle's user scope also
-// copies it so and a --global deploy links it or copies it with a bare CR
-// kept: an agent, a prompt or an instruction.
 func copiedAsText(t PrimitiveType) bool {
 	return t == TypeAgents || t == TypePrompts || t == TypeInstructions
 }
@@ -170,19 +155,10 @@ func onDisk(want []byte, paths []string, deployDir string, text bool) bool {
 	return true
 }
 
-// oracleFinds is what the Oracle's comparison reads at abs, through a
-// symlink, and false where it returns False: nothing there, or a file it
-// cannot read (integration/base_integrator.py:337-374). For a file copied
-// as text (copiedAsText) a symlink there is also False (:342-343), but for
-// the link a --global deploy makes, since the Oracle's user scope copies
-// the file. That copy is oracleText of the source, so at --global the
-// Oracle's file is oracleText of what the link or apm-go's copy holds; in a
-// project the Oracle compares the bytes on disk as they are, so a file the
-// user turned to CRLF is not the same.
 func oracleFinds(abs string, text bool) ([]byte, bool) {
 	if text {
 		info, err := os.Lstat(abs)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 && !(activeDeployMode.global && isDeployLink(abs)) {
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil, false
 		}
 	}
@@ -190,23 +166,15 @@ func oracleFinds(abs string, text bool) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if text && activeDeployMode.global {
-		return oracleText(got), true
-	}
 	return got, true
 }
 
-// oracleRels are paths below deployDir as the Oracle looks them up in its
-// managed set: a symlink resolved, as portable_relpath resolves it
-// (utils/paths.py:14-29), and the absolute path, which no lock records,
-// when it leads out of deployDir. The link a --global deploy makes stays,
-// since the Oracle copies the file there.
 func oracleRels(paths []string, deployDir string) []string {
 	out := make([]string, len(paths))
 	for i, rel := range paths {
 		out[i] = rel
 		abs := filepath.Join(deployDir, filepath.FromSlash(rel))
-		if info, err := os.Lstat(abs); err != nil || info.Mode()&os.ModeSymlink == 0 || activeDeployMode.global && isDeployLink(abs) {
+		if info, err := os.Lstat(abs); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 		real, err := filepath.EvalSymlinks(abs)

@@ -29,6 +29,10 @@ type uninstallOptions struct {
 }
 
 func uninstallCmd() *cobra.Command {
+	return newUninstallCmd(defaultGlobalDeps())
+}
+
+func newUninstallCmd(gd globalDeps) *cobra.Command {
 	var opts uninstallOptions
 
 	cmd := &cobra.Command{
@@ -37,12 +41,15 @@ func uninstallCmd() *cobra.Command {
 		Args:         cobra.MinimumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.Global {
+				return runUninstallGlobalBridge(cmd, gd, args)
+			}
 			return runUninstall(args, opts)
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "preview what would be removed without changing anything")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "print detailed removal information")
-	cmd.Flags().BoolVarP(&opts.Global, "global", "g", false, "user-scope uninstall: remove packages from ~/.apm/ instead of the project directory")
+	cmd.Flags().BoolVarP(&opts.Global, "global", "g", false, "uninstall global skills, as apm-go global uninstall does")
 	return cmd
 }
 
@@ -54,15 +61,6 @@ func uninstallCmd() *cobra.Command {
 // Split into prepareUninstallPlan (pure computation, safe to reuse for both
 // --dry-run and the real run) and applyUninstallPlan (every actual write).
 func runUninstall(args []string, opts uninstallOptions) error {
-	var deployDir string
-	if opts.Global {
-		var err error
-		deployDir, err = enterGlobalScope()
-		if err != nil {
-			return err
-		}
-	}
-
 	data, node, m, err := readUninstallManifest()
 	if err != nil {
 		return err
@@ -74,9 +72,6 @@ func runUninstall(args []string, opts uninstallOptions) error {
 
 	// The transcript of the Oracle (commands/uninstall/cli.py:285-288,
 	// engine.py:676-681), issue #50 ruling R10.
-	if opts.Global {
-		ux.Info(os.Stdout, "Uninstalling from user scope (~/.apm/)")
-	}
 	ux.Progress(os.Stdout, "Uninstalling %d package(s)...", len(args))
 	plan := prepareUninstallPlan(args, m, lock, opts.DryRun)
 	if err := plan.resolution.Invalid; err != nil {
@@ -107,7 +102,7 @@ func runUninstall(args []string, opts uninstallOptions) error {
 		return nil
 	}
 
-	return applyUninstallPlan(plan, data, node, m, lock, lockNode, opts.Verbose, deployDir)
+	return applyUninstallPlan(plan, data, node, m, lock, lockNode, opts.Verbose)
 }
 
 // uninstallPlan is prepareUninstallPlan's pure-computation result: everything
@@ -323,7 +318,7 @@ func uninstallRemovalKey(identity string, lock *lockfile.Lockfile) string {
 // standalone-MCP reversal, transitive MCP stale-diff, and the lockfile
 // update -- in that order (un-050's "collect deployed_files before mutating
 // anything" already happened inside prepareUninstallPlan).
-func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m *manifest.Manifest, lock *lockfile.Lockfile, lockNode *yamllib.Node, verbose bool, deployDir string) error {
+func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m *manifest.Manifest, lock *lockfile.Lockfile, lockNode *yamllib.Node, verbose bool) error {
 	// un-061: capture the pre-uninstall MCP server name set before anything
 	// below mutates it (removeUninstallStandaloneMCP re-slices
 	// lock.MCPServers in place further down, so this must be a real copy
@@ -359,10 +354,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	for k := range orphans {
 		allRemovalKeys[k] = true
 	}
-	if err := checkUninstallModuleDirs(plan, lock, plan.removedModuleKeys, orphans, deployDir != ""); err != nil {
+	if err := checkUninstallModuleDirs(plan, lock, plan.removedModuleKeys, orphans); err != nil {
 		return err
 	}
-	if err := checkUninstallDeployPaths(lock, allRemovalKeys, deployDir); err != nil {
+	if err := checkUninstallDeployPaths(lock, allRemovalKeys); err != nil {
 		return err
 	}
 	refreshes, err := stageLocalRefreshes(plan)
@@ -377,11 +372,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		if verbose {
 			ux.Warn(os.Stderr, "%v", err)
 		}
-		recovery := "apm-go install"
-		if deployDir != "" {
-			recovery = "apm-go install --global"
-		}
-		return fmt.Errorf("Uninstall incomplete: shared-slot refresh failed. apm.yml and lockfile ownership were retained; some package files may already have been removed. Resolve the filesystem error and retry the same uninstall command, or run '%s' to restore the declared packages. Run with --verbose for detailed diagnostics.", recovery)
+		return errors.New("Uninstall incomplete: shared-slot refresh failed. apm.yml and lockfile ownership were retained; some package files may already have been removed. Resolve the filesystem error and retry the same uninstall command, or run 'apm-go install' to restore the declared packages. Run with --verbose for detailed diagnostics.")
 	}
 	if err := writeUninstallManifest(data, node, plan.removedIdentities, plan.mcpNames); err != nil {
 		refreshes.rollback()
@@ -399,15 +390,12 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 	}
 	removeRoot := "."
-	if deployDir != "" {
-		removeRoot = deployDir
-	}
-	handover, err := planUninstallHandover(lock, allRemovalKeys, plan.refreshedKeys(lock), deployDir)
+	handover, err := planUninstallHandover(lock, allRemovalKeys, plan.refreshedKeys(lock))
 	if err != nil {
 		warnReintegrationSkipped(err)
 	}
 	defer handover.close()
-	removedFiles, keptFiles, diags := removeUninstallDeployed(lock, allRemovalKeys, deployDir)
+	removedFiles, keptFiles, diags := removeUninstallDeployed(lock, allRemovalKeys)
 	handover.restore(removeRoot)
 	removedFiles = handover.notHandedOver(removedFiles)
 	cleaned := uninstallCleanedByOwner(lock, allRemovalKeys, removedFiles)
@@ -427,7 +415,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		ux.List(os.Stdout, items)
 	}
 
-	removeUninstallStandaloneMCP(plan.mcpNames, lock, deployDir)
+	removeUninstallStandaloneMCP(plan.mcpNames, lock)
 
 	// un-061: transitive MCP stale-diff. removeUninstallStandaloneMCP above
 	// only reverse-removes MCP servers the user named directly on the
@@ -448,7 +436,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 		if len(stale) > 0 {
 			sort.Strings(stale)
-			for _, d := range deploy.RemoveMCPServersFromTargets(removeRoot, stale, deployDir != "") {
+			for _, d := range deploy.RemoveMCPServersFromTargets(removeRoot, stale) {
 				ux.Warn(os.Stderr, "%s", d)
 			}
 		}
@@ -597,43 +585,9 @@ func collectUninstallDeployedProvenance(lock *lockfile.Lockfile, removalKeys map
 	return files, hashes
 }
 
-// removeUninstallDeployed deletes what the removed dependencies deployed and
-// returns the lock paths that are gone, sorted, the files that stayed, and
-// the diagnostics. A project deploy is copies and goes to
-// deploy.RemoveDeployedFiles. A --global deploy is symlinks into the global
-// project directory (the working directory here), so each dependency goes to
-// deploy.RemoveStaleLinkedFiles, as the stale cleanup of `install --global`
-// does: a symlink the deploy made is removed itself, nothing is deleted
-// through a symlink, and one the user pointed elsewhere is kept. That
-// function names a removed symlink once; every lock path at or below it is
-// reported here, as the Oracle counts the files of a skill.
-func removeUninstallDeployed(lock *lockfile.Lockfile, removalKeys map[string]bool, deployDir string) (removed, kept, diags []string) {
-	if deployDir == "" {
-		files, hashes := collectUninstallDeployedProvenance(lock, removalKeys)
-		removed, kept, diags = deploy.RemoveDeployedFiles(".", files, hashes)
-		sort.Strings(removed)
-		return removed, kept, diags
-	}
-	if lock == nil {
-		return nil, nil, nil
-	}
-	for _, key := range sortedStringSet(removalKeys) {
-		dep := lock.FindByKey(key)
-		if dep == nil {
-			continue
-		}
-		source := filepath.Join(".", "apm_modules", filepath.FromSlash(dep.ModuleDir()))
-		gone, depDiags := deploy.RemoveStaleLinkedFiles(deployDir, ".", source, dep.DeployedFiles, dep.DeployedHashes, nil)
-		diags = append(diags, depDiags...)
-		for _, f := range dep.DeployedFiles {
-			switch _, hashed := dep.DeployedHashes[f]; {
-			case atOrBelowAny(gone, f):
-				removed = append(removed, f)
-			case hashed && pathExists(filepath.Join(deployDir, filepath.FromSlash(f))):
-				kept = append(kept, f)
-			}
-		}
-	}
+func removeUninstallDeployed(lock *lockfile.Lockfile, removalKeys map[string]bool) (removed, kept, diags []string) {
+	files, hashes := collectUninstallDeployedProvenance(lock, removalKeys)
+	removed, kept, diags = deploy.RemoveDeployedFiles(".", files, hashes)
 	sort.Strings(removed)
 	return removed, kept, diags
 }
@@ -746,14 +700,10 @@ func removeUninstallModuleDirs(plan *uninstallPlan, lock *lockfile.Lockfile, rem
 // (commands/uninstall/engine.py:931,951, cli.py:188-212). Deliberate
 // deviation: the Oracle checks while it removes, so a refused transitive
 // package comes after the direct packages' directories are gone.
-func checkUninstallModuleDirs(plan *uninstallPlan, lock *lockfile.Lockfile, direct, transitive map[string]bool, global bool) error {
+func checkUninstallModuleDirs(plan *uninstallPlan, lock *lockfile.Lockfile, direct, transitive map[string]bool) error {
 	refuse := func(label string, err error) error {
 		ux.Error(os.Stderr, "Refusing to remove %s: %v", label, err)
-		recovery := "apm-go install"
-		if global {
-			recovery = "apm-go install --global"
-		}
-		return fmt.Errorf("Uninstall incomplete: package deletion failed. apm.yml and lockfile ownership were retained; some package files may already have been removed. Resolve the unsafe package path and retry the same uninstall command, or run '%s' to restore the declared packages. Run with --verbose for detailed diagnostics.", recovery)
+		return errors.New("Uninstall incomplete: package deletion failed. apm.yml and lockfile ownership were retained; some package files may already have been removed. Resolve the unsafe package path and retry the same uninstall command, or run 'apm-go install' to restore the declared packages. Run with --verbose for detailed diagnostics.")
 	}
 	for _, key := range sortedStringSet(direct) {
 		if err := deploy.CheckModuleDir(".", plan.moduleDir(lock, key)); err != nil {
@@ -779,11 +729,8 @@ func checkUninstallModuleDirs(plan *uninstallPlan, lock *lockfile.Lockfile, dire
 // (commands/uninstall/cli.py:175-184). Deliberate deviation: the
 // Oracle has removed the packages' directories by then; apm-go has written
 // nothing.
-func checkUninstallDeployPaths(lock *lockfile.Lockfile, removalKeys map[string]bool, deployDir string) error {
+func checkUninstallDeployPaths(lock *lockfile.Lockfile, removalKeys map[string]bool) error {
 	root := "."
-	if deployDir != "" {
-		root = deployDir
-	}
 	files, hashes := collectUninstallDeployedProvenance(lock, removalKeys)
 	outside := deploy.OutsideDeployPaths(root, files, hashes)
 	if len(outside) == 0 {
@@ -842,16 +789,12 @@ type uninstallCleaned struct {
 // file, and drops its name from lock.MCPServers so a later uninstall's
 // transitive-stale diff (un-061, deferred to 8b) doesn't see a stale name
 // that's already gone from every target.
-func removeUninstallStandaloneMCP(mcpNames map[string]bool, lock *lockfile.Lockfile, deployDir string) {
+func removeUninstallStandaloneMCP(mcpNames map[string]bool, lock *lockfile.Lockfile) {
 	if len(mcpNames) == 0 {
 		return
 	}
-	root := "."
-	if deployDir != "" {
-		root = deployDir
-	}
 	names := sortedStringSet(mcpNames)
-	diags := deploy.RemoveMCPServersFromTargets(root, names, deployDir != "")
+	diags := deploy.RemoveMCPServersFromTargets(".", names)
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

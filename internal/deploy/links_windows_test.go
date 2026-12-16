@@ -27,7 +27,7 @@ func TestRun_LinksOnWindows(t *testing.T) {
 	mkFile(t, mod, ".apm/skills/s/ref/r.md", "[up](..\\..\\..\\..\\docs\\d.md)\n")
 	mkFile(t, mod, ".apm/skills/s/ref/UP.MD", "[up](../../../../docs/d.md)\n")
 	m, resolved := depManifest("_local/dep")
-	if _, err := Run([]string{"copilot", "claude"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"copilot", "claude"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "[fwd](../../apm_modules/_local/dep/docs/d.md)\n[bs](../../apm_modules/_local/dep/docs/d.md)\n[mix](../../apm_modules/_local/dep/docs/d.md)\n[case](../../apm_modules/_local/dep/docs/d.md)\n[drive](C:/x.md)\n[rooted](\\docs\\d.md)\n[ctxbs](../../apm_modules/_local/dep/.apm/context/c.context.md)\n[ctxcase](../../apm_modules/_local/dep/.apm/context/c.context.md)\n[q](../../apm_modules/_local/dep/docs/d.md#s)\n"
@@ -53,7 +53,7 @@ func TestRun_LinksOnWindows_TrailingDotDirectory(t *testing.T) {
 	mkFile(t, mod, "Docs/CC.context.md", "# c\n")
 	mkFile(t, mod, ".apm/prompts/p.prompt.md", "---\ndescription: p\n---\n[dot](../../docs./d.md)\n[context](../../docs./cc.context.md)\n")
 	m, resolved := depManifest("_local/dep")
-	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "---\ndescription: p\n---\n[dot](../../apm_modules/_local/dep/docs./D.md)\n[context](../../apm_modules/_local/dep/docs./CC.context.md)\n"
@@ -81,7 +81,7 @@ func TestRun_LinksOnWindows_UnreadableFile(t *testing.T) {
 		t.Skip("the deny entry does not stop this process from reading the file")
 	}
 	m, resolved := depManifest("_local/dep")
-	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "---\ndescription: p\n---\n[acl](../../apm_modules/_local/dep/Denied.md)\n"

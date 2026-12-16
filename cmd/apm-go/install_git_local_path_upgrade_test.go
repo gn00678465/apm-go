@@ -43,25 +43,25 @@ func gitPathOldProject(t *testing.T, pkgs ...gitPathPackage) string {
 				continue
 			}
 			deployed[rel] = true
-			writeGlobalStaleFile(t, filepath.Join(project, filepath.FromSlash(rel)), gitPathRule(body))
+			writeTestFile(t, filepath.Join(project, filepath.FromSlash(rel)), gitPathRule(body))
 			paths.WriteString("  - " + rel + "\n")
 			hashes.WriteString("    " + rel + ": " + sha256Of(gitPathRule(body)) + "\n")
 		}
 		commit := subdirGitRepo(t, filepath.Join(project, filepath.FromSlash(p.path)), files)
 		for rel, content := range files {
-			writeGlobalStaleFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(p.path), filepath.FromSlash(rel)), content)
+			writeTestFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(p.path), filepath.FromSlash(rel)), content)
 		}
 		manifestEntries.WriteString("    - git: " + p.path + "\n")
 		fmt.Fprintf(&lockEntries, "- repo_url: %s\n  resolved_commit: %s\n  version: 1.0.0\n  deployed_files:\n%s  deployed_file_hashes:\n%s  source: git\n", p.path, commit, paths.String(), hashes.String())
 	}
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n"+manifestEntries.String())
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.lock.yaml"), "lockfile_version: '1'\ndependencies:\n"+lockEntries.String())
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n"+manifestEntries.String())
+	writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), "lockfile_version: '1'\ndependencies:\n"+lockEntries.String())
 	return project
 }
 
 func gitPathLock(t *testing.T, project string) *lockfile.Lockfile {
 	t.Helper()
-	node, err := yamlcore.SafeLoad([]byte(globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))))
+	node, err := yamlcore.SafeLoad([]byte(readTestFile(t, filepath.Join(project, "apm.lock.yaml"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,9 +88,9 @@ func TestInstall_GitLocalPath_OldCloneOverlapsLocalCopy(t *testing.T) {
 				var err error
 				out := captureUninstallStdout(t, func() {
 					if update {
-						err = runUpdate(deps, false, false, "", false, "")
+						err = runUpdate(deps, false, false, "", false)
 					} else {
-						err = runInstall(deps, false, true, "", "", nil, nil)
+						err = runInstall(deps, false, true, "", nil, nil)
 					}
 				})
 
@@ -98,10 +98,10 @@ func TestInstall_GitLocalPath_OldCloneOverlapsLocalCopy(t *testing.T) {
 					t.Fatalf("%v\n%s", err, out)
 				}
 				copied := filepath.Join(project, "apm_modules", filepath.FromSlash(tc.key))
-				if got := globalStaleRead(t, filepath.Join(copied, ".apm", "instructions", "r.instructions.md")); got != "---\napplyTo: \"**\"\n---\nrule\n" {
+				if got := readTestFile(t, filepath.Join(copied, ".apm", "instructions", "r.instructions.md")); got != "---\napplyTo: \"**\"\n---\nrule\n" {
 					t.Errorf("%s holds %q", copied, got)
 				}
-				if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("rule") {
+				if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("rule") {
 					t.Errorf(".claude/rules/r.md = %q", got)
 				}
 				if dep := subdirLockEntry(t, project, tc.key); dep.Source != "local" || dep.LocalPath != tc.path {
@@ -133,14 +133,14 @@ func TestRemoveLegacyLocalModules_KeepsDirectoriesOfNewPackages(t *testing.T) {
 				filepath.Join(project, moduleDirOf(tc.old.RepoURL), "old-marker"),
 			}
 			for _, m := range markers {
-				writeGlobalStaleFile(t, m, "keep\n")
+				writeTestFile(t, m, "keep\n")
 			}
 			newLock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{tc.current, {RepoURL: "_local/x", Source: "local", LocalPath: tc.old.RepoURL}}}
 
 			removeLegacyLocalModules(&lockfile.Lockfile{Dependencies: []lockfile.LockedDep{tc.old}}, newLock)
 
 			for _, m := range markers {
-				if got := globalStaleRead(t, m); got != "keep\n" {
+				if got := readTestFile(t, m); got != "keep\n" {
 					t.Errorf("%s = %q", m, got)
 				}
 			}
@@ -148,7 +148,7 @@ func TestRemoveLegacyLocalModules_KeepsDirectoriesOfNewPackages(t *testing.T) {
 	}
 	t.Run("control", func(t *testing.T) {
 		project := chdirTemp(t)
-		writeGlobalStaleFile(t, filepath.Join(project, "apm_modules", "repo", "apm.yml"), "name: repo\n")
+		writeTestFile(t, filepath.Join(project, "apm_modules", "repo", "apm.yml"), "name: repo\n")
 		newLock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "_local/repo", Source: "local", LocalPath: "./repo"}}}
 
 		removeLegacyLocalModules(&lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "./repo", Source: "git"}}}, newLock)
@@ -174,7 +174,7 @@ func TestUninstall_GitLocalPath_SurvivorKeepsOldEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("second-shared") {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("second-shared") {
 		t.Errorf("shared rule = %q, want the version of ./second", got)
 	}
 	assertColdAbsent(t, project, ".claude/rules/first.md")
@@ -189,14 +189,14 @@ func TestUninstall_GitLocalPath_SurvivorKeepsOldEntry(t *testing.T) {
 	if after.DeployedHashes[".claude/rules/r.md"] != sha256Of(gitPathRule("second-shared")) || after.DeployedHashes[".claude/rules/second.md"] != before.DeployedHashes[".claude/rules/second.md"] {
 		t.Errorf("./second hashes = %v", after.DeployedHashes)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, "apm_modules", "second", "apm.yml")); got != "name: second\nversion: 1.0.0\n" {
+	if got := readTestFile(t, filepath.Join(project, "apm_modules", "second", "apm.yml")); got != "name: second\nversion: 1.0.0\n" {
 		t.Errorf("apm_modules/second/apm.yml = %q", got)
 	}
 
 	if _, stderr, code := runCompileCLI(t, "compile", "--target", "codex"); code != 0 {
 		t.Fatalf("compile: exit %d\n%s", code, stderr)
 	}
-	if agents := globalStaleRead(t, filepath.Join(project, "AGENTS.md")); !strings.Contains(agents, "second-own") {
+	if agents := readTestFile(t, filepath.Join(project, "AGENTS.md")); !strings.Contains(agents, "second-own") {
 		t.Errorf("AGENTS.md lacks the instruction of ./second:\n%s", agents)
 	}
 
@@ -207,7 +207,7 @@ func TestUninstall_GitLocalPath_SurvivorKeepsOldEntry(t *testing.T) {
 		t.Errorf("_local/second: source %q, local_path %q", dep.Source, dep.LocalPath)
 	}
 	assertColdAbsent(t, project, "apm_modules/second")
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("second-shared") {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("second-shared") {
 		t.Errorf("shared rule after install = %q", got)
 	}
 }
@@ -227,7 +227,7 @@ func TestUninstall_GitLocalPath_HandoverFollowsDeclarationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("zeta-shared") {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitPathRule("zeta-shared") {
 		t.Errorf("shared rule = %q, want the version of ./zeta, declared before ./alpha", got)
 	}
 	if dep := gitPathLock(t, project).FindByKey("./zeta"); dep == nil || dep.DeployedHashes[".claude/rules/r.md"] != sha256Of(gitPathRule("zeta-shared")) {

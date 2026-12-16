@@ -13,9 +13,9 @@ _Avoid_: 多目標部署
 _Avoid_: 扇出、實體化、副本
 
 **投影 (projection)**:
-部署出的路徑是指回來源的 symlink，內容一定和來源相同，檔名可以不同。沒有實際建出 symlink 的路徑不算投影，即使在 `--global` 下。
+部署出的路徑是指回來源的 symlink（Windows 上也可以是 junction），內容一定和來源相同，檔名可以不同。沒有實際建出連結的路徑不算投影，即使在 `apm-go global` 下。
 _Avoid_: symlink deploy、連結部署
 
 **轉寫 (conversion)**:
-部署出的檔案格式和來源不同，由 apm-go 依 target 的格式重新產生。轉寫的檔案一定是一般檔案，在 `--global` 下也是。
+部署出的檔案格式和來源不同，由 apm-go 依 target 的格式重新產生。轉寫的檔案一定是一般檔案。
 _Avoid_: 轉換部署

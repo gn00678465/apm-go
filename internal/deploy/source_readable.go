@@ -93,11 +93,8 @@ func rootReadFailure(dir string) *sourceReadFailure {
 	return nil
 }
 
-// localSourceReadFailure reports the first unreadable source location of the
-// own content CollectScopeLocalPrimitives reads, or nil: its .apm/, and
-// outside global what it reads at the project's root.
-func localSourceReadFailure(projectDir string, global bool) *sourceReadFailure {
-	if info, err := os.Stat(filepath.Join(projectDir, ".apm")); !global && err == nil && info.IsDir() {
+func localSourceReadFailure(projectDir string) *sourceReadFailure {
+	if info, err := os.Stat(filepath.Join(projectDir, ".apm")); err == nil && info.IsDir() {
 		if f := rootReadFailure(projectDir); f != nil {
 			return f
 		}

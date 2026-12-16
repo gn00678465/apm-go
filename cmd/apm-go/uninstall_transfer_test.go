@@ -26,23 +26,13 @@ const transferManifest = "name: app\nversion: 1.0.0\ndependencies:\n  apm:\n    
 // files maps "<pkg>/<path below the package>" to content.
 func transferProject(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
-	writeGlobalStaleFile(t, filepath.Join(dir, "apm.yml"), transferManifest)
+	writeTestFile(t, filepath.Join(dir, "apm.yml"), transferManifest)
 	for _, p := range []string{"a", "b"} {
-		writeGlobalStaleFile(t, filepath.Join(dir, p, "apm.yml"), "name: "+p+"\nversion: 1.0.0\n")
+		writeTestFile(t, filepath.Join(dir, p, "apm.yml"), "name: "+p+"\nversion: 1.0.0\n")
 	}
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
-}
-
-// transferGlobalProject is transferProject under ~/.apm, with a and b
-// declared by absolute path, since a relative local path is refused at user
-// scope (install/package_resolution.py:113-137).
-func transferGlobalProject(t *testing.T, apmDir string, files map[string]string) {
-	t.Helper()
-	transferProject(t, apmDir, files)
-	writeGlobalStaleFile(t, filepath.Join(apmDir, "apm.yml"), "name: app\nversion: 1.0.0\ndependencies:\n  apm:\n    - "+
-		filepath.Join(apmDir, "a")+"\n    - "+filepath.Join(apmDir, "b")+"\n")
 }
 
 func transferSHA(content string) string {
@@ -61,7 +51,7 @@ func transferUninstall(t *testing.T, opts uninstallOptions, pkg string) string {
 
 func transferLockDep(t *testing.T, lockPath, key string) *lockfile.LockedDep {
 	t.Helper()
-	node, err := yamlcore.SafeLoad([]byte(globalStaleRead(t, lockPath)))
+	node, err := yamlcore.SafeLoad([]byte(readTestFile(t, lockPath)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,25 +86,12 @@ func assertTransferRecord(t *testing.T, dep *lockfile.LockedDep, files []string,
 // records (adopted). A local package is counted on every run, as the Oracle
 // counts it, so the last line is "Installed", not "No changes". A skill is
 // counted integrated on every run, so its line is passed in.
-func assertTransferSteadyInstall(t *testing.T, out string, global bool, lastBlockLine string) {
+func assertTransferSteadyInstall(t *testing.T, out string, lastBlockLine string) {
 	t.Helper()
-	// A project install names its targets; a user-scope one announces the
-	// scope in their place, and always has a <project root> block
-	// (r4-or/global2, install/manifest_helpers.py:63-74). Nothing is
-	// diagnosed, so an empty line comes before the last one
-	// (install/summary.py:115-118).
-	head := " > Installing dependencies from apm.yml...\n i Targets: claude  (source: --target flag)\n"
-	root := ""
-	b := "./b"
-	if global {
-		head = " i Installing to user scope (~/.apm/)\n > Installing dependencies from apm.yml...\n"
-		root = "   + <project root> (local)\n  |-- (files unchanged)\n"
-		b = filepath.Join(globalDirOverride, "b")
-	}
-	want := head +
-		"   + " + b + " (local)\n" +
+	want := " > Installing dependencies from apm.yml...\n i Targets: claude  (source: --target flag)\n" +
+		"   + ./b (local)\n" +
 		"  |-- 1 rule(s) adopted -> .claude/rules/\n" +
-		lastBlockLine + root + "\n" +
+		lastBlockLine + "\n" +
 		" + Installed 1 APM dependency in "
 	if !strings.HasPrefix(out, want) || strings.Count(out, "\n") != strings.Count(want, "\n")+1 {
 		t.Errorf("install after the uninstall =\n%s\nwant\n%s<elapsed>s.", out, want)
@@ -131,7 +108,7 @@ func TestUninstall_SharedRuleOwner_HandsFileToSurvivor(t *testing.T) {
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "shared rule\n" {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "shared rule\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want %q", got, "shared rule\n")
 	}
 	assertTransferRecord(t, transferLockDep(t, filepath.Join(dir, "apm.lock.yaml"), "_local/b"),
@@ -152,7 +129,7 @@ func TestUninstall_SharedRuleOwner_SurvivorContentDiffers(t *testing.T) {
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "b rule\n" {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "b rule\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want b's %q", got, "b rule\n")
 	}
 	assertTransferRecord(t, transferLockDep(t, filepath.Join(dir, "apm.lock.yaml"), "_local/b"),
@@ -171,11 +148,11 @@ func TestUninstall_SharedRuleOwner_UserEditKeptAndRecordedUnderSurvivor(t *testi
 	})
 	staleCleanupInstall(t, "claude")
 	rule := filepath.Join(dir, ".claude", "rules", "shared.md")
-	writeGlobalStaleFile(t, rule, "mine\n")
+	writeTestFile(t, rule, "mine\n")
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, rule); got != "mine\n" {
+	if got := readTestFile(t, rule); got != "mine\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want the user's %q", got, "mine\n")
 	}
 	if !strings.Contains(out, ` ! keeping ".claude/rules/shared.md": modified since deploy (hash mismatch)`) ||
@@ -197,7 +174,7 @@ func TestUninstall_SharedSkillOwner_HandsSkillToSurvivor(t *testing.T) {
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "skills", "demo", "SKILL.md")); got != staleCleanupSkillMD {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "skills", "demo", "SKILL.md")); got != staleCleanupSkillMD {
 		t.Errorf(".claude/skills/demo/SKILL.md = %q, want %q", got, staleCleanupSkillMD)
 	}
 	assertTransferRecord(t, transferLockDep(t, filepath.Join(dir, "apm.lock.yaml"), "_local/b"),
@@ -205,53 +182,6 @@ func TestUninstall_SharedSkillOwner_HandsSkillToSurvivor(t *testing.T) {
 		map[string]string{".claude/skills/demo/SKILL.md": transferSHA(staleCleanupSkillMD)})
 	if strings.Contains(out, "Cleaned") {
 		t.Errorf("the handed-over skill is reported as cleaned:\n%s", out)
-	}
-}
-
-func TestUninstallGlobal_SharedRuleAndSkillOwner_HandsBothToSurvivor(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	chdirTemp(t)
-	home := t.TempDir()
-	oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-	globalDirOverride, globalDeployDirOverride = filepath.Join(home, ".apm"), home
-	t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	transferGlobalProject(t, filepath.Join(home, ".apm"), map[string]string{
-		"a/.apm/instructions/shared.instructions.md": transferRule,
-		"b/.apm/instructions/shared.instructions.md": transferRule,
-		"a/.apm/skills/demo/SKILL.md":                staleCleanupSkillMD,
-		"b/.apm/skills/demo/SKILL.md":                staleCleanupSkillMD,
-	})
-	globalStaleInstall(t, "claude")
-	lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-
-	out := transferUninstall(t, uninstallOptions{Global: true}, filepath.Join(home, ".apm", "a"))
-
-	if got := globalStaleRead(t, filepath.Join(home, ".claude", "rules", "shared.md")); got != "shared rule\n" {
-		t.Errorf("~/.claude/rules/shared.md = %q, want %q", got, "shared rule\n")
-	}
-	link := filepath.Join(home, ".claude", "skills", "demo")
-	target, err := os.Readlink(link)
-	if err != nil {
-		t.Fatalf("~/.claude/skills/demo is not a symlink: %v", err)
-	}
-	if want := filepath.Join(home, ".apm", "apm_modules", "_local", "b", ".apm", "skills", "demo"); target != want {
-		t.Errorf("~/.claude/skills/demo -> %s, want %s", target, want)
-	}
-	assertTransferRecord(t, transferLockDep(t, lockPath, "_local/b"),
-		[]string{".claude/rules/shared.md", ".claude/skills/demo", ".claude/skills/demo/SKILL.md"},
-		map[string]string{
-			".claude/rules/shared.md":      "sha256:a5aa98439217de45641258de8f69aea33202a07829b4acf375b5484860ca05b8",
-			".claude/skills/demo/SKILL.md": transferSHA(staleCleanupSkillMD),
-		})
-	if strings.Contains(out, "Cleaned") {
-		t.Errorf("the handed-over files are reported as cleaned:\n%s", out)
-	}
-
-	before := globalStaleRead(t, lockPath)
-	again := globalStaleInstall(t, "claude")
-	assertTransferSteadyInstall(t, again, true, "  |-- 1 skill(s) integrated -> .claude/skills/\n")
-	if got := globalStaleRead(t, lockPath); got != before {
-		t.Errorf("install after the uninstall rewrote the lock:\n%s\nwas\n%s", got, before)
 	}
 }
 
@@ -279,7 +209,7 @@ func TestUninstall_NoSharedPath_Unchanged(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, ".claude", "rules", "only-a.md")); !os.IsNotExist(err) {
 		t.Errorf("a's rule is still there (Lstat err = %v)", err)
 	}
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "rules", "only-b.md")); got != "b rule\n" {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "rules", "only-b.md")); got != "b rule\n" {
 		t.Errorf(".claude/rules/only-b.md = %q, want %q", got, "b rule\n")
 	}
 	wantLock := "lockfile_version: '1'\n" +
@@ -304,7 +234,7 @@ func TestUninstall_NoSharedPath_Unchanged(t *testing.T) {
 		"  - ./b\n" +
 		"  active_owner: ./b\n" +
 		"  content_hash: " + transferSHA("b rule\n") + "\n"
-	if got := globalStaleRead(t, filepath.Join(dir, "apm.lock.yaml")); got != wantLock {
+	if got := readTestFile(t, filepath.Join(dir, "apm.lock.yaml")); got != wantLock {
 		t.Errorf("apm.lock.yaml =\n%s\nwant\n%s", got, wantLock)
 	}
 }
@@ -318,17 +248,17 @@ func TestUninstall_SharedRuleOwner_NextInstallChangesNothing(t *testing.T) {
 	staleCleanupInstall(t, "claude")
 	transferUninstall(t, uninstallOptions{}, "./a")
 	lockPath := filepath.Join(dir, "apm.lock.yaml")
-	before := globalStaleRead(t, lockPath)
+	before := readTestFile(t, lockPath)
 
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	out := captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, true, "claude", "", nil, nil); err != nil {
+		if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
 
-	assertTransferSteadyInstall(t, out, false, "  |-- (files unchanged)\n")
-	if got := globalStaleRead(t, lockPath); got != before {
+	assertTransferSteadyInstall(t, out, "  |-- (files unchanged)\n")
+	if got := readTestFile(t, lockPath); got != before {
 		t.Errorf("install rewrote the lock:\n%s\nwas\n%s", got, before)
 	}
 }
@@ -355,43 +285,10 @@ func TestUninstall_SharedRuleOwner_ClaudeDirIsSymlink_HandsFileOver(t *testing.T
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, filepath.Join(shared, "rules", "shared.md")); got != "b rule\n" {
+	if got := readTestFile(t, filepath.Join(shared, "rules", "shared.md")); got != "b rule\n" {
 		t.Errorf("shared-claude/rules/shared.md = %q, want b's %q", got, "b rule\n")
 	}
 	assertTransferRecord(t, transferLockDep(t, filepath.Join(dir, "apm.lock.yaml"), "_local/b"),
-		[]string{".claude/rules/shared.md"},
-		map[string]string{".claude/rules/shared.md": transferSHA("b rule\n")})
-	if strings.Contains(out, "Cleaned") {
-		t.Errorf("the handed-over file is reported as cleaned:\n%s", out)
-	}
-}
-
-func TestUninstallGlobal_SharedRuleOwner_ClaudeDirIsSymlink_HandsFileOver(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	chdirTemp(t)
-	home := t.TempDir()
-	oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-	globalDirOverride, globalDeployDirOverride = filepath.Join(home, ".apm"), home
-	t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	transferGlobalProject(t, filepath.Join(home, ".apm"), map[string]string{
-		"a/.apm/instructions/shared.instructions.md": transferRule,
-		"b/.apm/instructions/shared.instructions.md": transferBRule,
-	})
-	dotfiles := filepath.Join(t.TempDir(), "dotfiles", "claude")
-	if err := os.MkdirAll(dotfiles, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(dotfiles, filepath.Join(home, ".claude")); err != nil {
-		t.Fatal(err)
-	}
-	globalStaleInstall(t, "claude")
-
-	out := transferUninstall(t, uninstallOptions{Global: true}, filepath.Join(home, ".apm", "a"))
-
-	if got := globalStaleRead(t, filepath.Join(dotfiles, "rules", "shared.md")); got != "b rule\n" {
-		t.Errorf("dotfiles/claude/rules/shared.md = %q, want b's %q", got, "b rule\n")
-	}
-	assertTransferRecord(t, transferLockDep(t, filepath.Join(home, ".apm", "apm.lock.yaml"), "_local/b"),
 		[]string{".claude/rules/shared.md"},
 		map[string]string{".claude/rules/shared.md": transferSHA("b rule\n")})
 	if strings.Contains(out, "Cleaned") {
@@ -408,7 +305,7 @@ func TestUninstall_SharedRuleOwner_DuplicateDeclaration_NoExtraWarning(t *testin
 		"b/.apm/instructions/shared.instructions.md": transferRule,
 	})
 	staleCleanupInstall(t, "claude")
-	writeGlobalStaleFile(t, filepath.Join(dir, "apm.yml"),
+	writeTestFile(t, filepath.Join(dir, "apm.yml"),
 		transferManifest+"    - acme/pkg\n    - Acme/pkg\n")
 
 	out := transferUninstall(t, uninstallOptions{}, "./a")
@@ -416,7 +313,7 @@ func TestUninstall_SharedRuleOwner_DuplicateDeclaration_NoExtraWarning(t *testin
 	if strings.Contains(out, "more than once") {
 		t.Errorf("the uninstall warns about the duplicate declaration:\n%s", out)
 	}
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "shared rule\n" {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "shared rule\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want %q", got, "shared rule\n")
 	}
 }
@@ -430,7 +327,7 @@ const (
 func writeTransferFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
 }
 
@@ -453,10 +350,10 @@ func TestUninstall_SharedSkillOwner_HandsWholeSkillDirToSurvivor(t *testing.T) {
 	transferUninstall(t, uninstallOptions{}, "./a")
 
 	skill := filepath.Join(dir, ".claude", "skills", "demo")
-	if got := globalStaleRead(t, filepath.Join(skill, "SKILL.md")); got != transferBSkillMD {
+	if got := readTestFile(t, filepath.Join(skill, "SKILL.md")); got != transferBSkillMD {
 		t.Errorf("SKILL.md = %q, want b's %q", got, transferBSkillMD)
 	}
-	if got := globalStaleRead(t, filepath.Join(skill, "scripts", "b.py")); got != transferBScript {
+	if got := readTestFile(t, filepath.Join(skill, "scripts", "b.py")); got != transferBScript {
 		t.Errorf("scripts/b.py = %q, want %q", got, transferBScript)
 	}
 	if _, err := os.Lstat(filepath.Join(skill, "a.txt")); !os.IsNotExist(err) {
@@ -470,39 +367,9 @@ func TestUninstall_SharedSkillOwner_HandsWholeSkillDirToSurvivor(t *testing.T) {
 			".claude/skills/demo/scripts/b.py": transferSHA(transferBScript),
 		})
 
-	before := globalStaleRead(t, lockPath)
+	before := readTestFile(t, lockPath)
 	staleCleanupInstall(t, "claude")
-	if got := globalStaleRead(t, lockPath); got != before {
-		t.Errorf("install after the uninstall rewrote the lock:\n%s\nwas\n%s", got, before)
-	}
-}
-
-func TestUninstallGlobal_SharedSkillOwner_RecordsSurvivorResources(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	chdirTemp(t)
-	home := t.TempDir()
-	oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-	globalDirOverride, globalDeployDirOverride = filepath.Join(home, ".apm"), home
-	t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	transferGlobalProject(t, filepath.Join(home, ".apm"), transferSkillFiles)
-	globalStaleInstall(t, "claude")
-	lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-
-	transferUninstall(t, uninstallOptions{Global: true}, filepath.Join(home, ".apm", "a"))
-
-	if got := globalStaleRead(t, filepath.Join(home, ".claude", "skills", "demo", "scripts", "b.py")); got != transferBScript {
-		t.Errorf("~/.claude/skills/demo/scripts/b.py = %q, want %q", got, transferBScript)
-	}
-	assertTransferRecord(t, transferLockDep(t, lockPath, "_local/b"),
-		[]string{".claude/skills/demo", ".claude/skills/demo/SKILL.md", ".claude/skills/demo/scripts/b.py"},
-		map[string]string{
-			".claude/skills/demo/SKILL.md":     transferSHA(transferBSkillMD),
-			".claude/skills/demo/scripts/b.py": transferSHA(transferBScript),
-		})
-
-	before := globalStaleRead(t, lockPath)
-	globalStaleInstall(t, "claude")
-	if got := globalStaleRead(t, lockPath); got != before {
+	if got := readTestFile(t, lockPath); got != before {
 		t.Errorf("install after the uninstall rewrote the lock:\n%s\nwas\n%s", got, before)
 	}
 }
@@ -523,7 +390,7 @@ func TestUninstall_SharedRuleOwner_FirstSurvivingDeclarationWins(t *testing.T) {
 	transferUninstall(t, uninstallOptions{}, "./a")
 
 	rule := filepath.Join(dir, ".claude", "rules", "shared.md")
-	if got := globalStaleRead(t, rule); got != "c rule\n" {
+	if got := readTestFile(t, rule); got != "c rule\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want c's %q", got, "c rule\n")
 	}
 	lockPath := filepath.Join(dir, "apm.lock.yaml")
@@ -531,12 +398,12 @@ func TestUninstall_SharedRuleOwner_FirstSurvivingDeclarationWins(t *testing.T) {
 		[]string{".claude/rules/shared.md"},
 		map[string]string{".claude/rules/shared.md": transferSHA("c rule\n")})
 
-	before := globalStaleRead(t, lockPath)
+	before := readTestFile(t, lockPath)
 	staleCleanupInstall(t, "claude")
-	if got := globalStaleRead(t, rule); got != "c rule\n" {
+	if got := readTestFile(t, rule); got != "c rule\n" {
 		t.Errorf("install after the uninstall changed the rule to %q", got)
 	}
-	if got := globalStaleRead(t, lockPath); got != before {
+	if got := readTestFile(t, lockPath); got != before {
 		t.Errorf("install after the uninstall rewrote the lock:\n%s\nwas\n%s", got, before)
 	}
 }
@@ -581,7 +448,7 @@ func TestUninstall_SharedRuleOwner_LegacyLockKeys(t *testing.T) {
 	writeTransferFiles(t, dir, files)
 	staleCleanupInstall(t, "claude")
 	lockPath := filepath.Join(dir, "apm.lock.yaml")
-	lock := globalStaleRead(t, lockPath)
+	lock := readTestFile(t, lockPath)
 	keys := map[string]string{}
 	for _, p := range []string{"a", "c", "b"} {
 		legacy := legacyLocalModulesKey(filepath.Join(dir, p))
@@ -597,7 +464,7 @@ func TestUninstall_SharedRuleOwner_LegacyLockKeys(t *testing.T) {
 
 	transferUninstall(t, uninstallOptions{}, "./a")
 
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "c rule\n" {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "rules", "shared.md")); got != "c rule\n" {
 		t.Errorf(".claude/rules/shared.md = %q, want c's %q", got, "c rule\n")
 	}
 	assertTransferRecord(t, transferLockDep(t, lockPath, keys["c"]),
@@ -672,29 +539,6 @@ func TestUninstall_SharedSkillOwner_PrintsSurvivorBlock(t *testing.T) {
 	}
 }
 
-func TestUninstallGlobal_SharedRuleAndSkillOwner_PrintsSurvivorBlock(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	chdirTemp(t)
-	home := t.TempDir()
-	oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-	globalDirOverride, globalDeployDirOverride = filepath.Join(home, ".apm"), home
-	t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	transferGlobalProject(t, filepath.Join(home, ".apm"), map[string]string{
-		"a/.apm/instructions/shared.instructions.md": transferRule,
-		"b/.apm/instructions/shared.instructions.md": transferRule,
-		"a/.apm/skills/demo/SKILL.md":                staleCleanupSkillMD,
-		"b/.apm/skills/demo/SKILL.md":                staleCleanupSkillMD,
-	})
-	globalStaleInstall(t, "claude")
-
-	out := transferUninstall(t, uninstallOptions{Global: true}, filepath.Join(home, ".apm", "a"))
-
-	want := "  |-- 1 rule(s) adopted -> .claude/rules/\n  |-- 1 skill(s) integrated -> .claude/skills/\n"
-	if got := transferBlockLines(t, out); got != want {
-		t.Errorf("lines before Uninstall complete =\n%q\nwant\n%q", got, want)
-	}
-}
-
 // threeHandoverFiles are the packages of the issue #80 steps: m shares rule
 // "shared" with a and agent "shared" with z, each with other content, and z
 // has a rule of its own. under prefixes each path ("" for the project).
@@ -728,35 +572,6 @@ func TestUninstall_HandedOverFileWithOtherContent_IsIntegrated(t *testing.T) {
 	staleCleanupInstall(t, "")
 
 	out := transferUninstall(t, uninstallOptions{}, "./m")
-
-	want := "  |-- 1 rule(s) integrated -> .claude/rules/\n" +
-		"  |-- 1 agents integrated -> .claude/agents/\n" +
-		"  |-- 1 rule(s) adopted -> .claude/rules/\n"
-	if got := transferBlockLines(t, out); got != want {
-		t.Errorf("lines before Uninstall complete =\n%q\nwant\n%q\n%s", got, want, out)
-	}
-}
-
-// The same steps under --global, with the packages declared by absolute path,
-// since Oracle 0.33.0 rejects a relative local path at user scope
-// (install/phases/resolve.py:551-563). The lines are its output for them.
-func TestUninstallGlobal_HandedOverFileWithOtherContent_IsIntegrated(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	chdirTemp(t)
-	home := t.TempDir()
-	apmDir := filepath.Join(home, ".apm")
-	oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-	globalDirOverride, globalDeployDirOverride = apmDir, home
-	t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	for rel, content := range threeHandoverFiles(apmDir) {
-		writeGlobalStaleFile(t, rel, content)
-	}
-	pkg := func(p string) string { return filepath.Join(apmDir, p) }
-	writeGlobalStaleFile(t, filepath.Join(apmDir, "apm.yml"),
-		"name: global\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n    - "+pkg("m")+"\n    - "+pkg("a")+"\n    - "+pkg("z")+"\n")
-	globalStaleInstall(t, "")
-
-	out := transferUninstall(t, uninstallOptions{Global: true}, pkg("m"))
 
 	want := "  |-- 1 rule(s) integrated -> .claude/rules/\n" +
 		"  |-- 1 agents integrated -> .claude/agents/\n" +

@@ -30,20 +30,20 @@ func gitVersionInstall(t *testing.T, dep, key string, files map[string]string, t
 	t.Helper()
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - "+dep+"\n")
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - "+dep+"\n")
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(key), filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(key), filepath.FromSlash(rel)), content)
 	}
 	deps := &installDeps{tags: &mockInstallTagLister{tags: tags}, loader: &mockInstallLoader{}}
 	var err error
 	captureUninstallStdout(t, func() {
-		err = runInstall(deps, false, true, "claude", "", nil, nil)
+		err = runInstall(deps, false, true, "claude", nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	entry := subdirLockEntry(t, project, key)
-	return globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")), entry.Version, entry.Name, entry.PackageType
+	return readTestFile(t, filepath.Join(project, "apm.lock.yaml")), entry.Version, entry.Name, entry.PackageType
 }
 
 const gitVersionSkill = "---\nname: s\ndescription: d\n---\nbody\n"
@@ -198,7 +198,7 @@ func TestInstall_GitPluginWithoutVersion_LockRecordsShortCommit(t *testing.T) {
 				".claude-plugin/plugin.json": manifest,
 				"agents/a.md":                "# a\n",
 			})
-			writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - git: acme/plugin\n")
+			writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - git: acme/plugin\n")
 			if err := subdirInstall(t, subdirPathLoader{subdirRealLoader()}, false); err != nil {
 				t.Fatalf("install: %v", err)
 			}
@@ -258,14 +258,14 @@ func TestInstall_GitDependency_OldLockGainsVersionOnce(t *testing.T) {
 	install := func(what string) {
 		t.Helper()
 		captureUninstallStdout(t, func() {
-			if err := runInstall(deps, false, true, "claude", "", nil, nil); err != nil {
+			if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
 				t.Fatalf("%s: %v", what, err)
 			}
 		})
 	}
 
 	install("install over the old lock")
-	if got := globalStaleRead(t, "apm.lock.yaml"); got != lock {
+	if got := readTestFile(t, "apm.lock.yaml"); got != lock {
 		t.Errorf("install over the old lock wrote:\n%s\nwant:\n%s", got, lock)
 	}
 
@@ -279,7 +279,7 @@ func TestInstall_GitDependency_OldLockGainsVersionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !info.ModTime().Equal(past) {
-		t.Errorf("second install wrote the lock again:\n%s", globalStaleRead(t, "apm.lock.yaml"))
+		t.Errorf("second install wrote the lock again:\n%s", readTestFile(t, "apm.lock.yaml"))
 	}
 }
 
@@ -287,13 +287,13 @@ func TestInstall_GitDependency_OldLockGainsVersionOnce(t *testing.T) {
 func TestInstall_LocalDependency_LockVersionUnchanged(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - ./dep\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "dep", "apm.yml"), "name: dep\nversion: 2.0.0\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "dep", ".apm", "instructions", "x.instructions.md"), "# x\n")
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - ./dep\n")
+	writeTestFile(t, filepath.Join(project, "dep", "apm.yml"), "name: dep\nversion: 2.0.0\n")
+	writeTestFile(t, filepath.Join(project, "dep", ".apm", "instructions", "x.instructions.md"), "# x\n")
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: subdirRealLoader()}
 	var err error
 	captureUninstallStdout(t, func() {
-		err = runInstall(deps, false, true, "claude", "", nil, nil)
+		err = runInstall(deps, false, true, "claude", nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)
@@ -330,12 +330,12 @@ func TestInstall_RegistryDependency_LockVersionUnchanged(t *testing.T) {
 	srv := startE2EServer(t, buf.Bytes(), "sha256:"+hex.EncodeToString(sum[:]))
 
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: consumer\nversion: 0.1.0\nregistries:\n  local:\n    url: "+srv.URL+
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: consumer\nversion: 0.1.0\nregistries:\n  local:\n    url: "+srv.URL+
 		"\n    insecure: true\n  default: local\ndependencies:\n  apm:\n    - id: acme/sample\n      version: 1.0.0\n")
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 	var err error
 	captureUninstallStdout(t, func() {
-		err = runInstall(deps, false, true, "claude", "", nil, nil)
+		err = runInstall(deps, false, true, "claude", nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)

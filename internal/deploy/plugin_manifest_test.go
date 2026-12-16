@@ -91,7 +91,7 @@ func TestRun_PluginManifestLocations(t *testing.T) {
 			mkFile(t, mod, "skills/s1/SKILL.md", "---\nname: s1\ndescription: s\n---\nS\n")
 			m, resolved := depManifest("_local/plug")
 
-			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestRun_PluginSkillListedTwiceDoesNotShadowItself(t *testing.T) {
 			}
 			m, resolved := depManifest("_local/plugskill")
 
-			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

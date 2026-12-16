@@ -36,7 +36,7 @@ func declaredRefInstall(t *testing.T, skills []string, packages ...string) strin
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 	var err error
 	out := captureInstallCombined(t, func() {
-		err = runInstall(deps, false, true, "claude", "", skills, packages)
+		err = runInstall(deps, false, true, "claude", skills, packages)
 	})
 	if err != nil {
 		t.Fatalf("runInstall %v: %v\n%s", packages, err, out)
@@ -277,31 +277,6 @@ func TestInstall_DeclaredRef_LocalPackageReinstall(t *testing.T) {
 	}
 }
 
-func TestInstall_DeclaredRef_Global(t *testing.T) {
-	home, _ := globalStaleScope(t, nil)
-	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
-	install := func(pkg string) {
-		captureInstallCombined(t, func() {
-			deployDir, err := enterGlobalScope()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := runInstall(deps, false, true, "claude", deployDir, nil, []string{pkg}); err != nil {
-				t.Fatalf("install -g %s: %v", pkg, err)
-			}
-		})
-	}
-	install("acme/foo#v1")
-	install("acme/foo#v2")
-	yml := filepath.Join(home, ".apm", "apm.yml")
-	if got := readFileT(t, yml); !strings.Contains(got, "- acme/foo#v2\n") || strings.Contains(got, "#v1") {
-		t.Errorf("~/.apm/apm.yml:\n%s", got)
-	}
-	if got := declaredRefLockRef(t, filepath.Join(home, ".apm", "apm.lock.yaml"), "acme/foo"); got != "v2" {
-		t.Errorf("lock resolved_ref = %q, want v2", got)
-	}
-}
-
 // `--skill` on a declared package changes ref and skills in one write; the
 // ref sits in the git value, where install writes it (s1/s3, minus the
 // Oracle's `ref:` key).
@@ -314,7 +289,7 @@ func TestInstall_DeclaredRef_WithSkill(t *testing.T) {
 	}
 	var err error
 	out := captureInstallCombined(t, func() {
-		err = runInstall(deps, false, true, "claude", "", []string{"a"}, []string{"acme/foo#v2"})
+		err = runInstall(deps, false, true, "claude", []string{"a"}, []string{"acme/foo#v2"})
 	})
 	if err != nil {
 		t.Fatalf("runInstall: %v\n%s", err, out)
@@ -357,7 +332,7 @@ func TestInstall_DeclaredRef_FrozenKeepsDeclaredRef(t *testing.T) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 	var err error
 	out := captureInstallCombined(t, func() {
-		err = runInstall(deps, true, true, "claude", "", nil, []string{"acme/foo#v2"})
+		err = runInstall(deps, true, true, "claude", nil, []string{"acme/foo#v2"})
 	})
 	if err != nil {
 		t.Fatalf("frozen install: %v\n%s", err, out)

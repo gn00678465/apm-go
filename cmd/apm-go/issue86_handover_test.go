@@ -114,40 +114,6 @@ func TestUninstall_SkillHandoverThroughSymlinkInside_NotWritten(t *testing.T) {
 		})
 }
 
-// Feedback test 3: the same shape for --global, with ~/.claude/skills/demo a
-// real directory (the layout Oracle's copy deploy gives; apm-go's own is a
-// symlink into apm_modules, where the user's sub link stays inside the
-// package copy).
-func TestUninstallGlobal_SkillHandoverThroughSymlinkOutside_Refused(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	setTestHome(t, home)
-	writeCompileFile(t, root, "home/.apm/apm.yml", "name: global\nversion: 0.0.0\ntarget: claude\ndependencies:\n  apm:\n    - "+filepath.Join(home, "a")+"\n    - "+filepath.Join(home, "b")+"\n")
-	for rel, content := range handoverFiles {
-		writeCompileFile(t, home, rel, content)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "outside", "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(root)
-	mustRunCLI(t, "install", "--global")
-	demo := filepath.Join(home, ".claude", "skills", "demo")
-	if err := os.Remove(demo); err != nil {
-		t.Fatal(err)
-	}
-	writeCompileFile(t, demo, "SKILL.md", handoverASkill)
-	link86(t, filepath.Join(root, "outside", "sub"), filepath.Join(demo, "sub"))
-	before := tree86(t, root)
-
-	stdout, code := runCLI86(t, "uninstall", "--global", filepath.Join(home, "a"))
-
-	want := " i Uninstalling from user scope (~/.apm/)\n > Uninstalling 1 package(s)...\n + _local/a - found in apm.yml\n" + uninstallTargetRefused86(".claude/skills/demo")
-	if code != 1 || stdout != want {
-		t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, stdout, want)
-	}
-	assertTree86(t, root, before)
-}
-
 // Feedback test 4: skill-emptydir. A copy deploy makes a directory of the
 // skill that holds no file it writes, as the Oracle makes one whose only file
 // is a .apm-pin (skex/p2: onlypin), so a directory linked out of .claude

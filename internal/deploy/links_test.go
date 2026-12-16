@@ -167,7 +167,7 @@ func TestRun_LinksOfADependencyWithSymlinks(t *testing.T) {
 		}
 	}
 	m, resolved := depManifest("o/whole")
-	result, err := Run([]string{"claude", "copilot", "opencode"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude", "copilot", "opencode"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestRun_NoLinkKeepsTheBytes(t *testing.T) {
 	mkFile(t, mod, ".apm/skills/s/SKILL.md", "---\r\nname: s\r\n---\r\n[in](ref/r.md)\r\n")
 	mkFile(t, mod, ".apm/skills/s/ref/r.md", "[out](https://example.com)\r\n")
 	m, resolved := depManifest("acme/pkg")
-	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{

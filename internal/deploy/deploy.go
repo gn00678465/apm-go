@@ -3,7 +3,6 @@ package deploy
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -83,7 +82,6 @@ type DeployResult struct {
 	// file list is incomplete, so a path missing from it is not evidence that
 	// the source is gone.
 	FailedBuckets map[string]bool
-	KeptDirs      []string
 	// RejectedPaths holds, by the PerDep key of the bucket that was refused,
 	// the deploy-root-relative destination of each agent, command or prompt
 	// not deployed because a symlink there leads out of its directory. The
@@ -244,10 +242,8 @@ func skillNameInSubset(subset []string, name string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	mcpTargets []string
-	mcpSet     bool
-	only       map[string]bool
-	force      bool
+	only  map[string]bool
+	force bool
 }
 
 func WithForce() RunOption {
@@ -260,46 +256,28 @@ func WithOnly(only map[string]bool) RunOption {
 	return func(o *runOptions) { o.only = only }
 }
 
-// WithMCPTargets has Run write the MCP servers to targets alone, not to every
-// target it deploys to: a --global install leaves out the targets that take
-// no MCP at user scope.
-func WithMCPTargets(targets []string) RunOption {
-	return func(o *runOptions) { o.mcpTargets, o.mcpSet = targets, true }
-}
-
-func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *resolver.ResolutionResult, filter *SkillFilter, deployDir string, global bool, managed *Managed, opts ...RunOption) (*DeployResult, error) {
+func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *resolver.ResolutionResult, filter *SkillFilter, deployDir string, managed *Managed, opts ...RunOption) (*DeployResult, error) {
 	var o runOptions
 	for _, opt := range opts {
 		opt(&o)
 	}
-	mcpTargets := targets
-	if o.mcpSet {
-		mcpTargets = o.mcpTargets
-	}
 	if deployDir == "" {
 		deployDir = projectDir
 	}
-	activeDeployMode.symlink = global && symlinkProbe()
-	activeDeployMode.global, activeDeployMode.projectDir = global, projectDir
+	activeDeployMode.projectDir = projectDir
 	activeDeployMode.adopted = map[string]bool{}
 	activeDeployMode.force = o.force
-	if !global {
-		activeDeployMode.unmanaged = newUnmanagedGuard(managed)
-	}
-	hookRoot := projectDir
-	if home, err := os.UserHomeDir(); global && err == nil {
-		hookRoot = home
-	}
-	activeDeployMode.hookPackage = projectHookPackage(hookRoot)
+	activeDeployMode.unmanaged = newUnmanagedGuard(managed)
+	activeDeployMode.hookPackage = projectHookPackage(projectDir)
 	// Links are rewritten as they read from the real deploy root, also by a
 	// trial in a temporary directory, so the trial records the lock's hashes.
 	linkRoot := deployDir
 	if managed != nil && managed.Root != "" {
 		linkRoot = managed.Root
 	}
-	activeDeployMode.links = newLinkRun(linkRoot, deployDir, global)
+	activeDeployMode.links = newLinkRun(linkRoot, deployDir)
 	defer func() {
-		activeDeployMode.symlink, activeDeployMode.global, activeDeployMode.projectDir = false, false, ""
+		activeDeployMode.projectDir = ""
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
 		activeDeployMode.links = nil
 		activeDeployMode.force = false
@@ -326,9 +304,9 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 
 	// Local primitives first (req-pr-002: always win).
-	locals := CollectScopeLocalPrimitives(projectDir, global)
+	locals := CollectLocalPrimitives(projectDir)
 	ordered = append(ordered, locals...)
-	noteSourceReadFailure("", "<local .apm/>", localSourceReadFailure(projectDir, global))
+	noteSourceReadFailure("", "<local .apm/>", localSourceReadFailure(projectDir))
 	// packageNames names each source in a note: the project's own content
 	// "_local", as the Oracle does.
 	packageNames := map[string]string{"": "_local"}
@@ -716,16 +694,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				continue
 			}
 			if err != nil {
-				var kept *keptSkillDirError
-				if errors.As(err, &kept) {
-					// Targets that share .agents/skills/<name> report the
-					// same directory once each.
-					if !slices.Contains(result.KeptDirs, kept.dir) {
-						result.KeptDirs = append(result.KeptDirs, kept.dir)
-						result.Diags = append(result.Diags, fmt.Sprintf("%v; skill %q not deployed", kept, p.Name))
-					}
-					continue
-				}
 				result.Diags = append(result.Diags,
 					fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
 				if result.FailedBuckets == nil {
@@ -743,7 +711,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					result.CommandNotes = append(result.CommandNotes, n)
 				}
 			}
-			if target == "antigravity" && !activeDeployMode.global && p.Type == TypeAgents && len(files) == 1 && !activeDeployMode.adopted[files[0]] {
+			if target == "antigravity" && p.Type == TypeAgents && len(files) == 1 && !activeDeployMode.adopted[files[0]] {
 				for _, n := range antigravityAgentNotes(filepath.Join(deployDir, filepath.FromSlash(files[0])), filepath.Base(p.origin()), packageNames[p.DepKey]) {
 					n.DepKey, n.Path = p.DepKey, files[0]
 					result.CommandNotes = append(result.CommandNotes, n)
@@ -875,7 +843,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 	}
 	if len(mcpWinners) > 0 && mcpFailure == nil {
-		for _, target := range mcpTargets {
+		for _, target := range targets {
 			adapter, ok := Adapters[target]
 			if !ok {
 				continue

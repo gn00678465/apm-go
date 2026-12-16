@@ -134,9 +134,6 @@ func RemoveDeployedFiles(projectDir string, files []string, hashes map[string]st
 	return removed, kept, diags
 }
 
-// recordedDir reports whether the lock path rel is a deployed skill's
-// directory: an entry with no hash that is a directory on disk, also when it
-// is reached through a symlink (the skill symlink of a user-scope deploy).
 func recordedDir(root, rel string, hashes map[string]string) bool {
 	if _, hashed := hashes[rel]; hashed {
 		return false

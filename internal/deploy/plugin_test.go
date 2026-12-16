@@ -552,7 +552,7 @@ func TestRun_PluginCommandNotesNameThePlugin(t *testing.T) {
 			}
 			m, resolved := depManifest("acme/pkg")
 
-			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+			result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -676,7 +676,7 @@ func TestRun_PluginStagingLaterCopyWins(t *testing.T) {
 			}
 			m, resolved := depManifest("acme/plug")
 
-			if _, err := Run([]string{"claude", "copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+			if _, err := Run([]string{"claude", "copilot"}, dir, m, resolved, nil, "", nil); err != nil {
 				t.Fatal(err)
 			}
 

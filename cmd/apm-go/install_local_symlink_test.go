@@ -48,7 +48,7 @@ func writeSymlinkAgentDep(t *testing.T) string {
 func installClaude(t *testing.T) error {
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
-	return runInstall(deps, false, false, "claude", "", nil, nil)
+	return runInstall(deps, false, false, "claude", nil, nil)
 }
 
 // Issue #67: an agent directory a local package links in from elsewhere in

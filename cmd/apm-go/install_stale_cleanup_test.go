@@ -51,7 +51,7 @@ func staleCleanupInstall(t *testing.T, target string) string {
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	return captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, true, target, "", nil, nil); err != nil {
+		if err := runInstall(deps, false, true, target, nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
@@ -670,7 +670,7 @@ func TestInstall_StaleCleanup_UnreadableDependencySourceKeepsDeployedFiles(t *te
 	}}
 	install := func() string {
 		return captureUninstallStdout(t, func() {
-			if err := runInstall(deps, false, true, "claude", "", nil, nil); err != nil {
+			if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
 				t.Fatalf("install: %v", err)
 			}
 		})

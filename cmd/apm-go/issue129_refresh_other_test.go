@@ -79,12 +79,12 @@ func otherHash(kind, name string) string {
 type otherState struct {
 	deployRoot, manifestDir, srcRoot string
 	a, b, c                          string
-	global, local                    bool
+	local                            bool
 }
 
-func newOtherState(t *testing.T, global, local, cFirst bool) *otherState {
+func newOtherState(t *testing.T, local, cFirst bool) *otherState {
 	t.Helper()
-	s := newOtherScope(t, global, local)
+	s := newOtherScope(t, local)
 	for _, k := range otherKinds {
 		writeCompileFile(t, s.srcRoot, "b/dep/"+otherSource(k, sharedNames[k]), otherBody(k, sharedNames[k], "b"))
 		writeCompileFile(t, s.cDir(), otherSource(k, gainedNames[k]), otherBody(k, gainedNames[k], "c"))
@@ -106,23 +106,15 @@ func newOtherState(t *testing.T, global, local, cFirst bool) *otherState {
 // newOtherScope makes the directories, HOME and the apm.yml of ./a/dep (a
 // skill sa), ./b/dep and ./c/other (none with local), at the deploy root of
 // the scope.
-func newOtherScope(t *testing.T, global, local bool) *otherState {
+func newOtherScope(t *testing.T, local bool) *otherState {
 	t.Helper()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	setTestHome(t, home)
 	t.Setenv("APM_CONFIG_DIR", filepath.Join(root, "config"))
-	s := &otherState{deployRoot: filepath.Join(root, "proj"), global: global, local: local}
+	s := &otherState{deployRoot: filepath.Join(root, "proj"), local: local}
 	s.manifestDir, s.srcRoot = s.deployRoot, s.deployRoot
-	if global {
-		s.deployRoot, s.manifestDir, s.srcRoot = home, filepath.Join(home, ".apm"), filepath.Join(root, "src")
-		oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-		globalDirOverride, globalDeployDirOverride = s.manifestDir, home
-		t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-		s.a, s.b, s.c = filepath.Join(s.srcRoot, "a", "dep"), filepath.Join(s.srcRoot, "b", "dep"), filepath.Join(s.srcRoot, "c", "other")
-	} else {
-		s.a, s.b, s.c = "./a/dep", "./b/dep", "./c/other"
-	}
+	s.a, s.b, s.c = "./a/dep", "./b/dep", "./c/other"
 	writeCompileFile(t, s.srcRoot, "a/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
 	writeCompileFile(t, s.srcRoot, "a/dep/.apm/skills/sa/SKILL.md", "---\nname: sa\ndescription: d\n---\nfrom a\n")
 	writeCompileFile(t, s.srcRoot, "b/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
@@ -149,13 +141,8 @@ func (s *otherState) installThenAddA(t *testing.T, head string, cFirst bool, aft
 		rest = []string{s.b}
 	}
 	writeCompileFile(t, s.manifestDir, "apm.yml", entries(rest...))
-	if s.global {
-		chdirTemp(t)
-		mustRunCLI(t, "install", "-g")
-	} else {
-		t.Chdir(s.deployRoot)
-		mustRunCLI(t, "install")
-	}
+	t.Chdir(s.deployRoot)
+	mustRunCLI(t, "install")
 	if afterInstall != nil {
 		afterInstall()
 	}
@@ -178,9 +165,6 @@ func (s *otherState) cDir() string {
 
 func (s *otherState) run(t *testing.T, args ...string) string {
 	t.Helper()
-	if s.global {
-		args = append([]string{args[0], "-g"}, args[1:]...)
-	}
 	return mustRunCLI(t, args...)
 }
 
@@ -250,7 +234,7 @@ func (s *otherState) expectContent(t *testing.T, p, h string) {
 
 func (s *otherState) settled(t *testing.T) *settled {
 	t.Helper()
-	c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir, global: s.global}
+	c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir}
 	c.start(t)
 	return c
 }
@@ -284,45 +268,40 @@ func bDeployed(kind, name string) string {
 // gained skill or rule under both packages (r3-clast-gain-*), and deletes the
 // project's own agent of a name b had (r3-local-shadow-agent).
 func TestUninstall_SharedLocalSlot_OtherPackageOfTheSameName(t *testing.T) {
-	for _, scope := range []struct {
-		name   string
-		global bool
-	}{{"project", false}, {"global", true}} {
-		for _, order := range []string{"cfirst", "clast", "local"} {
-			for _, change := range []string{"shadow", "gain"} {
-				for _, kind := range otherKinds {
-					t.Run(scope.name+"/"+order+"/"+change+"/"+kind, func(t *testing.T) {
-						s := newOtherState(t, scope.global, order == "local", order == "cfirst")
-						bSrc := filepath.Join(s.srcRoot, "b", "dep")
-						cWant, bWant := map[string]string{}, map[string]string{}
-						if change == "shadow" {
-							src := otherSource(kind, sharedNames[kind])
-							if kind == "skill" {
-								src = filepath.Dir(src)
-							}
-							mustRemoveAll(t, filepath.Join(bSrc, src))
-							cWant[otherDest(kind, sharedNames[kind])] = otherHash(kind, sharedNames[kind])
+	for _, order := range []string{"cfirst", "clast", "local"} {
+		for _, change := range []string{"shadow", "gain"} {
+			for _, kind := range otherKinds {
+				t.Run("project/"+order+"/"+change+"/"+kind, func(t *testing.T) {
+					s := newOtherState(t, order == "local", order == "cfirst")
+					bSrc := filepath.Join(s.srcRoot, "b", "dep")
+					cWant, bWant := map[string]string{}, map[string]string{}
+					if change == "shadow" {
+						src := otherSource(kind, sharedNames[kind])
+						if kind == "skill" {
+							src = filepath.Dir(src)
+						}
+						mustRemoveAll(t, filepath.Join(bSrc, src))
+						cWant[otherDest(kind, sharedNames[kind])] = otherHash(kind, sharedNames[kind])
+					} else {
+						name := gainedNames[kind]
+						writeCompileFile(t, bSrc, otherSource(kind, name), otherBody(kind, name, "b"))
+						if order == "clast" {
+							bWant[otherDest(kind, name)] = bDeployed(kind, name)
 						} else {
-							name := gainedNames[kind]
-							writeCompileFile(t, bSrc, otherSource(kind, name), otherBody(kind, name, "b"))
-							if order == "clast" {
-								bWant[otherDest(kind, name)] = bDeployed(kind, name)
-							} else {
-								cWant[otherDest(kind, name)] = otherHash(kind, name)
-							}
+							cWant[otherDest(kind, name)] = otherHash(kind, name)
 						}
-						if order != "clast" {
-							for _, k := range otherKinds {
-								cWant[otherDest(k, sharedNames[k])] = otherHash(k, sharedNames[k])
-							}
+					}
+					if order != "clast" {
+						for _, k := range otherKinds {
+							cWant[otherDest(k, sharedNames[k])] = otherHash(k, sharedNames[k])
 						}
-						c := s.settled(t)
-						s.run(t, "uninstall", s.a)
-						s.expect(t, cWant, bWant)
-						c.check(t)
-						s.expect(t, cWant, bWant)
-					})
-				}
+					}
+					c := s.settled(t)
+					s.run(t, "uninstall", s.a)
+					s.expect(t, cWant, bWant)
+					c.check(t)
+					s.expect(t, cWant, bWant)
+				})
 			}
 		}
 	}

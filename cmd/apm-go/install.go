@@ -62,6 +62,10 @@ type installDeps struct {
 }
 
 func installCmd() *cobra.Command {
+	return newInstallCmd(defaultGlobalDeps())
+}
+
+func newInstallCmd(gd globalDeps) *cobra.Command {
 	var frozen bool
 	var noProvenance bool
 	var targetFlag string
@@ -87,17 +91,12 @@ func installCmd() *cobra.Command {
 		Short: "Install dependencies from apm.yml or by URL/shorthand",
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			defer silenceUsageForRuntimeError(cmd, &runErr)
+			if globalFlag {
+				return runInstallGlobalBridge(cmd, gd, args, targetFlag, force)
+			}
 			insecureHosts, err := normalizeInsecureHosts(allowInsecureHosts)
 			if err != nil {
 				return withUsageError(err)
-			}
-			var deployDir string
-			if globalFlag {
-				var err error
-				deployDir, err = enterGlobalScope()
-				if err != nil {
-					return err
-				}
 			}
 
 			// Validate --target/-t up front, before any other flag routing
@@ -164,7 +163,7 @@ func installCmd() *cobra.Command {
 					Version: mcpVersion, Registry: mcpRegistry, Force: force,
 					Command: stdioCommand, PrePackages: prePackages,
 					SkillSubset: skillFlags, TargetFlag: targetFlag,
-					DeployDir: deployDir, NoProvenance: noProvenance, Dev: dev,
+					NoProvenance: noProvenance, Dev: dev,
 				})
 				var mh *multipleHarnessError
 				var us *mcpUsageError
@@ -186,7 +185,7 @@ func installCmd() *cobra.Command {
 				dev:                dev,
 				force:              force,
 			}
-			err = runInstall(deps, frozen, noProvenance, targetFlag, deployDir, skillFlags, args)
+			err = runInstall(deps, frozen, noProvenance, targetFlag, skillFlags, args)
 			// R17 (codex H8): suppress cobra's default usage dump for JUST
 			// the no-deployment-target diagnostic -- it is a structured,
 			// self-contained teaching message (scanned markers + concrete
@@ -221,14 +220,14 @@ func installCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&allowInsecure, "allow-insecure", false, "Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.")
 	cmd.Flags().StringArrayVar(&allowInsecureHosts, "allow-insecure-host", nil, "Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.")
 	cmd.Flags().BoolVar(&dev, "dev", false, "install positional packages into devDependencies.apm instead of dependencies.apm")
-	cmd.Flags().BoolVarP(&globalFlag, "global", "g", false, "user-scope install: manage packages under ~/.apm/ instead of the project directory")
+	cmd.Flags().BoolVarP(&globalFlag, "global", "g", false, "install one skill for every project, as apm-go global install does (takes only --target and --force)")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false,
 		"print extra diagnostics (currently: list every pinned dependency after a successful --frozen install)")
 
 	return cmd
 }
 
-func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deployDir string, skillSubset []string, packages []string) (runErr error) {
+func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string, skillSubset []string, packages []string) (runErr error) {
 	// Local-bundle early-exit (research/pack-parity-findings.md §6; design.md
 	// "install <bundle-path> 消費回路"), mirroring Python's install.py:1260's
 	// placement: checked before EVERYTHING else in this function -- before
@@ -308,14 +307,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 		}
 	}
 
-	if deployDir != "" && !frozen {
-		// install/manifest_helpers.py:63-74. Deliberate deviation by owner
-		// ruling (issue #122 comment 6232580233): the Oracle's warning after
-		// it, which names the user-scope support of its 16 targets
-		// (core/scope.py:228-276), is not printed, since apm-go deploys to 6.
-		ux.Info(os.Stdout, "Installing to user scope (~/.apm/)")
-	}
-
 	// 1. Parse apm.yml — optional in frozen mode.
 	var m *manifest.Manifest
 	var node *yamllib.Node
@@ -325,7 +316,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	}
 	manifestCreated := false
 	if !frozen && len(packages) > 0 && os.IsNotExist(err) {
-		if data, err = createInstallManifest(targetFlag, deployDir != ""); err != nil {
+		if data, err = createInstallManifest(targetFlag); err != nil {
 			return err
 		}
 		manifestCreated = true
@@ -340,7 +331,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 		case frozen && os.IsNotExist(err):
 			m = &manifest.Manifest{} // frozen verifies from lockfile + disk alone
 		case os.IsNotExist(err):
-			return errNoManifest(deployDir != "")
+			return errNoManifest()
 		default:
 			return fmt.Errorf("read apm.yml: %w", err)
 		}
@@ -509,11 +500,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 			if err := validatePersistableRef(pkg, ref); err != nil {
 				return err
 			}
-			if announce && deployDir != "" && relativeAtUserScope(ref) {
-				ux.Error(os.Stdout, "%s -- %s", pkg, userScopeRelativeReason)
-				invalid++
-				continue
-			}
 			// install/validation.py:155-164.
 			if announce && isMissingLocalPath(ref) {
 				ux.Error(os.Stdout, "%s -- path does not exist", pkg)
@@ -552,10 +538,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 			persistPkg := pkg
 			if provenance != nil {
 				canonical := ref.ToCanonical(m.DefaultHost)
-				// At user scope the absolute path is kept, as Oracle 0.33.0
-				// writes it into ~/.apm/apm.yml (measured, issue #128), because
-				// a relative local path is refused there.
-				if filepath.IsAbs(canonical) && deployDir == "" {
+				if filepath.IsAbs(canonical) {
 					// mkt-025's local-marketplace fast path resolves to an
 					// absolute filesystem path. Persist it in the most
 					// PORTABLE form apm.yml can round-trip: a project-root-
@@ -717,11 +700,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	for _, dep := range m.ParsedDevDeps {
 		normalizeLocalDep(dep)
 	}
-	if deployDir != "" {
-		if err := checkUserScopeLocalPaths(m); err != nil {
-			return err
-		}
-	}
 
 	// 1c. HTTP dependency policy of the direct dependencies, regular and
 	// dev, before anything is fetched (commands/install.py:1819); a frozen
@@ -743,10 +721,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	// A project that detects several harnesses and names no target stops
 	// before anything is fetched or written, a frozen install too
 	// (core/target_detection.py:1137-1146).
-	if deployDir == "" {
-		if t := resolveInstallTargets(targetFlag, m.Target, ""); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
-			return errMultipleHarnesses(t.ambiguous)
-		}
+	if t := resolveInstallTargets(targetFlag, m.Target); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
+		return errMultipleHarnesses(t.ambiguous)
 	}
 
 	// 2. Load existing lockfile
@@ -788,9 +764,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 
 		// (A1) Re-verify deployed-file hashes (req-lk-017 / req-sc-001). MUST run
 		// before any git download so a tampered deployed file is reported by path.
-		// A --global install deploys under deployDir, not the working directory.
 		// Locked files that are not on disk at all are deployed after (B).
-		deployPlan, err := planFrozenDeploy(existingLock, m, node != nil, targetFlag, deployDir)
+		deployPlan, err := planFrozenDeploy(existingLock, m, node != nil, targetFlag)
 		if err != nil {
 			return err
 		}
@@ -982,7 +957,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	}
 
 	// 4. Resolve dependency graph, unless this is a local-only deploy.
-	chosen := resolveInstallTargets(targetFlag, m.Target, deployDir)
+	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
 	if !hasAnyDeps {
 		if len(targets) == 0 {
@@ -1010,8 +985,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 			// EMPTY project (no deps, no local primitives) keeps exiting 0.
 			// Declared MCP servers count too in a project (issue #123 item
 			// c57-3), as they do for the Oracle's harness check.
-			if len(deploy.CollectScopeLocalPrimitives(".", deployDir != "")) > 0 ||
-				(deployDir == "" && len(m.MCPServers)+len(m.MCPDevServers) > 0) {
+			if len(deploy.CollectLocalPrimitives(".")) > 0 || len(m.MCPServers)+len(m.MCPDevServers) > 0 {
 				return errNoDeployTarget()
 			}
 			return nil
@@ -1160,9 +1134,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag, deploy
 	}
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
-	return deployAndFinalize(m, targetFlag, deployDir, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
+	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
-			manifestCreated: manifestCreated, global: deployDir != "", verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
+			manifestCreated: manifestCreated, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force})
 }
 
@@ -2102,12 +2076,9 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, manifestChanged, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, manifestChanged, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
 	detectRoot := "."
-	if deployDir != "" {
-		detectRoot = deployDir
-	}
-	chosen := resolveInstallTargets(targetFlag, m.Target, deployDir)
+	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
 	var only map[string]bool
 	if scoped {
@@ -2124,18 +2095,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 	// apmInstalled and mcpConfigured are the counts of the Oracle's summary
 	// line: what this run installed or configured.
 	var apmInstalled, mcpConfigured int
-	// mcpUnplaced: at user scope the MCP servers declared have no target
-	// that takes them there, which fails the install.
-	var mcpUnplaced bool
 	// mcpFailure: the MCP registry refused or did not answer, so no MCP
 	// config was written and the install ends with exit 1 once the lock is.
 	var mcpFailure error
 	// apmPhase: a dependency or the project's own content was deployed.
 	var apmPhase bool
-	// keptDirs and failedBuckets are deploy.DeployResult.KeptDirs and
-	// .FailedBuckets, and refused every path of .RejectedPaths, for the lock
-	// merge in step 6b.
-	var keptDirs []string
 	var failedBuckets, refused map[string]bool
 	var skippedDeps []deploy.SkippedDep
 	var commandNotes []deploy.CommandNote
@@ -2193,11 +2157,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 		}
 
 		beforeDeploy := hashesOnDisk(existingLock, detectRoot)
-		runOpts := []deploy.RunOption{deploy.WithMCPTargets(chosen.mcp), deploy.WithOnly(only)}
+		runOpts := []deploy.RunOption{deploy.WithOnly(only)}
 		if force {
 			runOpts = append(runOpts, deploy.WithForce())
 		}
-		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, deployDir, deployDir != "", lockManaged(existingLock, detectRoot), runOpts...)
+		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, "", lockManaged(existingLock, detectRoot), runOpts...)
 		var rejected *deploy.RejectedInstructionError
 		if run != nil && errors.As(err, &rejected) {
 			printTargets()
@@ -2209,12 +2173,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 		// A path left to the user is content the Oracle integrated too.
 		apmPhase = len(result.Deps) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
 		if run != nil && apmPhase {
-			// The Oracle names the targets only when it has a package or the
-			// project's own content to integrate (core/target_detection.py:1186),
-			// and not for the user scope.
-			if !run.global {
-				printTargets()
-			}
+			printTargets()
 			printSkillSubset()
 		}
 		for _, d := range deployResult.Diags {
@@ -2242,7 +2201,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 				}
 			}
 		}
-		keptDirs, failedBuckets, refused = deployResult.KeptDirs, deployResult.FailedBuckets, rejectedSet(deployResult.RejectedPaths)
+		failedBuckets, refused = deployResult.FailedBuckets, rejectedSet(deployResult.RejectedPaths)
 		skippedDeps, shadowed, unmanaged = deployResult.SkippedDeps, deployResult.Shadowed, deployResult.Unmanaged
 		skipped := make(map[string]bool, len(skippedDeps))
 		for _, sd := range skippedDeps {
@@ -2275,16 +2234,10 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 					ux.Warn(os.Stderr, "%s deployed 0 files to any target", dep.Key)
 				}
 			}
-		} else if apmPhase || run.global {
-			// The user scope always integrates ~/.apm's own content
-			// (install/phases/local_content.py:45-56), also with nothing in it.
+		} else if apmPhase {
 			apmInstalled = run.printBlocks(result, deployResult, existingLock, newLock, beforeDeploy, skipped,
 				listedDeps(result, requestedKeys, scoped))
-			// Here, before the MCP servers, is where the Oracle prints it; the
-			// user scope keeps no .gitignore (install/pipeline.py:820-826).
-			if !run.global {
-				updateGitignoreForApmModules()
-			}
+			updateGitignoreForApmModules()
 		}
 
 		// Populate per-dep DeployedFiles/DeployedHashes in lockfile entries
@@ -2330,8 +2283,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 			keepMCPState(newLock, existingLock)
 			if run != nil || serviceOnly {
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
-				printMCPHeader(len(deployResult.DeclaredMCPServers), orderedTargets(mcpTargetSet(chosen.mcp), targets),
-					targetFlag != "", len(m.Target) > 0, &chosen.userScope)
+				printMCPHeader(len(deployResult.DeclaredMCPServers), orderedTargets(mcpTargetSet(targets), targets),
+					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if len(deployResult.MCPProvenance) > 0 {
 			seen := make(map[string]bool, len(deployResult.MCPProvenance))
@@ -2364,7 +2317,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 				ensureClaudeDir(detectRoot, mcpTargets)
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
 				mcpConfigured = printMCPBlock(manifestMCPOrder(m, newLock.MCPServers, targetsByServer), mcpBlockDeclared(declaredMCP, deployResult.DependencyMCP),
-					newLock, existingLock, targetsByServer, targets, targetFlag != "", len(m.Target) > 0, &chosen.userScope)
+					newLock, existingLock, targetsByServer, targets, targetFlag != "", len(m.Target) > 0)
 			} else {
 				mcpItems := make([]ux.Item, 0, len(newLock.MCPServers))
 				for _, server := range newLock.MCPServers {
@@ -2372,16 +2325,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 						Text: fmt.Sprintf("%s -> %s", server, strings.Join(sortedStringSet(targetsByServer[server]), ", ")),
 					})
 				}
-				chosen.userScope.warn()
 				ux.Info(os.Stdout, "MCP servers configured:")
 				ux.List(os.Stdout, mcpItems)
 			}
-		} else if deployDir != "" && len(chosen.mcp) == 0 && len(chosen.userScope.targets) > 0 && len(deployResult.DeclaredMCPServers) > 0 {
-			mcpUnplaced = true
-			if run != nil {
-				run.noteDiagnostic()
-			}
-			printUnplacedMCP(len(deployResult.DeclaredMCPServers), targets, targetFlag != "", &chosen.userScope)
 		}
 
 		// Pollution convergence (design.md §1.2g, codex C1, prd.md B2-3/
@@ -2398,17 +2344,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 			ux.Warn(os.Stderr, "%s", d)
 		}
 
-		// Stale-file cleanup (issues #30, #32). --global deploys symlinks
-		// from deployDir into this directory, so there a stale symlink is
-		// removed itself and nothing is deleted through it: a delete through
-		// one would remove the source file.
 		if existingLock != nil {
-			cleanRoot, linkSourceRoot := ".", ""
-			if deployDir != "" {
-				cleanRoot, linkSourceRoot = deployDir, "."
-			}
 			if !scoped {
-				oc := cleanOrphanedDeployedFiles(orphans, newLock, refused, keptDirs, cleanRoot, linkSourceRoot)
+				oc := cleanOrphanedDeployedFiles(orphans, newLock, refused, ".")
 				if n := len(oc.removed); n > 0 {
 					// Oracle sentence: core/command_logger.py:563-576. The
 					// paths are listed as for a stale file below (issue #30).
@@ -2438,7 +2376,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 					notCleaned[dep.UniqueKey()] = true
 				}
 			}
-			for _, c := range cleanStaleDeployedFiles(prevLock, newLock, notCleaned, refused, keptDirs, targets, declared, cleanRoot, linkSourceRoot) {
+			for _, c := range cleanStaleDeployedFiles(prevLock, newLock, notCleaned, refused, targets, declared, ".") {
 				if n := len(c.removed); n > 0 {
 					noun := "files"
 					if n == 1 {
@@ -2476,7 +2414,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 		// declared, so its entry has to leave the config files first. A
 		// frozen install writes no lock and does not come here.
 		if mcpFailure == nil {
-			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock, deployDir != ""); err != nil {
+			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
 				return err
 			}
 		}
@@ -2493,36 +2431,15 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
 	if existingLock != nil {
-		notKept := func(files []string) []string {
-			if len(keptDirs) == 0 {
-				return files
-			}
-			var out []string
-			for _, f := range files {
-				if !deploy.UnderKeptDir(keptDirs, f) {
-					out = append(out, f)
-				}
-			}
-			return out
-		}
 		effectiveDeployRoot := "."
-		if deployDir != "" {
-			effectiveDeployRoot = deployDir
-		}
 		claimed := claimedPaths(newLock)
 		merge := func(bucket, dir string, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) ([]string, map[string]string) {
 			if failedBuckets[bucket] {
-				return mergeDeployedFilesIf(notKept(oldFiles), oldHashes, newFiles, newHashes,
+				return mergeDeployedFilesIf(oldFiles, oldHashes, newFiles, newHashes,
 					func(string) bool { return true })
 			}
-			// A rejected path is the user's symlink, which notTakenOver
-			// drops on --global; its record follows the file it names. A
-			// path this run deployed is recorded by the package that deployed
-			// it, so an old owner of it lets it go (the packages reordered,
-			// the project's own primitive of the same name), as the Oracle
-			// records one owner.
 			var userPaths, rest []string
-			for _, f := range notKept(oldFiles) {
+			for _, f := range oldFiles {
 				switch {
 				case refused[normalizeDeployPath(f)]:
 					userPaths = append(userPaths, f)
@@ -2531,7 +2448,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 					rest = append(rest, f)
 				}
 			}
-			return mergeDeployedFiles(append(notTakenOver(bucket, dir, rest, targets, deployDir), userPaths...), oldHashes, newFiles, newHashes, effectiveDeployRoot)
+			return mergeDeployedFiles(append(notTakenOver(bucket, rest, targets), userPaths...), oldHashes, newFiles, newHashes, effectiveDeployRoot)
 		}
 		for i := range newLock.Dependencies {
 			dep := &newLock.Dependencies[i]
@@ -2567,30 +2484,21 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 	// report a false "Already up to date" and the section move's apm.yml
 	// write would silently never happen, despite the "moved from ..."
 	// info message already printed above.
-	newLock.PathTargets = pathTargets(newLock, existingLock, targets, deployDir != "")
+	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	if run != nil {
 		return run.finish(installOutcome{
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
 			manifestChanged: manifestChanged, result: result, targets: targets,
 			newLock: newLock, existingLock: existingLock, existingNode: existingNode,
-			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpUnplaced: mcpUnplaced, mcpFailure: mcpFailure,
+			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpFailure: mcpFailure,
 			skippedDeps: skippedDeps, commandNotes: commandNotes, shadowed: shadowed, unmanaged: unmanaged,
 			listed: listedDeps(result, requestedKeys, scoped),
 		})
 	}
 
-	// The Oracle's update ends on RequiredIntegrationError with this line
-	// alone, after the lock is written (commands/update.py:889-892).
-	unplacedErr := func() error {
-		ux.Error(os.Stdout, "MCP dependencies are declared, but no effective target can accept their configuration. Choose a supported --target and retry.")
-		return withSilentExitCode(1, errors.New("no target takes the MCP servers at user scope"))
-	}
 	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) && !manifestChanged {
 		if mcpFailure != nil {
 			return mcpFailure
-		}
-		if mcpUnplaced {
-			return unplacedErr()
 		}
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
@@ -2615,9 +2523,6 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 	if mcpFailure != nil {
 		return mcpFailure
 	}
-	if mcpUnplaced {
-		return unplacedErr()
-	}
 
 	// 9. Persist positional packages to apm.yml
 	if len(packages) > 0 {
@@ -2632,8 +2537,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag, deployDir string, effec
 			return fmt.Errorf("write apm.yml: %w", err)
 		}
 	}
-	// The user scope keeps no .gitignore (install/pipeline.py:820-826).
-	if deployDir == "" && !serviceOnly {
+	if !serviceOnly {
 		updateGitignoreForApmModules()
 	}
 	if serviceOnly {

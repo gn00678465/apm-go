@@ -34,25 +34,20 @@ var (
 // Oracle calls project_root, in the frame of absolute paths it computes in,
 // and the context registries it built for each package.
 type linkRun struct {
-	// logical is the real deploy root as the process names it, and root the
-	// same directory as the Oracle names it: Path.cwd(), which has no
-	// symlink, for a project, and Path.home() for --global.
 	logical, root string
 	// deployDir is where this Run writes, a temporary directory for a trial.
 	deployDir  string
 	registries map[string]map[string]string
 }
 
-func newLinkRun(realRoot, deployDir string, global bool) *linkRun {
+func newLinkRun(realRoot, deployDir string) *linkRun {
 	logical, err := filepath.Abs(realRoot)
 	if err != nil {
 		return nil
 	}
 	root := logical
-	if !global {
-		if r, err := filepath.EvalSymlinks(logical); err == nil {
-			root = r
-		}
+	if r, err := filepath.EvalSymlinks(logical); err == nil {
+		root = r
 	}
 	return &linkRun{logical: logical, root: root, deployDir: deployDir, registries: map[string]map[string]string{}}
 }
@@ -75,9 +70,7 @@ type linkSource struct {
 	// file is the source as the Oracle reads it from: a dependency's with no
 	// symlink resolved, since its apm_modules holds none.
 	file string
-	// pkg is the package root (LinkResolutionContext.package_root), "" when
-	// the Oracle rewrites context links alone (--global's own content).
-	pkg string
+	pkg  string
 	// dep tells that the package is a dependency, whose paths are taken as
 	// they are written; the project's own are resolved, as the Oracle does.
 	dep bool
@@ -103,10 +96,6 @@ func linkSourceOf(p Primitive, origin, destRel string) (*linkSource, bool) {
 	case s.dep:
 		s.pkg = r.frame(pkgDir)
 		scan = []string{s.pkg}
-	case activeDeployMode.global:
-		// The Oracle's install_path of --global's own content is HOME: it
-		// scans ~/.apm/ and sets no package root (base_integrator.py:858-889).
-		scan = []string{r.frame(pkgDir)}
 	default:
 		s.pkg = r.frame(pkgDir)
 		scan = []string{filepath.Join(s.pkg, ".apm"), filepath.Join(s.pkg, ".github")}

@@ -201,40 +201,6 @@ func TestUninstall_TransitiveModuleDirOutsideApmModules_Refused(t *testing.T) {
 	assertTree86(t, root, before)
 }
 
-// Test 4: L1 under ~/.apm.
-func TestUninstallGlobal_ModuleDirOutsideApmModules_Refused(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	setTestHome(t, home)
-	writeCompileFile(t, root, "home/.apm/apm.yml", "name: global\nversion: 0.0.0\ntarget: claude\ndependencies:\n  apm:\n    - "+filepath.Join(home, "dep")+"\n")
-	writeCompileFile(t, root, "home/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
-	writeCompileFile(t, root, "home/dep/.apm/instructions/r.instructions.md", issue86Rule)
-	writeCompileFile(t, root, "outside/other.txt", "other\n")
-	t.Chdir(root)
-	mustRunCLI(t, "install", "--global")
-	mods := filepath.Join(home, ".apm", "apm_modules")
-	if err := os.Rename(filepath.Join(mods, "_local", "dep"), filepath.Join(root, "outside", "dep")); err != nil {
-		t.Fatal(err)
-	}
-	writeCompileFile(t, root, "outside/dep/precious.txt", "precious\n")
-	if err := os.Remove(filepath.Join(mods, "_local")); err != nil {
-		t.Fatal(err)
-	}
-	link86(t, filepath.Join(root, "outside"), filepath.Join(mods, "_local"))
-	before := tree86(t, root)
-
-	stdout, _, code := runCompileCLI(t, "uninstall", "--global", filepath.Join(home, "dep"))
-
-	real := realDir86(t, root)
-	reason := containment86(filepath.Join(home, ".apm", "apm_modules", "_local", "dep"),
-		filepath.Join(real, "home", ".apm", "apm_modules"), filepath.Join(real, "outside", "dep"))
-	want := " i Uninstalling from user scope (~/.apm/)\n > Uninstalling 1 package(s)...\n + _local/dep - found in apm.yml\n" + uninstallRefused86("_local/dep", reason, "apm-go install --global")
-	if code != 1 || stdout != want {
-		t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, stdout, want)
-	}
-	assertTree86(t, root, before)
-}
-
 // Test 5: L1 dry run. The Oracle prints no "from apm_modules/" line for a
 // directory it would refuse (commands/uninstall/engine.py:751-767).
 func TestUninstallDryRun_ModuleDirOutsideApmModules(t *testing.T) {
@@ -293,7 +259,7 @@ func TestUpdate_ClearSemverModuleDirOutside_Refused(t *testing.T) {
 		loader: &mockInstallLoader{packages: map[string]*manifest.Manifest{"acme/a@v1.9.0": {Name: "a", Version: "1.9.0"}}},
 	}
 
-	err := runUpdate(deps, false, false, "", false, "")
+	err := runUpdate(deps, false, false, "", false)
 
 	real := realDir86(t, root)
 	want := `refusing to clear "acme/a": ` + containment86(filepath.Join(cwd86(t), "apm_modules", "acme", "a"),
@@ -329,7 +295,7 @@ func TestRegistry_ModuleDirOutsideApmModules_Refused(t *testing.T) {
 
 			deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 			var err error
-			stdout := captureInstallStdout(t, func() { err = runInstall(deps, frozen, false, "", "", nil, nil) })
+			stdout := captureInstallStdout(t, func() { err = runInstall(deps, frozen, false, "", nil, nil) })
 
 			real := realDir86(t, root)
 			reason := containment86(filepath.Join(cwd86(t), "apm_modules", "acme", "sample"),

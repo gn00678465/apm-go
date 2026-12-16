@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	yamllib "go.yaml.in/yaml/v4"
-
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -26,12 +24,7 @@ func bootstrapProjectName(candidate string) string {
 	return candidate
 }
 
-// newManifestBytes is the apm.yml an install creates when there is none, the
-// Oracle's _get_default_config (commands/_helpers.py:629-636) with targets,
-// validated as init validates the file it writes. withComments=false drops
-// the targets comments: the Oracle's `install -g --mcp` writes its file again
-// with yaml.safe_dump, which loses them (install/mcp/command.py:189-194).
-func newManifestBytes(name string, targets []string, withComments bool) ([]byte, error) {
+func newManifestBytes(name string, targets []string) ([]byte, error) {
 	node := buildManifestNode(manifestSpec{
 		Name:        name,
 		Version:     "1.0.0",
@@ -39,9 +32,6 @@ func newManifestBytes(name string, targets []string, withComments bool) ([]byte,
 		Author:      manifest.DetectAuthor(),
 		Targets:     targets,
 	})
-	if !withComments {
-		clearComments(node)
-	}
 	out, err := yamlcore.SafeDumpManifest(node)
 	if err != nil {
 		return nil, fmt.Errorf("serialize apm.yml: %w", err)
@@ -56,33 +46,8 @@ func newManifestBytes(name string, targets []string, withComments bool) ([]byte,
 	return out, nil
 }
 
-func clearComments(n *yamllib.Node) {
-	n.HeadComment, n.LineComment, n.FootComment = "", "", ""
-	for _, c := range n.Content {
-		clearComments(c)
-	}
-}
-
-// manifestDisplay is how the install's lines name apm.yml: the Oracle names
-// the user-scope file by its path below HOME (commands/install.py
-// manifest_display).
-func manifestDisplay(global bool) string {
-	if global {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(globalDir(home), "apm.yml")
-		}
-	}
-	return "apm.yml"
-}
-
-// manifestOwnerName is the directory an install names a created apm.yml
-// after: the project directory, or for --global the home directory
-// (commands/install.py:1479-1481).
-func manifestOwnerName(global bool) string {
+func manifestOwnerName() string {
 	dir, err := os.Getwd()
-	if global {
-		dir, err = os.UserHomeDir()
-	}
 	if err != nil {
 		return bootstrapProjectName("")
 	}
@@ -92,16 +57,16 @@ func manifestOwnerName(global bool) string {
 // createInstallManifest writes the apm.yml that `install <pkg>` creates when
 // there is none, with the --target value, and prints the Oracle's two lines
 // (commands/install.py:1478-1498, install/manifest_helpers.py:79-98).
-func createInstallManifest(targetFlag string, global bool) ([]byte, error) {
+func createInstallManifest(targetFlag string) ([]byte, error) {
 	targets := manifestTargetsFromTargetFlag(targetFlag)
-	out, err := newManifestBytes(manifestOwnerName(global), targets, true)
+	out, err := newManifestBytes(manifestOwnerName(), targets)
 	if err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile("apm.yml", out, 0644); err != nil {
 		return nil, fmt.Errorf("write apm.yml: %w", err)
 	}
-	display := manifestDisplay(global)
+	display := "apm.yml"
 	ux.Success(os.Stdout, "Created %s", display)
 	if len(targets) > 0 {
 		ux.Info(os.Stdout, "Targets set: %s (persisted to %s)", strings.Join(targets, ", "), display)
@@ -140,14 +105,10 @@ func restoreManifest(before []byte) {
 
 // errNoManifest is an install with no package and no apm.yml: the Oracle's
 // lines (commands/install.py:1500-1507) with apm-go in the hints.
-func errNoManifest(global bool) error {
-	ux.Error(os.Stdout, "No %s found", manifestDisplay(global))
-	if global {
-		ux.Info(os.Stdout, "Run 'apm-go install -g <org/repo>' to auto-create + install")
-	} else {
-		ux.Info(os.Stdout, "Run 'apm-go init' to create one, or:")
-		ux.Info(os.Stdout, "  apm-go install <org/repo> to auto-create + install")
-	}
+func errNoManifest() error {
+	ux.Error(os.Stdout, "No apm.yml found")
+	ux.Info(os.Stdout, "Run 'apm-go init' to create one, or:")
+	ux.Info(os.Stdout, "  apm-go install <org/repo> to auto-create + install")
 	return withSilentExitCode(1, errors.New("no apm.yml found"))
 }
 

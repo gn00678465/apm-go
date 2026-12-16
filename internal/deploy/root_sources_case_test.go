@@ -22,7 +22,7 @@ func casePackage(t *testing.T) string {
 	mkFile(t, mod, ".apm/hooks/Mixed.Json", `{"hooks":{"preToolUse":[{"type":"command","bash":"echo mixed"}]}}`)
 	mkFile(t, mod, "hooks/mixed.json", `{"hooks":{"preToolUse":[{"type":"command","bash":"echo dup"}]}}`)
 	m, resolved := depManifest("acme/dep")
-	if _, err := Run([]string{"copilot", "claude"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"copilot", "claude"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	return dir

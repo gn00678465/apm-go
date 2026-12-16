@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,7 +40,7 @@ func TestRun_AntigravityRulesAsTheOracleWritesThem(t *testing.T) {
 		{RepoURL: "acme/tool", Owner: "acme", Repo: "tool", Source: "git"},
 	}}
 
-	if _, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", false, &Managed{Root: dir}); err != nil {
+	if _, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", &Managed{Root: dir}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	for _, c := range agRuleCases {
@@ -65,7 +64,7 @@ func TestRun_AntigravityRuleWritesOverAUserFileAndAdoptsItsOwn(t *testing.T) {
 	mkFile(t, dir, ".agents/rules/own.md", "user file\n")
 	m := &manifest.Manifest{Name: "proj", Version: "1.0.0"}
 
-	result, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", false, &Managed{Root: dir})
+	result, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", &Managed{Root: dir})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -77,7 +76,7 @@ func TestRun_AntigravityRuleWritesOverAUserFileAndAdoptsItsOwn(t *testing.T) {
 		t.Errorf("Unmanaged = %v, Adopted = %v, want the rule integrated", result.Unmanaged, result.Adopted)
 	}
 
-	result, err = Run([]string{"antigravity"}, dir, m, nil, nil, "", false, &Managed{Root: dir})
+	result, err = Run([]string{"antigravity"}, dir, m, nil, nil, "", &Managed{Root: dir})
 	if err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
@@ -97,7 +96,7 @@ func TestRun_AntigravityRuleWithInvalidFrontmatterFails(t *testing.T) {
 	mkFile(t, ".", ".agents/rules/bad.md", "old rule\n")
 	m := &manifest.Manifest{Name: "proj", Version: "1.0.0"}
 
-	result, err := Run([]string{"antigravity"}, ".", m, nil, nil, "", false, nil)
+	result, err := Run([]string{"antigravity"}, ".", m, nil, nil, "", nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -117,22 +116,5 @@ func TestRun_AntigravityRuleWithInvalidFrontmatterFails(t *testing.T) {
 	}
 	if got := readDeployed(t, ".", ".agents/rules/good.md"); got != "---\ntrigger: glob\nglobs: \"b/**\"\n---\n\ngood\n" {
 		t.Errorf("good.md = %q", got)
-	}
-}
-
-// A --global deploy links an antigravity instruction as before, since the
-// Oracle deploys none at user scope (integration/targets.py:770-773).
-func TestRun_GlobalAntigravityInstructionStaysALink(t *testing.T) {
-	defer SetSymlinkProbeForTest(func() bool { return true })()
-	dir := t.TempDir()
-	mkFile(t, dir, ".apm/instructions/own.instructions.md", "---\napplyTo: \"**/*.py\"\n---\nown\n")
-	m := &manifest.Manifest{Name: "proj", Version: "1.0.0"}
-
-	if _, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", true, nil); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	info, err := os.Lstat(filepath.Join(dir, ".agents", "rules", "own.md"))
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("own.md: %v %v, want a symlink to the source", info, err)
 	}
 }

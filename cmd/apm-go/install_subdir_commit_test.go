@@ -28,7 +28,7 @@ const (
 func subdirGitRepo(t *testing.T, dir string, files map[string]string) string {
 	t.Helper()
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
 	gitCmd(t, dir, "init")
 	gitCmd(t, dir, "config", "user.name", "test")
@@ -92,7 +92,7 @@ func subdirInstall(t *testing.T, loader interface {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	var err error
 	captureUninstallStdout(t, func() {
-		err = runInstall(deps, frozen, true, "claude", "", nil, nil)
+		err = runInstall(deps, frozen, true, "claude", nil, nil)
 	})
 	return err
 }
@@ -145,8 +145,8 @@ func subdirClone(t *testing.T, project string, sources ...string) string {
 		}
 	}
 	subdirGitRepo(t, clone, map[string]string{
-		"apm.yml":       globalStaleRead(t, filepath.Join(project, "apm.yml")),
-		"apm.lock.yaml": globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")),
+		"apm.yml":       readTestFile(t, filepath.Join(project, "apm.yml")),
+		"apm.lock.yaml": readTestFile(t, filepath.Join(project, "apm.lock.yaml")),
 	})
 	return clone
 }
@@ -167,15 +167,15 @@ func TestInstall_SubdirectoryPackage_LockPinsSourceCommit(t *testing.T) {
 	}
 
 	assertSubdirPinned(t, project, "acme/mono/skills/alpha", sourceCommit, projectCommit)
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
 		t.Errorf("deployed alpha skill = %q, want %q", got, subdirAlphaSkill)
 	}
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 
 	if err := subdirInstall(t, subdirPathLoader{subdirRealLoader()}, false); err != nil {
 		t.Fatalf("second install: %v", err)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")); got != lock {
+	if got := readTestFile(t, filepath.Join(project, "apm.lock.yaml")); got != lock {
 		t.Errorf("second install changed the lock:\n%s\nwant:\n%s", got, lock)
 	}
 }
@@ -191,7 +191,7 @@ func TestInstall_SubdirectoryPackage_FrozenInstallInAnotherRepository(t *testing
 		t.Fatalf("install: %v", err)
 	}
 	assertSubdirPinned(t, project, "acme/mono/skills/alpha", sourceCommit, projectCommit)
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 
 	clone := subdirClone(t, project, "acme/mono")
 	err := subdirInstall(t, subdirPathLoader{subdirRealLoader()}, true)
@@ -199,11 +199,11 @@ func TestInstall_SubdirectoryPackage_FrozenInstallInAnotherRepository(t *testing
 	if err != nil {
 		t.Fatalf("frozen install in the clone: %v", err)
 	}
-	if got := globalStaleRead(t, filepath.Join(clone, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
+	if got := readTestFile(t, filepath.Join(clone, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
 		t.Errorf("deployed alpha skill = %q, want %q", got, subdirAlphaSkill)
 	}
 	assertColdAbsent(t, clone, ".claude/skills/beta")
-	if got := globalStaleRead(t, filepath.Join(clone, "apm.lock.yaml")); got != lock {
+	if got := readTestFile(t, filepath.Join(clone, "apm.lock.yaml")); got != lock {
 		t.Errorf("frozen install changed the lock:\n%s\nwant:\n%s", got, lock)
 	}
 }
@@ -233,7 +233,7 @@ func TestInstall_TransitiveSubdirectoryPackage_LockPinsSourceCommit(t *testing.T
 		t.Errorf("acme/pkg resolved_commit = %q, tree_sha256 = %q; want %q and a sha256 tree hash",
 			whole.ResolvedCommit, whole.TreeSHA256, pkgCommit)
 	}
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 
 	clone := subdirClone(t, project, "acme/mono", "acme/pkg")
 	err := subdirInstall(t, subdirPathLoader{subdirRealLoader()}, true)
@@ -241,13 +241,13 @@ func TestInstall_TransitiveSubdirectoryPackage_LockPinsSourceCommit(t *testing.T
 	if err != nil {
 		t.Fatalf("frozen install in the clone: %v", err)
 	}
-	if got := globalStaleRead(t, filepath.Join(clone, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
+	if got := readTestFile(t, filepath.Join(clone, ".claude", "skills", "alpha", "SKILL.md")); got != subdirAlphaSkill {
 		t.Errorf("deployed alpha skill = %q, want %q", got, subdirAlphaSkill)
 	}
-	if got := globalStaleRead(t, filepath.Join(clone, ".claude", "skills", "own", "SKILL.md")); got != subdirOwnSkill {
+	if got := readTestFile(t, filepath.Join(clone, ".claude", "skills", "own", "SKILL.md")); got != subdirOwnSkill {
 		t.Errorf("deployed own skill = %q, want %q", got, subdirOwnSkill)
 	}
-	if got := globalStaleRead(t, filepath.Join(clone, "apm.lock.yaml")); got != lock {
+	if got := readTestFile(t, filepath.Join(clone, "apm.lock.yaml")); got != lock {
 		t.Errorf("frozen install changed the lock:\n%s\nwant:\n%s", got, lock)
 	}
 }

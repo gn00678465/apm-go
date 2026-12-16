@@ -236,59 +236,6 @@ func TestInstall112_LinkedAfterInstall(t *testing.T) {
 	}
 }
 
-func TestInstallGlobal112(t *testing.T) {
-	tests := []struct {
-		name, link, linkTarget string
-		code                   int
-	}{
-		{"rule", ".claude/rules/r.md", "../shared/r.md", 1},
-		{"command", ".claude/commands/p.md", "../shared/p.md", 0},
-		{"agent", ".claude/agents/a.md", "../shared/a.md", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			root := project112(t, "claude")
-			home := filepath.Join(root, "home")
-			setTestHome(t, home)
-			writeCompileFile(t, root, "gitconfig", "")
-			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "gitconfig"))
-			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-			link := filepath.Join(home, tt.link)
-			writeCompileFile(t, home, filepath.Join(filepath.Dir(tt.link), tt.linkTarget), userShared112)
-			link86(t, tt.linkTarget, link)
-			dep := filepath.Join(root, "proj", "dep")
-
-			stdout, code := runCLI86(t, "install", "-g", "--target", "claude", dep)
-
-			realHome := realDir86(t, home)
-			resolved := filepath.Join(realHome, filepath.Dir(tt.link), tt.linkTarget)
-			reason := containment86(link, filepath.Join(realHome, filepath.Dir(tt.link)), filepath.Clean(resolved))
-			if code != tt.code {
-				t.Errorf("exit %d, want %d, stdout:\n%s", code, tt.code, stdout)
-			}
-			if tt.code == 1 {
-				want := "   + " + dep + " (local)\n" +
-					" i Removed apm.yml created by the failed install.\n" +
-					"   x 1 package failed:\n" +
-					"    +- " + dep + " -- Failed to integrate primitives from local package: " + reason + "\n" +
-					" x Installation failed with 1 error(s) in <t>s. No install transaction changes were committed.\n"
-				if !strings.HasSuffix(stdout, want) {
-					t.Errorf("stdout:\n%s\nwant it to end with:\n%s", stdout, want)
-				}
-				assertNoFile(t, filepath.Join(home, ".apm", "apm.yml"))
-			} else if want := "   ! [dep] Rejected " + tt.name + " target path: " + reason + "\n"; !strings.Contains(stdout, want) {
-				t.Errorf("stdout:\n%s\nwant it to hold:\n%s", stdout, want)
-			}
-			if got, _ := os.Readlink(link); filepath.ToSlash(got) != filepath.ToSlash(tt.linkTarget) {
-				t.Errorf("%s -> %q, want -> %q", tt.link, got, tt.linkTarget)
-			}
-			if got := readText(t, resolved); got != userShared112 {
-				t.Errorf("user file = %q, want %q", got, userShared112)
-			}
-		})
-	}
-}
-
 // The project's own rule (run8): the Oracle's lines for the project's
 // content, and nothing written, its agent included.
 func TestInstall112_ProjectRuleRefused(t *testing.T) {
@@ -401,7 +348,7 @@ func TestInstall112_TransitiveRuleRefused_RemovesFetchedModules(t *testing.T) {
 
 			var err error
 			stdout := captureUninstallStdout(t, func() {
-				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: loader}, false, false, "", "", nil, nil)
+				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: loader}, false, false, "", nil, nil)
 			})
 
 			if exitCodeOf(err) != 1 || !strings.Contains(stdout, "    +- acme/b -- Failed to integrate primitives from cached package: "+reason112(t, ".claude/rules/r.md", ".claude/shared/r.md")+"\n") {
@@ -515,35 +462,6 @@ func TestInstall112_RejectedAfterInstall_OtherStaleCleaned(t *testing.T) {
 	}
 }
 
-// --global: the deploy's own symlink to the agent replaced by the user's
-// symlink to a copy of the same bytes stays, with its lock record
-// (s16/after gagent-same-global, as Oracle 0.33.0).
-func TestInstallGlobal112_RejectedAfterInstall_Kept(t *testing.T) {
-	root := project112(t, "claude")
-	home := filepath.Join(root, "home")
-	setTestHome(t, home)
-	writeCompileFile(t, root, "gitconfig", "")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	mustRunCLI(t, "install", "-g", "--target", "claude", filepath.Join(root, "proj", "dep"))
-	lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-	lockBefore := readText(t, lockPath)
-	link := filepath.Join(home, ".claude", "agents", "a.md")
-	target := replaceWithShared112(t, home, ".claude/agents/a.md", "same")
-
-	stdout, code := runCLI86(t, "install", "-g")
-
-	if code != 0 || !strings.Contains(stdout, "Rejected agent target path") || strings.Contains(stdout, " i Cleaned") {
-		t.Errorf("exit %d, stdout:\n%s", code, stdout)
-	}
-	if got, _ := os.Readlink(link); filepath.ToSlash(got) != filepath.ToSlash(target) {
-		t.Errorf("%s -> %q, want -> %q", link, got, target)
-	}
-	if got := readText(t, lockPath); got != lockBefore {
-		t.Errorf("lock:\n%s\nwant:\n%s", got, lockBefore)
-	}
-}
-
 // owners112 writes a project whose ./dep-a and ./dep-b both have the agent a,
 // dep-a also the agent x, installs it so dep-a owns .claude/agents/a.md, and
 // replaces that file by the user's symlink to a copy of its bytes. It returns
@@ -653,145 +571,6 @@ func TestInstall112_OnlyFileRejected_NoZeroFilesWarning(t *testing.T) {
 
 	if code != 0 || !strings.Contains(stdout, "Rejected agent target path") || strings.Contains(stdout, "deployed 0 files") {
 		t.Errorf("exit %d, stdout:\n%s", code, stdout)
-	}
-}
-
-// globalOwners112 makes HOME a fresh directory below a new root holding
-// ./dep-a and ./dep-b, each with the agent a and the copilot instruction r,
-// and returns the root.
-func globalOwners112(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	for _, name := range []string{"dep-a", "dep-b"} {
-		writeCompileFile(t, root, name+"/apm.yml", "name: "+name+"\nversion: 1.0.0\n")
-		writeCompileFile(t, root, name+"/.apm/agents/a.agent.md", "---\nname: a\ndescription: agent\n---\nAGENT "+name+"\n")
-		writeCompileFile(t, root, name+"/.apm/instructions/r.instructions.md", "---\napplyTo: \"**/*.go\"\n---\nRULE "+name+"\n")
-	}
-	// Windows takes the home directory from USERPROFILE.
-	setTestHome(t, filepath.Join(root, "home"))
-	writeCompileFile(t, root, "gitconfig", "")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Chdir(root)
-	return root
-}
-
-// writeGlobalManifest112 writes ~/.apm/apm.yml with target and the packages
-// of root named in deps, in that order.
-func writeGlobalManifest112(t *testing.T, root, target string, deps ...string) {
-	t.Helper()
-	manifest := "name: g\nversion: 1.0.0\ntargets:\n  - " + target + "\ndependencies:\n  apm:\n"
-	for _, d := range deps {
-		manifest += "    - " + filepath.Join(root, d) + "\n"
-	}
-	writeCompileFile(t, filepath.Join(root, "home", ".apm"), "apm.yml", manifest)
-}
-
-// recordsPath112 reports which buckets of the --global lock record rel: the
-// dependency keys, and "" for the project's own content.
-func recordsPath112(t *testing.T, home, rel string) []string {
-	t.Helper()
-	t.Chdir(filepath.Join(home, ".apm"))
-	lock := readLockfile(t)
-	var owners []string
-	if slices.Contains(lock.LocalDeployedFiles, rel) {
-		owners = append(owners, "")
-	}
-	for _, dep := range lock.Dependencies {
-		if slices.Contains(dep.DeployedFiles, rel) {
-			owners = append(owners, dep.UniqueKey())
-		}
-	}
-	return owners
-}
-
-// A --global deploy's own symlink into apm_modules/ or .apm/ is replaced by
-// the new winner's when the owner of the path changes, as origin/main and
-// Oracle 0.33.0 deploy the new winner: no Rejected line, and the lock records
-// the path under the new winner alone (card #112 step 31, global-ownership.py).
-func TestInstallGlobal112_OwnerChanged_DeploySymlinkReplaced(t *testing.T) {
-	const agentLink = ".claude/agents/a.md"
-	cases := []struct {
-		name, target, link      string
-		before, after           []string
-		localBefore, localAfter bool
-		wantSource, wantOwner   string
-	}{
-		{"agent reordered", "claude", agentLink, []string{"dep-a", "dep-b"}, []string{"dep-b", "dep-a"}, false, false, "apm_modules/_local/dep-b/.apm/agents/a.agent.md", "_local/dep-b"},
-		{"agent owner removed", "claude", agentLink, []string{"dep-a", "dep-b"}, []string{"dep-b"}, false, false, "apm_modules/_local/dep-b/.apm/agents/a.agent.md", "_local/dep-b"},
-		{"agent taken by the project", "claude", agentLink, []string{"dep-a", "dep-b"}, []string{"dep-a", "dep-b"}, false, true, ".apm/agents/a.agent.md", ""},
-		{"agent given back by the project", "claude", agentLink, []string{"dep-a", "dep-b"}, []string{"dep-a", "dep-b"}, true, false, "apm_modules/_local/dep-a/.apm/agents/a.agent.md", "_local/dep-a"},
-		{"copilot instruction reordered", "copilot", ".copilot/instructions/r.instructions.md", []string{"dep-a", "dep-b"}, []string{"dep-b", "dep-a"}, false, false, "apm_modules/_local/dep-b/.apm/instructions/r.instructions.md", "_local/dep-b"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			root := globalOwners112(t)
-			home := filepath.Join(root, "home")
-			projectAgent := filepath.Join(home, ".apm", ".apm", "agents", "a.agent.md")
-			if c.localBefore {
-				writeCompileFile(t, filepath.Dir(projectAgent), "a.agent.md", "---\nname: a\ndescription: project agent\n---\nPROJECT AGENT\n")
-			}
-			writeGlobalManifest112(t, root, c.target, c.before...)
-			mustRunCLI(t, "install", "-g")
-			writeGlobalManifest112(t, root, c.target, c.after...)
-			if c.localAfter {
-				writeCompileFile(t, filepath.Dir(projectAgent), "a.agent.md", "---\nname: a\ndescription: project agent\n---\nPROJECT AGENT\n")
-			} else if err := os.RemoveAll(projectAgent); err != nil {
-				t.Fatal(err)
-			}
-
-			stdout, code := runCLI86(t, "install", "-g")
-
-			if code != 0 || strings.Contains(stdout, "Rejected") || strings.Contains(stdout, "resolves to") {
-				t.Errorf("exit %d, stdout:\n%s\nwant exit 0 and no refusal", code, stdout)
-			}
-			want := filepath.Join(home, ".apm", filepath.FromSlash(c.wantSource))
-			if got, _ := os.Readlink(filepath.Join(home, filepath.FromSlash(c.link))); !strings.HasSuffix(got, filepath.FromSlash(c.wantSource)) || !sameFile112(t, got, want) {
-				t.Errorf("%s -> %q, want -> %s", c.link, got, want)
-			}
-			if got := recordsPath112(t, home, c.link); !slices.Equal(got, []string{c.wantOwner}) {
-				t.Errorf("lock records %s under %q, want under %q alone", c.link, got, c.wantOwner)
-			}
-		})
-	}
-}
-
-func sameFile112(t *testing.T, a, b string) bool {
-	t.Helper()
-	ia, err1 := os.Stat(a)
-	ib, err2 := os.Stat(b)
-	return err1 == nil && err2 == nil && os.SameFile(ia, ib)
-}
-
-// The user's own symlink, out of ~/.apm and of the agent's directory, is
-// still refused and kept when the owner of the path changes (card #112 step
-// 24, gownership.py).
-func TestInstallGlobal112_OwnerChanged_UserSymlinkKept(t *testing.T) {
-	for _, after := range [][]string{{"dep-b", "dep-a"}, {"dep-b"}} {
-		t.Run(strings.Join(after, ","), func(t *testing.T) {
-			root := globalOwners112(t)
-			home := filepath.Join(root, "home")
-			writeGlobalManifest112(t, root, "claude", "dep-a", "dep-b")
-			mustRunCLI(t, "install", "-g")
-			target := replaceWithShared112(t, home, ".claude/agents/a.md", "same")
-			shared := readText(t, filepath.Join(home, ".claude", "shared", "a.md"))
-			writeGlobalManifest112(t, root, "claude", after...)
-
-			stdout, code := runCLI86(t, "install", "-g")
-
-			if code != 0 || !strings.Contains(stdout, "! [dep-b] Rejected agent target path") {
-				t.Errorf("exit %d, stdout:\n%s", code, stdout)
-			}
-			if got, _ := os.Readlink(filepath.Join(home, ".claude", "agents", "a.md")); filepath.ToSlash(got) != filepath.ToSlash(target) {
-				t.Errorf(".claude/agents/a.md -> %q, want -> %q", got, target)
-			}
-			if readText(t, filepath.Join(home, ".claude", "shared", "a.md")) != shared {
-				t.Errorf("user file .claude/shared/a.md changed")
-			}
-			if got := recordsPath112(t, home, ".claude/agents/a.md"); !slices.Equal(got, []string{"_local/dep-a"}) {
-				t.Errorf("lock records .claude/agents/a.md under %q, want under _local/dep-a alone", got)
-			}
-		})
 	}
 }
 

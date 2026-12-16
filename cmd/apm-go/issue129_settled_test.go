@@ -24,7 +24,6 @@ import (
 // writes to.
 type settled struct {
 	deployRoot, manifestDir string
-	global                  bool
 	// args are the install flags the project is installed with
 	// (--target claude,copilot when no targets: names them).
 	args []string
@@ -35,12 +34,8 @@ type settled struct {
 	restored []string
 	// user are paths of the user's own that no lock records, which a clone
 	// that commits them holds: (b) puts their files back after the deletion.
-	user []string
-	// noFrozen skips (b) where a frozen install fails after a plain install
-	// too: a directory --global keeps for the user (#43) is in no lock, and
-	// the frozen trial, which has no such directory, deploys the skill there.
-	noFrozen bool
-	before   map[string]string
+	user   []string
+	before map[string]string
 }
 
 // settledTargetDirs are the directories a deploy writes below the deploy
@@ -99,9 +94,6 @@ func deployedEntries(t *testing.T, root string) map[string]string {
 func (c *settled) install(t *testing.T, extra ...string) {
 	t.Helper()
 	args := []string{"install"}
-	if c.global {
-		args = append(args, "-g")
-	}
 	args = append(append(args, c.args...), extra...)
 	if stdout, stderr, code := runCompileCLI(t, args...); code != 0 {
 		t.Fatalf("%v: exit %d, stderr %q, stdout:\n%s", args, code, stderr, stdout)
@@ -134,9 +126,6 @@ func (c *settled) check(t *testing.T) {
 	maps.DeleteFunc(got, func(p, _ string) bool { return restoredAt(p) })
 	if !maps.Equal(got, after) {
 		t.Errorf("(a) install changed the deployed files:\n%v\nwas:\n%v", got, after)
-	}
-	if c.noFrozen {
-		return
 	}
 	recorded := recordedContent(t, lock, c.deployRoot)
 	userFiles, userLinks := map[string][]byte{}, map[string]string{}

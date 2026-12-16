@@ -33,7 +33,7 @@ func TestRun_PackageTargets_TransitiveAndSkipped(t *testing.T) {
 		{Key: "o/a", RepoURL: "o/a", Depth: 2},
 	}}
 
-	r, err := Run([]string{"claude", "copilot"}, dir, m, resolved, nil, "", false, nil)
+	r, err := Run([]string{"claude", "copilot"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

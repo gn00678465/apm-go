@@ -285,7 +285,7 @@ func TestUninstall_Issue69_HandOverOnlyToAllowedTarget(t *testing.T) {
 	mustRunCLI(t, "uninstall", "./dep1")
 
 	assertIssue69Deployed(t, ".claude/agents/dagent.md")
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "agents", "dagent.md")); !strings.HasSuffix(got, "from dep2\n") {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "agents", "dagent.md")); !strings.HasSuffix(got, "from dep2\n") {
 		t.Errorf(".claude/agents/dagent.md = %q, want dep2's agent", got)
 	}
 	dep := issue69LockDep(t, "_local/dep2")
@@ -360,7 +360,7 @@ func TestInstall_Issue69_TransitiveTargetsAndFrozen(t *testing.T) {
 	writeCompileFile(t, dir, "apm.yml", "name: repro\nversion: 1.0.0\ntargets: [claude, copilot]\ndependencies:\n  apm:\n    - git: acme/a\n      ref: main\n      targets: [claude]\n")
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, false, "", "", nil, nil); err != nil {
+		if err := runInstall(deps, false, false, "", nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
@@ -380,7 +380,7 @@ func TestInstall_Issue69_TransitiveTargetsAndFrozen(t *testing.T) {
 	}
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(deps, true, false, "", "", nil, nil)
+		err = runInstall(deps, true, false, "", nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("frozen install: %v\n%s", err, out)
@@ -410,7 +410,7 @@ func TestUninstall_Issue69_TransitiveHandOverKeepsLockedTargets(t *testing.T) {
 	writeCompileFile(t, dir, "apm.yml", "name: repro\nversion: 1.0.0\ntargets: [claude, copilot]\ndependencies:\n  apm:\n    - path: ./dep1\n    - git: acme/a\n      ref: main\n")
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, false, "", "", nil, nil); err != nil {
+		if err := runInstall(deps, false, false, "", nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
@@ -419,7 +419,7 @@ func TestUninstall_Issue69_TransitiveHandOverKeepsLockedTargets(t *testing.T) {
 	mustRunCLI(t, "uninstall", "./dep1")
 
 	assertIssue69Deployed(t, ".claude/agents/bagent.md")
-	if got := globalStaleRead(t, filepath.Join(dir, ".claude", "agents", "bagent.md")); !strings.HasSuffix(got, "from b\n") {
+	if got := readTestFile(t, filepath.Join(dir, ".claude", "agents", "bagent.md")); !strings.HasSuffix(got, "from b\n") {
 		t.Errorf(".claude/agents/bagent.md = %q, want acme/b's agent", got)
 	}
 	dep := issue69LockDep(t, "acme/b")
@@ -444,7 +444,7 @@ func TestInstall_Issue69_SharedSkillDirThenFrozen(t *testing.T) {
 	mustRunCLI(t, "install")
 
 	assertIssue69Deployed(t, ".agents/skills/sk/SKILL.md")
-	if got := globalStaleRead(t, filepath.Join(dir, ".agents", "skills", "sk", "SKILL.md")); !strings.HasSuffix(got, "from dep1\n") {
+	if got := readTestFile(t, filepath.Join(dir, ".agents", "skills", "sk", "SKILL.md")); !strings.HasSuffix(got, "from dep1\n") {
 		t.Errorf(".agents/skills/sk/SKILL.md = %q, want dep1's skill", got)
 	}
 	dep1 := issue69LockDep(t, "_local/dep1")
@@ -474,7 +474,7 @@ func TestRegistryInstall_Issue69_TargetsLimitDeploy(t *testing.T) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 
 	captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, false, "", "", nil, nil); err != nil {
+		if err := runInstall(deps, false, false, "", nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})

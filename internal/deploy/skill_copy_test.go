@@ -93,7 +93,7 @@ func TestRun_SkillCopyLeavesOutWhatTheOracleDoes(t *testing.T) {
 	skexProject(t, dir)
 	m, resolved := depManifest("_local/rs", "_local/ap")
 
-	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestRun_SkillCopyOfAPluginRootSkill(t *testing.T) {
 	mkFile(t, pl, "skills/ps/apm.yml", "name: x\nversion: 1.0.0\n")
 	m, resolved := depManifest("_local/pl")
 
-	if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,50 +196,5 @@ func TestRun_SkillCopyOfAPluginRootSkill(t *testing.T) {
 	}
 	if got := entriesBelow(t, dir, ".claude"); !slices.Equal(got, want) {
 		t.Errorf("tree:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-// A --global deploy links the skill directory, so the link still shows what
-// the copy leaves out, and records the files the copy writes; the copy it
-// falls back to on a Windows account that cannot link records the same
-// files, so one lock serves both (issue #126 comment 6267289737 item 1). The
-// files are those Oracle 0.33.0 recorded for the same --global install of rs
-// (skex/g1/or/home/.apm/apm.lock.yaml).
-func TestRun_GlobalSkillRecordsTheCopyFiles(t *testing.T) {
-	want := []string{
-		".claude/skills/rs/SKILL.md",
-		".claude/skills/rs/scripts/apm.yml",
-		".claude/skills/rs/scripts/keep.txt",
-		".claude/skills/rs/scripts/x.pyc.d/keep.txt",
-		".claude/skills/rsub/.apm/nested.txt",
-		".claude/skills/rsub/SKILL.md",
-		".claude/skills/rsub/apm.yml",
-		".claude/skills/rsub/keep.txt",
-		".claude/skills/rsub/x.pyc.d/keep.txt",
-	}
-	own := map[bool][]string{}
-	for _, link := range []bool{true, false} {
-		t.Run(map[bool]string{true: "symlink", false: "copy"}[link], func(t *testing.T) {
-			defer SetSymlinkProbeForTest(func() bool { return link })()
-			apmDir, home := t.TempDir(), t.TempDir()
-			skexProject(t, apmDir)
-			m, resolved := depManifest("_local/rs")
-
-			result, err := Run([]string{"claude"}, apmDir, m, resolved, nil, home, true, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			got := slices.Clone(result.PerDep["_local/rs"].Files)
-			sort.Strings(got)
-			if !slices.Equal(got, want) {
-				t.Errorf("recorded:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
-			own[link] = slices.Clone(result.PerDep[""].Files)
-			sort.Strings(own[link])
-		})
-	}
-	if !slices.Equal(own[true], own[false]) || len(own[true]) == 0 {
-		t.Errorf("own skill recorded by link:\n%s\nby copy:\n%s", strings.Join(own[true], "\n"), strings.Join(own[false], "\n"))
 	}
 }

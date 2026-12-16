@@ -56,9 +56,6 @@ func TestCollect_RootAgents(t *testing.T) {
 	}
 }
 
-// The project's own root agents are read only when it has a .apm/
-// directory, an empty one too (agent/s4b, s4c), and not for --global
-// (agent/s5b).
 func TestCollect_ProjectRootAgentsNeedAPMDir(t *testing.T) {
 	dir := t.TempDir()
 	mkFile(t, dir, "projag.agent.md", "---\ndescription: proj root agent\n---\nProj root body\n")
@@ -68,9 +65,6 @@ func TestCollect_ProjectRootAgentsNeedAPMDir(t *testing.T) {
 	mkdir(t, filepath.Join(dir, ".apm"))
 	if got, want := namesOfType(CollectLocalPrimitives(dir), TypeAgents), []string{"projag"}; !slices.Equal(got, want) {
 		t.Errorf("agents with .apm/ = %v, want %v", got, want)
-	}
-	if got := namesOfType(CollectScopeLocalPrimitives(dir, true), TypeAgents); len(got) != 0 {
-		t.Errorf("--global agents = %v, want none", got)
 	}
 }
 
@@ -85,7 +79,7 @@ func TestRun_RootAgentWinsOverAPMAgent(t *testing.T) {
 	mkFile(t, mod, "x.agent.md", "---\ndescription: root x\n---\nRoot x body\n")
 	m, resolved := depManifest("acme/dep")
 	for range 2 {
-		if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil); err != nil {
+		if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := readDeployed(t, dir, ".claude/agents/x.md"), "---\ndescription: root x\n---\nRoot x body\n"; got != want {
@@ -105,7 +99,7 @@ func TestRun_PluginRootAgentsBeforeStagedAgents(t *testing.T) {
 	mkFile(t, mod, "rootag.agent.md", "---\ndescription: root agent\n---\nRoot body\n")
 	mkFile(t, mod, "x.agent.md", "---\ndescription: root x\n---\nRoot x body\n")
 	m, resolved := depManifest("acme/plug")
-	if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil); err != nil {
+	if _, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := deployedFiles(t, dir, ".claude/agents"), []string{"a.md", "rootag.md", "x.md"}; !slices.Equal(got, want) {
@@ -138,9 +132,6 @@ func TestCollect_RootHooks(t *testing.T) {
 	}
 }
 
-// The project's root hooks/ is read only when it has a .apm/ directory
-// (install/phases/local_content.py:44-56; hook/l-rootapm-or, l-rootonly-or),
-// and --global reads ~/.apm/.apm/hooks/ alone (#88 item 68).
 func TestCollect_ProjectRootHooksNeedAPMDir(t *testing.T) {
 	dir := t.TempDir()
 	mkFile(t, dir, "hooks/r.json", `{"hooks":{}}`)
@@ -150,9 +141,6 @@ func TestCollect_ProjectRootHooksNeedAPMDir(t *testing.T) {
 	mkFile(t, dir, ".apm/hooks/x.json", `{"hooks":{}}`)
 	if got, want := namesOfType(CollectLocalPrimitives(dir), TypeHooks), []string{"x", "r"}; !slices.Equal(got, want) {
 		t.Errorf("hooks with .apm/ = %v, want %v", got, want)
-	}
-	if got, want := namesOfType(CollectScopeLocalPrimitives(dir, true), TypeHooks), []string{"x"}; !slices.Equal(got, want) {
-		t.Errorf("--global hooks = %v, want %v", got, want)
 	}
 }
 
@@ -200,7 +188,7 @@ func TestRun_CopilotHookFileNames(t *testing.T) {
 			mkFile(t, mod, "hooks/b.json", `{"hooks":{"b":[]}}`)
 			mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tools", "sub", "pkg"), ".apm/hooks/s.json", `{"hooks":{"s":[]}}`)
 			m, resolved := depManifest("acme/dep", "acme/tools/sub/pkg")
-			if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil); err != nil {
+			if _, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", nil); err != nil {
 				t.Fatal(err)
 			}
 			got := deployedFiles(t, dir, ".github/hooks")
@@ -230,7 +218,7 @@ func TestRun_CopilotHooksOfOneNameDoNotConflict(t *testing.T) {
 			mkFile(t, filepath.Join(dir, "apm_modules", "acme", p), ".apm/hooks/h.json", `{"hooks":{"`+p+`":[]}}`)
 		}
 		m, resolved := depManifest("acme/a", "acme/z")
-		result, err := Run(tt.targets, dir, m, resolved, nil, "", false, nil)
+		result, err := Run(tt.targets, dir, m, resolved, nil, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +249,7 @@ func TestRun_CopilotHooksOfOnePackageName(t *testing.T) {
 		mkFile(t, filepath.Join(dir, "apm_modules", owner, "tools"), ".apm/hooks/h.json", `{"hooks":{"`+owner+`":[]}}`)
 	}
 	m, resolved := depManifest("o1/tools", "o2/tools")
-	result, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"copilot"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +269,7 @@ func TestRun_CodexHooksJSONRecordedWhereItStays(t *testing.T) {
 	mkFile(t, dir, ".apm/hooks/l.json", `{"hooks":{"l":[]}}`)
 	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "dep"), ".apm/hooks/a.json", `{"hooks":{"a":[]}}`)
 	m, resolved := depManifest("acme/dep")
-	result, err := Run([]string{"codex"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"codex"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

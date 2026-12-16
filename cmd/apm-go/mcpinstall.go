@@ -36,7 +36,6 @@ type mcpInstallOpts struct {
 	PrePackages []string // positional args before `--` (must be empty with --mcp)
 	SkillSubset []string
 	TargetFlag  string
-	DeployDir   string
 	// NoProvenance leaves apm_version out of the lock (--no-provenance).
 	NoProvenance bool
 	// Dev declares the server under devDependencies.mcp (--dev), as the
@@ -57,9 +56,6 @@ func (o mcpInstallOpts) section() string {
 // normal apm-package resolve/lockfile pipeline (apm.lock.yaml is untouched).
 func runMCPInstall(opts mcpInstallOpts) error {
 	deployRoot := "."
-	if opts.DeployDir != "" {
-		deployRoot = opts.DeployDir
-	}
 
 	if err := validateMCPConflicts(opts); err != nil {
 		return err
@@ -72,14 +68,8 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 
 	data, err := os.ReadFile("apm.yml")
-	createManifest := false
 	if err != nil {
 		switch {
-		case os.IsNotExist(err) && opts.DeployDir != "":
-			if data, err = newManifestBytes(manifestOwnerName(true), mcpManifestTargets(opts.TargetFlag, opts.DeployDir), false); err != nil {
-				return err
-			}
-			createManifest = true
 		case os.IsNotExist(err):
 			return fmt.Errorf("apm.yml: no apm.yml found; run 'apm-go init' first")
 		default:
@@ -94,31 +84,17 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return fmt.Errorf("validate apm.yml: %w", err)
 	}
-	chosen := resolveInstallTargets(opts.TargetFlag, m.Target, opts.DeployDir)
+	chosen := resolveInstallTargets(opts.TargetFlag, m.Target)
 	if len(chosen.ambiguous) > 0 {
 		return errMultipleHarnesses(chosen.ambiguous)
 	}
 	// A project with no target refuses before apm.yml is written, as the
 	// Oracle's harness check does (issue #123 item c57-3).
-	if opts.DeployDir == "" && len(chosen.targets) == 0 {
+	if len(chosen.targets) == 0 {
 		for _, d := range chosen.diags {
 			ux.Error(os.Stderr, "%s", d)
 		}
 		return errNoDeployTarget()
-	}
-	// At user scope, the targets of --target or targets: that take no MCP
-	// there are skipped, or refused when they are all there is
-	// (commands/install.py:777-803).
-	if opts.DeployDir != "" && len(chosen.userScope.targets) > 0 {
-		if len(chosen.mcp) == 0 {
-			source := "apm.yml"
-			if opts.TargetFlag != "" {
-				source = "--target flag"
-			}
-			return withUsageError(&mcpUsageError{fmt.Errorf("Selected targets are unavailable for user-scope MCP installation (%s; source: %s); choose a global-capable --target or omit --global",
-				strings.Join(chosen.userScope.names, ", "), source)})
-		}
-		chosen.userScope.warn()
 	}
 
 	// Compute the apm.yml value FIRST -- this is pure and requires no
@@ -194,14 +170,11 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		if err := os.WriteFile("apm.yml", manifestBytes, 0644); err != nil {
 			return fmt.Errorf("write apm.yml: %w", err)
 		}
-		if createManifest {
-			ux.Success(os.Stdout, "Created %s", manifestDisplay(true))
-		}
 	}
 
 	// The transcript is the Oracle's (integration/mcp_integrator_install.py:
 	// 825, :950-1081, :1175), issue #50 ruling R10.
-	deployed, skipped, dropped, err := deployMCPEntry(chosen.mcp, chosen.diags, deployDep, deployRoot, opts.DeployDir != "")
+	deployed, skipped, dropped, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot)
 	if err != nil {
 		return err
 	}
@@ -248,7 +221,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	dropMCPTargetServer(lock, opts.Name, dropped)
 	ensureClaudeDir(deployRoot, targetSet)
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
-		map[string]map[string]bool{opts.Name: targetSet}, deployed, opts.TargetFlag != "", len(m.Target) > 0, nil)
+		map[string]map[string]bool{opts.Name: targetSet}, deployed, opts.TargetFlag != "", len(m.Target) > 0)
 
 	lock.APMVersion = apmVersionFor(lock, lock.APMVersion, lockHasAPMVersion(lockNode), opts.NoProvenance)
 	lockBytes, err := lockfile.WriteLockfile(lock, lockNode)
@@ -282,34 +255,10 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	return nil
 }
 
-// mcpUsageError is a click.UsageError the Oracle's install --mcp raises once
-// it has read its options (a user-scope install whose targets all take no
-// MCP there, a name apm.yml already has): the Usage and Try lines, not
-// cobra's flag list.
 type mcpUsageError struct{ err error }
 
 func (e *mcpUsageError) Error() string { return e.err.Error() }
 func (e *mcpUsageError) Unwrap() error { return e.err }
-
-// mcpManifestTargets is the targets: of the ~/.apm/apm.yml a user-scope MCP
-// install creates: the targets of --target it configures, in their order and
-// with all expanded, as the Oracle writes its supported_runtimes
-// (commands/install.py:829-834), so not a target that takes no MCP at user
-// scope. With no --target there is none.
-func mcpManifestTargets(targetFlag, home string) []string {
-	if targetFlag == "" {
-		return nil
-	}
-	// The diagnostics are deployMCPEntry's to print.
-	resolved := resolveInstallTargets(targetFlag, nil, home).mcp
-	var targets []string
-	for _, t := range resolved {
-		if _, ok := deploy.Adapters[t].(deploy.MCPTarget); ok && !slices.Contains(targets, t) {
-			targets = append(targets, t)
-		}
-	}
-	return targets
-}
 
 // mcpListIsIndented reports whether <section>.mcp already has items the
 // user indented under the key ("mcp:" then "    - name"). An absent, empty or
@@ -832,7 +781,7 @@ func nodeToValue(n *yamllib.Node) any {
 // MCP, reusing the existing per-target writers (internal/deploy/mcp_*.go)
 // unmodified -- this is not a new deploy path, just a single-Primitive call
 // into the same one regular `apm install` uses.
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, userScope bool) (deployedTargets, skippedTargets, droppedTargets []string, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string) (deployedTargets, skippedTargets, droppedTargets []string, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -848,7 +797,7 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			skippedTargets = append(skippedTargets, t)
 			continue
 		}
-		_, written, diags, werr := deploy.WriteMCPAt(mcpAdapter, prims, deployRoot, userScope)
+		_, written, diags, werr := mcpAdapter.WriteMCP(prims, deployRoot)
 		for _, d := range diags {
 			ux.Warn(os.Stderr, "%s", d)
 		}

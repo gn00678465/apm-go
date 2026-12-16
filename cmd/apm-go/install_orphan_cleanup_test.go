@@ -50,7 +50,7 @@ func orphanInstallPackages(t *testing.T, target string, packages ...string) stri
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	return captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, true, target, "", nil, packages); err != nil {
+		if err := runInstall(deps, false, true, target, nil, packages); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
@@ -60,7 +60,7 @@ func orphanUpdate(t *testing.T, pkg string) string {
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	return captureUninstallStdout(t, func() {
-		if err := runUpdate(deps, false, true, pkg, false, ""); err != nil {
+		if err := runUpdate(deps, false, true, pkg, false); err != nil {
 			t.Fatalf("update: %v", err)
 		}
 	})
@@ -226,47 +226,6 @@ func TestInstall_OrphanCleanup_RemovesFilesOfGitOrphan(t *testing.T) {
 	}
 }
 
-// s-global: install --global removes the orphan's links, and nothing through
-// them.
-func TestInstallGlobal_OrphanCleanup_RemovesLinksOfPackageNoLongerDeclared(t *testing.T) {
-	home, _ := globalStaleScope(t, nil)
-	srcRoot := t.TempDir()
-	files := map[string]string{}
-	for _, p := range []string{"a", "b"} {
-		orphanPackageFiles(files, "", p)
-	}
-	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(srcRoot, filepath.FromSlash(rel)), content)
-	}
-	manifestPath := filepath.Join(home, ".apm", "apm.yml")
-	a, b := filepath.Join(srcRoot, "a"), filepath.Join(srcRoot, "b")
-	writeGlobalStaleFile(t, manifestPath, "name: g\nversion: 1.0.0\ndependencies:\n  apm:\n    - "+a+"\n    - "+b+"\n")
-	globalStaleInstall(t, "claude")
-	if !globalStaleIsSymlink(t, filepath.Join(home, ".claude", "skills", "sb")) {
-		t.Fatal("first install must link skill sb")
-	}
-
-	writeGlobalStaleFile(t, manifestPath, "name: g\nversion: 1.0.0\ndependencies:\n  apm:\n    - "+a+"\n")
-	stdout := globalStaleInstall(t, "claude")
-
-	for _, rel := range []string{".claude/rules/b.md", ".claude/skills/sb"} {
-		if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(rel))); !os.IsNotExist(err) {
-			t.Errorf("%s must be removed, Lstat err = %v", rel, err)
-		}
-	}
-	if got := globalStaleRead(t, filepath.Join(b, ".apm", "skills", "sb", "SKILL.md")); got == "" {
-		t.Error("the source of the removed skill link must stay")
-	}
-	if !globalStaleIsSymlink(t, filepath.Join(home, ".claude", "skills", "sa")) {
-		t.Error("skill sa must stay linked")
-	}
-	assertGlobalStaleLock(t, home, false, "_local/b")
-	assertGlobalStaleLock(t, home, true, "_local/a")
-	if !strings.Contains(stdout, orphanCleanedB) {
-		t.Errorf("stdout must report and list the three removed paths, got:\n%s", stdout)
-	}
-}
-
 // s-update: update with no package cleans as install does.
 func TestRunUpdate_OrphanCleanup_RemovesFilesOfPackageNoLongerDeclared(t *testing.T) {
 	orphanProject(t, "claude")
@@ -361,7 +320,7 @@ func TestInstall_OrphanCleanup_RemovesFilesOfTransitivePackageNoLongerDeclared(t
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	install := func() string {
 		return captureUninstallStdout(t, func() {
-			if err := runInstall(deps, false, true, "claude", "", nil, nil); err != nil {
+			if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
 				t.Fatalf("install: %v", err)
 			}
 		})

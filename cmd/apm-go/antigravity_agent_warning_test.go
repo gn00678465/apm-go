@@ -70,19 +70,6 @@ func TestInstall_AntigravityAgentFrontmatterWarnings(t *testing.T) {
 	}
 }
 
-func TestInstall_AntigravityAgentFrontmatterWarnings_NotGlobal(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	home := t.TempDir()
-	setTestHome(t, home)
-	chdirTemp(t)
-	writeCompileFile(t, home, ".apm/apm.yml", "name: g\nversion: 1.0.0\ntargets: [antigravity]\n")
-	writeAgyAgents(t, home, ".apm/.apm/agents", "g-")
-	got := mustRunCLI(t, "install", "-g")
-	if strings.Contains(got, "Antigravity agent") || !strings.Contains(got, "4 file(s) integrated") {
-		t.Errorf("install -g:\n%s\nwant the agents deployed and no frontmatter warning", got)
-	}
-}
-
 func TestInstall_AntigravityAgentFrontmatterWarnings_CRLFSource(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	setTestHome(t, t.TempDir())

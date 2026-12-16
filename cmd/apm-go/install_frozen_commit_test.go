@@ -66,12 +66,12 @@ func TestFrozenInstall_RefusesTagNamedLikeCommit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("APM_CONFIG_DIR", t.TempDir())
 			project := chdirTemp(t)
-			writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), tt.yml)
-			writeGlobalStaleFile(t, filepath.Join(project, "apm.lock.yaml"), tt.lock)
+			writeTestFile(t, filepath.Join(project, "apm.yml"), tt.yml)
+			writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), tt.lock)
 			deps := &installDeps{tags: &mockInstallTagLister{}, loader: noFetchLoader{t}}
 
 			var err error
-			captureUninstallStdout(t, func() { err = runInstall(deps, true, true, "", "", nil, nil) })
+			captureUninstallStdout(t, func() { err = runInstall(deps, true, true, "", nil, nil) })
 
 			if err == nil || err.Error() != tt.want || exitCodeOf(err) != 1 {
 				t.Fatalf("frozen install: error %v (exit %d)\nwant %s (exit 1)", err, exitCodeOf(err), tt.want)

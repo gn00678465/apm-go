@@ -40,38 +40,6 @@ func summaryOrderSkill(name string) string {
 	return "---\nname: " + name + "\ndescription: d\n---\nskill\n"
 }
 
-func TestInstallGlobal_SummaryBlockOrder_DependencyThenLocalContent(t *testing.T) {
-	home, src := globalStaleScope(t, map[string]string{
-		".apm/skills/s1/SKILL.md": summaryOrderSkill("s1"),
-	})
-	writeGlobalStaleFile(t, filepath.Join(home, ".apm", ".apm", "skills", "L1", "SKILL.md"), summaryOrderSkill("L1"))
-	want := []string{"_local/dep", "<project root> (local)"}
-
-	assertSummaryBlockOrder(t, 0, globalStaleInstall(t, "claude", src), want)
-	for i := 1; i <= summaryOrderRuns; i++ {
-		assertSummaryBlockOrder(t, i, globalStaleInstall(t, "claude"), want)
-	}
-}
-
-func TestInstallGlobal_SummaryBlockOrder_DependenciesInDeclaredOrder(t *testing.T) {
-	home, _ := globalStaleScope(t, nil)
-	writeGlobalStaleFile(t, filepath.Join(home, ".apm", ".apm", "skills", "L1", "SKILL.md"), summaryOrderSkill("L1"))
-	vendor := t.TempDir()
-	manifestYAML := "name: global\nversion: 0.0.0\ndependencies:\n  apm:\n"
-	for _, name := range []string{"zeta", "alpha", "mid"} {
-		dir := filepath.Join(vendor, name)
-		writeGlobalStaleFile(t, filepath.Join(dir, "apm.yml"), "name: "+name+"\nversion: 1.0.0\n")
-		writeGlobalStaleFile(t, filepath.Join(dir, ".apm", "skills", "s-"+name, "SKILL.md"), summaryOrderSkill("s-"+name))
-		manifestYAML += "    - " + filepath.ToSlash(dir) + "\n"
-	}
-	writeGlobalStaleFile(t, filepath.Join(home, ".apm", "apm.yml"), manifestYAML)
-	want := []string{"_local/zeta", "_local/alpha", "_local/mid", "<project root> (local)"}
-
-	for i := 0; i <= summaryOrderRuns; i++ {
-		assertSummaryBlockOrder(t, i, globalStaleInstall(t, "claude"), want)
-	}
-}
-
 func TestInstall_SummaryBlockOrder_DependencyThenLocalContent(t *testing.T) {
 	manifestYAML := "name: p\nversion: 1.0.0\ntargets:\n  - claude\ndependencies:\n  apm:\n    - ./vendor/dep\n  mcp: []\n"
 	staleCleanupProject(t, manifestYAML, map[string]string{
