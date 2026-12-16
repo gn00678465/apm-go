@@ -147,8 +147,10 @@ func (e *globalEnv) assertNoSkill(target projector.TargetKey, name string) {
 
 func (e *globalEnv) assertNoGlobalStore() {
 	e.t.Helper()
-	if _, err := os.Stat(filepath.Join(e.paths().Root(), "config.yaml")); !os.IsNotExist(err) {
-		e.t.Errorf("config.yaml was written (err %v)", err)
+	for _, p := range []string{e.paths().ConfigFile(), e.paths().StateFile(), filepath.Join(e.home, ".agents")} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			e.t.Errorf("%s was written (err %v)", p, err)
+		}
 	}
 	for _, target := range projector.TargetKeys() {
 		entries, _ := os.ReadDir(filepath.Dir(e.skillPath(target, "x")))
@@ -340,6 +342,44 @@ func (e *globalEnv) assertStep(step, skill string, rev projector.Digest, content
 		p, recorded := st.Projections[globalskill.ProjectionKey{Target: target, Skill: id}]
 		if recorded != wanted || wanted && (p.Status != globalskill.ProjectionOK || p.Pending != nil) {
 			e.t.Errorf("%s: state.json projection %s:%s = %+v (recorded %v), want recorded %v and ok", step, target, skill, p, recorded, wanted)
+		}
+	}
+	e.assertNoAgentsDir(step)
+}
+
+func (e *globalEnv) ledgerBytes() (config, state string) {
+	e.t.Helper()
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil && !os.IsNotExist(err) {
+			e.t.Fatal(err)
+		}
+		return string(b)
+	}
+	return read(e.paths().ConfigFile()), read(e.paths().StateFile())
+}
+
+func (e *globalEnv) assertLedgerUnchanged(step, config, state string) {
+	e.t.Helper()
+	if gotConfig, gotState := e.ledgerBytes(); gotConfig != config || gotState != state {
+		e.t.Errorf("%s changed the ledger\nconfig.yaml:\n%s\nstate.json:\n%s", step, gotConfig, gotState)
+	}
+	e.assertNoAgentsDir(step)
+}
+
+func (e *globalEnv) assertEmptyLedger(step string) {
+	e.t.Helper()
+	cfg, st := e.config(), e.state()
+	if len(cfg.Skills) > 0 || len(st.Skills) > 0 || len(st.Projections) > 0 {
+		e.t.Errorf("%s: ledger holds config skills %v, state skills %v, projections %v, want none", step, cfg.Skills, st.Skills, st.Projections)
+	}
+	for _, target := range allGlobalTargets() {
+		if len(cfg.Targets[target].Skills) > 0 {
+			e.t.Errorf("%s: config.yaml targets.%s.skills = %v, want none", step, target, cfg.Targets[target].Skills)
+		}
+		entries, _ := os.ReadDir(filepath.Dir(e.skillPath(target, "x")))
+		if len(entries) > 0 {
+			e.t.Errorf("%s: %s skills directory holds %d entries, want none", step, target, len(entries))
 		}
 	}
 	e.assertNoAgentsDir(step)

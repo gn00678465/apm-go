@@ -209,7 +209,12 @@ func TestGlobalE2E_GitInProcess(t *testing.T) {
 	if err := os.RemoveAll(e.skillPath(projector.TargetCodex, "foo")); err != nil {
 		t.Fatal(err)
 	}
+	cfg, st := e.ledgerBytes()
 	e.runCode(1, "global", "doctor")
+	e.assertLedgerUnchanged("doctor", cfg, st)
+	e.assertNoSkill(projector.TargetCodex, "foo")
+	e.assertSkill(projector.TargetClaude, "foo", skillDoc("foo", "one"))
+	e.assertSkill(projector.TargetAntigravity, "foo", skillDoc("foo", "one"))
 	e.mustRun("global", "doctor", "--fix")
 	e.assertStep("doctor --fix", "foo", first, onTargets(skillDoc("foo", "one")))
 
@@ -387,7 +392,7 @@ func TestGlobalBridge_FlagErrorsExitTwoInAnyOrder(t *testing.T) {
 			writeSkillPackage(t, filepath.Join(base, "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
 			t.Chdir(base)
 			e.mustRun("global", "install", "./demo")
-			cfg, st := readGlobalFiles(t, e)
+			cfg, st := e.ledgerBytes()
 			out, errOut, code := e.run(tc.args...)
 			if code != 2 || !strings.Contains(out+errOut, tc.want) {
 				t.Fatalf("exit %d, want 2 and %q\nstdout:\n%s\nstderr:\n%s", code, tc.want, out, errOut)
@@ -395,9 +400,7 @@ func TestGlobalBridge_FlagErrorsExitTwoInAnyOrder(t *testing.T) {
 			if strings.Contains(out+errOut, "Flags:") {
 				t.Errorf("output holds cobra's flag list:\n%s%s", out, errOut)
 			}
-			if gotCfg, gotSt := readGlobalFiles(t, e); gotCfg != cfg || gotSt != st {
-				t.Errorf("the usage error changed config.yaml or state.json")
-			}
+			e.assertLedgerUnchanged("the usage error", cfg, st)
 			if _, err := os.Lstat(filepath.Join(base, "apm.yml")); !os.IsNotExist(err) {
 				t.Errorf("apm.yml was written (err %v)", err)
 			}
@@ -433,16 +436,4 @@ func TestProjectMode_FlagErrorsWithoutGlobalExitOne(t *testing.T) {
 			}
 		})
 	}
-}
-
-func readGlobalFiles(t *testing.T, e *globalEnv) (config, state string) {
-	t.Helper()
-	read := func(p string) string {
-		b, err := os.ReadFile(p)
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	return read(filepath.Join(e.paths().Root(), "config.yaml")), read(e.paths().StateFile())
 }

@@ -139,9 +139,11 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		if err := os.RemoveAll(b.skillPath(projector.TargetClaude, "demo")); err != nil {
 			t.Fatal(err)
 		}
+		cfg, st = b.ledgerBytes()
 		if out := b.want(1, "global", "doctor"); !strings.Contains(out, "missing-projection") {
 			t.Errorf("doctor = %q", out)
 		}
+		b.assertLedgerUnchanged("doctor", cfg, st)
 		b.assertNoSkill(projector.TargetClaude, "demo")
 		b.assertSkill(projector.TargetCodex, "demo", skillDoc("demo", "v2"))
 		b.assertSkill(projector.TargetAntigravity, "demo", skillDoc("demo", "v2"))
@@ -174,6 +176,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 			t.Errorf("list = %q", out)
 		}
 		b.assertNoAgentsDir("list")
+		b.assertEmptyLedger("list")
 	})
 
 	t.Run("local-link lifecycle", func(t *testing.T) {
