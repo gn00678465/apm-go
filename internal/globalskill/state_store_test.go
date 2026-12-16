@@ -158,14 +158,9 @@ func TestStateStore_RejectsBadFiles(t *testing.T) {
 		{"pending with an unknown field", strings.Replace(example, `"last_error": null
     }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "copy", "status": "ok"}
     }`, 1), true},
-		{"copy pending with no source_hash", strings.Replace(example, `"last_error": null
-    }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "copy"}
-    }`, 1), true},
 		{"copy pending with an empty source_hash", strings.Replace(example, `"last_error": null
     }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "copy", "source_hash": ""}
     }`, 1), true},
-		{"copy projection with no source_hash", strings.Replace(strings.Replace(example, `"mode": "symlink",`, `"mode": "copy",`, 1), `"source_hash": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
-      "synced_at"`, `"synced_at"`, 1), true},
 		{"bad source_type", strings.Replace(example, `"source_ref_resolved"`, `"source_type": "ftp", "source_ref_resolved"`, 1), true},
 		{"future schema", strings.Replace(example, `"schema_version": 1`, `"schema_version": 2`, 1), false},
 		{"no schema", strings.Replace(example, `"schema_version": 1,`, ``, 1), false},

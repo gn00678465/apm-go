@@ -275,7 +275,7 @@ func TestRegression_R3_APendingMergedWithTheRecordIsDecidedByTheDisk(t *testing.
 	}
 }
 
-func TestRegression_R3_APendingCopyWithoutAHashIsRefused(t *testing.T) {
+func TestRegression_R3_APendingCopyWithoutAHashIsRefusedBySaveAndMarkedByLoad(t *testing.T) {
 	m := startLockedMove(t, true)
 	st := m.env.state(t)
 	rec := st.Projections[m.key]
@@ -306,9 +306,15 @@ func TestRegression_R3_APendingCopyWithoutAHashIsRefused(t *testing.T) {
 	if err := os.WriteFile(m.env.svc.Paths.StateFile(), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var corrupt *CorruptStateError
-	if _, err := NewStateStore(m.env.svc.Paths).Load(); !errors.As(err, &corrupt) {
-		t.Errorf("Load = %v, want a *CorruptStateError", err)
+	got, err := NewStateStore(m.env.svc.Paths).Load()
+	if err != nil {
+		t.Fatalf("Load = %v, want the record marked and the rest loaded", err)
+	}
+	if rec := got.Projections[m.key]; !rec.degraded() || rec.Pending == nil || rec.Pending.SourceHash != "" {
+		t.Errorf("Load gives %+v, want the pending kept without its hash and the record marked unproven", rec)
+	}
+	if err := NewStateStore(m.env.svc.Paths).Save(got); err != nil {
+		t.Errorf("Save of the record Load marked = %v", err)
 	}
 }
 

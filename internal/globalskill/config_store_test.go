@@ -65,10 +65,12 @@ func TestConfigStore_ReadsSpecExample(t *testing.T) {
 				Source: Source{Type: SourceGit, Ref: "https://github.com/org/repo", Subpath: "skills/anti-slop", Branch: "main"}},
 			"my-local-skill": {Kind: KindSkill, Name: "my-local-skill", Enabled: true, Tags: []string{"local"},
 				Source: Source{Type: SourceLocalLink, Ref: "D:/Projects/my-skills/my-local-skill"}},
+			"release-notes": {Kind: KindSkill, Name: "release-notes", Enabled: true,
+				Source: Source{Type: SourceRegistry, Ref: "https://registry.example.com/org/release-notes", Version: "^1.2.0"}},
 		},
 		Targets: map[projector.TargetKey]TargetConfig{
 			projector.TargetClaude:      {Enabled: true, Skills: []SkillID{"anti-slop"}},
-			projector.TargetCodex:       {Enabled: true, Skills: []SkillID{"anti-slop"}},
+			projector.TargetCodex:       {Enabled: true, Skills: []SkillID{"anti-slop", "release-notes"}},
 			projector.TargetAntigravity: {Enabled: true, Skills: []SkillID{"my-local-skill"}},
 		},
 	}

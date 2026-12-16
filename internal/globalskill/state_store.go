@@ -72,10 +72,18 @@ func (s StateStore) Load() (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	return decodeState(path, data)
+	return decodeState(path, data, true)
 }
 
-func decodeState(path string, data []byte) (State, error) {
+const unprovenText = "the ledger records a copy here without its source_hash, so apm-go cannot prove it made this entry; only --force replaces or removes it"
+
+var errUnproven = errors.New(unprovenText)
+
+func (p SkillProjection) degraded() bool {
+	return p.Status == ProjectionConflict && textOf(p.LastError) == unprovenText
+}
+
+func decodeState(path string, data []byte, degrade bool) (State, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
 		return State{}, &CorruptStateError{Path: path, Err: err}
@@ -117,6 +125,14 @@ func decodeState(path string, data []byte) (State, error) {
 		if sk.Revisions == nil {
 			sk.Revisions = []SkillRevision{}
 			st.Skills[id] = sk
+		}
+	}
+	if degrade {
+		for k, p := range st.Projections {
+			if p.unproven() {
+				p.Status, p.LastError = ProjectionConflict, errText(unprovenText)
+				st.Projections[k] = p
+			}
 		}
 	}
 	if err := st.validate(); err != nil {
@@ -326,7 +342,7 @@ func (st State) validate() error {
 		if err := checkDigests(field, p.SourceHash); err != nil {
 			return err
 		}
-		if p.Mode == projector.ModeCopy && p.SourceHash == "" {
+		if p.Mode == projector.ModeCopy && p.SourceHash == "" && !p.degraded() {
 			return fmt.Errorf("%s.source_hash is missing; a copy needs the digest apm-go copied", field)
 		}
 		if q := p.Pending; q != nil {
@@ -339,7 +355,7 @@ func (st State) validate() error {
 			if err := checkDigests(field+".pending", q.SourceHash); err != nil {
 				return err
 			}
-			if q.Mode == projector.ModeCopy && q.SourceHash == "" {
+			if q.Mode == projector.ModeCopy && q.SourceHash == "" && !p.degraded() {
 				return fmt.Errorf("%s.pending.source_hash is missing; a copy needs the digest apm-go copied", field)
 			}
 		}
@@ -407,7 +423,7 @@ func (s StateStore) Save(st State) error {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
 	data = append(data, '\n')
-	if _, err := decodeState(path, data); err != nil {
+	if _, err := decodeState(path, data, false); err != nil {
 		var corrupt *CorruptStateError
 		if errors.As(err, &corrupt) {
 			err = corrupt.Err

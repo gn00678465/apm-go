@@ -33,11 +33,12 @@ func NewDriver(r TargetRegistry, symlinkProbe func() bool) Driver {
 }
 
 type Request struct {
-	Target TargetKey
-	Name   string
-	Source string
-	Policy ReplacePolicy
-	Fence  Fence
+	Target     TargetKey
+	Name       string
+	Source     string
+	Policy     ReplacePolicy
+	Fence      Fence
+	BeforeSwap func(Result) error
 }
 
 type Result struct {
@@ -89,6 +90,11 @@ func (d Driver) Project(req Request) (Result, error) {
 		return res, errors.Join(err, d.dropStage(stage))
 	}
 	res.Fallback = b.fallback
+	if req.BeforeSwap != nil {
+		if err := req.BeforeSwap(Result{Path: dst, Mode: b.mode, SourceHash: b.hash, Fallback: b.fallback}); err != nil {
+			return res, errors.Join(err, d.discard(fresh), d.dropStage(stage))
+		}
+	}
 	old := filepath.Join(stage, "old")
 	movedAside := c.State != Absent && !renameReplaces(c.State, b.mode)
 	if movedAside {

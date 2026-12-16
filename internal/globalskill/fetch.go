@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
@@ -181,7 +182,17 @@ func loopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (r registryRef) latest() (registry.VersionEntry, error) {
+type NoMatchingVersionError struct {
+	Package    string
+	Constraint string
+	Versions   []string
+}
+
+func (e *NoMatchingVersionError) Error() string {
+	return fmt.Sprintf("registry has no version of %s that matches %q (it has %s)", e.Package, e.Constraint, strings.Join(e.Versions, ", "))
+}
+
+func (r registryRef) pick(constraint string) (registry.VersionEntry, error) {
 	versions, err := r.client.ListVersions(r.owner, r.repo)
 	if err != nil {
 		return registry.VersionEntry{}, err
@@ -189,13 +200,35 @@ func (r registryRef) latest() (registry.VersionEntry, error) {
 	if len(versions) == 0 {
 		return registry.VersionEntry{}, fmt.Errorf("registry has no version of %s/%s", r.owner, r.repo)
 	}
-	best := versions[0]
-	for _, v := range versions[1:] {
-		if semver.CompareVersions(v.Version, best.Version) > 0 {
-			best = v
+	if constraint == "" {
+		best := versions[0]
+		for _, v := range versions[1:] {
+			if semver.CompareVersions(v.Version, best.Version) > 0 {
+				best = v
+			}
+		}
+		return best, nil
+	}
+	tags := make([]semver.TagInfo, len(versions))
+	names := make([]string, len(versions))
+	for i, v := range versions {
+		tags[i] = semver.TagInfo{Name: v.Version}
+		names[i] = v.Version
+	}
+	best, ok, err := semver.MaxSatisfying(tags, constraint)
+	if err != nil {
+		return registry.VersionEntry{}, err
+	}
+	if !ok {
+		slices.SortFunc(names, semver.CompareVersions)
+		return registry.VersionEntry{}, &NoMatchingVersionError{Package: r.owner + "/" + r.repo, Constraint: constraint, Versions: names}
+	}
+	for _, v := range versions {
+		if v.Version == best.Name {
+			return v, nil
 		}
 	}
-	return best, nil
+	return registry.VersionEntry{}, fmt.Errorf("registry version %s of %s/%s vanished from its own list", best.Name, r.owner, r.repo)
 }
 
 func (f RegistryFetcher) Fetch(src Source, scratch string) (FetchResult, error) {
@@ -203,7 +236,7 @@ func (f RegistryFetcher) Fetch(src Source, scratch string) (FetchResult, error) 
 	if err != nil {
 		return FetchResult{}, err
 	}
-	v, err := r.latest()
+	v, err := r.pick(src.Version)
 	if err != nil {
 		return FetchResult{}, err
 	}
@@ -230,7 +263,7 @@ func (RegistryFetcher) Check(src Source) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	v, err := r.latest()
+	v, err := r.pick(src.Version)
 	if err != nil {
 		return "", err
 	}

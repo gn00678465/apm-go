@@ -131,6 +131,12 @@ type Source struct {
 	Ref     string
 	Subpath string
 	Branch  string
+	Version string
+}
+
+func (s Source) origin() Source {
+	s.Version = ""
+	return s
 }
 
 type SkillConfig struct {

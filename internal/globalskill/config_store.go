@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/globalskill/projector"
+	"github.com/apm-go/apm/internal/semver"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
@@ -319,6 +320,8 @@ func (p configParser) source(n *yaml.Node, field string) (Source, error) {
 			src.Subpath, err = p.str(kv.value, f)
 		case "branch":
 			src.Branch, err = p.str(kv.value, f)
+		case "version":
+			src.Version, err = p.str(kv.value, f)
 		default:
 			err = p.fail(kv.key, field, "unknown key %q", kv.key.Value)
 		}
@@ -419,6 +422,9 @@ func (c Config) Validate() error {
 		}
 		if err := checkSubpath(sk.Source.Subpath); err != nil {
 			return fmt.Errorf("%s.source.subpath: %w", field, err)
+		}
+		if err := checkSourceVersion(sk.Source); err != nil {
+			return fmt.Errorf("%s.source.version: %w", field, err)
 		}
 	}
 	for _, key := range projector.TargetKeys() {
@@ -601,6 +607,9 @@ func skillNode(sk SkillConfig) *yaml.Node {
 	if sk.Source.Branch != "" {
 		src.Content = append(src.Content, strNode("branch"), strNode(sk.Source.Branch))
 	}
+	if sk.Source.Version != "" {
+		src.Content = append(src.Content, strNode("version"), strNode(sk.Source.Version))
+	}
 	n.Content = append(n.Content, strNode("source"), src)
 	return n
 }
@@ -614,4 +623,17 @@ func targetNode(tc TargetConfig) *yaml.Node {
 		n.Content = append(n.Content, strNode("override_skills_dir"), strNode(tc.OverrideSkillsDir))
 	}
 	return n
+}
+
+func checkSourceVersion(src Source) error {
+	if src.Version == "" {
+		return nil
+	}
+	if src.Type != SourceRegistry {
+		return fmt.Errorf("only a registry source takes a version; a %s source has none", src.Type)
+	}
+	if _, err := semver.Satisfies("0.0.0", src.Version); err != nil {
+		return fmt.Errorf("%q is no version or version range: %w", src.Version, err)
+	}
+	return nil
 }

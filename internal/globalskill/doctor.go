@@ -22,6 +22,7 @@ const (
 	FindingCrossToolShadow     FindingKind = "cross-tool-shadow"
 	FindingDegradedCopy        FindingKind = "degraded-copy"
 	FindingDiscoveredUnmanaged FindingKind = "discovered-unmanaged"
+	FindingUnprovenCopy        FindingKind = "unproven-copy"
 )
 
 func (k FindingKind) Fixable() bool {
@@ -74,13 +75,6 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 					return err
 				}
 			}
-			for _, l := range leftovers {
-				if err := removeEntry(l); err != nil {
-					rep.Warnings = append(rep.Warnings, err)
-					continue
-				}
-				rep.Cleaned = append(rep.Cleaned, l)
-			}
 		}
 		discovered, err := ss.discover(reg)
 		if err != nil {
@@ -90,11 +84,22 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 			rep.Findings = append(rep.Findings, Finding{Kind: FindingDiscoveredUnmanaged, Key: ProjectionKey{Target: d.Target}, Path: d.FoundPath, Detail: d.NameGuess})
 		}
 		rep.Discovered = discovered
-		if slices.EqualFunc(discovered, ss.st.Discovered, sameDiscovered) {
-			return nil
+		if !slices.EqualFunc(discovered, ss.st.Discovered, sameDiscovered) {
+			ss.st.Discovered = discovered
+			if err := ss.saveState(); err != nil {
+				return err
+			}
 		}
-		ss.st.Discovered = discovered
-		return ss.saveState()
+		if fix {
+			for _, l := range leftovers {
+				if err := removeEntry(l); err != nil {
+					rep.Warnings = append(rep.Warnings, err)
+					continue
+				}
+				rep.Cleaned = append(rep.Cleaned, l)
+			}
+		}
+		return nil
 	})
 	return rep, err
 }
@@ -123,6 +128,9 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 		}
 		if !desired[k] {
 			out = append(out, Finding{Kind: FindingOrphanProjection, Key: k, Path: rec.TargetPath})
+		}
+		if rec.unproven() {
+			out = append(out, Finding{Kind: FindingUnprovenCopy, Key: k, Path: rec.TargetPath, Detail: unprovenText})
 		}
 	}
 	keys := make([]ProjectionKey, 0, len(desired))

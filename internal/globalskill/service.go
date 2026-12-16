@@ -23,6 +23,7 @@ type Service struct {
 	rename       func(from, to string) error
 	removeAll    func(path string) error
 	stateSaves   *int
+	commitFault  func() error
 }
 
 func NewService(home string) (Service, error) {
@@ -83,6 +84,15 @@ func (s Service) saveState(st State) error {
 	return NewStateStore(s.Paths).Save(st)
 }
 
+func (s Service) commit(st State) error {
+	if s.commitFault != nil {
+		if err := s.commitFault(); err != nil {
+			return err
+		}
+	}
+	return s.saveState(st)
+}
+
 func (ss *session) saveState() error { return ss.svc.saveState(ss.st) }
 
 func (ss *session) saveConfig() error { return NewConfigStore(ss.svc.Paths).Save(ss.cfg) }
@@ -113,7 +123,7 @@ func (ss *session) reconciler() (Reconciler, error) {
 		NewProjector: newProjector,
 		Policy:       ss.svc.Policy,
 		Now:          ss.svc.Now,
-		Commit:       ss.svc.saveState,
+		Commit:       ss.svc.commit,
 	}, nil
 }
 
@@ -169,6 +179,9 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	var t SourceType
 	if err := t.UnmarshalText([]byte(req.Source.Type)); err != nil {
 		return res, err
+	}
+	if err := checkSourceVersion(req.Source); err != nil {
+		return res, fmt.Errorf("source version: %w", err)
 	}
 	name := req.Name
 	if name == "" {
@@ -278,12 +291,12 @@ func (sk SkillState) source() (Source, bool) {
 
 func (ss *session) ledgerFrom(id SkillID, src Source) bool {
 	from, known := ss.st.Skills[id].source()
-	return known && from == src
+	return known && from == src.origin()
 }
 
 func (ss *session) ledgerFromAnother(id SkillID, src Source) bool {
 	from, known := ss.st.Skills[id].source()
-	return known && from != src
+	return known && from != src.origin()
 }
 
 func (ss *session) needsObject(id SkillID, src Source) (bool, error) {
@@ -535,6 +548,11 @@ func (ss *session) check(id SkillID) (SkillUpgrade, error) {
 		return u, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
 	remote, err := f.Check(src)
+	var unmatched *NoMatchingVersionError
+	if errors.As(err, &unmatched) {
+		u.Err = err
+		return u, err
+	}
 	if err != nil {
 		u.Err, u.UpdateStatus = err, UpdateError
 	} else {
@@ -565,6 +583,11 @@ func (ss *session) upgrade(id SkillID) (SkillUpgrade, []error, error) {
 		return u, nil, nil
 	}
 	rev, revision, res, warnings, err := ss.fetch(id, src)
+	var unmatched *NoMatchingVersionError
+	if errors.As(err, &unmatched) {
+		u.Err = err
+		return u, warnings, err
+	}
 	if err != nil {
 		u.Err = err
 		sk, ok := ss.st.Skills[id]

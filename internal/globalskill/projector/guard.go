@@ -111,6 +111,18 @@ func (e *ConflictError) Error() string {
 	return fmt.Sprintf("%s is %s; %s refuses to replace it: %s", e.Path, e.State, e.Policy, e.Reason)
 }
 
+type UnreadableError struct {
+	Observation
+	Policy ReplacePolicy
+	Err    error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("%s is %s; %s cannot check its content against the ledger: %v", e.Path, e.State, e.Policy, e.Err)
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
 type OverlapError struct {
 	Source string
 	Target string
@@ -172,7 +184,7 @@ func authorize(dst, source string, policy ReplacePolicy, f Fence) (clearance, er
 			}
 			h, err := HashTree(dst)
 			if err != nil {
-				return refuse("its content cannot be checked against the ledger: " + err.Error())
+				return c, &UnreadableError{Observation: o, Policy: policy, Err: err}
 			}
 			if h != p.SourceHash {
 				return refuse("its content changed since apm-go copied it")
