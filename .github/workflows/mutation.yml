@@ -33,13 +33,15 @@ jobs:
           go-version-file: go.mod
 
       - name: Install gremlins CLI (outside go.mod)
-        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@latest
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.1
 
       - name: Run gremlins unleash on T2 packages
+        shell: bash
         env:
           DIFF_REF: ${{ inputs.diff_ref }}
           THRESHOLD: ${{ inputs.threshold_efficacy || '60' }}
         run: |
+          set -o pipefail
           mkdir -p .verify-evidence/mutation
           T2_PKGS="
             ./internal/resolver/...
