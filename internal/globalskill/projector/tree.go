@@ -1,4 +1,4 @@
-package globalskill
+package projector
 
 import (
 	"crypto/sha256"
@@ -15,24 +15,24 @@ import (
 	"github.com/apm-go/apm/internal/archive"
 )
 
-type treeEntry struct {
-	rel  string
-	abs  string
-	dir  bool
-	exec bool
-	size int64
+type TreeEntry struct {
+	Rel  string
+	Abs  string
+	Dir  bool
+	Exec bool
+	Size int64
 }
 
-func listTree(root string) ([]treeEntry, error) {
-	var out []treeEntry
+func ListTree(root string) ([]TreeEntry, error) {
+	var out []TreeEntry
 	if err := listDir(root, "", &out); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(out, func(a, b treeEntry) int { return strings.Compare(a.rel, b.rel) })
+	slices.SortFunc(out, func(a, b TreeEntry) int { return strings.Compare(a.Rel, b.Rel) })
 	return out, nil
 }
 
-func listDir(dir, rel string, out *[]treeEntry) error {
+func listDir(dir, rel string, out *[]TreeEntry) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -46,12 +46,12 @@ func listDir(dir, rel string, out *[]treeEntry) error {
 		}
 		switch {
 		case info.IsDir():
-			*out = append(*out, treeEntry{rel: name, abs: abs, dir: true})
+			*out = append(*out, TreeEntry{Rel: name, Abs: abs, Dir: true})
 			if err := listDir(abs, name, out); err != nil {
 				return err
 			}
 		case info.Mode().IsRegular():
-			*out = append(*out, treeEntry{rel: name, abs: abs, exec: info.Mode().Perm()&0o111 != 0, size: info.Size()})
+			*out = append(*out, TreeEntry{Rel: name, Abs: abs, Exec: info.Mode().Perm()&0o111 != 0, Size: info.Size()})
 		default:
 			return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
 		}
@@ -63,20 +63,20 @@ func HashTree(root string) (Digest, error) {
 	if err := archive.CheckTree(root, "."); err != nil {
 		return "", err
 	}
-	entries, err := listTree(root)
+	entries, err := ListTree(root)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
 	for _, e := range entries {
 		switch {
-		case e.dir:
-			fmt.Fprintf(h, "d\x00%s\x00", e.rel)
+		case e.Dir:
+			fmt.Fprintf(h, "d\x00%s\x00", e.Rel)
 			continue
-		case e.exec:
-			fmt.Fprintf(h, "x\x00%s\x00", e.rel)
+		case e.Exec:
+			fmt.Fprintf(h, "x\x00%s\x00", e.Rel)
 		default:
-			fmt.Fprintf(h, "f\x00%s\x00", e.rel)
+			fmt.Fprintf(h, "f\x00%s\x00", e.Rel)
 		}
 		if err := hashFile(h, e); err != nil {
 			return "", err
@@ -85,29 +85,29 @@ func HashTree(root string) (Digest, error) {
 	return Digest(digestPrefix + hex.EncodeToString(h.Sum(nil))), nil
 }
 
-func hashFile(w io.Writer, e treeEntry) error {
-	f, err := os.Open(e.abs)
+func hashFile(w io.Writer, e TreeEntry) error {
+	f, err := os.Open(e.Abs)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if _, err := w.Write(append(strconv.AppendInt(nil, e.size, 10), 0)); err != nil {
+	if _, err := w.Write(append(strconv.AppendInt(nil, e.Size, 10), 0)); err != nil {
 		return err
 	}
 	n, err := io.Copy(w, f)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", e.rel, err)
+		return fmt.Errorf("read %s: %w", e.Rel, err)
 	}
-	if n != e.size {
-		return fmt.Errorf("%s changed size while it was read", e.rel)
+	if n != e.Size {
+		return fmt.Errorf("%s changed size while it was read", e.Rel)
 	}
 	return nil
 }
 
-func copyTree(entries []treeEntry, dst string) error {
+func CopyTree(entries []TreeEntry, dst string) error {
 	for _, e := range entries {
-		target := filepath.Join(dst, filepath.FromSlash(e.rel))
-		if e.dir {
+		target := filepath.Join(dst, filepath.FromSlash(e.Rel))
+		if e.Dir {
 			if err := os.Mkdir(target, 0o755); err != nil {
 				return err
 			}
@@ -120,12 +120,12 @@ func copyTree(entries []treeEntry, dst string) error {
 	return nil
 }
 
-func copyFile(e treeEntry, target string) error {
+func copyFile(e TreeEntry, target string) error {
 	mode := os.FileMode(0o644)
-	if e.exec {
+	if e.Exec {
 		mode = 0o755
 	}
-	in, err := os.Open(e.abs)
+	in, err := os.Open(e.Abs)
 	if err != nil {
 		return err
 	}
@@ -143,10 +143,10 @@ func copyFile(e treeEntry, target string) error {
 		err = closeErr
 	}
 	if err != nil {
-		return fmt.Errorf("copy %s: %w", e.rel, err)
+		return fmt.Errorf("copy %s: %w", e.Rel, err)
 	}
-	if n != e.size {
-		return fmt.Errorf("%s changed size while it was copied", e.rel)
+	if n != e.Size {
+		return fmt.Errorf("%s changed size while it was copied", e.Rel)
 	}
 	return nil
 }

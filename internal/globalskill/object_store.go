@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 type ObjectStore struct {
@@ -83,7 +84,7 @@ func (s ObjectStore) realDir(create bool, parts ...string) (string, bool, error)
 	return dir, true, nil
 }
 
-func (s ObjectStore) Ingest(id SkillID, src string) (rev Digest, err error) {
+func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, err error) {
 	if _, err := ParseSkillID(string(id)); err != nil {
 		return "", err
 	}
@@ -91,7 +92,7 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev Digest, err error) {
 	if err != nil {
 		return "", err
 	}
-	entries, err := listTree(real)
+	entries, err := projector.ListTree(real)
 	if err != nil {
 		return "", fmt.Errorf("read skill source %s: %w", src, err)
 	}
@@ -108,10 +109,10 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev Digest, err error) {
 	if err := os.Mkdir(tree, 0o755); err != nil {
 		return "", err
 	}
-	if err := copyTree(entries, tree); err != nil {
+	if err := projector.CopyTree(entries, tree); err != nil {
 		return "", fmt.Errorf("stage skill source %s: %w", src, err)
 	}
-	rev, err = HashTree(tree)
+	rev, err = projector.HashTree(tree)
 	if err != nil {
 		return "", fmt.Errorf("hash staged skill %s: %w", src, err)
 	}
@@ -121,7 +122,7 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev Digest, err error) {
 	return rev, nil
 }
 
-func (s ObjectStore) commit(id SkillID, rev Digest, tree string) error {
+func (s ObjectStore) commit(id SkillID, rev projector.Digest, tree string) error {
 	parent, _, err := s.realDir(true, "objects", string(id))
 	if err != nil {
 		return err
@@ -153,11 +154,11 @@ func isObjectDir(dest string) (bool, error) {
 	return true, nil
 }
 
-func (s ObjectStore) Has(id SkillID, rev Digest) (bool, error) {
+func (s ObjectStore) Has(id SkillID, rev projector.Digest) (bool, error) {
 	if _, err := ParseSkillID(string(id)); err != nil {
 		return false, err
 	}
-	if _, err := ParseDigest(string(rev)); err != nil {
+	if _, err := projector.ParseDigest(string(rev)); err != nil {
 		return false, err
 	}
 	parent, ok, err := s.realDir(false, "objects", string(id))

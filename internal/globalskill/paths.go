@@ -3,6 +3,8 @@ package globalskill
 import (
 	"fmt"
 	"path/filepath"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 type Paths struct {
@@ -36,11 +38,11 @@ func (p Paths) SkillObjectsDir(id SkillID) string {
 	return filepath.Join(p.ObjectsDir(), string(id))
 }
 
-func (p Paths) ObjectDir(id SkillID, rev Digest) string {
+func (p Paths) ObjectDir(id SkillID, rev projector.Digest) string {
 	return filepath.Join(p.SkillObjectsDir(id), string(rev))
 }
 
-func ObjectPath(id SkillID, rev Digest) string {
+func ObjectPath(id SkillID, rev projector.Digest) string {
 	return "objects/" + string(id) + "/" + string(rev)
 }
 

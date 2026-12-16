@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 func skillSource(t *testing.T, files map[string]string) string {
@@ -46,15 +47,15 @@ func TestObjectStore_IngestStoresTheTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseDigest(string(rev)); err != nil {
+	if _, err := projector.ParseDigest(string(rev)); err != nil {
 		t.Fatalf("Ingest returned %q: %v", rev, err)
 	}
 	want := map[string]string{"SKILL.md": "# demo\n", "scripts/": "", "scripts/run.sh": "echo hi\r\n", "ref/": "", "ref/a.md": "a"}
 	if got := readTree(t, p.ObjectDir("demo", rev)); !reflect.DeepEqual(got, want) {
 		t.Errorf("objects/demo/%s holds %v, want %v", rev, got, want)
 	}
-	if src, err := HashTree(src); err != nil || src != rev {
-		t.Errorf("HashTree(source) = %s, %v, want the stored rev %s", src, err, rev)
+	if src, err := projector.HashTree(src); err != nil || src != rev {
+		t.Errorf("projector.HashTree(source) = %s, %v, want the stored rev %s", src, err, rev)
 	}
 	if left := stagingLeftovers(t, p); len(left) != 0 {
 		t.Errorf("staging/ still holds %v", left)
@@ -205,7 +206,7 @@ func TestObjectStore_ObjectPathThatIsNotADirectoryIsAnError(t *testing.T) {
 	p := testPaths(t)
 	s := NewObjectStore(p)
 	src := skillSource(t, map[string]string{"SKILL.md": "x"})
-	rev, err := HashTree(src)
+	rev, err := projector.HashTree(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,12 +309,12 @@ func TestObjectStore_ResolveLinkRefusals(t *testing.T) {
 func TestHashTree_RefusesASymlinkLoopAndAnEscape(t *testing.T) {
 	loop := skillSource(t, map[string]string{"SKILL.md": "x", "d/f": "f"})
 	symlink(t, filepath.Join(loop, "d"), filepath.Join(loop, "d", "back"))
-	if _, err := HashTree(loop); err == nil || !strings.Contains(err.Error(), "loop") {
+	if _, err := projector.HashTree(loop); err == nil || !strings.Contains(err.Error(), "loop") {
 		t.Errorf("HashTree of a tree with a symlink loop = %v", err)
 	}
 	out := skillSource(t, map[string]string{"SKILL.md": "x"})
 	symlink(t, filepath.Dir(out), filepath.Join(out, "up"))
-	if _, err := HashTree(out); err == nil || !strings.Contains(err.Error(), "outside the package") {
+	if _, err := projector.HashTree(out); err == nil || !strings.Contains(err.Error(), "outside the package") {
 		t.Errorf("HashTree of a tree with a symlink out of it = %v", err)
 	}
 }
@@ -322,8 +323,8 @@ func TestConfigStore_NewFileLayout(t *testing.T) {
 	p := testPaths(t)
 	cfg := NewConfig()
 	cfg.Skills["anti-slop"] = SkillConfig{Kind: KindSkill, Name: "anti-slop", Enabled: true, Tags: []string{"writing"}, Source: Source{Type: SourceGit, Ref: "https://github.com/org/repo", Subpath: "skills/anti-slop"}}
-	cfg.Targets[TargetCodex] = TargetConfig{Enabled: true, Skills: []SkillID{"anti-slop"}}
-	cfg.Targets[TargetClaude] = TargetConfig{Enabled: false}
+	cfg.Targets[projector.TargetCodex] = TargetConfig{Enabled: true, Skills: []SkillID{"anti-slop"}}
+	cfg.Targets[projector.TargetClaude] = TargetConfig{Enabled: false}
 	if err := NewConfigStore(p).Save(cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -54,6 +54,7 @@ internal/
   experimental/      opt-in feature flags persisted in the user config
   gitops/            hardened git clone, tag listing, env sanitization, stderr translation
   globalskill/       global skill store: config.yaml, state.json, state.lock, immutable objects (no command uses it yet)
+    projector/       writes a skill into each target's skills directory: target paths, ownership check, symlink / junction / copy (no command uses it yet)
   localbundle/       local package bundling
   lockfile/          apm.lock.yaml parse/write/audit/integrity
   manifest/          apm.yml parsing, validation, dependency refs

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 func TestStateStore_MissingFileIsEmptyState(t *testing.T) {
@@ -41,8 +43,8 @@ func TestStateStore_SpecExampleRoundTripsByteForByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proj := st.Projections[ProjectionKey{Target: TargetClaude, Skill: "anti-slop"}]
-	if proj.Mode != ModeSymlink || proj.LastError != nil || len(st.Skills["anti-slop"].Revisions) != 2 {
+	proj := st.Projections[ProjectionKey{Target: projector.TargetClaude, Skill: "anti-slop"}]
+	if proj.Mode != projector.ModeSymlink || proj.LastError != nil || len(st.Skills["anti-slop"].Revisions) != 2 {
 		t.Fatalf("Load() did not read the example: %+v", st)
 	}
 	if err := s.Save(st); err != nil {
@@ -60,7 +62,7 @@ func TestStateStore_SpecExampleRoundTripsByteForByte(t *testing.T) {
 func fullState() State {
 	msg := "permission denied"
 	imported := SkillID("anti-slop")
-	rev := Digest("sha256-" + strings.Repeat("1", 64))
+	rev := projector.Digest("sha256-" + strings.Repeat("1", 64))
 	at := time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC)
 	return State{
 		Skills: map[SkillID]SkillState{
@@ -80,13 +82,13 @@ func fullState() State {
 			"linked": {Status: SkillMissing, UpdateStatus: UpdateUnknown, Revisions: []SkillRevision{}},
 		},
 		Projections: map[ProjectionKey]SkillProjection{
-			{Target: TargetAntigravity, Skill: "anti-slop"}: {
-				SkillID: "anti-slop", Target: TargetAntigravity, TargetPath: "/h/.gemini/config/skills/anti-slop",
-				SourcePath: "/h/.apm/global/objects/anti-slop/" + string(rev), Mode: ModeCopy, Status: ProjectionConflict,
+			{Target: projector.TargetAntigravity, Skill: "anti-slop"}: {
+				SkillID: "anti-slop", Target: projector.TargetAntigravity, TargetPath: "/h/.gemini/config/skills/anti-slop",
+				SourcePath: "/h/.apm/global/objects/anti-slop/" + string(rev), Mode: projector.ModeCopy, Status: ProjectionConflict,
 				SourceHash: rev, SyncedAt: at, LastError: &msg,
 			},
 		},
-		Discovered: []DiscoveredSkill{{ID: "d1", Target: TargetCodex, FoundPath: "/h/.codex/skills/x", NameGuess: "x", Fingerprint: string(rev), ImportedSkillID: &imported}},
+		Discovered: []DiscoveredSkill{{ID: "d1", Target: projector.TargetCodex, FoundPath: "/h/.codex/skills/x", NameGuess: "x", Fingerprint: string(rev), ImportedSkillID: &imported}},
 	}
 }
 
@@ -180,7 +182,7 @@ func TestStateStore_RejectsBadFiles(t *testing.T) {
 func TestStateStore_SaveRefusesInvalidState(t *testing.T) {
 	p := testPaths(t)
 	st := NewState()
-	st.Projections[ProjectionKey{Target: TargetClaude, Skill: "a"}] = SkillProjection{SkillID: "b", Target: TargetClaude, Mode: ModeSymlink, Status: ProjectionOK}
+	st.Projections[ProjectionKey{Target: projector.TargetClaude, Skill: "a"}] = SkillProjection{SkillID: "b", Target: projector.TargetClaude, Mode: projector.ModeSymlink, Status: ProjectionOK}
 	if err := NewStateStore(p).Save(st); err == nil {
 		t.Fatal("Save accepted a projection whose key does not match it")
 	}
@@ -268,7 +270,7 @@ func TestStateStore_SaveRefusesWhatLoadRejects(t *testing.T) {
 	}
 	bad := SkillID("bad id")
 	st := fullState()
-	st.Discovered = []DiscoveredSkill{{ID: "d", Target: TargetClaude, FoundPath: t.TempDir(), ImportedSkillID: &bad}}
+	st.Discovered = []DiscoveredSkill{{ID: "d", Target: projector.TargetClaude, FoundPath: t.TempDir(), ImportedSkillID: &bad}}
 	if err := s.Save(st); err == nil {
 		t.Fatal("Save accepted a discovered skill whose imported_skill_id Load rejects")
 	}
