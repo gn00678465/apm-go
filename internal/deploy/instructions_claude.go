@@ -79,9 +79,6 @@ func instructionRule(p Primitive, destRel string, convert func([]byte) ([]byte, 
 	}
 	rule, err := convert(oracleText(data))
 	if err != nil {
-		// A relative path is printed with "/" on every system, as the
-		// Oracle and compile's Skipping line print one; an absolute one
-		// (--global) stays native, as the Oracle prints it.
 		src := p.SrcPath
 		if !filepath.IsAbs(src) {
 			src = filepath.ToSlash(src)

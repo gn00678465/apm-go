@@ -105,10 +105,6 @@ func checkDeployPath(deployRoot, rel string, write bool) error {
 	return nil
 }
 
-// targetRootSegments is how many of the first components of a path below
-// deployRoot name its target root: one (.claude, .github, .copilot), or, at
-// user scope, two for .config/opencode, opencode's user-scope root, since
-// .config is no target's. A project keeps one.
 func targetRootSegments(deployRoot string, segs []string) int {
 	if len(segs) > 1 && segs[0] == ".config" && segs[1] == "opencode" && isUserRoot(deployRoot) {
 		return 2
@@ -116,18 +112,12 @@ func targetRootSegments(deployRoot string, segs []string) int {
 	return 1
 }
 
-// targetRootOf is the target root of rel, a slash path below deployRoot.
 func targetRootOf(deployRoot, rel string) string {
 	segs := strings.Split(rel, "/")
 	return strings.Join(segs[:min(len(segs), targetRootSegments(deployRoot, segs))], "/")
 }
 
-// isUserRoot reports whether deployRoot is the user scope's: a --global Run,
-// or HOME itself, where its cleanups run.
 func isUserRoot(deployRoot string) bool {
-	if activeDeployMode.global {
-		return true
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return false
@@ -153,7 +143,6 @@ func withinTargetRoot(root, dir string) bool {
 		return false
 	}
 	slash := filepath.ToSlash(rel)
-	// .config holds opencode's user-scope root and is the user's.
 	if slash == ".config" && isUserRoot(root) {
 		return false
 	}

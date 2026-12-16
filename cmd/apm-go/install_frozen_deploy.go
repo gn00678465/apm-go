@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -39,10 +38,7 @@ func frozenViolationError(path, expected, observed string) error {
 // frozenDeployPlan is what a frozen install deploys to. A nil plan is a frozen
 // install with every locked file in place: it verifies and deploys nothing.
 type frozenDeployPlan struct {
-	targets    []string
-	mcp        []string
-	deployDir  string
-	deployRoot string
+	targets []string
 	// missing holds the locked paths with nothing at them.
 	missing map[string]bool
 }
@@ -51,11 +47,8 @@ type frozenDeployPlan struct {
 // when all of them verify, an error for a file that is there with other
 // content or cannot be read, and a plan when the only violations are paths
 // with nothing at them. It writes nothing and makes no network request.
-func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifest bool, targetFlag, deployDir string) (*frozenDeployPlan, error) {
+func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifest bool, targetFlag string) (*frozenDeployPlan, error) {
 	deployRoot := "."
-	if deployDir != "" {
-		deployRoot = deployDir
-	}
 	viol := lockfile.VerifyDeployedState(lock, deployRoot)
 	if len(viol) == 0 {
 		return nil, nil
@@ -71,7 +64,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	if !haveManifest {
 		return nil, frozenViolationError(viol[0].Path, viol[0].Expected, "")
 	}
-	chosen := resolveInstallTargets(targetFlag, m.Target, deployDir)
+	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
@@ -81,7 +74,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	}
 	// A path no target of this run governs would not be written by the deploy.
 	for _, v := range viol {
-		if !frozenTargetsGovern(lock, targets, v.Path, deployDir != "") {
+		if !frozenTargetsGovern(lock, targets, v.Path) {
 			return nil, frozenViolationError(v.Path, v.Expected, "")
 		}
 	}
@@ -89,20 +82,20 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	for _, v := range viol {
 		missing[v.Path] = true
 	}
-	return &frozenDeployPlan{targets: targets, mcp: chosen.mcp, deployDir: deployDir, deployRoot: deployRoot, missing: missing}, nil
+	return &frozenDeployPlan{targets: targets, missing: missing}, nil
 }
 
 // frozenTargetsGovern reports whether targets govern relPath in every bucket
 // of the lock that records it.
-func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath string, userScope bool) bool {
+func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath string) bool {
 	for i := range lock.Dependencies {
 		if _, ok := lock.Dependencies[i].DeployedHashes[relPath]; ok &&
-			!deploy.Governs(userScope, targets, deploy.DependencyBucket, relPath) {
+			!deploy.TargetsGovernPath(targets, deploy.DependencyBucket, relPath) {
 			return false
 		}
 	}
 	if _, ok := lock.LocalDeployedHashes[relPath]; ok &&
-		!deploy.Governs(userScope, targets, deploy.LocalBucket, relPath) {
+		!deploy.TargetsGovernPath(targets, deploy.LocalBucket, relPath) {
 		return false
 	}
 	return true
@@ -152,9 +145,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	defer os.RemoveAll(trialDir)
 	// Whether a path is the user's is read in the real deploy root, so the
 	// trial leaves out what the deploy in place leaves.
-	managed := lockManaged(lock, cmp.Or(p.deployDir, "."))
+	managed := lockManaged(lock, ".")
 	managed.NoAdopt = true
-	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, p.deployDir != "", managed, deploy.WithMCPTargets(p.mcp))
+	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed)
 	if err == nil && trial.MCPFailure != nil {
 		// The deploy in place would write no MCP config either.
 		err = fmt.Errorf("frozen install: %w", trial.MCPFailure)
@@ -174,7 +167,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return err
 	}
 
-	deployed, err := deploy.Run(p.targets, ".", m, result, filter, p.deployDir, p.deployDir != "", managed, deploy.WithMCPTargets(p.mcp))
+	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
 	if err != nil {
 		return fmt.Errorf("frozen install: deploy: %w", err)
 	}
@@ -188,7 +181,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	if err := frozenDeployMatchesLock(deployed, lock); err != nil {
 		return err
 	}
-	if viol := lockfile.VerifyDeployedState(lock, p.deployRoot); len(viol) > 0 {
+	if viol := lockfile.VerifyDeployedState(lock, "."); len(viol) > 0 {
 		return frozenViolationError(viol[0].Path, viol[0].Expected, viol[0].Observed)
 	}
 	return nil

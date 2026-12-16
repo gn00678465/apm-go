@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,8 +34,7 @@ type installRun struct {
 	// packages also when the lock does not change (a lock left from an
 	// earlier install), as in the Oracle.
 	manifestCreated bool
-	// global is a user-scope install (install -g).
-	global, verbose bool
+	verbose         bool
 	// manifestTargets: apm.yml declares targets, for which the Oracle's
 	// lockfile reconciliation has two info diagnostics whenever a package or
 	// the project's own content is integrated (install/manifest_reconcile.py:
@@ -191,7 +189,6 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 			b.rootSkill = &rs
 		}
 		b.unmanaged = dr.Unmanaged[key]
-		b.global = r.global
 		return b
 	}
 	count := 0
@@ -202,7 +199,7 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 		}
 		shown = append(shown, dep)
 		ux.SuccessAt(os.Stdout, "  ", "%s", r.blockHeader(dep, newLock, oldLock))
-		if _, local := r.localDeclared[dep.Key]; local || r.fetched[dep.Key] || loseKeptPaths(oldLock, dep.Key, dr.KeptDirs) {
+		if _, local := r.localDeclared[dep.Key]; local || r.fetched[dep.Key] {
 			count++
 		}
 	}
@@ -213,30 +210,14 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 			printSummaryLines(files(dep.Key), before, r.verbose)
 		}
 	}
-	// The Oracle integrates the project's own content when the source root
-	// has a .apm directory, ~/.apm itself for the user scope
-	// (install/phases/local_content.py:45-56).
 	_, deployed := dr.PerDep[""]
-	if info, err := os.Stat(".apm"); r.global || deployed || len(dr.RejectedPaths[""]) > 0 || (err == nil && info.IsDir()) {
+	if info, err := os.Stat(".apm"); deployed || len(dr.RejectedPaths[""]) > 0 || (err == nil && info.IsDir()) {
 		ux.SuccessAt(os.Stdout, "  ", "<project root> (local)")
 		if printSummaryLines(files(""), before, r.verbose) > 0 {
 			count++
 		}
 	}
 	return count
-}
-
-// loseKeptPaths reports whether the old lock records, for the package key, a
-// path below a directory the deploy kept for the user (deploy.DeployResult.
-// KeptDirs), which the lock no longer records. The lock then changes in more
-// than its format, so the last line counts the package and does not say No
-// changes (issue #125, comment 6230746037).
-func loseKeptPaths(oldLock *lockfile.Lockfile, key string, keptDirs []string) bool {
-	if oldLock == nil || len(keptDirs) == 0 {
-		return false
-	}
-	old := oldLock.FindByKey(key)
-	return old != nil && slices.ContainsFunc(old.DeployedFiles, func(f string) bool { return deploy.UnderKeptDir(keptDirs, f) })
 }
 
 // printInstallBlockLines prints one line per kind of deployed file, the
@@ -393,12 +374,12 @@ func (r *installRun) printInstallSummary(apmCount, mcpCount int) {
 // pathTargets names the target that owns each deployed path of newLock, for
 // the lock's deployments section: the first of this run's targets whose
 // adapter can write the path, else what the old lock recorded.
-func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string, userScope bool) map[string]string {
+func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string) map[string]string {
 	owners := map[string]string{}
 	assign := func(files []string, bucket deploy.DeployBucket) {
 		for _, f := range files {
 			for _, t := range targets {
-				if deploy.Governs(userScope, []string{t}, bucket, f) {
+				if deploy.TargetsGovernPath([]string{t}, bucket, f) {
 					owners[f] = t
 					break
 				}
@@ -427,7 +408,6 @@ type installOutcome struct {
 	newLock, existingLock       *lockfile.Lockfile
 	existingNode                *yamllib.Node
 	apmInstalled, mcpConfigured int
-	mcpUnplaced                 bool
 	// mcpFailure is the MCP registry failure that ends the install.
 	mcpFailure error
 	// apmPhase: a dependency or the project's own content was integrated.
@@ -492,15 +472,6 @@ func (r *installRun) finish(o installOutcome) error {
 		printCompileHint(o.targets, o.result)
 	}
 	r.printDiagnostics(o)
-	if o.mcpUnplaced {
-		// The Oracle's install requires its MCP integration to write
-		// (install/service_integration.py:128): RequiredIntegrationError,
-		// after the lock is written (integration/mcp_integrator_install.py:
-		// 1199-1204).
-		ux.Error(os.Stdout, "MCP dependencies are declared, but no effective target can accept their configuration. Choose a supported --target and retry.")
-		ux.Error(os.Stdout, "Install failed after %s.", r.elapsed())
-		return withSilentExitCode(1, errors.New("no target takes the MCP servers at user scope"))
-	}
 	r.printInstallSummary(o.apmInstalled, o.mcpConfigured)
 	return nil
 }

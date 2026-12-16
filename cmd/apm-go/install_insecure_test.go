@@ -74,7 +74,7 @@ func TestInstall_HTTPPolicy(t *testing.T) {
 			loader := &recordingLoader{packages: map[string]string{"o/parent": parent}}
 			var err error
 			out := captureInstallStdout(t, func() {
-				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: loader, allowInsecure: tc.flag, allowInsecureHosts: tc.hosts}, false, true, "", "", nil, nil)
+				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: loader, allowInsecure: tc.flag, allowInsecureHosts: tc.hosts}, false, true, "", nil, nil)
 			})
 			if exitCodeOf(err) != tc.wantExit && !(tc.wantExit == 0 && err == nil) {
 				t.Fatalf("exit %d (%v), want %d\n%s", exitCodeOf(err), err, tc.wantExit, out)
@@ -105,7 +105,7 @@ func TestInstall_HTTPDependencyLockFields(t *testing.T) {
 	os.WriteFile("apm.yml", []byte("name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - git: http://127.0.0.1/o/pkg.git\n      ref: main\n      allow_insecure: true\n"), 0o644)
 	var err error
 	captureInstallStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &recordingLoader{}, allowInsecure: true}, false, true, "", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &recordingLoader{}, allowInsecure: true}, false, true, "", nil, nil)
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -29,12 +29,12 @@ var unmanagedSource = map[string]string{
 func unmanagedRun(t *testing.T, deployDir string, userFiles map[string]string, managed map[string]bool) (*DeployResult, string) {
 	t.Helper()
 	root := t.TempDir()
-	writeKeptDirFiles(t, root, unmanagedSource)
-	writeKeptDirFiles(t, root, userFiles)
+	writeFiles(t, root, unmanagedSource)
+	writeFiles(t, root, userFiles)
 	if deployDir == "" {
 		deployDir = root
 	}
-	result, err := Run([]string{"claude", "copilot"}, root, &manifest.Manifest{}, nil, nil, deployDir, false, &Managed{Paths: managed, Root: root})
+	result, err := Run([]string{"claude", "copilot"}, root, &manifest.Manifest{}, nil, nil, deployDir, &Managed{Paths: managed, Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +110,9 @@ func TestRun_ManagedPathsWritten(t *testing.T) {
 		}
 	}
 	root = t.TempDir()
-	writeKeptDirFiles(t, root, unmanagedSource)
-	writeKeptDirFiles(t, root, user)
-	result, err := Run([]string{"claude"}, root, &manifest.Manifest{}, nil, nil, "", false, nil)
+	writeFiles(t, root, unmanagedSource)
+	writeFiles(t, root, user)
+	result, err := Run([]string{"claude"}, root, &manifest.Manifest{}, nil, nil, "", nil)
 	if err != nil || len(result.Unmanaged) != 0 {
 		t.Fatalf("no Managed: %v, Unmanaged %v", err, result.Unmanaged)
 	}
@@ -125,19 +125,32 @@ func TestRun_ManagedPathsWritten(t *testing.T) {
 // 342-343), also one to a file with the deployed bytes.
 func TestRun_UnmanagedSymlinkNotAdopted(t *testing.T) {
 	root := t.TempDir()
-	writeKeptDirFiles(t, root, unmanagedSource)
-	writeKeptDirFiles(t, root, map[string]string{".claude/agents/mine.md": unmanagedSource[".apm/agents/ag.agent.md"]})
+	writeFiles(t, root, unmanagedSource)
+	writeFiles(t, root, map[string]string{".claude/agents/mine.md": unmanagedSource[".apm/agents/ag.agent.md"]})
 	if err := os.Symlink("mine.md", filepath.Join(root, ".claude/agents/ag.md")); err != nil {
 		if runtime.GOOS == "windows" {
 			t.Skipf("this account cannot make a symlink: %v", err)
 		}
 		t.Fatal(err)
 	}
-	result, err := Run([]string{"claude"}, root, &manifest.Manifest{}, nil, nil, "", false, &Managed{Root: root})
+	result, err := Run([]string{"claude"}, root, &manifest.Manifest{}, nil, nil, "", &Managed{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := result.Unmanaged[""]; !reflect.DeepEqual(got, []string{".claude/agents/ag.md"}) {
 		t.Errorf("Unmanaged = %q", got)
+	}
+}
+
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

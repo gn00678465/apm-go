@@ -26,10 +26,10 @@ func frozenCopyProject(t *testing.T, section string) string {
 	t.Helper()
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntargets: [claude, codex]\n"+section+":\n  apm:\n  - ./repo\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "repo", "apm.yml"), "name: repo\nversion: 2.0.0\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "repo", ".apm", "instructions", "r.instructions.md"), frozenCopyInstruction)
-	writeGlobalStaleFile(t, filepath.Join(project, "repo", ".apm", "agents", "a.agent.md"), frozenCopyAgent)
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntargets: [claude, codex]\n"+section+":\n  apm:\n  - ./repo\n")
+	writeTestFile(t, filepath.Join(project, "repo", "apm.yml"), "name: repo\nversion: 2.0.0\n")
+	writeTestFile(t, filepath.Join(project, "repo", ".apm", "instructions", "r.instructions.md"), frozenCopyInstruction)
+	writeTestFile(t, filepath.Join(project, "repo", ".apm", "agents", "a.agent.md"), frozenCopyAgent)
 	if err := frozenCopyInstall(t, false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -40,7 +40,7 @@ func frozenCopyInstall(t *testing.T, frozen bool) error {
 	t.Helper()
 	var err error
 	captureUninstallStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, frozen, true, "", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, frozen, true, "", nil, nil)
 	})
 	return err
 }
@@ -120,7 +120,7 @@ func TestInstall_Frozen_CopiesMissingLocalPackage(t *testing.T) {
 			if _, err := os.Stat(copied); err != nil {
 				t.Fatalf("local package not copied back: %v", err)
 			}
-			if got := globalStaleRead(t, copied); got != frozenCopyInstruction {
+			if got := readTestFile(t, copied); got != frozenCopyInstruction {
 				t.Errorf("copied instruction = %q", got)
 			}
 			assertSnapshot(t, project, before)
@@ -131,7 +131,7 @@ func TestInstall_Frozen_CopiesMissingLocalPackage(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile: %v", err)
 			}
-			if got := globalStaleRead(t, filepath.Join(project, "AGENTS.md")); got != frozenCopyOracleAgentsMD {
+			if got := readTestFile(t, filepath.Join(project, "AGENTS.md")); got != frozenCopyOracleAgentsMD {
 				t.Errorf("AGENTS.md:\n%s\nwant:\n%s", got, frozenCopyOracleAgentsMD)
 			}
 			out := captureUninstallStdout(t, func() { err = runUninstall([]string{"./repo"}, uninstallOptions{}) })
@@ -156,7 +156,7 @@ func TestInstall_Frozen_CopiesMissingLocalDevPackage(t *testing.T) {
 		t.Fatalf("frozen install: %v", err)
 	}
 
-	if got := globalStaleRead(t, filepath.Join(project, "apm_modules", "_local", "repo", ".apm", "agents", "a.agent.md")); got != frozenCopyAgent {
+	if got := readTestFile(t, filepath.Join(project, "apm_modules", "_local", "repo", ".apm", "agents", "a.agent.md")); got != frozenCopyAgent {
 		t.Errorf("copied agent = %q", got)
 	}
 	assertSnapshot(t, project, before)
@@ -197,7 +197,7 @@ func TestInstall_Frozen_KeepsExistingLocalCopy(t *testing.T) {
 		t.Fatalf("frozen install: %v", err)
 	}
 
-	if got := globalStaleRead(t, filepath.Join(project, "apm_modules", "_local", "repo", ".apm", "agents", "a.agent.md")); got != frozenCopyAgent {
+	if got := readTestFile(t, filepath.Join(project, "apm_modules", "_local", "repo", ".apm", "agents", "a.agent.md")); got != frozenCopyAgent {
 		t.Errorf("kept agent = %q", got)
 	}
 	assertSnapshot(t, project, before)
@@ -207,7 +207,7 @@ func TestInstall_Frozen_KeepsExistingLocalCopy(t *testing.T) {
 func TestInstall_Frozen_ChangedDeployedFileFailsBeforeCopy(t *testing.T) {
 	project := frozenCopyProject(t, "dependencies")
 	agent := filepath.Join(project, ".claude", "agents", "a.md")
-	writeGlobalStaleFile(t, agent, "edited\n")
+	writeTestFile(t, agent, "edited\n")
 	before := frozenCopySnapshot(t, project)
 	if err := os.RemoveAll(filepath.Join(project, "apm_modules")); err != nil {
 		t.Fatal(err)

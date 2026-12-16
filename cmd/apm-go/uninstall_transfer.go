@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -52,20 +51,13 @@ type uninstallHandover struct {
 	parentLinks map[string]string
 	// notes holds the trial's notes about the files it deployed; written,
 	// the handed-over paths restore wrote.
-	notes   []deploy.CommandNote
-	written map[string]bool
-	// refreshed holds the packages whose directory below apm_modules the
-	// uninstall gave a new copy, refreshedOld the paths the lock recorded
-	// for each of them, and refreshedPaths all those paths; old, the hash
-	// the lock recorded for each handed-over path before the uninstall;
-	// root, the deploy root; global, a --global uninstall, whose deploy
-	// links its files into the global project directory, the working one.
+	notes          []deploy.CommandNote
+	written        map[string]bool
 	refreshed      map[string]bool
 	refreshedOld   map[string][]string
 	refreshedPaths []string
 	old            map[string]string
 	root           string
-	global         bool
 	// refreshing holds the paths the refresh of a package's copy decides: each
 	// goes to the bucket the trial gives it, with that bucket's content, and is
 	// recorded under it alone. recorded holds every path the lock had before
@@ -84,7 +76,7 @@ type uninstallHandover struct {
 // bucket the trial gives it, and a recorded path the trial gives to no bucket
 // is removed. It returns nil when the removed packages and the refreshed ones
 // recorded no path that a target governs.
-func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[string]bool, deployDir string) (*uninstallHandover, error) {
+func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
 		return nil, nil
@@ -103,7 +95,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 	var targets []string
 	for name := range deploy.Adapters {
 		for _, p := range governed {
-			if deploy.Governs(deployDir != "", []string{name}, deploy.DependencyBucket, p) {
+			if deploy.TargetsGovernPath([]string{name}, deploy.DependencyBucket, p) {
 				targets = append(targets, name)
 				break
 			}
@@ -144,7 +136,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 	if err != nil {
 		return nil, err
 	}
-	h := &uninstallHandover{trialDir: trialDir, owner: map[string]string{}, hashes: map[string]string{}, before: map[string]string{}, parentLinks: map[string]string{}, written: map[string]bool{}, refreshed: refreshed, refreshedOld: refreshedOld, refreshedPaths: refreshedPaths, old: map[string]string{}, global: deployDir != ""}
+	h := &uninstallHandover{trialDir: trialDir, owner: map[string]string{}, hashes: map[string]string{}, before: map[string]string{}, parentLinks: map[string]string{}, written: map[string]bool{}, refreshed: refreshed, refreshedOld: refreshedOld, refreshedPaths: refreshedPaths, old: map[string]string{}}
 	listed := map[string]bool{}
 	for _, d := range allDirectDeps(m) {
 		if key := deploy.DepRefKey(d); key != "" && !listed[key] {
@@ -159,7 +151,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 		}
 	}
 	h.order = append(h.order, "")
-	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, deployDir != "", lockManaged(lock, cmp.Or(deployDir, ".")))
+	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, lockManaged(lock, "."))
 	if err != nil {
 		h.close()
 		return nil, err
@@ -215,12 +207,12 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 		// record, a skill below .agents/skills to targets install does not
 		// deploy to; a path the new copy adds is taken on the install's
 		// targets alone.
-		active := refreshTargets(lock, m, deployDir)
+		active := refreshTargets(lock, m)
 		for key := range refreshed {
 			if dr, ok := trial.PerDep[key]; ok {
 				files, _ := dr.Recorded()
 				for _, f := range withSkillDirs(files) {
-					if deploy.Governs(deployDir != "", active, deploy.DependencyBucket, f) {
+					if deploy.TargetsGovernPath(active, deploy.DependencyBucket, f) {
 						handOver(f)
 					}
 				}
@@ -233,9 +225,6 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 		}
 	}
 	root := "."
-	if deployDir != "" {
-		root = deployDir
-	}
 	h.root = root
 	for i := range lock.Dependencies {
 		for p, hash := range lock.Dependencies[i].DeployedHashes {
@@ -272,15 +261,15 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 // is refused or deploys nowhere, so the targets are read from the lock: each
 // target that alone governs a path it records (.claude/agents/x.md, not
 // .agents/skills/x). With none, no path the new copy adds is taken.
-func refreshTargets(lock *lockfile.Lockfile, m *manifest.Manifest, deployDir string) []string {
-	if targets := resolveInstallTargets("", m.Target, deployDir).targets; len(targets) > 0 {
+func refreshTargets(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
+	if targets := resolveInstallTargets("", m.Target).targets; len(targets) > 0 {
 		return targets
 	}
 	var targets []string
 	note := func(bucket deploy.DeployBucket, p string) {
 		var only []string
 		for name := range deploy.Adapters {
-			if deploy.Governs(deployDir != "", []string{name}, bucket, p) {
+			if deploy.TargetsGovernPath([]string{name}, bucket, p) {
 				only = append(only, name)
 			}
 		}
@@ -382,13 +371,6 @@ func (h *uninstallHandover) restore(root string) {
 	}
 }
 
-// clearForRefresh removes the regular file, the real skill directory, or the
-// symlink a --global deploy made, at the slash path p under root, so that
-// restore writes the refreshed package's content there. A symlink on a
-// parent is walked through, within the bounds of deploy.CheckDeployPath (a
-// target root linked elsewhere, a directory linked to another place in it),
-// and one at a skill's directory is removed itself, as install replaces it;
-// a symlink of the user's at p is left, so restore does not write there.
 func (h *uninstallHandover) clearForRefresh(root, p string) error {
 	segs := strings.Split(p, "/")
 	for i := range segs {
@@ -414,7 +396,7 @@ func (h *uninstallHandover) clearForRefresh(root, p string) error {
 					return err
 				}
 				return os.Remove(full)
-			case last && !(h.global && deploy.IsDeployLink(".", full)):
+			case last:
 				return nil
 			case !last:
 				continue
@@ -435,16 +417,6 @@ func (h *uninstallHandover) clearForRefresh(root, p string) error {
 	return nil
 }
 
-// restoreFromTrial creates, from the top down, each segment of the slash path
-// p that is missing under root, as the trial has it: a directory, a file with
-// its bytes and mode, or a symlink with its target (the skill directory of a
-// --global deploy). A symlink at p or at a skill's directory (<root>/skills/
-// <name>) is the user's, or the skill symlink just restored, and nothing is
-// written through it. A symlink at any other parent (~/.claude linked into a
-// dotfiles directory) is walked through, as deploy and removal walk it, but
-// each segment is checked before it is made (deploy.CheckDeployWrite; for a
-// symlink, deploy.CheckDeployPath), since os.Mkdir and the copy follow a
-// parent that leads out of the target root, or out of the skill's directory.
 func restoreFromTrial(trialDir, root, p string) error {
 	segs := strings.Split(p, "/")
 	for i := range segs {
@@ -586,9 +558,6 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 			}
 			(*hashes)[p] = hash
 		}
-		// A --global trial deploys a skill where the user's own directory
-		// is, which the refresh leaves; with its files not recorded, the
-		// entry goes, as install drops it.
 		*files = withoutOrphanSkillDirs(*files, *hashes)
 	}
 	gone := map[string]bool{}
@@ -628,8 +597,6 @@ func (h *uninstallHandover) wasRecorded(p string) bool {
 	return false
 }
 
-// writtenAt reports whether restore wrote the path p, or the skill directory
-// it is below (a --global skill symlink, whose files restore does not write).
 func (h *uninstallHandover) writtenAt(p string) bool {
 	dir := deploy.SkillDirOf(p)
 	return h.written[p] || dir != "" && h.written[dir]

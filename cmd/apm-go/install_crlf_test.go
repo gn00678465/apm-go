@@ -62,7 +62,7 @@ var crlfDeployedPaths = map[string]bool{
 func writeCRLFFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
 }
 
@@ -71,7 +71,7 @@ func crlfInstall(t *testing.T, frozen bool, packages ...string) (string, error) 
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: subdirPathLoader{subdirRealLoader()}}
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(deps, frozen, true, crlfTargets, "", nil, packages)
+		err = runInstall(deps, frozen, true, crlfTargets, nil, packages)
 	})
 	return out, err
 }
@@ -119,8 +119,8 @@ func assertCRLFDeploy(t *testing.T, lfProject, crlfProject, hookPkg string) {
 	crlfHashes := crlfBucketHashes(t, crlfProject)
 	for _, key := range slices.Sorted(maps.Keys(crlfDeployedPaths)) {
 		rel := strings.Replace(key, "{pkg}", hookPkg, 1)
-		lf := globalStaleRead(t, filepath.Join(lfProject, filepath.FromSlash(rel)))
-		got := globalStaleRead(t, filepath.Join(crlfProject, filepath.FromSlash(rel)))
+		lf := readTestFile(t, filepath.Join(lfProject, filepath.FromSlash(rel)))
+		got := readTestFile(t, filepath.Join(crlfProject, filepath.FromSlash(rel)))
 		want := lf
 		if crlfDeployedPaths[key] {
 			want = strings.ReplaceAll(lf, "\n", "\r\n")
@@ -167,14 +167,14 @@ func crlfProjects(t *testing.T, setup func(t *testing.T, project string, files m
 // lock again with no byte changed.
 func assertCRLFProjectStable(t *testing.T, project string) {
 	t.Helper()
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 	if out, err := crlfInstall(t, true); err != nil {
 		t.Fatalf("frozen install: %v\n%s", err, out)
 	}
 	if out, err := crlfInstall(t, false); err != nil {
 		t.Fatalf("second install: %v\n%s", err, out)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")); got != lock {
+	if got := readTestFile(t, filepath.Join(project, "apm.lock.yaml")); got != lock {
 		t.Errorf("second install changed the lock:\n%s\nwant:\n%s", got, lock)
 	}
 }
@@ -194,7 +194,7 @@ func TestInstall_CRLF_LocalPathPackage(t *testing.T) {
 	lfProject, crlfProject := crlfProjects(t, func(t *testing.T, project string, files map[string]string) {
 		files["apm.yml"] = "name: crlfpkg\nversion: 1.0.0\n"
 		writeCRLFFiles(t, filepath.Join(project, "pkg"), files)
-		writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - ./pkg\n")
+		writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - ./pkg\n")
 	})
 	assertCRLFDeploy(t, lfProject, crlfProject, "pkg")
 	assertCRLFProjectStable(t, crlfProject)
@@ -206,9 +206,9 @@ func TestInstall_CRLF_GitPackage(t *testing.T) {
 	lfProject, crlfProject := crlfProjects(t, func(t *testing.T, project string, files map[string]string) {
 		files["apm.yml"] = "name: crlfpkg\nversion: 1.0.0\n"
 		subdirGitRepo(t, filepath.Join(project, "acme", "pkg"), files)
-		writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - git: acme/pkg\n")
+		writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - git: acme/pkg\n")
 	})
-	if got := globalStaleRead(t, filepath.Join(crlfProject, "apm_modules", "acme", "pkg", ".apm", "agents", "rev.agent.md")); !strings.Contains(got, "\r\n") {
+	if got := readTestFile(t, filepath.Join(crlfProject, "apm_modules", "acme", "pkg", ".apm", "agents", "rev.agent.md")); !strings.Contains(got, "\r\n") {
 		t.Fatalf("the checkout of a package committed with CRLF has no CRLF: %q", got)
 	}
 	assertCRLFDeploy(t, lfProject, crlfProject, "pkg")
@@ -244,7 +244,7 @@ func TestInstall_CRLF_RegistryPackage(t *testing.T) {
 		files["apm.yml"] = "name: sample\nversion: 1.0.0\n"
 		archive := crlfRegistryArchive(t, files)
 		srv := startE2EServer(t, archive, sha256Of(string(archive)))
-		writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), fmt.Sprintf(
+		writeTestFile(t, filepath.Join(project, "apm.yml"), fmt.Sprintf(
 			"name: consumer\nversion: 0.1.0\nregistries:\n  local:\n    url: %s\n    insecure: true\n  default: local\ndependencies:\n  apm:\n    - id: acme/sample\n      version: 1.0.0\n", srv.URL))
 	})
 	assertCRLFDeploy(t, lfProject, crlfProject, "sample")
@@ -271,18 +271,18 @@ func TestInstallFrozen_CRLF_DeployedFile(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := crlfOwnProject(t)
 	agent := filepath.Join(project, ".claude", "agents", "rev.md")
-	if got := globalStaleRead(t, agent); got != crlfAgentLF {
+	if got := readTestFile(t, agent); got != crlfAgentLF {
 		t.Fatalf("deployed agent = %q, want %q", got, crlfAgentLF)
 	}
 	lockPath := filepath.Join(project, "apm.lock.yaml")
-	lock := globalStaleRead(t, lockPath)
+	lock := readTestFile(t, lockPath)
 
-	writeGlobalStaleFile(t, agent, strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
+	writeTestFile(t, agent, strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
 	if out, err := crlfInstall(t, true); err != nil {
 		t.Fatalf("frozen install with the agent in CRLF: %v\n%s", err, out)
 	}
 
-	writeGlobalStaleFile(t, agent, strings.ReplaceAll(crlfAgentLF, "Review", "Rewrite"))
+	writeTestFile(t, agent, strings.ReplaceAll(crlfAgentLF, "Review", "Rewrite"))
 	_, err := crlfInstall(t, true)
 	if err == nil || !strings.Contains(err.Error(), "content-integrity violation: .claude/agents/rev.md") {
 		t.Fatalf("frozen install with other content: %v, want a content-integrity violation", err)
@@ -290,8 +290,8 @@ func TestInstallFrozen_CRLF_DeployedFile(t *testing.T) {
 
 	// A lock that recorded the raw hash of the CRLF bytes, as apm-go v0.4.0
 	// did on Windows: frozen install accepts the normalized hash alone.
-	writeGlobalStaleFile(t, agent, strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
-	writeGlobalStaleFile(t, lockPath, lock)
+	writeTestFile(t, agent, strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
+	writeTestFile(t, lockPath, lock)
 	crlfRecordRawAgent(t, lockPath)
 	_, err = crlfInstall(t, true)
 	if err == nil || !strings.Contains(err.Error(), "content-integrity violation: .claude/agents/rev.md") {
@@ -315,7 +315,7 @@ func crlfOldLockPackage(t *testing.T, project, dir string) {
 // hash of those bytes.
 func crlfMakeOldLock(t *testing.T, project string) {
 	t.Helper()
-	writeGlobalStaleFile(t, filepath.Join(project, ".claude", "agents", "rev.md"), strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
+	writeTestFile(t, filepath.Join(project, ".claude", "agents", "rev.md"), strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
 	crlfRecordRawAgent(t, filepath.Join(project, "apm.lock.yaml"))
 }
 
@@ -323,13 +323,13 @@ func crlfMakeOldLock(t *testing.T, project string) {
 // with the hash of crlfAgentLF in CRLF, where it recorded the LF hash.
 func crlfRecordRawAgent(t *testing.T, lockPath string) {
 	t.Helper()
-	lock := globalStaleRead(t, lockPath)
+	lock := readTestFile(t, lockPath)
 	lf := ".claude/agents/rev.md: " + sha256Of(crlfAgentLF)
 	if strings.Count(lock, lf) != 1 {
 		t.Fatalf("lock does not record the agent's LF hash once:\n%s", lock)
 	}
 	raw := ".claude/agents/rev.md: " + sha256Of(strings.ReplaceAll(crlfAgentLF, "\n", "\r\n"))
-	writeGlobalStaleFile(t, lockPath, strings.Replace(lock, lf, raw, 1))
+	writeTestFile(t, lockPath, strings.Replace(lock, lf, raw, 1))
 }
 
 // isolateGitConfig gives the git subprocesses of the test a global
@@ -370,7 +370,7 @@ func crlfLocalSetup(t *testing.T, deps ...string) string {
 		crlfOldLockPackage(t, project, d)
 		yml += "    - ./" + d + "\n"
 	}
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), yml)
+	writeTestFile(t, filepath.Join(project, "apm.yml"), yml)
 	if out, err := crlfInstall(t, false); err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
@@ -392,7 +392,7 @@ func TestInstall_OldWindowsLock_StaleFileRemoved(t *testing.T) {
 
 func TestInstall_OldWindowsLock_OrphanFileRemoved(t *testing.T) {
 	project := crlfLocalSetup(t, "pkg")
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm: []\n")
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: caller\nversion: 0.1.0\ndependencies:\n  apm: []\n")
 	out, err := crlfInstall(t, false)
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
@@ -421,38 +421,12 @@ func TestUninstall_OldWindowsLock_HandsOverFile(t *testing.T) {
 	if strings.Contains(out, "modified since deploy") {
 		t.Errorf("uninstall kept the file as modified:\n%s", out)
 	}
-	if got := globalStaleRead(t, agent); got != crlfAgentLF {
+	if got := readTestFile(t, agent); got != crlfAgentLF {
 		t.Errorf(".claude/agents/rev.md = %q, want pkgb's %q", got, crlfAgentLF)
 	}
 	dep := crlfLock(t, project).FindByKey("_local/pkgb")
 	if dep == nil || dep.DeployedHashes[".claude/agents/rev.md"] != sha256Of(crlfAgentLF) {
 		t.Errorf("lock does not record .claude/agents/rev.md under _local/pkgb with the LF hash: %+v", dep)
-	}
-}
-
-// A --global deploy links the agent to its CRLF source, and apm-go v0.4.0
-// recorded the hash of those bytes: uninstall --global still knows the link
-// as its own.
-func TestUninstallGlobal_OldWindowsLock_LinkRemoved(t *testing.T) {
-	crlfAgent := strings.ReplaceAll(crlfAgentLF, "\n", "\r\n")
-	home, src := globalStaleScope(t, map[string]string{".apm/agents/rev.agent.md": crlfAgent})
-	globalStaleInstall(t, "claude", src)
-	link := filepath.Join(home, ".claude", "agents", "rev.md")
-	if !globalStaleIsSymlink(t, link) || globalStaleRead(t, link) != crlfAgent {
-		t.Fatal("precondition: .claude/agents/rev.md is not a symlink to the CRLF agent")
-	}
-	crlfRecordRawAgent(t, filepath.Join(home, ".apm", "apm.lock.yaml"))
-
-	var err error
-	out := captureUninstallStdout(t, func() { err = runUninstall([]string{src}, uninstallOptions{Global: true}) })
-	if err != nil {
-		t.Fatalf("uninstall --global: %v\n%s", err, out)
-	}
-	if _, err := os.Lstat(link); !os.IsNotExist(err) {
-		t.Errorf(".claude/agents/rev.md is still there (%v), want it removed\n%s", err, out)
-	}
-	if strings.Contains(out, "keeping") {
-		t.Errorf("uninstall --global kept a path:\n%s", out)
 	}
 }
 
@@ -468,70 +442,19 @@ func TestInstall_LockCheckedOutWithCRLF_NotRewritten(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install on the LF lock: %v\n%s", err, lfOut)
 	}
-	crlfLock := strings.ReplaceAll(globalStaleRead(t, lockPath), "\n", "\r\n")
-	writeGlobalStaleFile(t, lockPath, crlfLock)
+	crlfLock := strings.ReplaceAll(readTestFile(t, lockPath), "\n", "\r\n")
+	writeTestFile(t, lockPath, crlfLock)
 
 	out, err := crlfInstall(t, false)
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	if got := globalStaleRead(t, lockPath); got != crlfLock {
+	if got := readTestFile(t, lockPath); got != crlfLock {
 		t.Errorf("install rewrote the CRLF lock:\n%q", got)
 	}
 	elapsed := regexp.MustCompile(`in [0-9.]+s\.`)
 	if a, b := elapsed.ReplaceAllString(out, ""), elapsed.ReplaceAllString(lfOut, ""); a != b {
 		t.Errorf("install on the CRLF lock printed:\n%s\nwant what it prints on the LF lock:\n%s", a, b)
-	}
-}
-
-func TestInstallGlobalFrozen_CRLFSourcesRestoreAcrossModes(t *testing.T) {
-	// copied is what a copy deploy writes; a symlink shows the source.
-	sources := map[string]struct{ content, copied string }{
-		"bare cr":        {"---\ndescription: r\n---\r\nbody\rline\r\n", "---\ndescription: r\n---\nbody\rline\n"},
-		"cr before crlf": {"---\ndescription: r\n---\r\nbody\r\r\nline\r\n", "---\ndescription: r\n---\r\nbody\r\r\nline\r\n"},
-		"nul":            {"---\ndescription: r\n---\r\nbody\x00\r\nline\r\n", "---\ndescription: r\n---\r\nbody\x00\r\nline\r\n"},
-	}
-	for name, src := range sources {
-		content := src.content
-		for _, firstSymlink := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/first symlink %v", name, firstSymlink), func(t *testing.T) {
-				home, srcDir := globalStaleScope(t, map[string]string{
-					".apm/agents/rev.agent.md":            content,
-					".apm/instructions/r.instructions.md": content,
-					".apm/prompts/p.prompt.md":            content,
-				})
-				setSymlinkProbe(t, firstSymlink)
-				if out, err := copyModeInstall(t, false, "claude,copilot", srcDir); err != nil {
-					t.Fatalf("install --global: %v\n%s", err, out)
-				}
-				lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-				lockBefore := globalStaleRead(t, lockPath)
-				for _, root := range []string{".claude", ".copilot"} {
-					if err := os.RemoveAll(filepath.Join(home, root)); err != nil {
-						t.Fatal(err)
-					}
-				}
-
-				setSymlinkProbe(t, !firstSymlink)
-				out, err := copyModeInstall(t, true, "claude,copilot")
-
-				if err != nil {
-					t.Fatalf("frozen install --global: %v\n%s", err, out)
-				}
-				want := src.copied
-				if !firstSymlink {
-					want = content
-				}
-				for _, rel := range []string{".claude/agents/rev.md", ".copilot/agents/rev.agent.md", ".copilot/instructions/r.instructions.md", ".copilot/prompts/p.prompt.md"} {
-					if got := globalStaleRead(t, filepath.Join(home, filepath.FromSlash(rel))); got != want {
-						t.Errorf("%s = %q, want %q", rel, got, want)
-					}
-				}
-				if got := globalStaleRead(t, lockPath); got != lockBefore {
-					t.Errorf("lock changed:\n%s\nwant:\n%s", got, lockBefore)
-				}
-			})
-		}
 	}
 }
 
@@ -583,50 +506,23 @@ func TestInstall_OracleLineEndings_ProjectDeploy(t *testing.T) {
 				".claude/commands/ship.md":                   "---\ndescription: c\n---\n" + tc.oracle,
 			}
 			for rel, want := range copies {
-				if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(rel))); got != want {
+				if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(rel))); got != want {
 					t.Errorf("%s = %q, want %q", rel, got, want)
 				}
 			}
 			for _, rel := range []string{".claude/rules/style.md", ".codex/agents/rev.toml"} {
-				want := globalStaleRead(t, filepath.Join(lfProject, filepath.FromSlash(rel)))
-				if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(rel))); got != want {
+				want := readTestFile(t, filepath.Join(lfProject, filepath.FromSlash(rel)))
+				if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(rel))); got != want {
 					t.Errorf("%s = %q, want %q", rel, got, want)
 				}
 			}
 			hashes := crlfBucketHashes(t, project)
 			for rel := range copies {
-				if want := sha256Of(globalStaleRead(t, filepath.Join(project, filepath.FromSlash(rel)))); hashes[rel] != want {
+				if want := sha256Of(readTestFile(t, filepath.Join(project, filepath.FromSlash(rel)))); hashes[rel] != want {
 					t.Errorf("lock records %s as %s, want the hash of its bytes %s", rel, hashes[rel], want)
 				}
 			}
 		})
-	}
-}
-
-// A claude rule and a codex agent are files in both --global modes, so both
-// write the Oracle's LF text, as a project deploy does.
-func TestInstallGlobal_OracleLineEndings_ConvertedFiles(t *testing.T) {
-	for name, tc := range oracleTextCases {
-		for _, symlink := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/symlink %v", name, symlink), func(t *testing.T) {
-				install := func(body string) string {
-					home, src := globalStaleScope(t, oracleTextFiles(body))
-					setSymlinkProbe(t, symlink)
-					if out, err := copyModeInstall(t, false, "claude,codex", src); err != nil {
-						t.Fatalf("install --global: %v\n%s", err, out)
-					}
-					return home
-				}
-				lfHome := install(tc.oracle)
-				home := install(tc.src)
-				for _, rel := range []string{".claude/rules/style.md", ".codex/agents/rev.toml"} {
-					want := globalStaleRead(t, filepath.Join(lfHome, filepath.FromSlash(rel)))
-					if got := globalStaleRead(t, filepath.Join(home, filepath.FromSlash(rel))); got != want {
-						t.Errorf("%s = %q, want %q", rel, got, want)
-					}
-				}
-			})
-		}
 	}
 }
 
@@ -645,7 +541,7 @@ func TestInstall_NotUTF8Agent_CopiedAsItIs(t *testing.T) {
 	}
 	hashes := crlfBucketHashes(t, project)
 	for _, rel := range []string{".claude/agents/rev.md", ".github/agents/rev.agent.md"} {
-		if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(rel))); got != agent {
+		if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(rel))); got != agent {
 			t.Errorf("%s = %q, want the source's bytes %q", rel, got, agent)
 		}
 		if hashes[rel] != sha256Of(agent) {

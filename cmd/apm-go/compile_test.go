@@ -12,10 +12,9 @@ import (
 func runCompileCLI(t *testing.T, args ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 	root := buildRootCmd()
-	root.SetArgs(args)
 	stderr = captureStderr(t, func() {
 		stdout = captureStdout(t, func() {
-			cmd, err := root.ExecuteC()
+			cmd, err := executeRoot(root, args)
 			if err != nil {
 				exitCode = renderRootError(cmd, err)
 			}

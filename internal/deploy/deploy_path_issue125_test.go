@@ -7,10 +7,7 @@ import (
 	"testing"
 )
 
-// .config/opencode is a target root at user scope alone: in a project .config
-// stays the target root, as before issue #125, so a .config/opencode linked
-// out of .config is refused there and passes in HOME.
-func TestCheckDeployPath_ConfigOpencodeRootAtUserScopeOnly(t *testing.T) {
+func TestCheckDeployPath_ConfigOpencodeRootAtHomeOnly(t *testing.T) {
 	setup := func(t *testing.T) string {
 		root := t.TempDir()
 		outside := filepath.Join(t.TempDir(), "opencode")
@@ -21,14 +18,16 @@ func TestCheckDeployPath_ConfigOpencodeRootAtUserScopeOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(outside, filepath.Join(root, ".config", "opencode")); err != nil {
-			t.Fatal(err)
+			t.Skipf("cannot create a symlink: %v", err)
 		}
 		return root
 	}
 	const rel = ".config/opencode/agents/a.md"
 	t.Run("project", func(t *testing.T) {
 		root := setup(t)
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		var outside *DeployPathError
 		if err := CheckDeployPath(root, rel); !errors.As(err, &outside) || outside.Link != ".config/opencode" {
 			t.Errorf("CheckDeployPath = %v, want the symlink .config/opencode refused", err)
@@ -37,7 +36,7 @@ func TestCheckDeployPath_ConfigOpencodeRootAtUserScopeOnly(t *testing.T) {
 			t.Error("a project's .config is its own target root, which an empty-parents cleanup may remove")
 		}
 	})
-	t.Run("user scope", func(t *testing.T) {
+	t.Run("project at HOME", func(t *testing.T) {
 		root := setup(t)
 		t.Setenv("HOME", root)
 		t.Setenv("USERPROFILE", root)
@@ -48,4 +47,12 @@ func TestCheckDeployPath_ConfigOpencodeRootAtUserScopeOnly(t *testing.T) {
 			t.Error("~/.config is the user's and must not be removed")
 		}
 	})
+}
+
+func TestIsMCPConfigPath_CopilotUserConfig(t *testing.T) {
+	for _, rel := range []string{".copilot/mcp-config.json", ".github/mcp-config.json", ".mcp.json"} {
+		if !IsMCPConfigPath(rel) {
+			t.Errorf("IsMCPConfigPath(%q) = false, want true", rel)
+		}
+	}
 }

@@ -52,14 +52,12 @@ type depsScope struct {
 
 func projectDepsScope() depsScope { return depsScope{label: "Project", dir: "."} }
 
-// globalDepsScope computes ~/.apm without enterGlobalScope, which creates the
-// directory and changes into it: deps writes nothing.
 func globalDepsScope() (depsScope, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return depsScope{}, fmt.Errorf("cannot determine home directory: %w", err)
 	}
-	return depsScope{label: "Global", dir: globalDir(home)}, nil
+	return depsScope{label: "Global", dir: filepath.Join(home, ".apm")}, nil
 }
 
 // primitiveCounts is the Oracle's _count_primitives (commands/deps/_utils.py:83-121),

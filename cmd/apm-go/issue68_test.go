@@ -35,7 +35,7 @@ func runIssue68Install(t *testing.T) string {
 	t.Helper()
 	var err error
 	out := captureStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}, false, false, "", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}, false, false, "", nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("runInstall: %v\n%s", err, out)

@@ -129,10 +129,6 @@ func TestCollectPrompts_OracleFileSet(t *testing.T) {
 	if got, want := promptNames(CollectLocalPrimitives(dir)), []string{"rootp", "broken", "p"}; !slices.Equal(got, want) {
 		t.Errorf("project prompts = %v, want %v", got, want)
 	}
-	// --global reads ~/.apm/.apm/prompts/ alone.
-	if got, want := promptNames(CollectScopeLocalPrimitives(dir, true)), []string{"broken", "p"}; !slices.Equal(got, want) {
-		t.Errorf("--global prompts = %v, want %v", got, want)
-	}
 }
 
 // The Oracle reads the project's root prompts only when it has a .apm/
@@ -169,7 +165,7 @@ func TestRun_PromptWinsOverCommandInOnePackage(t *testing.T) {
 	mkFile(t, mod, ".apm/prompts/x.prompt.md", "---\ndescription: from the prompt\n---\nprompt body\n")
 	m, resolved := depManifest("acme/pkg")
 
-	result, err := Run([]string{"claude", "opencode"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude", "opencode"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +203,7 @@ func TestRun_PromptAndCommandAcrossPackages(t *testing.T) {
 	mkFile(t, filepath.Join(dir, "apm_modules", "acme/b"), ".apm/prompts/y.prompt.md", "b prompt")
 	m, resolved := depManifest("acme/a", "acme/b")
 
-	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +236,7 @@ func TestRun_PromptCommandNotes(t *testing.T) {
 	mkFile(t, mod, ".apm/prompts/...prompt.md", "named ..")
 	m, resolved := depManifest("acme/pkg")
 
-	result, err := Run([]string{"claude", "opencode"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude", "opencode"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,34 +275,6 @@ func TestRun_PromptCommandNotes(t *testing.T) {
 	}
 }
 
-// A --global deploy links what it copies, but a command is converted: it is
-// a file of its own, as a claude rule is.
-func TestRun_PromptCommandGlobalIsAFile(t *testing.T) {
-	dir := t.TempDir()
-	home := t.TempDir()
-	mkFile(t, dir, "top.prompt.md", "not read for --global")
-	mkFile(t, dir, ".apm/prompts/mine.prompt.md", "mine")
-	mkFile(t, filepath.Join(dir, "apm_modules", "acme/pkg"), ".apm/prompts/p.prompt.md", "p")
-	m, resolved := depManifest("acme/pkg")
-
-	result, err := Run([]string{"claude"}, dir, m, resolved, nil, home, true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rel := range []string{".claude/commands/mine.md", ".claude/commands/p.md"} {
-		info, err := os.Lstat(filepath.Join(home, rel))
-		if err != nil || !info.Mode().IsRegular() {
-			t.Errorf("%s: %v, want a regular file", rel, err)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(home, ".claude/commands/top.md")); !os.IsNotExist(err) {
-		t.Errorf("top.md: %v, want no file", err)
-	}
-	if got := result.PerDep[""].Files; !slices.Equal(got, []string{".claude/commands/mine.md"}) {
-		t.Errorf("local files = %v", got)
-	}
-}
-
 // The root of a package holds its root prompts, so a root that cannot be
 // listed fails the bucket: its file list may lack them.
 func TestRun_UnlistableDependencyRootFailsBucket(t *testing.T) {
@@ -323,7 +291,7 @@ func TestRun_UnlistableDependencyRootFailsBucket(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(mod, 0o755) })
 	m, resolved := depManifest("acme/pkg")
 
-	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", false, nil)
+	result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

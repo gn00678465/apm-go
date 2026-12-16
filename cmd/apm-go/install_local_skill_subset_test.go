@@ -38,7 +38,7 @@ func writeTwoSkillDep(t *testing.T, dir, entry string) {
 func installLocalStep(t *testing.T, step string, skills, packages []string) {
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
-	if err := runInstall(deps, false, false, "", "", skills, packages); err != nil {
+	if err := runInstall(deps, false, false, "", skills, packages); err != nil {
 		t.Fatalf("%s: %v", step, err)
 	}
 }
@@ -116,7 +116,7 @@ func TestPathEntryWithoutLocalPrefixIsRefused(t *testing.T) {
 	}
 	install := func(skills, packages []string) error {
 		deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
-		return runInstall(deps, false, false, "", "", skills, packages)
+		return runInstall(deps, false, false, "", skills, packages)
 	}
 	for _, tt := range tests {
 		steps := []struct {
@@ -184,7 +184,7 @@ func TestDoubleSlashPathIsRefused(t *testing.T) {
 			}
 			install := func(skills, packages []string) error {
 				deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
-				return runInstall(deps, false, false, "", "", skills, packages)
+				return runInstall(deps, false, false, "", skills, packages)
 			}
 			steps := []struct {
 				name string

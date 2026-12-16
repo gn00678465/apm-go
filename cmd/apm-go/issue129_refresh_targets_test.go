@@ -43,58 +43,49 @@ func addFirstDeclarations(t *testing.T, manifestDir, head string, first, install
 // agent rb and ./b/x's gains it, so the path goes to ./b/x, with its content,
 // recorded under it alone, as the next install gives it (review run multi).
 func TestUninstall_SharedLocalSlot_TwoSlotsRefreshed(t *testing.T) {
-	for _, global := range []bool{false, true} {
-		t.Run(scopeName(global), func(t *testing.T) {
-			s := newOtherScope(t, global, true)
-			sharedSlotPair(t, s.srcRoot, "dep")
-			sharedSlotPair(t, s.srcRoot, "x")
-			writeCompileFile(t, s.srcRoot, "b/dep/.apm/agents/rb.agent.md", "---\nname: rb\ndescription: d\n---\nagent bdep\n")
-			ref := func(k, n string) string {
-				if global {
-					return filepath.Join(s.srcRoot, k, n)
-				}
-				return "./" + k + "/" + n
+	t.Run("project", func(t *testing.T) {
+		s := newOtherScope(t, true)
+		sharedSlotPair(t, s.srcRoot, "dep")
+		sharedSlotPair(t, s.srcRoot, "x")
+		writeCompileFile(t, s.srcRoot, "b/dep/.apm/agents/rb.agent.md", "---\nname: rb\ndescription: d\n---\nagent bdep\n")
+		ref := func(k, n string) string {
+			return "./" + k + "/" + n
+		}
+		head := "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"
+		installed := []string{ref("b", "dep"), ref("b", "x")}
+		writeCompileFile(t, s.manifestDir, "apm.yml", head+"    - '"+installed[0]+"'\n    - '"+installed[1]+"'\n")
+		t.Chdir(s.deployRoot)
+		s.run(t, "install")
+		addFirstDeclarations(t, s.manifestDir, head, []string{ref("a", "dep"), ref("a", "x")}, installed)
+		mustRemove(t, filepath.Join(s.srcRoot, "b", "dep", ".apm", "agents", "rb.agent.md"))
+		writeCompileFile(t, s.srcRoot, "b/x/.apm/agents/rb.agent.md", "---\nname: rb\ndescription: d\n---\nagent bx\n")
+		writeCompileFile(t, s.srcRoot, "b/x/.apm/skills/sbx/SKILL.md", "---\nname: sbx\ndescription: d\n---\nNEW bx\n")
+		c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir}
+		c.start(t)
+		s.run(t, "uninstall", ref("a", "dep"), ref("a", "x"))
+		for rel, body := range map[string]string{
+			".claude/agents/rb.md":        "---\nname: rb\ndescription: d\n---\nagent bx\n",
+			".claude/skills/sbx/SKILL.md": "---\nname: sbx\ndescription: d\n---\nNEW bx\n",
+		} {
+			if got := readFileString(t, filepath.Join(s.deployRoot, filepath.FromSlash(rel))); got != body {
+				t.Errorf("%s = %q, want %q", rel, got, body)
 			}
-			head := "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"
-			installed := []string{ref("b", "dep"), ref("b", "x")}
-			writeCompileFile(t, s.manifestDir, "apm.yml", head+"    - '"+installed[0]+"'\n    - '"+installed[1]+"'\n")
-			if global {
-				chdirTemp(t)
-			} else {
-				t.Chdir(s.deployRoot)
-			}
-			s.run(t, "install")
-			addFirstDeclarations(t, s.manifestDir, head, []string{ref("a", "dep"), ref("a", "x")}, installed)
-			mustRemove(t, filepath.Join(s.srcRoot, "b", "dep", ".apm", "agents", "rb.agent.md"))
-			writeCompileFile(t, s.srcRoot, "b/x/.apm/agents/rb.agent.md", "---\nname: rb\ndescription: d\n---\nagent bx\n")
-			writeCompileFile(t, s.srcRoot, "b/x/.apm/skills/sbx/SKILL.md", "---\nname: sbx\ndescription: d\n---\nNEW bx\n")
-			c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir, global: global}
-			c.start(t)
-			s.run(t, "uninstall", ref("a", "dep"), ref("a", "x"))
-			for rel, body := range map[string]string{
-				".claude/agents/rb.md":        "---\nname: rb\ndescription: d\n---\nagent bx\n",
-				".claude/skills/sbx/SKILL.md": "---\nname: sbx\ndescription: d\n---\nNEW bx\n",
-			} {
-				if got := readFileString(t, filepath.Join(s.deployRoot, filepath.FromSlash(rel))); got != body {
-					t.Errorf("%s = %q, want %q", rel, got, body)
-				}
-			}
-			lock := readFileString(t, filepath.Join(s.manifestDir, "apm.lock.yaml"))
-			node, err := yamlcore.SafeLoad([]byte(lock))
-			if err != nil {
-				t.Fatal(err)
-			}
-			lf, err := lockfile.ParseLockfile(node)
-			if err != nil {
-				t.Fatal(err)
-			}
-			dep, x := lf.FindByKey("_local/dep"), lf.FindByKey("_local/x")
-			if dep == nil || x == nil || slices.Contains(dep.DeployedFiles, ".claude/agents/rb.md") || !slices.Contains(x.DeployedFiles, ".claude/agents/rb.md") {
-				t.Errorf("want .claude/agents/rb.md recorded under ./b/x alone:\n%s", lock)
-			}
-			c.check(t)
-		})
-	}
+		}
+		lock := readFileString(t, filepath.Join(s.manifestDir, "apm.lock.yaml"))
+		node, err := yamlcore.SafeLoad([]byte(lock))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lf, err := lockfile.ParseLockfile(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, x := lf.FindByKey("_local/dep"), lf.FindByKey("_local/x")
+		if dep == nil || x == nil || slices.Contains(dep.DeployedFiles, ".claude/agents/rb.md") || !slices.Contains(x.DeployedFiles, ".claude/agents/rb.md") {
+			t.Errorf("want .claude/agents/rb.md recorded under ./b/x alone:\n%s", lock)
+		}
+		c.check(t)
+	})
 }
 
 // A project with no targets:, installed with --target claude,copilot, where
@@ -111,7 +102,7 @@ func TestUninstall_SharedLocalSlot_TargetFlag(t *testing.T) {
 	}{{"none", true}, {"CLAUDE.md", true}, {"none", false}} {
 		signal := tc.signal
 		t.Run(signal+"/"+map[bool]string{true: "agent", false: "skill"}[tc.agent], func(t *testing.T) {
-			s := newOtherScope(t, false, true)
+			s := newOtherScope(t, true)
 			sharedSlotPair(t, s.srcRoot, "dep")
 			if tc.agent {
 				writeCompileFile(t, s.srcRoot, "b/dep/.apm/agents/rb.agent.md", "---\nname: rb\ndescription: d\n---\nagent b\n")
@@ -151,24 +142,17 @@ func TestUninstall_SharedLocalSlot_TargetFlag(t *testing.T) {
 // such an entry (withoutOrphanSkillDirs), so the next install changes no lock
 // and the next uninstall warns about nothing.
 func TestUninstall_SharedLocalSlot_GainedSkillOverUserDir(t *testing.T) {
-	for _, tc := range []struct {
-		global, link bool
-	}{{false, false}, {false, true}, {true, false}, {true, true}} {
-		global := tc.global
-		t.Run(scopeName(global)+map[bool]string{false: "/dir", true: "/link"}[tc.link], func(t *testing.T) {
-			s := newOtherScope(t, global, true)
+	for _, link := range []bool{false, true} {
+		t.Run(map[bool]string{false: "dir", true: "link"}[link], func(t *testing.T) {
+			s := newOtherScope(t, true)
 			writeCompileFile(t, s.srcRoot, "b/dep/.apm/skills/sb/SKILL.md", "---\nname: sb\ndescription: d\n---\nfrom b\n")
 			head := "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"
 			writeCompileFile(t, s.manifestDir, "apm.yml", head+"    - '"+s.b+"'\n")
-			if global {
-				chdirTemp(t)
-			} else {
-				t.Chdir(s.deployRoot)
-			}
+			t.Chdir(s.deployRoot)
 			s.run(t, "install")
 			addFirstDeclarations(t, s.manifestDir, head, []string{s.a}, []string{s.b})
 			writeCompileFile(t, s.srcRoot, "b/dep/.apm/skills/sz/SKILL.md", "---\nname: sz\ndescription: d\n---\nfrom b\n")
-			if tc.link {
+			if link {
 				writeCompileFile(t, s.deployRoot, "uz/SKILL.md", "user skill\n")
 				if err := os.Symlink("../../uz", filepath.Join(s.deployRoot, ".claude", "skills", "sz")); err != nil {
 					t.Fatal(err)
@@ -176,7 +160,7 @@ func TestUninstall_SharedLocalSlot_GainedSkillOverUserDir(t *testing.T) {
 			} else {
 				writeCompileFile(t, s.deployRoot, ".claude/skills/sz/SKILL.md", "user skill\n")
 			}
-			c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir, global: global, user: []string{".claude/skills/sz"}, noFrozen: global && !tc.link}
+			c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir, user: []string{".claude/skills/sz"}}
 			c.start(t)
 			stdout := s.run(t, "uninstall", s.a)
 			if got := readFileString(t, filepath.Join(s.deployRoot, ".claude", "skills", "sz", "SKILL.md")); got != "user skill\n" {
@@ -186,16 +170,7 @@ func TestUninstall_SharedLocalSlot_GainedSkillOverUserDir(t *testing.T) {
 			if strings.Contains(lock, ".claude/skills/sz") || strings.Contains(stdout, "keeping") {
 				t.Errorf("lock records the user's skill directory, or the uninstall warns:\n%s\n%s", lock, stdout)
 			}
-			if !global || !tc.link {
-				c.check(t)
-				return
-			}
-			// install -g replaces the user's symlink by its own (#43), which the
-			// refresh, like a project deploy, leaves (PRODUCT.md, the exception
-			// for --global); the next uninstall still warns about nothing.
-			if out := s.run(t, "uninstall", s.b); strings.Contains(out, "keeping") {
-				t.Errorf("uninstall of ./b/dep warns:\n%s", out)
-			}
+			c.check(t)
 		})
 	}
 }

@@ -54,11 +54,11 @@ func TestRegistryInstall_ChangedCacheIsDownloadedAgain(t *testing.T) {
 			sum := sha256.Sum256(fx)
 			srv := startE2EServer(t, fx, "sha256:"+hex.EncodeToString(sum[:]))
 			dir := chdirTemp(t)
-			writeGlobalStaleFile(t, filepath.Join(dir, "apm.yml"), "name: consumer\nversion: 0.1.0\nregistries:\n  local:\n    url: "+srv.URL+
+			writeTestFile(t, filepath.Join(dir, "apm.yml"), "name: consumer\nversion: 0.1.0\nregistries:\n  local:\n    url: "+srv.URL+
 				"\n    insecure: true\n  default: local\ndependencies:\n  apm:\n    - id: acme/sample\n      version: 1.0.0\n")
 			deps := &installDeps{tags: &mockInstallTagLister{}, loader: &mockInstallLoader{}}
 			var err error
-			captureUninstallStdout(t, func() { err = runInstall(deps, false, true, "claude", "", nil, nil) })
+			captureUninstallStdout(t, func() { err = runInstall(deps, false, true, "claude", nil, nil) })
 			if err != nil {
 				t.Fatalf("first install: %v", err)
 			}
@@ -77,7 +77,7 @@ func TestRegistryInstall_ChangedCacheIsDownloadedAgain(t *testing.T) {
 			srv.mu.Lock()
 			srv.versionsHits, srv.downloadHits = 0, 0
 			srv.mu.Unlock()
-			out := captureUninstallStdout(t, func() { err = runInstall(deps, false, true, "claude", "", nil, nil) })
+			out := captureUninstallStdout(t, func() { err = runInstall(deps, false, true, "claude", nil, nil) })
 			if err != nil {
 				t.Fatalf("second install: %v\n%s", err, out)
 			}

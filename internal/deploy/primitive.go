@@ -56,19 +56,8 @@ func (p Primitive) origin() string {
 	return p.SrcPath
 }
 
-// CollectLocalPrimitives returns the primitives of the project's own content
-// at projectDir.
 func CollectLocalPrimitives(projectDir string) []Primitive {
-	return CollectScopeLocalPrimitives(projectDir, false)
-}
-
-// CollectScopeLocalPrimitives reads the own content a deploy of that scope
-// deploys: the project's .apm/ and the prompts, agents and hooks beside it,
-// which the Oracle reads only when the project has a .apm/ directory
-// (install/phases/local_content.py:44-56); for global, ~/.apm/.apm/ alone
-// (#88 item 68).
-func CollectScopeLocalPrimitives(projectDir string, global bool) []Primitive {
-	root := !global
+	root := true
 	if info, err := os.Stat(filepath.Join(projectDir, ".apm")); err != nil || !info.IsDir() {
 		root = false
 	}

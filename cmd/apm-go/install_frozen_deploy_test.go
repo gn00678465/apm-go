@@ -36,9 +36,9 @@ func coldProject(t *testing.T) string {
 	t.Helper()
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "vendor", "style", "apm.yml"), coldPackageYML)
-	writeGlobalStaleFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), coldProjectYML)
+	writeTestFile(t, filepath.Join(project, "vendor", "style", "apm.yml"), coldPackageYML)
+	writeTestFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD)
+	writeTestFile(t, filepath.Join(project, "apm.yml"), coldProjectYML)
 	coldInstall(t, &gitops.RealPackageLoader{ModulesDir: "apm_modules"})
 	return project
 }
@@ -49,7 +49,7 @@ func coldInstall(t *testing.T, loader interface {
 	t.Helper()
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	captureUninstallStdout(t, func() {
-		if err := runInstall(deps, false, true, "claude", "", nil, nil); err != nil {
+		if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
 			t.Fatalf("install: %v", err)
 		}
 	})
@@ -71,7 +71,7 @@ func coldFrozen(t *testing.T, frozen bool, target string) (string, error) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	var runErr error
 	out := captureUninstallStdout(t, func() {
-		runErr = runInstall(deps, frozen, true, target, "", nil, nil)
+		runErr = runInstall(deps, frozen, true, target, nil, nil)
 	})
 	return out, runErr
 }
@@ -89,7 +89,7 @@ func coldUnchanged(t *testing.T, project string) func() {
 	return func() {
 		t.Helper()
 		for name, want := range before {
-			if got := globalStaleRead(t, filepath.Join(project, name)); got != want {
+			if got := readTestFile(t, filepath.Join(project, name)); got != want {
 				t.Errorf("%s changed:\n%s\nwant:\n%s", name, got, want)
 			}
 		}
@@ -107,10 +107,10 @@ func assertColdAbsent(t *testing.T, project string, names ...string) {
 
 func assertColdDeployed(t *testing.T, project string) {
 	t.Helper()
-	if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(coldSkillPath))); got != coldSkillMD {
+	if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(coldSkillPath))); got != coldSkillMD {
 		t.Errorf("%s = %q, want %q", coldSkillPath, got, coldSkillMD)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(coldPackagePath))); got != coldPackageYML {
+	if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(coldPackagePath))); got != coldPackageYML {
 		t.Errorf("%s = %q, want %q", coldPackagePath, got, coldPackageYML)
 	}
 }
@@ -166,7 +166,7 @@ func TestInstallFrozen_OneFileMissing_RestoresIt(t *testing.T) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: frozenRootLoader{t}}
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(deps, true, true, "claude", "", nil, nil)
+		err = runInstall(deps, true, true, "claude", nil, nil)
 	})
 
 	if err != nil {
@@ -182,8 +182,8 @@ func TestInstallFrozen_OneFileMissing_RestoresIt(t *testing.T) {
 func TestInstallFrozen_ProjectContentMissing_DeploysIt(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 0.0.0\n")
-	writeGlobalStaleFile(t, filepath.Join(project, ".apm", "agents", "a.md"), frozenRootAgent)
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 0.0.0\n")
+	writeTestFile(t, filepath.Join(project, ".apm", "agents", "a.md"), frozenRootAgent)
 	coldInstall(t, frozenRootLoader{t})
 	coldStrip(t, project)
 	unchanged := coldUnchanged(t, project)
@@ -196,7 +196,7 @@ func TestInstallFrozen_ProjectContentMissing_DeploysIt(t *testing.T) {
 	if !strings.Contains(out, frozenRootSuccess) {
 		t.Errorf("missing success line:\n%s", out)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "agents", "a.md")); got != frozenRootAgent {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "agents", "a.md")); got != frozenRootAgent {
 		t.Errorf(".claude/agents/a.md = %q, want %q", got, frozenRootAgent)
 	}
 	unchanged()
@@ -205,7 +205,7 @@ func TestInstallFrozen_ProjectContentMissing_DeploysIt(t *testing.T) {
 func TestInstallFrozen_Cold_SourceChangedAfterLock_Fails(t *testing.T) {
 	project := coldProject(t)
 	coldStrip(t, project)
-	writeGlobalStaleFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD+"extra\n")
+	writeTestFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD+"extra\n")
 	before := coldTree(t, project)
 
 	_, err := coldFrozen(t, true, "claude")
@@ -225,7 +225,7 @@ func TestInstallFrozen_Cold_SourceChangedAfterLock_Fails(t *testing.T) {
 func TestInstallFrozen_Cold_SourceHasUnlockedSkill_Fails(t *testing.T) {
 	project := coldProject(t)
 	coldStrip(t, project)
-	writeGlobalStaleFile(t, filepath.Join(project, "vendor", "style", ".apm", "skills", "extra", "SKILL.md"),
+	writeTestFile(t, filepath.Join(project, "vendor", "style", ".apm", "skills", "extra", "SKILL.md"),
 		"---\nname: extra\ndescription: d\n---\nextra skill\n")
 	before := coldTree(t, project)
 
@@ -245,7 +245,7 @@ func TestInstallFrozen_MissingAndChanged_ReportsChangedAndWritesNothing(t *testi
 	if err := os.Remove(filepath.Join(project, filepath.FromSlash(coldPackagePath))); err != nil {
 		t.Fatal(err)
 	}
-	writeGlobalStaleFile(t, filepath.Join(project, filepath.FromSlash(coldSkillPath)), coldSkillMD+"extra\n")
+	writeTestFile(t, filepath.Join(project, filepath.FromSlash(coldSkillPath)), coldSkillMD+"extra\n")
 	unchanged := coldUnchanged(t, project)
 
 	_, err := coldFrozen(t, true, "claude")
@@ -257,7 +257,7 @@ func TestInstallFrozen_MissingAndChanged_ReportsChangedAndWritesNothing(t *testi
 		t.Fatalf("frozen install error = %v\nwant %s", err, want)
 	}
 	assertColdAbsent(t, project, coldPackagePath)
-	if got := globalStaleRead(t, filepath.Join(project, filepath.FromSlash(coldSkillPath))); got != coldSkillMD+"extra\n" {
+	if got := readTestFile(t, filepath.Join(project, filepath.FromSlash(coldSkillPath))); got != coldSkillMD+"extra\n" {
 		t.Errorf("%s = %q, want the changed content kept", coldSkillPath, got)
 	}
 	unchanged()
@@ -318,11 +318,11 @@ func TestInstallFrozen_Cold_NoManifest_Fails(t *testing.T) {
 func coldRewriteLock(t *testing.T, project, old, replacement string) {
 	t.Helper()
 	lockPath := filepath.Join(project, "apm.lock.yaml")
-	lock := globalStaleRead(t, lockPath)
+	lock := readTestFile(t, lockPath)
 	if n := strings.Count(lock, old); n != 1 {
 		t.Fatalf("lock has %q %d times, want 1:\n%s", old, n, lock)
 	}
-	writeGlobalStaleFile(t, lockPath, strings.Replace(lock, old, replacement, 1))
+	writeTestFile(t, lockPath, strings.Replace(lock, old, replacement, 1))
 }
 
 // coldBareHexLock drops the sha256: prefix of both deployed_file_hashes
@@ -355,7 +355,7 @@ func TestInstallFrozen_Cold_BareHexLock_SourceChangedAfterLock_Fails(t *testing.
 	project := coldProject(t)
 	coldStrip(t, project)
 	coldBareHexLock(t, project)
-	writeGlobalStaleFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD+"extra\n")
+	writeTestFile(t, filepath.Join(project, "vendor", "style", "SKILL.md"), coldSkillMD+"extra\n")
 	before := coldTree(t, project)
 
 	_, err := coldFrozen(t, true, "claude")
@@ -415,8 +415,8 @@ func TestInstallFrozen_Cold_GitDependency_DeploysLockedFiles(t *testing.T) {
 	const skill = "---\nname: foo\ndescription: d\n---\ngit skill\n"
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	checkout := t.TempDir()
-	writeGlobalStaleFile(t, filepath.Join(checkout, "apm.yml"), "name: foo\nversion: 1.0.0\n")
-	writeGlobalStaleFile(t, filepath.Join(checkout, ".apm", "skills", "foo", "SKILL.md"), skill)
+	writeTestFile(t, filepath.Join(checkout, "apm.yml"), "name: foo\nversion: 1.0.0\n")
+	writeTestFile(t, filepath.Join(checkout, ".apm", "skills", "foo", "SKILL.md"), skill)
 	gitCmd(t, checkout, "init")
 	gitCmd(t, checkout, "config", "user.name", "test")
 	gitCmd(t, checkout, "config", "user.email", "test@test.com")
@@ -424,11 +424,11 @@ func TestInstallFrozen_Cold_GitDependency_DeploysLockedFiles(t *testing.T) {
 	gitCmd(t, checkout, "commit", "-m", "init")
 
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"),
+	writeTestFile(t, filepath.Join(project, "apm.yml"),
 		"name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - acme/foo#main\n")
 	loader := &coldGitLoader{t: t, checkout: checkout}
 	coldInstall(t, loader)
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 	if !strings.Contains(lock, "tree_sha256:") || !strings.Contains(lock, ".claude/skills/foo/SKILL.md") {
 		t.Fatalf("lock does not pin the git dependency's tree and skill:\n%s", lock)
 	}
@@ -439,7 +439,7 @@ func TestInstallFrozen_Cold_GitDependency_DeploysLockedFiles(t *testing.T) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(deps, true, true, "claude", "", nil, nil)
+		err = runInstall(deps, true, true, "claude", nil, nil)
 	})
 
 	if err != nil {
@@ -451,38 +451,10 @@ func TestInstallFrozen_Cold_GitDependency_DeploysLockedFiles(t *testing.T) {
 	if loader.calls != 1 {
 		t.Errorf("loader calls = %d, want 1", loader.calls)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "skills", "foo", "SKILL.md")); got != skill {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "skills", "foo", "SKILL.md")); got != skill {
 		t.Errorf(".claude/skills/foo/SKILL.md = %q, want %q", got, skill)
 	}
 	unchanged()
-}
-
-func TestInstallGlobal_Frozen_RemovedSkillSymlink_ComesBack(t *testing.T) {
-	home, src := globalStaleScope(t, frozenRootPackage)
-	globalStaleInstall(t, "claude", src)
-	link := filepath.Join(home, ".claude", "skills", "s1")
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
-	}
-	lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-	lockBefore := globalStaleRead(t, lockPath)
-
-	out, err := frozenRootGlobalInstall(t, true)
-
-	if err != nil {
-		t.Fatalf("frozen install: %v", err)
-	}
-	if !strings.Contains(out, frozenRootSuccess) {
-		t.Errorf("missing success line:\n%s", out)
-	}
-	info, statErr := os.Lstat(link)
-	if statErr != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("%s: lstat = %v, %v; want a symlink", link, info, statErr)
-	}
-	assertFrozenRootIntact(t, home)
-	if got := globalStaleRead(t, lockPath); got != lockBefore {
-		t.Errorf("lock changed:\n%s\nwant:\n%s", got, lockBefore)
-	}
 }
 
 // coldTree maps every path under root that is not in an apm_modules directory
@@ -564,7 +536,7 @@ func (l *coldRepoLoader) LoadPackage(ref *manifest.DependencyReference, _ string
 	}
 	for rel, content := range l.repos[ref.RepoURL] {
 		if strings.HasPrefix(rel, prefix) {
-			writeGlobalStaleFile(l.t, filepath.Join(dest, filepath.FromSlash(strings.TrimPrefix(rel, prefix))), content)
+			writeTestFile(l.t, filepath.Join(dest, filepath.FromSlash(strings.TrimPrefix(rel, prefix))), content)
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(dest, "apm.yml"))
@@ -609,7 +581,7 @@ func coldFrozenWith(t *testing.T, loader *coldRepoLoader) (string, error) {
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: loader}
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(deps, true, true, "claude", "", nil, nil)
+		err = runInstall(deps, true, true, "claude", nil, nil)
 	})
 	return out, err
 }
@@ -617,7 +589,7 @@ func coldFrozenWith(t *testing.T, loader *coldRepoLoader) (string, error) {
 func TestInstallFrozen_Cold_VirtualPathDependency_DeploysOnlyThatDirectory(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"),
+	writeTestFile(t, filepath.Join(project, "apm.yml"),
 		"name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - acme/mono/skills/alpha\n")
 	loader := &coldRepoLoader{t: t, repos: map[string]map[string]string{"acme/mono": coldMonoRepo}}
 	coldInstall(t, loader)
@@ -649,7 +621,7 @@ func TestInstallFrozen_Cold_VirtualPathDependency_DeploysOnlyThatDirectory(t *te
 func TestInstallFrozen_Cold_TransitiveVirtualPathDependency_DeploysLockedFiles(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	project := chdirTemp(t)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"),
+	writeTestFile(t, filepath.Join(project, "apm.yml"),
 		"name: caller\nversion: 0.1.0\ndependencies:\n  apm:\n    - acme/pkg\n")
 	loader := &coldRepoLoader{t: t, repos: map[string]map[string]string{
 		"acme/mono": coldMonoRepo,
@@ -659,7 +631,7 @@ func TestInstallFrozen_Cold_TransitiveVirtualPathDependency_DeploysLockedFiles(t
 		},
 	}}
 	coldInstall(t, loader)
-	lock := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml"))
+	lock := readTestFile(t, filepath.Join(project, "apm.lock.yaml"))
 	if !strings.Contains(lock, "virtual_path: skills/alpha") || !strings.Contains(lock, "depth: 2") ||
 		strings.Contains(lock, "resolved_commit") {
 		t.Fatalf("lock is not a depth-2 virtual path entry with no resolved_commit:\n%s", lock)
@@ -685,76 +657,4 @@ func TestInstallFrozen_Cold_TransitiveVirtualPathDependency_DeploysLockedFiles(t
 	if got := loader.virtualTypes("acme/mono"); !slices.Equal(got, []string{"subdirectory"}) {
 		t.Errorf("loader got virtual types %q for acme/mono, want one subdirectory reference", got)
 	}
-}
-
-func TestInstallGlobal_Frozen_ChangedSourceAndRemovedSymlink_FailsAndWritesNothing(t *testing.T) {
-	home, src := globalStaleScope(t, frozenRootPackage)
-	globalStaleInstall(t, "claude", src)
-	module := frozenRootLocalModule(t, filepath.Join(home, ".apm"))
-	writeGlobalStaleFile(t, filepath.Join(module, ".apm", "skills", "s1", "SKILL.md"), frozenRootTampered)
-	if err := os.Remove(filepath.Join(home, ".claude", "skills", "s1")); err != nil {
-		t.Fatal(err)
-	}
-	before := coldTree(t, home)
-
-	_, err := frozenRootGlobalInstall(t, true)
-
-	const want = "frozen install: content-integrity violation: .claude/skills/s1/SKILL.md" +
-		" expected sha256:be6d6557ab9085f5bc1eac70e27943eb1ed44aa4b0eaa14f97b388dd1fdd0e19," +
-		" observed sha256:b042cbaf6f9a8618d9637956a2ef782316a118fc383a3ce5f0690d6919117f9d"
-	if err == nil || err.Error() != want {
-		t.Fatalf("frozen install error = %v\nwant %s", err, want)
-	}
-	assertColdTree(t, home, before)
-}
-
-func TestInstallGlobal_Frozen_SkillWithInnerSymlink_RestoresDirectorySymlink(t *testing.T) {
-	const (
-		skillMD = "---\nname: style\ndescription: d\n---\nskill\n"
-		notes   = "safe local notes\n"
-	)
-	home, _ := globalStaleScope(t, nil)
-	writeGlobalStaleFile(t, filepath.Join(home, ".apm", "apm.yml"), "name: global\nversion: 0.0.0\n")
-	source := filepath.Join(home, ".apm", ".apm", "skills", "style")
-	writeGlobalStaleFile(t, filepath.Join(source, "SKILL.md"), skillMD)
-	writeGlobalStaleFile(t, filepath.Join(source, "notes.md"), notes)
-	if err := os.Symlink("notes.md", filepath.Join(source, "linked.md")); err != nil {
-		t.Fatal(err)
-	}
-	globalStaleInstall(t, "claude")
-	lockPath := filepath.Join(home, ".apm", "apm.lock.yaml")
-	lockBefore := globalStaleRead(t, lockPath)
-	if !strings.Contains(lockBefore, ".claude/skills/style/linked.md: sha256:") {
-		t.Fatalf("lock does not record the inner symlink:\n%s", lockBefore)
-	}
-	deployed := filepath.Join(home, ".claude", "skills", "style")
-	if err := os.Remove(deployed); err != nil {
-		t.Fatal(err)
-	}
-	sourceBefore := coldTree(t, source)
-
-	out, err := frozenRootGlobalInstall(t, true)
-
-	if err != nil {
-		t.Fatalf("frozen install: %v", err)
-	}
-	if !strings.Contains(out, frozenRootSuccess) {
-		t.Errorf("missing success line:\n%s", out)
-	}
-	if info, statErr := os.Lstat(deployed); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("%s: lstat = %v, %v; want a symlink", deployed, info, statErr)
-	}
-	if got := globalStaleRead(t, filepath.Join(deployed, "linked.md")); got != notes {
-		t.Errorf("linked.md through the deployed symlink = %q, want %q", got, notes)
-	}
-	if got := globalStaleRead(t, lockPath); got != lockBefore {
-		t.Errorf("lock changed:\n%s\nwant:\n%s", got, lockBefore)
-	}
-	// Removing the trial deploy directory must remove its links, not what
-	// they point to.
-	wantSource := map[string]string{".": "", "SKILL.md": skillMD, "notes.md": notes, "linked.md": "-> notes.md"}
-	if !maps.Equal(sourceBefore, wantSource) {
-		t.Fatalf("source before the frozen install = %v, want %v", sourceBefore, wantSource)
-	}
-	assertColdTree(t, source, wantSource)
 }

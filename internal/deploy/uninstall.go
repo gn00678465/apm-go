@@ -41,9 +41,7 @@ import (
 // A copy deploy never makes a symlink, so a symlink at a skill's directory,
 // skills/<name>, is the user's: no path at or below it is compared or
 // removed, one diagnostic names the symlink (skillSymlink), and a file that
-// exists there is reported in kept. A deploy that
-// does make symlinks is removed by RemoveStaleLinkedFiles, which calls this
-// function only for paths with no such symlink on them.
+// exists there is reported in kept.
 //
 // A lock also lists each deployed skill's directory, a path with no hash
 // (recordedDir). Such an entry is never removed by itself and gets no
@@ -134,9 +132,6 @@ func RemoveDeployedFiles(projectDir string, files []string, hashes map[string]st
 	return removed, kept, diags
 }
 
-// recordedDir reports whether the lock path rel is a deployed skill's
-// directory: an entry with no hash that is a directory on disk, also when it
-// is reached through a symlink (the skill symlink of a user-scope deploy).
 func recordedDir(root, rel string, hashes map[string]string) bool {
 	if _, hashed := hashes[rel]; hashed {
 		return false

@@ -99,44 +99,6 @@ func TestUninstall_LocalKeyAlias_DryRun(t *testing.T) {
 	assertTree86(t, dir, before)
 }
 
-// The Oracle accepts the alias in the user scope too, where a local package
-// can only be declared by its absolute path.
-func TestUninstallGlobal_LocalKeyAlias(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	setTestHome(t, home)
-	src := filepath.Join(root, "src", "my-local-skill")
-	writeCompileFile(t, src, "apm.yml", "name: my-local-skill\nversion: 1.0.0\n")
-	writeCompileFile(t, src, "SKILL.md", "---\nname: my-local-skill\ndescription: d\n---\nx\n")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(home)
-	mustRunCLI(t, "install", "--global", "--target", "claude", src)
-
-	stdout, stderr, exitCode := runCompileCLI(t, "uninstall", "--global", "_local/my-local-skill")
-
-	want := " i Uninstalling from user scope (~/.apm/)\n" +
-		" > Uninstalling 1 package(s)...\n" +
-		" + _local/my-local-skill - found in apm.yml\n" +
-		" i Removed _local/my-local-skill from apm_modules/\n" +
-		" i Cleaned 3 stale files from " + src + "\n" +
-		" i Removed _local/my-local-skill from dependencies.apm in apm.yml\n" +
-		" + Updated " + filepath.Join(home, ".apm", "apm.yml") + " (removed 1 package(s))\n" +
-		" + Uninstall complete: Removed 1 package(s) from apm.yml, Removed 1 package(s) from apm_modules/\n"
-	if exitCode != 0 || stderr != "" {
-		t.Errorf("exit = %d, stderr = %q", exitCode, stderr)
-	}
-	if stdout != want {
-		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, want)
-	}
-	for _, gone := range []string{".apm/apm_modules/_local/my-local-skill", ".claude/skills/my-local-skill"} {
-		if _, err := os.Lstat(filepath.Join(home, gone)); !os.IsNotExist(err) {
-			t.Errorf("%s still exists (err %v)", gone, err)
-		}
-	}
-}
-
 // The alias stands only through a lock entry with source local whose path is
 // declared in apm.yml. Anything else is the ruling's not-found warning with
 // exit 0, and no file changes.

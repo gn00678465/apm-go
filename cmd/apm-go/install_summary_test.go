@@ -16,8 +16,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/apm-go/apm/internal/deploy"
 )
 
 const (
@@ -337,26 +335,6 @@ func TestInstallSummary_AutoDetectSource(t *testing.T) {
 	}
 }
 
-// A user-scope install writes no .gitignore: the Oracle's global install
-// has no such step (r4-or/global2).
-func TestInstallSummary_GlobalWritesNoGitignore(t *testing.T) {
-	root := summaryProject(t, map[string]string{
-		"dep/apm.yml":                 "name: dep\nversion: 1.0.0\n",
-		"dep/.apm/agents/ag.agent.md": summaryAgentFile("ag", "ag"),
-	})
-	home := filepath.Join(root, "home")
-	writeCompileFile(t, home, ".apm/apm.yml", "name: g\nversion: 1.0.0\ndependencies:\n  apm:\n    - "+filepath.Join(root, "proj", "dep")+"\n")
-	stdout, code := runCLI86(t, "install", "-g", "--target", "claude")
-	if code != 0 || strings.Contains(stdout, ".gitignore") {
-		t.Errorf("exit %d, stdout:\n%s\nwant exit 0 and no .gitignore line", code, stdout)
-	}
-	for _, p := range []string{filepath.Join(home, ".apm", ".gitignore"), filepath.Join(root, "proj", ".gitignore")} {
-		if _, err := os.Lstat(p); !os.IsNotExist(err) {
-			t.Errorf("%s exists (Lstat err = %v)", p, err)
-		}
-	}
-}
-
 // The count of skipped files on the first install is the Oracle's for each
 // collision (r2-or/collide, r2-or/shadow, r6-or/colmulti, r6-or/colproj,
 // issue107/col2/or-c7 for the plugin with two staged agents of one name).
@@ -584,68 +562,6 @@ func shadowedCases() []shadowedCase {
 			head("claude", false) + "  |-- 1 agents adopted -> .claude/agents/\n  |-- (files unchanged)\n  |-- 1 agents integrated -> .claude/agents/\n\n" + last,
 			map[string]string{".apm/agents/ag.agent.md": agent}, map[string]string{".apm/agents/ag.agent.md": strings.ReplaceAll(agent, "\n", "\r")}},
 	}
-}
-
-// At user scope the Oracle copies an agent with its line ends written as
-// LF; apm-go links it, or copies it with a bare CR kept when it cannot link.
-// What the Oracle compares is then its copy, and the summary is the same in
-// both modes. Each want is Oracle 0.33.0's for issue122-s28/runs-or2/g-crlf
-// and g-cr; it prints a warning about which targets support user scope,
-// which apm-go leaves out (issue #122 comment 6232580233 item 2).
-func TestInstallSummary_GlobalShadowed(t *testing.T) {
-	agent := "---\nname: ag\ndescription: d\n---\nbody\n"
-	for _, tt := range []struct {
-		name, body string
-		i1, i2     func(root string) string
-	}{
-		{"crlf", strings.ReplaceAll(agent, "\n", "\r\n"),
-			func(root string) string {
-				return globalHead(root, true) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- 1 agents adopted -> .claude/agents/\n  |-- (files unchanged)\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n\n + Installed 2 APM dependencies in <t>s.\n"
-			},
-			func(root string) string {
-				return globalHead(root, false) + "  |-- 1 agents adopted -> .claude/agents/\n  |-- (files unchanged)\n  |-- 1 agents adopted -> .claude/agents/\n  |-- (files unchanged)\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n\n + Installed 2 APM dependencies in <t>s.\n"
-			}},
-		{"cr", strings.ReplaceAll(agent, "\n", "\r"),
-			func(root string) string {
-				return globalHead(root, true) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- (files unchanged)\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n   ! 1 file skipped -- local files exist, not managed by APM\n    Use 'apm-go install --force' to overwrite\n + Installed 2 APM dependencies in <t>s.\n"
-			},
-			func(root string) string {
-				return globalHead(root, false) + "  |-- 1 agents integrated -> .claude/agents/\n  |-- 1 agents integrated -> .claude/agents/\n" +
-					"   + <project root> (local)\n  |-- (files unchanged)\n\n + Installed 2 APM dependencies in <t>s.\n"
-			}},
-	} {
-		for _, link := range []bool{true, false} {
-			mode := map[bool]string{true: "link", false: "copy"}[link]
-			t.Run(tt.name+"/"+mode, func(t *testing.T) {
-				if link {
-					if err := os.Symlink("x", filepath.Join(t.TempDir(), "l")); err != nil {
-						t.Skipf("this account cannot make a symlink: %v", err)
-					}
-				}
-				t.Cleanup(deploy.SetSymlinkProbeForTest(func() bool { return link }))
-				root := summaryProject(t, map[string]string{
-					"pkg/apm.yml": "name: pkg\nversion: 1.0.0\n", "pkg/.apm/agents/ag.agent.md": tt.body,
-					"z/apm.yml": "name: z\nversion: 1.0.0\n", "z/.apm/agents/ag.agent.md": tt.body,
-				})
-				proj := filepath.Join(root, "proj")
-				writeCompileFile(t, filepath.Join(root, "home"), ".apm/apm.yml", "name: g\nversion: 1.0.0\ndependencies:\n  apm:\n    - "+
-					filepath.Join(proj, "pkg")+"\n    - "+filepath.Join(proj, "z")+"\n")
-				args := []string{"install", "-g", "--target", "claude"}
-				runSummary(t, []summaryRun{{args, tt.i1(proj)}, {args, tt.i2(proj)}})
-			})
-		}
-	}
-}
-
-func globalHead(proj string, fetched bool) string {
-	h := " i Installing to user scope (~/.apm/)\n > Installing dependencies from apm.yml...\n"
-	if fetched {
-		h += " > Resolving " + filepath.Join(proj, "pkg") + "...\n > Resolving " + filepath.Join(proj, "z") + "...\n"
-	}
-	return h + "   + " + filepath.Join(proj, "pkg") + " (local)\n   + " + filepath.Join(proj, "z") + " (local)\n"
 }
 
 // A package's own agent is adopted when the file on disk before the install

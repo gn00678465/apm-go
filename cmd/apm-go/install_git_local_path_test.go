@@ -94,7 +94,7 @@ func gitLocalProject(t *testing.T, entry string) string {
 		".apm/instructions/r.instructions.md": gitLocalRule,
 	})
 	gitCmd(t, filepath.Join(project, "repo"), "tag", "v1.0.0")
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n"+entry)
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n"+entry)
 	return project
 }
 
@@ -107,7 +107,7 @@ func noGitCommands(t *testing.T) func() string {
 	}
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
-	writeGlobalStaleFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\nexit 1\n")
+	writeTestFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\nexit 1\n")
 	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func noGitCommands(t *testing.T) func() string {
 
 func assertLockText(t *testing.T, project, want string) {
 	t.Helper()
-	if got := globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")); got != want {
+	if got := readTestFile(t, filepath.Join(project, "apm.lock.yaml")); got != want {
 		t.Errorf("apm.lock.yaml:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -147,14 +147,14 @@ func TestInstall_GitLocalPath_FreshCloneFrozen(t *testing.T) {
 
 			var err error
 			out := captureUninstallStdout(t, func() {
-				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, frozen, true, "claude", "", nil, nil)
+				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, frozen, true, "claude", nil, nil)
 			})
 
 			if err != nil {
 				t.Fatalf("frozen install: %v\n%s", err, out)
 			}
 			assertLockText(t, project, gitLocalOracleLock)
-			if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
+			if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
 				t.Errorf(".claude/rules/r.md = %q", got)
 			}
 			if calls := gitCalls(); calls != "" {
@@ -181,7 +181,7 @@ func TestInstall_GitLocalPath_FrozenDeploysMissingFiles(t *testing.T) {
 		t.Fatalf("frozen install: %v", err)
 	}
 
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
 		t.Errorf(".claude/rules/r.md = %q", got)
 	}
 	assertLockText(t, project, gitLocalOracleLock)
@@ -196,20 +196,20 @@ func TestInstall_GitLocalPath_RefIsRecordedOnly(t *testing.T) {
 	for _, ref := range []string{"v1.0.0", "^1.0.0"} {
 		t.Run(ref, func(t *testing.T) {
 			project := gitLocalProject(t, "    - git: ./repo\n      ref: \""+ref+"\"\n")
-			writeGlobalStaleFile(t, filepath.Join(project, "repo", ".apm", "instructions", "r.instructions.md"), "---\napplyTo: \"**\"\n---\nuncommitted\n")
+			writeTestFile(t, filepath.Join(project, "repo", ".apm", "instructions", "r.instructions.md"), "---\napplyTo: \"**\"\n---\nuncommitted\n")
 			gitCalls := noGitCommands(t)
 
 			if err := subdirInstall(t, localOnlyLoader{t}, false); err != nil {
 				t.Fatalf("install: %v", err)
 			}
 
-			if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != "---\npaths:\n  - \"**\"\n---\n\nuncommitted\n" {
+			if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != "---\npaths:\n  - \"**\"\n---\n\nuncommitted\n" {
 				t.Errorf(".claude/rules/r.md = %q, want the working tree's", got)
 			}
 			if dep := subdirLockEntry(t, project, "_local/repo"); dep.ResolvedRef != ref || dep.Source != "local" || dep.ResolvedCommit != "" {
 				t.Errorf("resolved_ref %q, source %q, resolved_commit %q; want %q, local, none", dep.ResolvedRef, dep.Source, dep.ResolvedCommit, ref)
 			}
-			if !strings.Contains(globalStaleRead(t, filepath.Join(project, "apm.lock.yaml")), "  package_type: apm_package\n") {
+			if !strings.Contains(readTestFile(t, filepath.Join(project, "apm.lock.yaml")), "  package_type: apm_package\n") {
 				t.Error("lock lost the local package fields")
 			}
 			if calls := gitCalls(); calls != "" {
@@ -230,7 +230,7 @@ func TestInstall_GitLocalPath_PathDoesNotSelectContent(t *testing.T) {
 		"pkg/apm.yml":                            "name: pkg\nversion: 1.0.0\n",
 		"pkg/.apm/instructions/sub.instructions.md": "---\napplyTo: \"**\"\n---\nsub\n",
 	})
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - git: ./mono\n      path: pkg\n")
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - git: ./mono\n      path: pkg\n")
 
 	if err := subdirInstall(t, localOnlyLoader{t}, false); err != nil {
 		t.Fatalf("install: %v", err)
@@ -268,10 +268,10 @@ deployments:
 func gitLocalOldProject(t *testing.T) string {
 	t.Helper()
 	project := gitLocalProject(t, "    - git: ./repo\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.lock.yaml"), gitLocalOldLock)
-	writeGlobalStaleFile(t, filepath.Join(project, ".claude", "rules", "r.md"), gitLocalDeployed)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm_modules", "repo", "apm.yml"), "name: pkg\nversion: 1.0.0\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "apm_modules", "keep", "marker"), "k\n")
+	writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), gitLocalOldLock)
+	writeTestFile(t, filepath.Join(project, ".claude", "rules", "r.md"), gitLocalDeployed)
+	writeTestFile(t, filepath.Join(project, "apm_modules", "repo", "apm.yml"), "name: pkg\nversion: 1.0.0\n")
+	writeTestFile(t, filepath.Join(project, "apm_modules", "keep", "marker"), "k\n")
 	return project
 }
 
@@ -280,7 +280,7 @@ func TestInstall_GitLocalPath_OldLockIsRewritten(t *testing.T) {
 
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, false, true, "claude", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, false, true, "claude", nil, nil)
 	})
 
 	if err != nil {
@@ -292,10 +292,10 @@ func TestInstall_GitLocalPath_OldLockIsRewritten(t *testing.T) {
 		t.Errorf("output does not adopt the rule:\n%s", out)
 	}
 	assertColdAbsent(t, project, "apm_modules/repo")
-	if got := globalStaleRead(t, filepath.Join(project, "apm_modules", "keep", "marker")); got != "k\n" {
+	if got := readTestFile(t, filepath.Join(project, "apm_modules", "keep", "marker")); got != "k\n" {
 		t.Errorf("apm_modules/keep/marker = %q", got)
 	}
-	if got := globalStaleRead(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
+	if got := readTestFile(t, filepath.Join(project, ".claude", "rules", "r.md")); got != gitLocalDeployed {
 		t.Errorf(".claude/rules/r.md = %q", got)
 	}
 }
@@ -305,14 +305,14 @@ func TestInstall_GitLocalPath_OldLockIsRewritten(t *testing.T) {
 // from ./repo"), not a file of a package no longer in apm.yml.
 func TestInstall_GitLocalPath_OldLockStaleFile(t *testing.T) {
 	project := gitLocalOldProject(t)
-	writeGlobalStaleFile(t, filepath.Join(project, ".claude", "rules", "gone.md"), "gone\n")
+	writeTestFile(t, filepath.Join(project, ".claude", "rules", "gone.md"), "gone\n")
 	old := strings.Replace(gitLocalOldLock, "  - .claude/rules/r.md\n", "  - .claude/rules/gone.md\n  - .claude/rules/r.md\n", 1)
 	old = strings.Replace(old, "  deployed_file_hashes:\n", "  deployed_file_hashes:\n    .claude/rules/gone.md: "+sha256Of("gone\n")+"\n", 1)
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.lock.yaml"), old)
+	writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), old)
 
 	var err error
 	out := captureUninstallStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, false, true, "claude", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, false, true, "claude", nil, nil)
 	})
 
 	if err != nil {
@@ -339,7 +339,7 @@ func TestInstall_GitLocalPath_OldLockFrozen(t *testing.T) {
 
 			var err error
 			out := captureUninstallStdout(t, func() {
-				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, !tc.ci, true, "claude", "", nil, nil)
+				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}, !tc.ci, true, "claude", nil, nil)
 			})
 
 			if err != nil {
@@ -370,7 +370,7 @@ func TestUninstall_GitLocalPath_OldLock(t *testing.T) {
 		t.Errorf("output does not clean the rule:\n%s", out)
 	}
 	assertColdAbsent(t, project, ".claude/rules/r.md", "apm.lock.yaml")
-	if got := globalStaleRead(t, filepath.Join(project, "apm.yml")); got != "name: proj\nversion: 1.0.0\ndependencies:\n  apm: []\n" {
+	if got := readTestFile(t, filepath.Join(project, "apm.yml")); got != "name: proj\nversion: 1.0.0\ndependencies:\n  apm: []\n" {
 		t.Errorf("apm.yml = %q", got)
 	}
 }
@@ -379,14 +379,14 @@ func TestUninstall_GitLocalPath_OldLock(t *testing.T) {
 // plans nothing for it, as for a local package with no ref.
 func TestUpdate_GitLocalPath_DryRunPlansNoRefChange(t *testing.T) {
 	project := gitLocalProject(t, "    - git: ./repo\n      ref: \"^1.0.0\"\n")
-	writeGlobalStaleFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n    - git: ./repo\n      ref: \"^1.0.0\"\n")
+	writeTestFile(t, filepath.Join(project, "apm.yml"), "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n    - git: ./repo\n      ref: \"^1.0.0\"\n")
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: localOnlyLoader{t}}
 	if err := subdirInstall(t, deps.loader, false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 
 	var err error
-	out := captureUninstallStdout(t, func() { err = runUpdate(deps, false, false, "", true, "") })
+	out := captureUninstallStdout(t, func() { err = runUpdate(deps, false, false, "", true) })
 
 	if err != nil {
 		t.Fatalf("update --dry-run: %v\n%s", err, out)

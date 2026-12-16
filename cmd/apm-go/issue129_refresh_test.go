@@ -63,30 +63,18 @@ const (
 type refreshState struct {
 	deployRoot, manifestDir string
 	a, b                    string // the declared paths
-	global                  bool
 }
 
-func newRefreshState(t *testing.T, global, alias bool) *refreshState {
+func newRefreshState(t *testing.T, alias bool) *refreshState {
 	t.Helper()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	setTestHome(t, home)
 	t.Setenv("APM_CONFIG_DIR", filepath.Join(root, "config"))
-	s := &refreshState{deployRoot: filepath.Join(root, "proj"), global: global}
+	s := &refreshState{deployRoot: filepath.Join(root, "proj")}
 	s.manifestDir = s.deployRoot
-	if global {
-		s.deployRoot, s.manifestDir = home, filepath.Join(home, ".apm")
-		oldDir, oldDeploy := globalDirOverride, globalDeployDirOverride
-		globalDirOverride, globalDeployDirOverride = s.manifestDir, home
-		t.Cleanup(func() { globalDirOverride, globalDeployDirOverride = oldDir, oldDeploy })
-	}
 	srcRoot := s.manifestDir
-	if global {
-		srcRoot = filepath.Join(root, "src")
-		s.a, s.b = filepath.Join(srcRoot, "a", "dep"), filepath.Join(srcRoot, "b", "dep")
-	} else {
-		s.a, s.b = "./a/dep", "./b/dep"
-	}
+	s.a, s.b = "./a/dep", "./b/dep"
 	writeCompileFile(t, srcRoot, "a/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
 	writeCompileFile(t, srcRoot, "a/dep/.apm/skills/sa/SKILL.md", sharedSkillA)
 	writeCompileFile(t, srcRoot, "b/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
@@ -113,11 +101,7 @@ func newRefreshState(t *testing.T, global, alias bool) *refreshState {
 		"- repo_url: _local/dep\n" + aliasLine + "  name: dep\n  version: 1.0.0\n  package_type: apm_package\n" +
 		refreshLockFiles(refreshOld) + "  source: local\n  local_path: '" + s.b + "'\n"
 	writeCompileFile(t, s.manifestDir, "apm.lock.yaml", lock)
-	if global {
-		chdirTemp(t)
-	} else {
-		t.Chdir(s.deployRoot)
-	}
+	t.Chdir(s.deployRoot)
 	return s
 }
 
@@ -146,9 +130,6 @@ func refreshLockFiles(hashes map[string]string) string {
 }
 
 func (s *refreshState) src(rel string) string {
-	if s.global {
-		return filepath.Join(filepath.Dir(filepath.Dir(s.b)), "b", "dep", filepath.FromSlash(rel))
-	}
 	return filepath.Join(s.deployRoot, "b", "dep", filepath.FromSlash(rel))
 }
 
@@ -187,11 +168,8 @@ func (s *refreshState) relink(t *testing.T, rel, target string) {
 
 func (s *refreshState) uninstall(t *testing.T, blocks string) {
 	t.Helper()
-	args, want := []string{"uninstall", s.a}, ""
-	if s.global {
-		args, want = []string{"uninstall", "-g", s.a}, " i Uninstalling from user scope (~/.apm/)\n"
-	}
-	want += " > Uninstalling 1 package(s)...\n + _local/dep - found in apm.yml\n" +
+	args := []string{"uninstall", s.a}
+	want := " > Uninstalling 1 package(s)...\n + _local/dep - found in apm.yml\n" +
 		" i Refreshed _local/dep in apm_modules/ for 1 surviving declaration(s)\n" +
 		" i Removed _local/dep from dependencies.apm in apm.yml\n" +
 		" + Updated " + filepath.Join(s.manifestDir, "apm.yml") + " (removed 1 package(s))\n" + blocks +
@@ -228,11 +206,7 @@ func (s *refreshState) check(t *testing.T, want map[string]string) {
 			t.Errorf("%s = %q, want the content of hash %s", p, data, h)
 		}
 	}
-	if s.global {
-		mustRunCLI(t, "install", "-g", "--frozen")
-	} else {
-		mustRunCLI(t, "install", "--frozen")
-	}
+	mustRunCLI(t, "install", "--frozen")
 }
 
 func without(m map[string]string, drop ...string) map[string]string {
@@ -277,12 +251,12 @@ func TestUninstall_SharedLocalSlot_RemovesWhatTheSourceDropped(t *testing.T) {
 		}, refreshAgents + refreshCommands + refreshRules + refreshSkills, without(refreshOld, ".claude/skills/sb/old.txt")},
 	}
 	for _, scope := range []struct {
-		name          string
-		global, alias bool
-	}{{"project", false, false}, {"alias", false, true}, {"global", true, false}} {
+		name  string
+		alias bool
+	}{{"project", false}, {"alias", true}} {
 		for _, tc := range cases {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
-				s := newRefreshState(t, scope.global, scope.alias)
+				s := newRefreshState(t, scope.alias)
 				tc.change(t, s)
 				c := s.settled(t)
 				s.uninstall(t, tc.blocks)
@@ -311,19 +285,17 @@ func TestUninstall_SharedLocalSlot_Symlinks(t *testing.T) {
 	all := refreshAgents + refreshCommands + refreshRules + refreshSkills
 	cases := []struct {
 		name   string
-		global bool
 		links  func(t *testing.T, s *refreshState)
 		blocks string
 		want   map[string]string
 	}{
-		{"target root", false, func(t *testing.T, s *refreshState) { s.relink(t, ".claude", "dotclaude") }, all, refreshNew},
-		{"global target root", true, func(t *testing.T, s *refreshState) { s.relink(t, ".claude", "dotclaude") }, all, refreshNew},
-		{"directories in the target root", false, func(t *testing.T, s *refreshState) {
+		{"target root", func(t *testing.T, s *refreshState) { s.relink(t, ".claude", "dotclaude") }, all, refreshNew},
+		{"directories in the target root", func(t *testing.T, s *refreshState) {
 			for _, d := range []string{"agents", "rules", "commands"} {
 				s.relink(t, ".claude/"+d, ".claude/"+d+"real")
 			}
 		}, all, refreshNew},
-		{"deployed files", false, func(t *testing.T, s *refreshState) {
+		{"deployed files", func(t *testing.T, s *refreshState) {
 			for _, rel := range []string{"agents/rb.md", "rules/ib.md", "commands/cb.md"} {
 				s.relink(t, ".claude/"+rel, "user-"+strings.ReplaceAll(rel, "/", "-"))
 			}
@@ -334,12 +306,11 @@ func TestUninstall_SharedLocalSlot_Symlinks(t *testing.T) {
 			".claude/skills/sb/SKILL.md": refreshNew[".claude/skills/sb/SKILL.md"],
 			".claude/skills/sb/old.txt":  refreshNew[".claude/skills/sb/old.txt"],
 		}},
-		{"skill directory", false, func(t *testing.T, s *refreshState) { s.relink(t, ".claude/skills/sb", "userskill") }, all, refreshNew},
-		{"global skill directory", true, func(t *testing.T, s *refreshState) { s.relink(t, ".claude/skills/sb", "userskill") }, all, refreshNew},
+		{"skill directory", func(t *testing.T, s *refreshState) { s.relink(t, ".claude/skills/sb", "userskill") }, all, refreshNew},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newRefreshState(t, tc.global, false)
+			s := newRefreshState(t, false)
 			tc.links(t, s)
 			s.changeSources(t)
 			c := s.settled(t)
@@ -385,20 +356,17 @@ func TestUninstall_SharedLocalSlot_ValidatesStagedCopy(t *testing.T) {
 		{"apm package and an invalid plugin.json", []string{"apm.yml", "name: dep\nversion: 1.0.0\n", ".apm/skills/sb/SKILL.md", "---\nname: sb\ndescription: d\n---\nbody\n", "plugin.json", "{invalid json"}, true},
 	}
 	for _, scope := range []struct {
-		name          string
-		global, alias bool
-	}{{"project", false, false}, {"alias", false, true}, {"global", true, false}} {
+		name  string
+		alias bool
+	}{{"project", false}, {"alias", true}} {
 		for _, tc := range cases {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
-				s := newRefreshState(t, scope.global, scope.alias)
+				s := newRefreshState(t, scope.alias)
 				mustRemoveAll(t, s.src(""))
 				for i := 0; i < len(tc.files); i += 2 {
 					writeCompileFile(t, s.src(""), tc.files[i], tc.files[i+1])
 				}
 				args := []string{"uninstall", s.a}
-				if scope.global {
-					args = []string{"uninstall", "-g", s.a}
-				}
 				before := treeSnapshot(t, filepath.Dir(s.manifestDir))
 				stdout, stderr, exitCode := runCompileCLI(t, args...)
 				if tc.ok {
@@ -410,9 +378,6 @@ func TestUninstall_SharedLocalSlot_ValidatesStagedCopy(t *testing.T) {
 				want := " > Uninstalling 1 package(s)...\n + _local/dep - found in apm.yml\n" +
 					" x Failed to refresh _local/dep from its declared local path. Check the exact path in apm.yml, run 'apm-go install', and retry.\n" +
 					" x Error uninstalling packages: A surviving local dependency could not be staged. No manifest changes were made.\n"
-				if scope.global {
-					want = " i Uninstalling from user scope (~/.apm/)\n" + want
-				}
 				if exitCode != 1 || stderr != "" || stdout != want {
 					t.Errorf("exit = %d, stderr = %q, stdout:\n%s\nwant:\n%s", exitCode, stderr, stdout, want)
 				}
@@ -438,7 +403,7 @@ func mustRemoveAll(t *testing.T, p string) {
 
 func (s *refreshState) settled(t *testing.T) *settled {
 	t.Helper()
-	c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir, global: s.global}
+	c := &settled{deployRoot: s.deployRoot, manifestDir: s.manifestDir}
 	c.start(t)
 	return c
 }

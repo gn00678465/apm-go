@@ -48,7 +48,7 @@ func symlinkDepProject(t *testing.T) string {
 		"outside/apm.yml":                               "name: dep\nversion: 1.0.0\nmcp:\n  - name: secret-mcp\n    registry: false\n    transport: stdio\n    command: SECRET-MCP-CMD\n",
 		"outside/pkgdir/.apm/agents/p.agent.md":         "SECRET-SUBDIR\n",
 	} {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
 	return dir
 }
@@ -58,10 +58,10 @@ func symlinkDepProject(t *testing.T) string {
 func symlinkDepRepo(t *testing.T, dir string, files, links map[string]string) string {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(dir, "apm.yml")); os.IsNotExist(err) && links["apm.yml"] == "" && files["apm.yml"] == "" {
-		writeGlobalStaleFile(t, filepath.Join(dir, "apm.yml"), "name: dep\nversion: 1.0.0\n")
+		writeTestFile(t, filepath.Join(dir, "apm.yml"), "name: dep\nversion: 1.0.0\n")
 	}
 	for rel, content := range files {
-		writeGlobalStaleFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
 	}
 	for rel, target := range links {
 		link := filepath.Join(dir, filepath.FromSlash(rel))
@@ -82,7 +82,7 @@ func symlinkDepRepo(t *testing.T, dir string, files, links map[string]string) st
 
 func writeSymlinkDepManifest(t *testing.T, deps string) {
 	t.Helper()
-	writeGlobalStaleFile(t, "apm.yml", "name: e\nversion: 1.0.0\ndependencies:\n  apm:\n"+deps)
+	writeTestFile(t, "apm.yml", "name: e\nversion: 1.0.0\ndependencies:\n  apm:\n"+deps)
 }
 
 // writeSymlinkGitDep declares the repository in dir, below the working
@@ -92,14 +92,6 @@ func writeSymlinkGitDep(t *testing.T, dir string) {
 	t.Helper()
 	linkGitRemote(t, ".", dir)
 	writeSymlinkDepManifest(t, "    - acme/"+dir+"\n")
-}
-
-// writeGlobalGitDep declares the repository <root>/.apm/repo in
-// <root>/.apm/apm.yml as the git dependency acme/repo.
-func writeGlobalGitDep(t *testing.T, root string) {
-	t.Helper()
-	linkGitRemote(t, filepath.Join(root, ".apm"), "repo")
-	writeGlobalStaleFile(t, filepath.Join(root, ".apm", "apm.yml"), "name: global\nversion: 0.0.0\ndependencies:\n  apm:\n    - acme/repo\n")
 }
 
 // linkGitRemote makes <base>/acme/<dir> a link to the repository <base>/<dir>,
@@ -388,110 +380,16 @@ func TestInstall_DependencySkillSymlinks(t *testing.T) {
 			t.Errorf("lock hash of .claude/skills/s/ref.md = %q", got)
 		}
 	})
-	t.Run("global", func(t *testing.T) {
-		home := symlinkDepGlobal(t)
-		symlinkDepSkillRepo(t, filepath.Join(home, ".apm", "repo"))
-		writeGlobalGitDep(t, home)
-
-		mustRun(t, "install", "--global", "--target", "claude")
-
-		modules := filepath.Join(home, ".apm", "apm_modules", "acme", "repo")
-		for link, want := range map[string]string{
-			".claude/skills/linked": filepath.Join(modules, "realskills", "linked"),
-			".claude/skills/s":      filepath.Join(modules, "skills", "s"),
-		} {
-			if got, err := os.Readlink(filepath.Join(home, link)); err != nil || got != want {
-				t.Errorf("%s -> %q (%v), want -> %q", link, got, err, want)
-			}
-		}
-		if got := readText(t, filepath.Join(home, ".claude/skills/s/ref.md")); got != "reference\n" {
-			t.Errorf(".claude/skills/s/ref.md = %q", got)
-		}
-		dep := subdirLockEntry(t, filepath.Join(home, ".apm"), "acme/repo")
-		want := map[string]string{
-			".claude/skills/linked/SKILL.md": sha256Of(symlinkDepSkill),
-			".claude/skills/s/SKILL.md":      sha256Of("---\nname: s\ndescription: d\n---\ns\n"),
-			".claude/skills/s/ref.md":        sha256Of("reference\n"),
-		}
-		for p, h := range want {
-			if dep.DeployedHashes[p] != h {
-				t.Errorf("lock hash of %s = %q, want %q", p, dep.DeployedHashes[p], h)
-			}
-		}
-		if len(dep.DeployedHashes) != len(want) {
-			t.Errorf("lock hashes %v, want the files of %v", dep.DeployedHashes, want)
-		}
-	})
-	for _, global := range []bool{false, true} {
-		name := "outside copy"
-		if global {
-			name = "outside global"
-		}
-		t.Run(name, func(t *testing.T) {
-			dir := symlinkDepProject(t)
-			root, repo, args := dir, "repo", []string{"install", "--target", "claude"}
-			if global {
-				root = symlinkDepGlobalIn(t, dir)
-				repo = filepath.Join(root, ".apm", "repo")
-				writeGlobalGitDep(t, root)
-				args = []string{"install", "--global", "--target", "claude"}
-			} else {
-				writeSymlinkGitDep(t, "repo")
-			}
-			secret := filepath.Join(dir, "outside", "secret.txt")
-			symlinkDepRepo(t, repo, map[string]string{"skills/real/SKILL.md": "---\nname: real\ndescription: d\n---\nr\n"},
-				map[string]string{"skills/real/secret.txt": secret})
-
-			assertFailsBeforeWriting(t, root,
-				" x deploy: dependency acme/repo: symlink skills/real/secret.txt resolves to "+secret+", outside the package", args...)
-		})
-	}
-}
-
-// symlinkDepGlobal makes a project like symlinkDepProject and a HOME for
-// --global inside it, and returns HOME.
-func symlinkDepGlobal(t *testing.T) string {
-	t.Helper()
-	return symlinkDepGlobalIn(t, symlinkDepProject(t))
-}
-
-func symlinkDepGlobalIn(t *testing.T, dir string) string {
-	t.Helper()
-	home := filepath.Join(dir, "home")
-	if err := os.MkdirAll(filepath.Join(home, ".apm"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	setTestHome(t, home)
-	return home
-}
-
-// Test 6: --global, investigation table A, and an in-package agent symlink,
-// whose deployed symlink leads to the file it points at.
-func TestInstall_GlobalDependencySymlinks(t *testing.T) {
-	t.Run("outside", func(t *testing.T) {
+	t.Run("outside copy", func(t *testing.T) {
 		dir := symlinkDepProject(t)
-		home := symlinkDepGlobalIn(t, dir)
-		outer := filepath.Join(dir, "outside", "outer.agent.md")
-		symlinkDepRepo(t, filepath.Join(home, ".apm", "repo"), map[string]string{"agents/oracle.agent.md": symlinkDepAgent},
-			map[string]string{".apm/agents/outer.agent.md": outer})
-		writeGlobalGitDep(t, home)
+		root, repo, args := dir, "repo", []string{"install", "--target", "claude"}
+		writeSymlinkGitDep(t, "repo")
+		secret := filepath.Join(dir, "outside", "secret.txt")
+		symlinkDepRepo(t, repo, map[string]string{"skills/real/SKILL.md": "---\nname: real\ndescription: d\n---\nr\n"},
+			map[string]string{"skills/real/secret.txt": secret})
 
-		assertFailsBeforeWriting(t, home,
-			" x deploy: dependency acme/repo: symlink .apm/agents/outer.agent.md resolves to "+outer+", outside the package",
-			"install", "--global", "--target", "claude")
-	})
-	t.Run("in package", func(t *testing.T) {
-		home := symlinkDepGlobal(t)
-		symlinkDepRepo(t, filepath.Join(home, ".apm", "repo"), map[string]string{"agents/oracle.agent.md": symlinkDepAgent},
-			map[string]string{".apm/agents/inpkg.agent.md": "../../agents/oracle.agent.md"})
-		writeGlobalGitDep(t, home)
-
-		mustRun(t, "install", "--global", "--target", "claude")
-
-		want := filepath.Join(home, ".apm", "apm_modules", "acme", "repo", "agents", "oracle.agent.md")
-		if got, err := os.Readlink(filepath.Join(home, ".claude", "agents", "inpkg.md")); err != nil || got != want {
-			t.Errorf(".claude/agents/inpkg.md -> %q (%v), want -> %q", got, err, want)
-		}
+		assertFailsBeforeWriting(t, root,
+			" x deploy: dependency acme/repo: symlink skills/real/secret.txt resolves to "+secret+", outside the package", args...)
 	})
 }
 
@@ -623,7 +521,7 @@ func TestCompile_DependencySymlinks(t *testing.T) {
 		dir := symlinkDepProject(t)
 		writeSymlinkGitDep(t, "repo")
 		target := filepath.Join(dir, "outside", "apmdir")
-		writeGlobalStaleFile(t, "apm_modules/acme/repo/apm.yml", "name: dep\nversion: 1.0.0\n")
+		writeTestFile(t, "apm_modules/acme/repo/apm.yml", "name: dep\nversion: 1.0.0\n")
 		if err := os.Symlink(target, filepath.Join("apm_modules", "acme", "repo", ".apm")); err != nil {
 			t.Fatal(err)
 		}
@@ -636,8 +534,8 @@ func TestCompile_DependencySymlinks(t *testing.T) {
 	t.Run("in package", func(t *testing.T) {
 		compileOutside(t, symlinkDepProject(t))
 		writeSymlinkGitDep(t, "repo")
-		writeGlobalStaleFile(t, "apm_modules/acme/repo/apm.yml", "name: dep\nversion: 1.0.0\n")
-		writeGlobalStaleFile(t, "apm_modules/acme/repo/docs/c.instructions.md", "IN-PACKAGE-INSTRUCTION\n")
+		writeTestFile(t, "apm_modules/acme/repo/apm.yml", "name: dep\nversion: 1.0.0\n")
+		writeTestFile(t, "apm_modules/acme/repo/docs/c.instructions.md", "IN-PACKAGE-INSTRUCTION\n")
 		if err := os.MkdirAll(filepath.Join("apm_modules", "acme", "repo", ".apm", "instructions"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -683,7 +581,7 @@ func TestInstall_FrozenDependencySymlinkOutsideFails(t *testing.T) {
 	lock = strings.ReplaceAll(lock, cleanTree, escapingTree)
 	lock = strings.Replace(lock, "  deployed_files:\n", "  deployed_files:\n  - .claude/agents/outer.md\n", 1)
 	lock = strings.Replace(lock, "  deployed_file_hashes:\n", "  deployed_file_hashes:\n    .claude/agents/outer.md: sha256:"+strings.Repeat("0", 64)+"\n", 1)
-	writeGlobalStaleFile(t, "apm.lock.yaml", lock)
+	writeTestFile(t, "apm.lock.yaml", lock)
 	if err := os.Remove(filepath.Join(".claude", "agents", "plain.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +600,7 @@ func TestInstall_FrozenDependencySymlinkOutsideFails(t *testing.T) {
 // deployed wherever it leads, and compile leaves a symlinked instruction out.
 func TestInstall_LocalContentSymlinksUnchanged(t *testing.T) {
 	dir := symlinkDepProject(t)
-	writeGlobalStaleFile(t, "apm.yml", "name: e\nversion: 1.0.0\n")
+	writeTestFile(t, "apm.yml", "name: e\nversion: 1.0.0\n")
 	for name, target := range map[string]string{
 		"outer.agent.md":        filepath.Join(dir, "outside", "outer.agent.md"),
 		"outer.instructions.md": filepath.Join(dir, "outside", "outer.instructions.md"),
@@ -716,7 +614,7 @@ func TestInstall_LocalContentSymlinksUnchanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeGlobalStaleFile(t, ".apm/instructions/own.instructions.md", "OWN-INSTRUCTION\n")
+	writeTestFile(t, ".apm/instructions/own.instructions.md", "OWN-INSTRUCTION\n")
 
 	mustRun(t, "install", "--target", "claude")
 	if got := readText(t, ".claude/agents/outer.md"); got != "SECRET-AGENT\n" {

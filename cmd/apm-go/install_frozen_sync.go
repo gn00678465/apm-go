@@ -57,9 +57,7 @@ func checkFrozenManifestSync(deps []*manifest.DependencyReference, lock *lockfil
 	for _, r := range reasons {
 		ux.Plain(os.Stdout, "%s", r)
 	}
-	// The Oracle's tip names `apm install` and `--root DIR or --global`;
-	// apm-go has no --root.
-	ux.Info(os.Stdout, "Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options, including --global if specified.")
+	ux.Info(os.Stdout, "Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options.")
 	return withSilentExitCode(1, errors.New("--frozen: apm.lock.yaml is out of sync with apm.yml:\n"+strings.Join(reasons, "\n")))
 }
 

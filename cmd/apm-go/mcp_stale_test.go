@@ -61,7 +61,7 @@ func staleMCPInstall(t *testing.T, targetFlag, deployDir string) (string, error)
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	var err error
 	out := captureStdout(t, func() {
-		err = runInstall(deps, false, false, targetFlag, deployDir, nil, nil)
+		err = runInstall(deps, false, false, targetFlag, nil, nil)
 	})
 	return out, err
 }
@@ -230,7 +230,7 @@ func TestUpdate_StaleMCP_ServerRemoved(t *testing.T) {
 	staleMCPServerRemovedProject(t)
 	deps := &installDeps{tags: &mockInstallTagLister{}, loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
 	out := captureStdout(t, func() {
-		if err := runUpdate(deps, false, true, "", false, ""); err != nil {
+		if err := runUpdate(deps, false, true, "", false); err != nil {
 			t.Errorf("update: %v", err)
 		}
 	})
@@ -284,37 +284,6 @@ func TestInstall_StaleMCP_DependencyServerRemoved(t *testing.T) {
 	}
 	if strings.Contains(readStaleMCPFile(t, ".mcp.json"), "depsrv") {
 		t.Error(".mcp.json still has depsrv")
-	}
-}
-
-func TestInstall_StaleMCP_Global(t *testing.T) {
-	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	home := t.TempDir()
-	chdirTemp(t)
-	writeStaleMCPFile(t, "apm.yml", staleMCPManifest("claude, codex", "foo-mcp", "keep"))
-	mustStaleMCPInstall(t, "", home)
-	mcpJSON := filepath.Join(home, ".mcp.json")
-	codex := filepath.Join(home, ".codex", "config.toml")
-	if !strings.Contains(readStaleMCPFile(t, codex), "foo-mcp") {
-		t.Fatal("first install did not configure codex under HOME")
-	}
-
-	writeStaleMCPFile(t, "apm.yml", staleMCPManifest("claude", "keep"))
-	out := mustStaleMCPInstall(t, "", home)
-	want := " + Removed stale MCP server 'foo-mcp' from Codex CLI config\n" +
-		" + Removed stale MCP server 'keep' from Codex CLI config\n" +
-		" i Removed stale MCP server 'foo-mcp' from .mcp.json"
-	if got := staleMCPLines(out); got != want {
-		t.Errorf("removal lines:\n%s\nwant:\n%s", got, want)
-	}
-	if got := readStaleMCPFile(t, codex); strings.Contains(got, "foo-mcp") || strings.Contains(got, "keep") {
-		t.Errorf("%s still has a server:\n%s", codex, got)
-	}
-	if got := readStaleMCPFile(t, mcpJSON); strings.Contains(got, "foo-mcp") || !strings.Contains(got, "keep") {
-		t.Errorf("%s:\n%s", mcpJSON, got)
-	}
-	if _, err := os.Stat(".mcp.json"); !os.IsNotExist(err) {
-		t.Errorf("a --global install wrote the project's .mcp.json: %v", err)
 	}
 }
 

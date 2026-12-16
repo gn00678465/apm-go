@@ -150,9 +150,6 @@ type blockFiles struct {
 	rootSkill  *deploy.RootSkill
 	// unmanaged are the paths the deploy left to the user.
 	unmanaged []string
-	// global is a --global install, which links or copies an antigravity
-	// instruction and does not write it as a rule.
-	global bool
 }
 
 // printSummaryLines prints the lines of one package of the install summary
@@ -259,7 +256,7 @@ func printSummaryLines(b blockFiles, before map[string]string, verbose bool) int
 			"instructions": "instruction(s)", "hooks": "hook(s)", "files": "file(s)"}[kind]
 		// The Oracle names the kind after the last target with work, a rule
 		// format being rule(s) (install/services.py:105-110).
-		if last := names[len(names)-1]; kind == "instructions" && (last == "claude" || last == "antigravity" && !b.global) {
+		if last := names[len(names)-1]; kind == "instructions" && (last == "claude" || last == "antigravity") {
 			label = "rule(s)"
 		}
 		phrase := fmt.Sprintf("%d %s adopted", adopted, label)

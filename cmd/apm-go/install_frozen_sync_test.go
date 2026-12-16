@@ -24,7 +24,7 @@ dependencies:
 // the Oracle's tip as apm-go words it.
 func TestFrozenInstall_ManifestOutOfSync(t *testing.T) {
 	const head = " x --frozen: apm.lock.yaml is out of sync with apm.yml.\n"
-	const tip = " i Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options, including --global if specified.\n"
+	const tip = " i Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options.\n"
 	pkg := "    - git: https://127.0.0.1/o/pkg.git\n"
 	skill := "    - git: https://127.0.0.1/o/skill.git\n"
 	cases := []struct {
@@ -60,7 +60,7 @@ func TestFrozenInstall_ManifestOutOfSync(t *testing.T) {
 			spy := &spyLoader{}
 			var err error
 			out := captureInstallStdout(t, func() {
-				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: spy, allowInsecure: true}, true, false, "", "", nil, nil)
+				err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: spy, allowInsecure: true}, true, false, "", nil, nil)
 			})
 			if exitCodeOf(err) != 1 {
 				t.Fatalf("exit code %d (%v), want 1", exitCodeOf(err), err)
@@ -89,7 +89,7 @@ func TestFrozenInstall_ManifestInSync(t *testing.T) {
 	os.WriteFile("apm.lock.yaml", []byte(frozenSyncLock), 0o644)
 	var err error
 	out := captureInstallStdout(t, func() {
-		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &spyLoader{}}, true, false, "", "", nil, nil)
+		err = runInstall(&installDeps{tags: &mockInstallTagLister{}, loader: &spyLoader{}}, true, false, "", nil, nil)
 	})
 	if strings.Contains(out, "out of sync") {
 		t.Errorf("refused a manifest the lock pins:\n%s (%v)", out, err)

@@ -1,15 +1,8 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"maps"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -250,13 +243,6 @@ func TestIssue125_MultipleHarnessesNotRefused(t *testing.T) {
 			t.Errorf("exit %d, stdout:\n%s", code, stdout)
 		}
 	})
-	t.Run("--global", func(t *testing.T) {
-		s := newI125Scope(t)
-		s.mkdirs(t, s.home, ".claude", ".codex")
-		if stdout, _, code := run125(t, "install", "-g", s.dep); code != 0 {
-			t.Errorf("exit %d, stdout:\n%s", code, stdout)
-		}
-	})
 	t.Run(".github/prompts/ alone detects copilot", func(t *testing.T) {
 		s := newI125Scope(t)
 		s.mkdirs(t, s.proj, ".github/prompts")
@@ -271,267 +257,6 @@ func TestIssue125_MultipleHarnessesNotRefused(t *testing.T) {
 		s.manifest(t, "", s.dep)
 		if stdout, _, code := run125(t, "install"); code != 2 || !strings.Contains(stdout, " x no deployment target detected") {
 			t.Errorf("exit %d, stdout:\n%s", code, stdout)
-		}
-	})
-}
-
-// The user scope detects its targets by the user-scope roots of HOME, else
-// copilot (measured, issue125 glob1-or/d1-d8).
-func TestIssue125_UserScopeDetection(t *testing.T) {
-	cases := []struct {
-		name     string
-		homeDirs []string
-		projDirs []string
-		want     []string // the target roots of the lock's paths, sorted
-	}{
-		{"claude and codex", []string{".claude", ".codex"}, nil, []string{".agents", ".claude", ".codex"}},
-		{"claude", []string{".claude"}, nil, []string{".claude"}},
-		{"marker in the current directory", nil, []string{".claude"}, []string{".agents", ".copilot"}},
-		{"nothing", nil, nil, []string{".agents", ".copilot"}},
-		{"copilot and opencode", []string{".copilot", ".config/opencode"}, nil, []string{".agents", ".config", ".copilot"}},
-		{"old roots", []string{".github", ".opencode"}, nil, []string{".agents", ".copilot"}},
-		{"claude and gemini", []string{".claude", ".gemini"}, nil, []string{".claude"}},
-		{"~/.apm/.claude", []string{".apm/.claude"}, nil, []string{".agents", ".copilot"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s := newI125Scope(t)
-			s.mkdirs(t, s.home, c.homeDirs...)
-			s.mkdirs(t, s.proj, c.projDirs...)
-			if stdout, _, code := run125(t, "install", "-g", s.dep); code != 0 {
-				t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-			}
-			roots := map[string]bool{}
-			for _, f := range i125Deployed(t, filepath.Join(s.home, ".apm", "apm.lock.yaml"))["_local/dep"] {
-				roots[strings.SplitN(f, "/", 2)[0]] = true
-			}
-			if got := slices.Sorted(maps.Keys(roots)); !slices.Equal(got, c.want) {
-				t.Errorf("target roots %v, want %v", got, c.want)
-			}
-		})
-	}
-}
-
-// The user-scope paths of copilot and opencode (measured, issue125
-// glob1-or/g68/1.glock); a project keeps its paths (proj2-or/t1).
-func TestIssue125_UserScopePaths(t *testing.T) {
-	s := newI125Scope(t)
-	if stdout, _, code := run125(t, "install", "-g", s.dep, "--target", "claude,opencode,copilot"); code != 0 {
-		t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-	}
-	want := []string{
-		".agents/skills/sk-dep", ".agents/skills/sk-dep/SKILL.md",
-		".claude/agents/ag-dep.md", ".claude/commands/p-dep.md", ".claude/rules/r-dep.md", ".claude/skills/sk-dep", ".claude/skills/sk-dep/SKILL.md",
-		".config/opencode/agents/ag-dep.md", ".config/opencode/commands/p-dep.md", ".config/opencode/skills/sk-dep", ".config/opencode/skills/sk-dep/SKILL.md",
-		".copilot/agents/ag-dep.agent.md", ".copilot/hooks/dep-h.json", ".copilot/instructions/r-dep.instructions.md", ".copilot/prompts/p-dep.prompt.md",
-	}
-	if got := i125Deployed(t, filepath.Join(s.home, ".apm", "apm.lock.yaml"))["_local/dep"]; !slices.Equal(got, want) {
-		t.Errorf("deployed_files:\n%v\nwant:\n%v", got, want)
-	}
-	for _, rel := range []string{".github", ".opencode"} {
-		assertNoFile(t, filepath.Join(s.home, rel))
-	}
-
-	p := newI125Scope(t)
-	if _, _, code := run125(t, "install", p.dep, "--target", "copilot,opencode"); code != 0 {
-		t.Fatal("project install failed")
-	}
-	for _, rel := range []string{".github/agents/ag-dep.agent.md", ".opencode/agents/ag-dep.md", ".agents/skills/sk-dep/SKILL.md"} {
-		if !i125Exists(filepath.Join(p.proj, filepath.FromSlash(rel))) {
-			t.Errorf("project %s not deployed", rel)
-		}
-	}
-}
-
-func legacyGlobalLock(t *testing.T, s i125Scope) {
-	t.Helper()
-	lockPath := filepath.Join(s.home, ".apm", "apm.lock.yaml")
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock := strings.NewReplacer(".copilot/", ".github/", ".config/opencode/skills/", "", ".config/opencode/", ".opencode/").Replace(string(data))
-	// The opencode skill lines became "sk-dep" lines; drop them, its
-	// .agents/skills record is already there.
-	var kept []string
-	for _, l := range strings.Split(lock, "\n") {
-		if !strings.Contains(l, " sk-dep") || strings.Contains(l, "skills/sk-dep") {
-			kept = append(kept, l)
-		}
-	}
-	if err := os.WriteFile(lockPath, []byte(strings.Join(kept, "\n")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, rel := range []string{".copilot", ".config"} {
-		if err := os.RemoveAll(filepath.Join(s.home, rel)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	src := filepath.Join(s.home, ".apm", "apm_modules", "_local", "dep")
-	for link, target := range map[string]string{
-		".github/agents/ag-dep.agent.md":             ".apm/agents/ag-dep.agent.md",
-		".github/instructions/r-dep.instructions.md": ".apm/instructions/r-dep.instructions.md",
-		".github/prompts/p-dep.prompt.md":            ".apm/prompts/p-dep.prompt.md",
-		".github/hooks/dep-h.json":                   "hooks/h.json",
-		".opencode/agents/ag-dep.md":                 ".apm/agents/ag-dep.agent.md",
-	} {
-		at := filepath.Join(s.home, filepath.FromSlash(link))
-		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(src, filepath.FromSlash(target)), at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeCompileFile(t, s.home, ".opencode/commands/p-dep.md", readFileString(t, filepath.Join(s.home, ".claude", "commands", "p-dep.md")))
-}
-
-// The first install -g after the upgrade removes what an earlier apm-go
-// deployed below ~/.github and ~/.opencode (measured with main and v0.4.1
-// locks, issue125 new1/upg-main and upg-v041 g1, g3, g5, g6).
-func TestIssue125_UserScopeUpgrade(t *testing.T) {
-	setup := func(t *testing.T) i125Scope {
-		s := newI125Scope(t)
-		setSymlinkProbe(t, true)
-		if stdout, _, code := run125(t, "install", "-g", s.dep, "--target", "claude,opencode,copilot"); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		legacyGlobalLock(t, s)
-		return s
-	}
-	legacy := func(files []string) []string {
-		var out []string
-		for _, f := range files {
-			if strings.HasPrefix(f, ".github/") || strings.HasPrefix(f, ".opencode/") {
-				out = append(out, f)
-			}
-		}
-		return out
-	}
-	t.Run("same targets", func(t *testing.T) {
-		s := setup(t)
-		stdout, _, code := run125(t, "install", "-g")
-		if code != 0 || !strings.Contains(stdout, " i Cleaned 6 stale files from ") {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		for _, rel := range []string{".github", ".opencode"} {
-			assertNoFile(t, filepath.Join(s.home, rel))
-		}
-		files := i125Deployed(t, filepath.Join(s.home, ".apm", "apm.lock.yaml"))["_local/dep"]
-		if l := legacy(files); len(l) > 0 || !slices.Contains(files, ".copilot/agents/ag-dep.agent.md") {
-			t.Errorf("deployed_files %v", files)
-		}
-		if _, _, code := run125(t, "install", "-g", "--frozen"); code != 0 {
-			t.Errorf("frozen after the upgrade: exit %d", code)
-		}
-	})
-	t.Run("copilot and opencode taken out", func(t *testing.T) {
-		s := setup(t)
-		writeCompileFile(t, s.home, ".apm/apm.yml", strings.NewReplacer("  - copilot\n", "", "  - opencode\n", "").Replace(readFileString(t, filepath.Join(s.home, ".apm", "apm.yml"))))
-		if stdout, _, code := run125(t, "install", "-g"); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		for _, rel := range []string{".github", ".opencode", ".copilot"} {
-			assertNoFile(t, filepath.Join(s.home, rel))
-		}
-	})
-	t.Run("a file the user changed stays", func(t *testing.T) {
-		s := setup(t)
-		at := filepath.Join(s.home, ".github", "agents", "ag-dep.agent.md")
-		if err := os.Remove(at); err != nil {
-			t.Fatal(err)
-		}
-		writeCompileFile(t, s.home, ".github/agents/ag-dep.agent.md", "mine\n")
-		stdout, stderr, code := run125(t, "install", "-g")
-		if code != 0 || !strings.Contains(stdout+stderr, `keeping ".github/agents/ag-dep.agent.md": modified since deploy`) {
-			t.Fatalf("exit %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-		}
-		if readFileString(t, at) != "mine\n" {
-			t.Error("the user's file changed")
-		}
-	})
-	t.Run("frozen with the old files gone", func(t *testing.T) {
-		s := setup(t)
-		for _, rel := range []string{".github", ".opencode"} {
-			if err := os.RemoveAll(filepath.Join(s.home, rel)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		stdout, _, code := run125(t, "install", "-g", "--frozen")
-		if code != 1 || !strings.Contains(stdout, "observed <missing>") {
-			t.Errorf("exit %d, stdout:\n%s\nwant exit 1 and a <missing> violation", code, stdout)
-		}
-	})
-}
-
-// User-scope MCP (measured, issue125 gmcp-or).
-func TestIssue125_UserScopeMCP(t *testing.T) {
-	mcpArgs := func(target string) []string {
-		return []string{"install", "-g", "--mcp", "srv", "--target", target, "--", "echo", "hi"}
-	}
-	t.Run("copilot", func(t *testing.T) {
-		s := newI125Scope(t)
-		const old = "{\"mcpServers\":{\"old\":{\"type\":\"local\",\"command\":\"x\"}}}\n"
-		writeCompileFile(t, s.home, ".github/mcp-config.json", old)
-		if stdout, _, code := run125(t, mcpArgs("copilot")...); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		if got := readFileString(t, filepath.Join(s.home, ".copilot", "mcp-config.json")); !strings.Contains(got, `"srv"`) {
-			t.Errorf("~/.copilot/mcp-config.json:\n%s", got)
-		}
-		if got := readFileString(t, filepath.Join(s.home, ".github", "mcp-config.json")); got != old {
-			t.Errorf("~/.github/mcp-config.json changed:\n%s", got)
-		}
-	})
-	for _, target := range []string{"opencode", "agent-skills"} {
-		t.Run(target+" refused", func(t *testing.T) {
-			s := newI125Scope(t)
-			stdout, stderr, code := run125(t, mcpArgs(target)...)
-			want := "Usage: apm-go install [packages...] [flags]\nTry 'apm-go install --help' for help.\n\nError: Selected targets are unavailable for user-scope MCP installation (" +
-				target + "; source: --target flag); choose a global-capable --target or omit --global\n"
-			if code != 2 || stderr != want || stdout != "" {
-				t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s\nwant exit 2 and stderr:\n%s", code, stdout, stderr, want)
-			}
-			assertNoFile(t, filepath.Join(s.home, ".apm", "apm.yml"))
-		})
-	}
-	t.Run("claude,opencode", func(t *testing.T) {
-		s := newI125Scope(t)
-		stdout, _, code := run125(t, mcpArgs("claude,opencode")...)
-		if code != 0 || !strings.HasPrefix(stdout, " ! Skipped workspace-only runtimes at user scope: opencode -- omit --global to install these\n") ||
-			!strings.Contains(stdout, " i Targeting specific runtime: claude\n") {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		if m := readFileString(t, filepath.Join(s.home, ".apm", "apm.yml")); !strings.Contains(m, "targets:\n- claude\ndependencies:") {
-			t.Errorf("~/.apm/apm.yml:\n%s", m)
-		}
-		assertNoFile(t, filepath.Join(s.home, "opencode.json"))
-	})
-	t.Run("all", func(t *testing.T) {
-		newI125Scope(t)
-		stdout, _, code := run125(t, mcpArgs("all")...)
-		if code != 0 || !strings.Contains(stdout, " ! Skipped workspace-only runtimes at user scope: opencode, vscode -- omit --global to install these\n") ||
-			!strings.Contains(stdout, " i Targeting specific runtimes: claude, codex\n") {
-			t.Errorf("exit %d, stdout:\n%s", code, stdout)
-		}
-	})
-	t.Run("targets of apm.yml", func(t *testing.T) {
-		s := newI125Scope(t)
-		writeCompileFile(t, s.home, ".apm/apm.yml", "name: g\nversion: 1.0.0\ntargets: [claude, opencode]\ndependencies:\n  mcp:\n    - name: srv\n      registry: false\n      transport: stdio\n      command: echo\n      args: [hi]\n")
-		stdout, _, code := run125(t, "install", "-g")
-		if code != 0 || !strings.Contains(stdout, " i Targeting declared targets from apm.yml: claude, opencode\n ! Skipped workspace-only runtimes at user scope: opencode -- omit --global to install these\n") ||
-			!strings.Contains(stdout, "|     +- Configuring for Claude...\n") {
-			t.Errorf("exit %d, stdout:\n%s", code, stdout)
-		}
-	})
-	t.Run("project opencode unchanged", func(t *testing.T) {
-		s := newI125Scope(t)
-		s.manifest(t, "")
-		if stdout, _, code := run125(t, "install", "--mcp", "srv", "--target", "opencode", "--", "echo", "hi"); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		if !i125Exists(filepath.Join(s.proj, "opencode.json")) {
-			t.Error("opencode.json not written")
 		}
 	})
 }
@@ -672,202 +397,56 @@ func TestIssue125_InstallPackageDeploysItAlone(t *testing.T) {
 	})
 }
 
-// A kept directory that leaves a cached git or registry package's lock entry
-// without paths is counted in the last line (issue #125 comment 6230746037;
-// issue125 keptgit-go, keptreg-go).
-func TestIssue125_KeptDirectoryLastLine(t *testing.T) {
-	keep := func(t *testing.T, s i125Scope, skill string) {
-		t.Helper()
-		at := filepath.Join(s.home, ".claude", "skills", skill)
-		if err := os.Remove(at); err != nil {
-			t.Fatal(err)
+func TestIssue125_ProjectPathsOfCopilotAndOpencode(t *testing.T) {
+	for _, atHome := range []bool{false, true} {
+		name := "project"
+		if atHome {
+			name = "project at HOME"
 		}
-		writeCompileFile(t, at, "SKILL.md", "mine\n")
-	}
-	check := func(t *testing.T) {
-		t.Helper()
-		if stdout, _, _ := run125(t, "install", "-g"); !strings.HasSuffix(stdout, " + Installed 1 APM dependency in <t>s.\n") {
-			t.Errorf("second install -g, stdout:\n%s", stdout)
-		}
-		if stdout, _, _ := run125(t, "install", "-g"); !strings.HasSuffix(stdout, " i No changes -- install state already up to date in <t>s.\n") {
-			t.Errorf("third install -g, stdout:\n%s", stdout)
-		}
-	}
-	t.Run("git", func(t *testing.T) {
-		s := newI125Scope(t)
-		setSymlinkProbe(t, true)
-		useLocalGitRemotes(t)
-		summaryGitRepo(t, filepath.Join(s.home, ".apm", "o", "gpkg"), map[string]string{
-			"apm.yml": "name: gpkg\nversion: 1.0.0\n", ".apm/skills/sk-gpkg/SKILL.md": "---\nname: sk-gpkg\ndescription: d\n---\nskill\n",
-			".apm/agents/ag.agent.md": "---\ndescription: a\n---\nagent\n"}, "v1.0.0")
-		writeCompileFile(t, s.home, ".apm/apm.yml", "name: g\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - o/gpkg#v1.0.0\n")
-		if stdout, _, code := run125(t, "install", "-g"); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		keep(t, s, "sk-gpkg")
-		check(t)
-	})
-	t.Run("registry", func(t *testing.T) {
-		s := newI125Scope(t)
-		setSymlinkProbe(t, true)
-		enableRegistries(t)
-		archive := summaryTarGz(t, map[string]string{"apm.yml": "name: sample\nversion: 1.0.0\n",
-			".apm/skills/probe/SKILL.md": "---\nname: probe\ndescription: d\n---\nprobe\n", ".apm/agents/ag.agent.md": "---\ndescription: a\n---\nagent\n"})
-		sum := sha256.Sum256(archive)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case strings.HasSuffix(r.URL.Path, "/versions"):
-				fmt.Fprintf(w, `{"package":"acme/sample","versions":[{"version":"1.0.0","digest":"sha256:%s","published_at":"2026-01-01T00:00:00Z"}]}`, hex.EncodeToString(sum[:]))
-			case strings.HasSuffix(r.URL.Path, "/download"):
-				w.Write(archive)
-			default:
-				http.Error(w, "nf", http.StatusNotFound)
+		t.Run(name, func(t *testing.T) {
+			p := newI125Scope(t)
+			if atHome {
+				setTestHome(t, p.proj)
 			}
-		}))
-		t.Cleanup(srv.Close)
-		writeCompileFile(t, s.home, ".apm/apm.yml", "name: g\nversion: 1.0.0\ntargets: [claude]\nregistries:\n  local:\n    url: "+srv.URL+
-			"\n    insecure: true\n  default: local\ndependencies:\n  apm:\n    - id: acme/sample\n      version: 1.0.0\n")
-		if stdout, _, code := run125(t, "install", "-g"); code != 0 {
-			t.Fatalf("exit %d, stdout:\n%s", code, stdout)
-		}
-		keep(t, s, "probe")
-		check(t)
-	})
-}
-
-// ~/.config/opencode is a target root and ~/.config is not: the cleanups and
-// uninstall -g leave ~/.config and what other tools keep there, also when it
-// is empty, and write through a ~/.config/opencode linked into HOME or out
-// of it (owner ruling, issue #125, step 11).
-func TestIssue125_ConfigDirIsTheUsers(t *testing.T) {
-	others := []string{".config/other/settings.json", ".config/opencode/opencode.json"}
-	for _, link := range []string{"", "inside", "outside"} {
-		t.Run("opencode root "+cmp125(link, "a directory"), func(t *testing.T) {
-			s := newI125Scope(t)
-			for _, rel := range others {
-				writeCompileFile(t, s.home, rel, "user\n")
+			if stdout, _, code := run125(t, "install", p.dep, "--target", "copilot,opencode"); code != 0 {
+				t.Fatalf("project install failed: exit %d, stdout:\n%s", code, stdout)
 			}
-			s.mkdirs(t, s.home, ".config/empty-tool")
-			real := filepath.Join(s.home, ".config", "opencode")
-			if link != "" {
-				real = filepath.Join(s.home, "dotfiles", "opencode")
-				if link == "outside" {
-					real = filepath.Join(s.root, "elsewhere", "opencode")
-				}
-				if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(filepath.Join(s.home, ".config", "opencode"), real); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(real, filepath.Join(s.home, ".config", "opencode")); err != nil {
-					t.Fatal(err)
+			for _, rel := range []string{".github/agents/ag-dep.agent.md", ".opencode/agents/ag-dep.md", ".agents/skills/sk-dep/SKILL.md"} {
+				if !i125Exists(filepath.Join(p.proj, filepath.FromSlash(rel))) {
+					t.Errorf("project %s not deployed", rel)
 				}
 			}
-			setSymlinkProbe(t, true)
-			if stdout, _, code := run125(t, "install", "-g", s.dep, "--target", "opencode,claude"); code != 0 {
-				t.Fatalf("install -g: exit %d, stdout:\n%s", code, stdout)
-			}
-			if !i125Exists(filepath.Join(real, "agents", "ag-dep.md")) {
-				t.Fatalf("agent not deployed into %s", real)
-			}
-			// The stale cleanup of opencode's files once targets: drops it.
-			writeCompileFile(t, s.home, ".apm/apm.yml", strings.Replace(readFileString(t, filepath.Join(s.home, ".apm", "apm.yml")), "  - opencode\n", "", 1))
-			if stdout, _, code := run125(t, "install", "-g"); code != 0 {
-				t.Fatalf("second install -g: exit %d, stdout:\n%s", code, stdout)
-			}
-			assertNoFile(t, filepath.Join(real, "agents", "ag-dep.md"))
-			if stdout, _, code := run125(t, "uninstall", "-g", s.dep); code != 0 {
-				t.Fatalf("uninstall -g: exit %d, stdout:\n%s", code, stdout)
-			}
-			for _, rel := range []string{others[0], ".config/empty-tool", ".config"} {
-				if !i125Exists(filepath.Join(s.home, filepath.FromSlash(rel))) {
-					t.Errorf("%s removed", rel)
+			for _, f := range i125Deployed(t, filepath.Join(p.proj, "apm.lock.yaml"))["_local/dep"] {
+				if strings.HasPrefix(f, ".copilot/") || strings.HasPrefix(f, ".config/") {
+					t.Errorf("project lock records %s", f)
 				}
 			}
-			if got := readFileString(t, filepath.Join(real, "opencode.json")); got != "user\n" {
-				t.Errorf("opencode.json = %q", got)
-			}
-			if link != "" {
-				if fi, err := os.Lstat(filepath.Join(s.home, ".config", "opencode")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-					t.Errorf("~/.config/opencode is no longer the user's symlink (err %v)", err)
-				}
+			for _, rel := range []string{".copilot", ".config"} {
+				assertNoFile(t, filepath.Join(p.proj, rel))
 			}
 		})
 	}
-	t.Run("an empty ~/.config stays", func(t *testing.T) {
-		s := newI125Scope(t)
-		s.mkdirs(t, s.home, ".config")
-		if _, _, code := run125(t, "install", "-g", s.dep, "--target", "opencode"); code != 0 {
-			t.Fatal("install -g failed")
-		}
-		if _, _, code := run125(t, "uninstall", "-g", s.dep); code != 0 {
-			t.Fatal("uninstall -g failed")
-		}
-		if !i125Exists(filepath.Join(s.home, ".config")) {
-			t.Error("~/.config removed")
-		}
-	})
 }
 
-func cmp125(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return "linked " + a
-}
-
-// An install at user scope whose MCP servers no target takes there fails
-// with exit 1 after it deploys and writes the lock, as Oracle 0.33.0's
-// RequiredIntegrationError (install/service_integration.py:128,
-// integration/mcp_integrator_install.py:1199-1204; measured, issue125
-// r15c/yo, yodep, tflagdep).
-func TestIssue125_UserScopeMCPNoTarget(t *testing.T) {
-	const mcp = "  mcp:\n    - name: srv\n      registry: false\n      transport: stdio\n      command: echo\n      args: [hi]\n"
-	const tail = " ! Skipped workspace-only runtimes at user scope: opencode -- omit --global to install these\n" +
-		" ! No runtimes support user-scope MCP installation (supported: Copilot CLI, Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, Hermes, Kiro, Windsurf, JetBrains Copilot)\n" +
-		" x MCP dependencies are declared, but no effective target can accept their configuration. Choose a supported --target and retry.\n" +
-		" x Install failed after <t>s.\n"
-	cases := []struct {
-		name, targets, targeting string
-		withDep                  bool
-		args                     []string
-	}{
-		{"targets of apm.yml", "targets: [opencode]\n", " i Targeting declared target from apm.yml: opencode\n", false, []string{"install", "-g"}},
-		{"targets of apm.yml and a package", "targets: [opencode]\n", " i Targeting declared target from apm.yml: opencode\n", true, []string{"install", "-g"}},
-		{"--target and a package", "", " i Targeting specific runtime: opencode\n", true, []string{"install", "-g", "--target", "opencode"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+func TestIssue125_ProjectMCPForOpencode(t *testing.T) {
+	for _, atHome := range []bool{false, true} {
+		name := "project"
+		if atHome {
+			name = "project at HOME"
+		}
+		t.Run(name, func(t *testing.T) {
 			s := newI125Scope(t)
-			deps := "dependencies:\n"
-			if c.withDep {
-				deps += "  apm:\n    - " + s.dep + "\n"
+			if atHome {
+				setTestHome(t, s.proj)
 			}
-			manifest := "name: g\nversion: 1.0.0\n" + c.targets + deps + mcp
-			writeCompileFile(t, s.home, ".apm/apm.yml", manifest)
-			stdout, _, code := run125(t, c.args...)
-			stdout = regexp.MustCompile(`after [0-9]+\.[0-9]+s\.`).ReplaceAllString(stdout, "after <t>s.")
-			// The compile hint is apm-go's own line, not this item's.
-			stdout = regexp.MustCompile(`(?m)^ i Instructions installed for .*\n`).ReplaceAllString(stdout, "")
-			if code != 1 || !strings.HasSuffix(stdout, "+- MCP Servers (1)\n"+c.targeting+tail) {
-				t.Fatalf("exit %d, stdout:\n%s\nwant exit 1, ending:\n+- MCP Servers (1)\n%s%s", code, stdout, c.targeting, tail)
+			s.manifest(t, "")
+			if stdout, _, code := run125(t, "install", "--mcp", "srv", "--target", "opencode", "--", "echo", "hi"); code != 0 {
+				t.Fatalf("exit %d, stdout:\n%s", code, stdout)
 			}
-			if got := readFileString(t, filepath.Join(s.home, ".apm", "apm.yml")); got != manifest {
-				t.Errorf("~/.apm/apm.yml changed:\n%s", got)
+			if !i125Exists(filepath.Join(s.proj, "opencode.json")) {
+				t.Error("opencode.json not written")
 			}
-			lockPath := filepath.Join(s.home, ".apm", "apm.lock.yaml")
-			if !c.withDep {
-				assertNoFile(t, lockPath)
-				return
-			}
-			want := []string{".config/opencode/agents/ag-dep.md", ".config/opencode/commands/p-dep.md", ".config/opencode/skills/sk-dep", ".config/opencode/skills/sk-dep/SKILL.md"}
-			if got := i125Deployed(t, lockPath)["_local/dep"]; !slices.Equal(got, want) {
-				t.Errorf("deployed_files %v, want %v", got, want)
-			}
-			if strings.Contains(readFileString(t, lockPath), "mcp_servers") {
-				t.Error("the lock records the MCP server")
-			}
+			assertNoFile(t, filepath.Join(s.proj, ".config"))
 		})
 	}
 }

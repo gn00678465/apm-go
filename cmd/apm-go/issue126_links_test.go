@@ -323,45 +323,6 @@ func TestInstall_Issue126_PluginLinksFromTheStagedPlace(t *testing.T) {
 	assertIssue126LockHashes(t, "apm.lock.yaml", issue126LinksData(t, "r13/want.hashes"))
 }
 
-// link/r4: at --global a claude rule and a command are files and have their
-// links rewritten as the Oracle's; an agent is linked, or copied where the
-// deploy cannot link, as its source is (issue #126 comment 6267289737 item
-// 1).
-func TestInstallGlobal_Issue126_RuleAndCommandLinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the want is Oracle 0.33.0's output on Linux; on Windows a \\ separates and a name is spelled as the disk spells it (TestRun_LinksOnWindows, link/win)")
-	}
-	proj := issue126Project(t, "r2")
-	home := os.Getenv("HOME")
-	mustRunCLI(t, "install", "-g", filepath.Join(proj, "dep"), "--target", "claude,copilot")
-	want := issue126LinksData(t, "r4/want")
-	for _, f := range []string{".claude/commands/p.md", ".claude/rules/i.md"} {
-		w, _ := os.ReadFile(filepath.Join(want, f))
-		g, err := os.ReadFile(filepath.Join(home, f))
-		if err != nil || !bytes.Equal(g, w) {
-			t.Errorf("%s:\n%s\nwant:\n%s", f, g, w)
-		}
-	}
-	src, _ := os.ReadFile(filepath.Join(proj, "dep", ".apm", "agents", "a.agent.md"))
-	if g, err := os.ReadFile(filepath.Join(home, ".claude", "agents", "a.md")); err != nil || !bytes.Equal(g, src) {
-		t.Errorf(".claude/agents/a.md:\n%s\nwant the source:\n%s", g, src)
-	}
-	mustRunCLI(t, "install", "-g", "--frozen")
-
-	// The copy a deploy makes when it cannot link records the same lock, so
-	// a frozen install restores under either way.
-	setSymlinkProbe(t, false)
-	for _, d := range []string{".claude", ".github", ".agents"} {
-		if err := os.RemoveAll(filepath.Join(home, d)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustRunCLI(t, "install", "-g", "--frozen")
-	if g, err := os.ReadFile(filepath.Join(home, ".claude", "agents", "a.md")); err != nil || !bytes.Equal(g, src) {
-		t.Errorf("copied .claude/agents/a.md:\n%s\nwant the source:\n%s", g, src)
-	}
-}
-
 // Issue #126 comment 6267289737 item 3(2): a skill's .md that is not UTF-8
 // is copied as it is, where Oracle 0.33.0 ends install with exit 1
 // (link/r9).

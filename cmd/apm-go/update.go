@@ -23,6 +23,10 @@ import (
 )
 
 func updateCmd() *cobra.Command {
+	return newUpdateCmd(defaultGlobalDeps())
+}
+
+func newUpdateCmd(gd globalDeps) *cobra.Command {
 	var frozen bool
 	var noFrozen bool
 	var dryRun bool
@@ -39,17 +43,13 @@ The dry-run flag prints the same update plan a real update would apply
 apm.lock.yaml, without materializing or removing anything under
 apm_modules/, and without deploying any change to a target.
 
-With --global, the update reads ~/.apm/apm.yml and ~/.apm/apm.lock.yaml
-and deploys to the home directory, as install --global does.`,
-		Args: cobra.MaximumNArgs(1),
+With --global, it upgrades global skills as apm-go global upgrade does:
+the skill named, or every global skill when none is.`,
+		Args: bridgeArgs(updateBridgeFlags(), updateBridgeArgs, cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			defer silenceUsageForRuntimeError(cmd, &runErr)
-			var deployDir string
 			if global {
-				var err error
-				if deployDir, err = enterGlobalScope(); err != nil {
-					return err
-				}
+				return runUpdateGlobalBridge(gd, args)
 			}
 			deps := &installDeps{
 				tags:   &gitops.RealTagLister{},
@@ -60,7 +60,7 @@ and deploys to the home directory, as install --global does.`,
 			if len(args) == 1 {
 				pkg = args[0]
 			}
-			runErr = runUpdate(deps, frozen, noFrozen, pkg, dryRun, deployDir)
+			runErr = runUpdate(deps, frozen, noFrozen, pkg, dryRun)
 			if mh := (*multipleHarnessError)(nil); errors.As(runErr, &mh) {
 				cmd.SilenceUsage = true
 			}
@@ -70,22 +70,14 @@ and deploys to the home directory, as install --global does.`,
 	cmd.Flags().BoolVar(&frozen, "frozen", false, "refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI")
 	cmd.Flags().BoolVar(&noFrozen, "no-frozen", false, "override CI auto-frozen detection to allow a scoped update")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy")
-	cmd.Flags().BoolVarP(&global, "global", "g", false, "Refresh user-scope dependencies (~/.apm/) instead of the current project")
+	cmd.Flags().BoolVarP(&global, "global", "g", false, "upgrade global skills, as apm-go global upgrade does (every one when no skill is named)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys")
 	cmd.MarkFlagsMutuallyExclusive("frozen", "no-frozen")
+	bridgeFlagErrors(cmd)
 	return cmd
 }
 
-// deployDir is HOME for --global, with the working directory ~/.apm/, and
-// "" for a project.
-func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool, deployDir string) error {
-	// The Oracle checks this before anything else (commands/update.py:483-486).
-	if deployDir != "" {
-		if _, err := os.Stat("apm.yml"); os.IsNotExist(err) {
-			ux.Error(os.Stdout, "No apm.yml found in ~/.apm/. Run 'apm-go install -g <org/repo>' to create one.")
-			return withSilentExitCode(1, errors.New("no ~/.apm/apm.yml"))
-		}
-	}
+func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) error {
 	if noFrozen {
 		frozen = false
 	} else if !frozen && lockfile.IsCIEnvironment() {
@@ -126,11 +118,6 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	for _, dep := range m.ParsedDevDeps {
 		normalizeLocalDep(dep)
 	}
-	if deployDir != "" {
-		if err := checkUserScopeLocalPaths(m); err != nil {
-			return err
-		}
-	}
 	// The Oracle's update has no --allow-insecure, so an http:// dependency
 	// always stops it (r6-or/httpok/up.out).
 	if err := checkInsecureDirect(allDirectDeps(m), false, m.DefaultHost); err != nil {
@@ -138,7 +125,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	}
 	// As install refuses several detected harnesses, before anything is
 	// fetched (measured, issue125 proj2-or/m6).
-	if t := resolveInstallTargets("", m.Target, deployDir); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
+	if t := resolveInstallTargets("", m.Target); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
 		return errMultipleHarnesses(t.ambiguous)
 	}
 
@@ -190,7 +177,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	serviceOnly := len(m.ParsedDeps)+len(m.ParsedDevDeps) == 0 &&
 		(existingLock == nil || len(existingLock.Dependencies) == 0) &&
 		(len(m.MCPServers)+len(m.MCPDevServers) > 0 || existingLock != nil && len(existingLock.MCPServers) > 0) &&
-		len(deploy.CollectScopeLocalPrimitives(".", deployDir != "")) == 0
+		len(deploy.CollectLocalPrimitives(".")) == 0
 	if serviceOnly {
 		if dryRun {
 			ux.Info(os.Stdout, "[dry-run] would reconcile MCP/LSP configuration; no files written")
@@ -327,7 +314,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// provenance with nothing deployed to show for it. targetFlag is always
 	// "" here -- apm-go's `update` has no --target flag (Python parity gap,
 	// out of this task's scope).
-	chosen := resolveInstallTargets("", m.Target, deployDir)
+	chosen := resolveInstallTargets("", m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
 	if (len(result.Deps) > 0 || len(m.MCPServers)+len(m.MCPDevServers) > 0) && len(targets) == 0 {
 		for _, d := range targetDiags {
@@ -336,7 +323,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget()
 	}
 
-	return deployAndFinalize(m, "", deployDir, effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)
+	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone

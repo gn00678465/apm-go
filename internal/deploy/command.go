@@ -322,8 +322,6 @@ func unhex(c byte) byte {
 	return c - 'a' + 10
 }
 
-// commandLinks rewrites the links of the body of the command p converts to
-// at destRel, also at --global, where the command is a file of its own.
 func commandLinks(p Primitive, destRel string) func(string) string {
 	return func(body string) string { return string(rewriteLinks(p, destRel, []byte(body))) }
 }
