@@ -1,0 +1,152 @@
+package globalskill
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/apm-go/apm/internal/archive"
+)
+
+type treeEntry struct {
+	rel  string
+	abs  string
+	dir  bool
+	exec bool
+	size int64
+}
+
+func listTree(root string) ([]treeEntry, error) {
+	var out []treeEntry
+	if err := listDir(root, "", &out); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b treeEntry) int { return strings.Compare(a.rel, b.rel) })
+	return out, nil
+}
+
+func listDir(dir, rel string, out *[]treeEntry) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		abs := filepath.Join(dir, e.Name())
+		name := path.Join(rel, e.Name())
+		info, err := os.Stat(abs)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.IsDir():
+			*out = append(*out, treeEntry{rel: name, abs: abs, dir: true})
+			if err := listDir(abs, name, out); err != nil {
+				return err
+			}
+		case info.Mode().IsRegular():
+			*out = append(*out, treeEntry{rel: name, abs: abs, exec: info.Mode().Perm()&0o111 != 0, size: info.Size()})
+		default:
+			return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
+		}
+	}
+	return nil
+}
+
+func HashTree(root string) (Digest, error) {
+	if err := archive.CheckTree(root, "."); err != nil {
+		return "", err
+	}
+	entries, err := listTree(root)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, e := range entries {
+		switch {
+		case e.dir:
+			fmt.Fprintf(h, "d\x00%s\x00", e.rel)
+			continue
+		case e.exec:
+			fmt.Fprintf(h, "x\x00%s\x00", e.rel)
+		default:
+			fmt.Fprintf(h, "f\x00%s\x00", e.rel)
+		}
+		if err := hashFile(h, e); err != nil {
+			return "", err
+		}
+	}
+	return Digest(digestPrefix + hex.EncodeToString(h.Sum(nil))), nil
+}
+
+func hashFile(w io.Writer, e treeEntry) error {
+	f, err := os.Open(e.abs)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := w.Write(append(strconv.AppendInt(nil, e.size, 10), 0)); err != nil {
+		return err
+	}
+	n, err := io.Copy(w, f)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", e.rel, err)
+	}
+	if n != e.size {
+		return fmt.Errorf("%s changed size while it was read", e.rel)
+	}
+	return nil
+}
+
+func copyTree(entries []treeEntry, dst string) error {
+	for _, e := range entries {
+		target := filepath.Join(dst, filepath.FromSlash(e.rel))
+		if e.dir {
+			if err := os.Mkdir(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := copyFile(e, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(e treeEntry, target string) error {
+	mode := os.FileMode(0o644)
+	if e.exec {
+		mode = 0o755
+	}
+	in, err := os.Open(e.abs)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	err = out.Chmod(mode)
+	var n int64
+	if err == nil {
+		n, err = io.Copy(out, in)
+	}
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("copy %s: %w", e.rel, err)
+	}
+	if n != e.size {
+		return fmt.Errorf("%s changed size while it was copied", e.rel)
+	}
+	return nil
+}

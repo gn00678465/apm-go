@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "skills": {
+    "anti-slop": {
+      "source_ref_resolved": "https://github.com/org/repo.git",
+      "source_revision": "9f8e7d6c",
+      "remote_revision": "9f8e7d6c",
+      "active_rev": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
+      "content_hash": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
+      "status": "ok",
+      "update_status": "up_to_date",
+      "last_checked_at": "2026-12-15T08:30:00Z",
+      "last_check_error": null,
+      "revisions": [
+        {
+          "rev": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
+          "resolved_ref": "v1.1.0",
+          "commit": "9f8e7d6c",
+          "installed_at": "2026-12-15T08:30:00Z"
+        },
+        {
+          "rev": "sha256-a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
+          "resolved_ref": "v1.0.0",
+          "commit": "1a2b3c4d",
+          "installed_at": "2026-12-01T10:00:00Z"
+        }
+      ]
+    }
+  },
+  "projections": {
+    "claude:anti-slop": {
+      "skill_id": "anti-slop",
+      "target": "claude",
+      "target_path": "C:/Users/user/.claude/skills/anti-slop",
+      "source_path": "C:/Users/user/.apm/global/objects/anti-slop/sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
+      "mode": "symlink",
+      "status": "ok",
+      "source_hash": "sha256-e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8",
+      "synced_at": "2026-12-15T08:30:01Z",
+      "last_error": null
+    }
+  },
+  "discovered": []
+}

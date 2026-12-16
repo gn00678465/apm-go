@@ -53,6 +53,7 @@ internal/
   deploy/            per-target adapter pattern (claude, codex, copilot, …)
   experimental/      opt-in feature flags persisted in the user config
   gitops/            hardened git clone, tag listing, env sanitization, stderr translation
+  globalskill/       global skill store: config.yaml, state.json, state.lock, immutable objects (no command uses it yet)
   localbundle/       local package bundling
   lockfile/          apm.lock.yaml parse/write/audit/integrity
   manifest/          apm.yml parsing, validation, dependency refs
