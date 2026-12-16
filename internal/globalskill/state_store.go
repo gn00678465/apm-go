@@ -83,13 +83,26 @@ func (p SkillProjection) degraded() bool {
 	return p.Status == ProjectionConflict && textOf(p.LastError) == unprovenText
 }
 
+func (p SkillProjection) snapshot() SkillProjection {
+	if p.Pending != nil {
+		pending := *p.Pending
+		p.Pending = &pending
+	}
+	if p.LastError != nil {
+		text := *p.LastError
+		p.LastError = &text
+	}
+	return p
+}
+
 func (st State) loadedWithoutHash(k ProjectionKey, p SkillProjection) (main, pending bool) {
 	was, ok := st.unproven[k]
 	if !ok {
 		return false, false
 	}
-	main = was.Mode == projector.ModeCopy && was.SourceHash == "" &&
-		was.TargetPath == p.TargetPath && was.SourcePath == p.SourcePath && was.Mode == p.Mode
+	loaded, now := was, p
+	loaded.Pending, now.Pending = nil, nil
+	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)
 	pending = was.Pending != nil && p.Pending != nil && was.Pending.Mode == projector.ModeCopy && was.Pending.SourceHash == "" && *was.Pending == *p.Pending
 	return main, pending
 }
@@ -148,7 +161,7 @@ func decodeState(path string, data []byte, saving *State) (State, error) {
 				if st.unproven == nil {
 					st.unproven = map[ProjectionKey]SkillProjection{}
 				}
-				st.unproven[k] = p
+				st.unproven[k] = p.snapshot()
 			}
 		}
 	}

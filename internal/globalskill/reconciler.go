@@ -27,6 +27,7 @@ type Reconciler struct {
 	Now          func() time.Time
 	Commit       func(State) error
 	projector    Projector
+	chosen       map[SkillID]projector.Digest
 }
 
 type Outcome string
@@ -602,6 +603,11 @@ func (r Reconciler) source(cfg Config, st State, id SkillID) (string, projector.
 	s, ok := st.Skills[id]
 	if !ok || s.ActiveRev == "" {
 		return "", "", fmt.Errorf("skill %s has no active revision in the object store; install or upgrade it", id)
+	}
+	if r.chosen[id] != s.ActiveRev {
+		if err := versionError(id, sk.Source, s, s.ActiveRev); err != nil {
+			return "", "", err
+		}
 	}
 	ok, err := NewObjectStore(r.Paths).Has(id, s.ActiveRev)
 	if err != nil {

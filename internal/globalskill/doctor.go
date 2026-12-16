@@ -22,6 +22,7 @@ const (
 	FindingDegradedCopy        FindingKind = "degraded-copy"
 	FindingDiscoveredUnmanaged FindingKind = "discovered-unmanaged"
 	FindingUnprovenCopy        FindingKind = "unproven-copy"
+	FindingVersionMismatch     FindingKind = "version-mismatch"
 )
 
 func (k FindingKind) Fixable() bool {
@@ -63,7 +64,7 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		if fix {
 			var keys []ProjectionKey
 			for _, f := range rep.Findings {
-				if f.Kind.Fixable() && !slices.Contains(keys, f.Key) {
+				if f.Kind.Fixable() && !slices.Contains(keys, f.Key) && !versionHeld(rep.Findings, f.Key) {
 					keys = append(keys, f.Key)
 				}
 			}
@@ -101,6 +102,10 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		return nil
 	})
 	return rep, err
+}
+
+func versionHeld(findings []Finding, k ProjectionKey) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Kind == FindingVersionMismatch && f.Key == k })
 }
 
 func sameDiscovered(a, b DiscoveredSkill) bool {
@@ -145,6 +150,9 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 		p := filepath.Join(dir, ss.cfg.Skills[k.Skill].Name)
 		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
 			out = append(out, Finding{Kind: FindingMissingProjection, Key: k, Path: p})
+		}
+		if err := ss.activeVersionError(k.Skill); err != nil {
+			out = append(out, Finding{Kind: FindingVersionMismatch, Key: k, Path: p, Detail: err.Error()})
 		}
 	}
 	var scanned []string

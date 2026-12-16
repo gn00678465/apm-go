@@ -45,9 +45,10 @@ func NewService(home string) (Service, error) {
 }
 
 type session struct {
-	svc Service
-	cfg Config
-	st  State
+	svc    Service
+	cfg    Config
+	st     State
+	chosen map[SkillID]projector.Digest
 }
 
 func (s Service) now() time.Time {
@@ -125,6 +126,7 @@ func (ss *session) reconciler() (Reconciler, error) {
 		Policy:       ss.svc.Policy,
 		Now:          ss.svc.Now,
 		Commit:       ss.svc.commit,
+		chosen:       ss.chosen,
 	}, nil
 }
 
@@ -313,16 +315,56 @@ func (ss *session) needsObject(id SkillID, src Source) (bool, error) {
 }
 
 func (sk SkillState) activeMatches(constraint string) bool {
+	return sk.revMatches(sk.ActiveRev, constraint)
+}
+
+func (sk SkillState) revMatches(rev projector.Digest, constraint string) bool {
 	if constraint == "" {
 		return true
 	}
 	for _, r := range sk.Revisions {
-		if r.Rev == sk.ActiveRev {
+		if r.Rev == rev {
 			_, ok, err := semver.MaxSatisfying([]semver.TagInfo{{Name: r.ResolvedRef}}, constraint)
 			return err == nil && ok
 		}
 	}
 	return false
+}
+
+func versionError(id SkillID, src Source, sk SkillState, rev projector.Digest) error {
+	if sk.revMatches(rev, src.Version) {
+		return nil
+	}
+	e := &VersionMismatchError{Skill: id, Rev: rev, Constraint: src.Version}
+	for _, r := range sk.Revisions {
+		if r.Rev == rev {
+			e.Version = r.ResolvedRef
+		}
+	}
+	return e
+}
+
+func (ss *session) activeVersionError(id SkillID) error {
+	sk, ok := ss.st.Skills[id]
+	if !ok || sk.ActiveRev == "" {
+		return nil
+	}
+	return versionError(id, ss.cfg.Skills[id].Source, sk, sk.ActiveRev)
+}
+
+type VersionMismatchError struct {
+	Skill      SkillID
+	Rev        projector.Digest
+	Version    string
+	Constraint string
+}
+
+func (e *VersionMismatchError) Error() string {
+	v := e.Version
+	if v == "" {
+		v = string(e.Rev)
+	}
+	return fmt.Sprintf("revision %s of skill %s does not match its source.version %q; run upgrade or install to fetch a version that matches", v, e.Skill, e.Constraint)
 }
 
 func (ss *session) materialize(id SkillID, src Source, fresh bool) (projector.Digest, []error, error) {
@@ -449,6 +491,9 @@ func (s Service) Enable(id SkillID, targets []projector.TargetKey, force bool) (
 	}
 	err = s.locked(func(ss *session) error {
 		if _, err := ss.skill(id); err != nil {
+			return err
+		}
+		if err := ss.activeVersionError(id); err != nil {
 			return err
 		}
 		for _, t := range targets {
@@ -651,6 +696,13 @@ func (s Service) Rollback(id SkillID, to projector.Digest) (res RollbackResult, 
 		target, err := ss.rollbackTarget(id, sk, to)
 		if err != nil {
 			return err
+		}
+		if to == "" {
+			if err := versionError(id, cfg.Source, sk, target.Rev); err != nil {
+				return err
+			}
+		} else {
+			ss.chosen = map[SkillID]projector.Digest{id: target.Rev}
 		}
 		sk.ActiveRev, sk.ContentHash = target.Rev, target.Rev
 		sk.SourceRevision = target.Commit
