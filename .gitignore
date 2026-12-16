@@ -56,6 +56,7 @@ bin/
 # Per-machine agent notes (local-only, not committed)
 CLAUDE.local.md
 
-# Local scratch notes (not tracked)
+# Local scratch notes and G1 gate evidence (not tracked)
 .scratch/
+.verify-evidence/
 
