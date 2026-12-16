@@ -67,6 +67,13 @@ M.update({
  'save-trusts-status': [(G+'state_store.go', '		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)', '		mainLoaded, pendingLoaded := p.degraded(), p.degraded()')],
  'reuse-ignores-version': [(G+'service.go', '!sk.activeMatches(src.Version)', 'false')],
 })
+M.update({
+ 'enable-ignores-version': [(G+'service.go', '		if err := ss.activeVersionError(id); err != nil {\n			return err\n		}\n', '')],
+ 'reconcile-ignores-version': [(G+'reconciler.go', '	if r.chosen[id] != s.ActiveRev {', '	if false && r.chosen[id] != s.ActiveRev {')],
+ 'doctor-fix-ignores-version': [(G+'doctor.go', ' && !versionHeld(rep.Findings, f.Key) {', ' {')],
+ 'unproven-shallow-copy': [(G+'state_store.go', '				st.unproven[k] = p.snapshot()', '				st.unproven[k] = p')],
+ 'unproven-main-partial': [(G+'state_store.go', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && was.TargetPath == p.TargetPath && was.SourcePath == p.SourcePath && was.Mode == p.Mode && loaded.Mode == now.Mode')],
+})
 for name, edits in M.items():
     d = os.path.join(out, name)
     os.makedirs(d, exist_ok=True)
