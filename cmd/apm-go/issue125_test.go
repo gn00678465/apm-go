@@ -396,3 +396,57 @@ func TestIssue125_InstallPackageDeploysItAlone(t *testing.T) {
 		}
 	})
 }
+
+func TestIssue125_ProjectPathsOfCopilotAndOpencode(t *testing.T) {
+	for _, atHome := range []bool{false, true} {
+		name := "project"
+		if atHome {
+			name = "project at HOME"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := newI125Scope(t)
+			if atHome {
+				setTestHome(t, p.proj)
+			}
+			if stdout, _, code := run125(t, "install", p.dep, "--target", "copilot,opencode"); code != 0 {
+				t.Fatalf("project install failed: exit %d, stdout:\n%s", code, stdout)
+			}
+			for _, rel := range []string{".github/agents/ag-dep.agent.md", ".opencode/agents/ag-dep.md", ".agents/skills/sk-dep/SKILL.md"} {
+				if !i125Exists(filepath.Join(p.proj, filepath.FromSlash(rel))) {
+					t.Errorf("project %s not deployed", rel)
+				}
+			}
+			for _, f := range i125Deployed(t, filepath.Join(p.proj, "apm.lock.yaml"))["_local/dep"] {
+				if strings.HasPrefix(f, ".copilot/") || strings.HasPrefix(f, ".config/") {
+					t.Errorf("project lock records %s", f)
+				}
+			}
+			for _, rel := range []string{".copilot", ".config"} {
+				assertNoFile(t, filepath.Join(p.proj, rel))
+			}
+		})
+	}
+}
+
+func TestIssue125_ProjectMCPForOpencode(t *testing.T) {
+	for _, atHome := range []bool{false, true} {
+		name := "project"
+		if atHome {
+			name = "project at HOME"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newI125Scope(t)
+			if atHome {
+				setTestHome(t, s.proj)
+			}
+			s.manifest(t, "")
+			if stdout, _, code := run125(t, "install", "--mcp", "srv", "--target", "opencode", "--", "echo", "hi"); code != 0 {
+				t.Fatalf("exit %d, stdout:\n%s", code, stdout)
+			}
+			if !i125Exists(filepath.Join(s.proj, "opencode.json")) {
+				t.Error("opencode.json not written")
+			}
+			assertNoFile(t, filepath.Join(s.proj, ".config"))
+		})
+	}
+}

@@ -84,11 +84,11 @@ func checkDeployPath(deployRoot, rel string, write bool) error {
 		last = link
 	}
 	segs := strings.Split(filepath.ToSlash(filepath.Clean(filepath.FromSlash(last))), "/")
-	n := 1
+	n := targetRootSegments(deployRoot, segs)
 	if len(segs) <= n {
 		return nil
 	}
-	root, err := archive.RealPath(filepath.Join(deployRoot, filepath.FromSlash(segs[0])))
+	root, err := archive.RealPath(filepath.Join(deployRoot, filepath.FromSlash(strings.Join(segs[:n], "/"))))
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
 	}
@@ -105,9 +105,26 @@ func checkDeployPath(deployRoot, rel string, write bool) error {
 	return nil
 }
 
-func targetRootOf(rel string) string {
-	first, _, _ := strings.Cut(rel, "/")
-	return first
+func targetRootSegments(deployRoot string, segs []string) int {
+	if len(segs) > 1 && segs[0] == ".config" && segs[1] == "opencode" && isUserRoot(deployRoot) {
+		return 2
+	}
+	return 1
+}
+
+func targetRootOf(deployRoot, rel string) string {
+	segs := strings.Split(rel, "/")
+	return strings.Join(segs[:min(len(segs), targetRootSegments(deployRoot, segs))], "/")
+}
+
+func isUserRoot(deployRoot string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	a, errA := archive.RealPath(deployRoot)
+	b, errB := archive.RealPath(home)
+	return errA == nil && errB == nil && a == b
 }
 
 // keepOutsideDiag is the one diagnostic of a cleanup that keeps the paths
@@ -126,7 +143,10 @@ func withinTargetRoot(root, dir string) bool {
 		return false
 	}
 	slash := filepath.ToSlash(rel)
-	first := targetRootOf(slash)
+	if slash == ".config" && isUserRoot(root) {
+		return false
+	}
+	first := targetRootOf(root, slash)
 	targetRoot := filepath.Join(root, filepath.FromSlash(first))
 	if info, err := os.Lstat(targetRoot); first == slash && err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return false
@@ -195,7 +215,7 @@ func treeLeavesTargetRoot(deployRoot, dir string) bool {
 	if info, err := os.Lstat(abs); err != nil || !info.IsDir() || CheckDeployPath(deployRoot, dir) != nil {
 		return false
 	}
-	root, err := archive.RealPath(filepath.Join(deployRoot, filepath.FromSlash(targetRootOf(dir))))
+	root, err := archive.RealPath(filepath.Join(deployRoot, filepath.FromSlash(targetRootOf(deployRoot, dir))))
 	if err != nil {
 		return false
 	}

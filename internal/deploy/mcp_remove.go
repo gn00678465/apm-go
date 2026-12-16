@@ -41,6 +41,8 @@ var mcpRemoveTargets = []mcpRemoveTarget{
 	{target: "opencode", label: "OpenCode MCP config", relPath: "opencode.json", topKey: "mcp", perm: 0600},
 }
 
+const userCopilotMCPPath = ".copilot/mcp-config.json"
+
 // RemoveMCPServersFromTargets deletes serverNames from every target's MCP
 // config file (claude/codex/copilot/antigravity/opencode), reusing the exact
 // same writeMergedMCPJSON/writeMergedMCPTOML + mergeMCPServers path install's

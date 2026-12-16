@@ -88,5 +88,5 @@ func IsMCPConfigPath(relPath string) bool {
 			return true
 		}
 	}
-	return false
+	return p == userCopilotMCPPath
 }
