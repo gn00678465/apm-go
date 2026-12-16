@@ -106,6 +106,29 @@ func TestGlobalInstall_RegistryVersion(t *testing.T) {
 	e.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "one"))
 }
 
+func TestGlobalDoctor_VersionMismatchNeedsTheUser(t *testing.T) {
+	e := newGlobalEnv(t)
+	reg := newTestRegistry(t)
+	reg.publish(t, "1.0.0", map[string]string{"SKILL.md": skillDoc("demo", "one")})
+	e.mustRun("global", "install", "--registry", reg.ref(), "--version", "^1.0.0", "--target", "claude")
+
+	cfg := e.config()
+	sk := cfg.Skills["demo"]
+	sk.Source.Version = "^2.0.0"
+	cfg.Skills["demo"] = sk
+	if err := globalskill.NewConfigStore(e.paths()).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"global", "doctor"}, {"global", "doctor", "--fix"}} {
+		out := e.runCode(1, args...)
+		if !strings.Contains(out, " ! version-mismatch: claude:demo") {
+			t.Errorf("%v stdout = %q, want a version-mismatch warning", args, out)
+		}
+	}
+	e.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "one"))
+}
+
 func TestGlobalInstall_UsageErrorsChangeNothing(t *testing.T) {
 	src := writeSkillPackage(t, filepath.Join(t.TempDir(), "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
 	for name, args := range map[string][]string{

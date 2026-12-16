@@ -159,7 +159,7 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 			line += " (" + f.Detail + ")"
 		}
 		switch {
-		case f.Fixable || f.Kind == globalskill.FindingUnprovenCopy:
+		case f.Fixable || needsUser(f.Kind):
 			ux.Warn(os.Stdout, "%s", line)
 		default:
 			ux.Info(os.Stdout, "%s", line)
@@ -192,10 +192,14 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 	}
 }
 
+func needsUser(k globalskill.FindingKind) bool {
+	return k == globalskill.FindingUnprovenCopy || k == globalskill.FindingVersionMismatch
+}
+
 func doctorAttention(out globalDoctorOutput, fix bool) int {
 	n := 0
 	for _, f := range out.Findings {
-		if f.Kind == globalskill.FindingUnprovenCopy || (f.Fixable && !fix) {
+		if needsUser(f.Kind) || (f.Fixable && !fix) {
 			n++
 		}
 	}
