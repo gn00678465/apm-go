@@ -1,0 +1,17 @@
+#!/bin/sh
+# Minimal template for `code-proof` `breeze` replay verification on Go T2 packages
+# (e.g. internal/semver, internal/resolver, internal/security).
+#
+# Copy into `.code-proof/breeze/<case>/repro_original.sh`, replace PKG and TEST,
+# and run. Exits 42 when the defect reproduces (test fails); exits 0 when the
+# test passes (defect fixed or not reproduced).
+set -u
+
+PKG="./internal/semver"
+TEST="TestReproBugName"
+
+if go test -count=1 -run "^${TEST}$" "$PKG"; then
+  exit 0
+fi
+
+exit 42
