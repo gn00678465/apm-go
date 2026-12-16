@@ -302,6 +302,20 @@ func (m *model) project(k mKey, force bool) {
 		return
 	}
 	at := m.here(k)
+	if has && rec.pend && rec.pdir != at.d && m.disk[dKey{k.t, k.s, rec.dir}].kind == eAbsent {
+		pAt := dKey{k.t, k.s, rec.pdir}
+		pe := m.disk[pAt]
+		switch {
+		case m.busy[pAt] && pe.kind == eOurs && pe.mode == "copy" && rec.pmode == "copy":
+			fail(pError)
+			return
+		case matchesRecord(pe, rec.pending()) && !(rec.pnohash && rec.pmode == "copy"):
+			status := rec.status
+			rec = rec.pending()
+			rec.status = status
+			m.recs[k] = rec
+		}
+	}
 	if m.failing[k.t] || at.d == dNested {
 		fail(pError)
 		return

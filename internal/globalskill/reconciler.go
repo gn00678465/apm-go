@@ -328,6 +328,20 @@ func settlePending(rec SkillProjection) (SkillProjection, error) {
 	return rec, &projector.ConflictError{Observation: o, Policy: recordedPolicy(rec, false), Reason: "it is neither the projection recorded there nor the one an unfinished move left at " + rec.Pending.TargetPath}
 }
 
+func onlyPending(rec SkillProjection) (*SkillProjection, error) {
+	o, err := projector.Inspect(rec.TargetPath, rec.SourcePath)
+	if err != nil || o.State != projector.Absent {
+		return nil, err
+	}
+	held, err := holds(rec.pendingRecord())
+	if err != nil || !held {
+		return nil, err
+	}
+	p := rec.pendingRecord()
+	p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
+	return &p, nil
+}
+
 func holds(rec SkillProjection) (bool, error) {
 	o, err := projector.Authorize(rec.TargetPath, rec.SourcePath, recordedPolicy(rec, false))
 	var conflict *projector.ConflictError
@@ -399,6 +413,18 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			rec.Pending = nil
 		default:
 			return failed(err)
+		}
+	}
+	if has && rec.Pending != nil && !projector.SameLocation(rec.Pending.TargetPath, path) {
+		moved, err := onlyPending(rec)
+		if err != nil {
+			return failed(err)
+		}
+		if moved != nil {
+			rec = *moved
+			if err := save(rec); err != nil {
+				return out, true, err
+			}
 		}
 	}
 	name := cfg.Skills[k.Skill].Name

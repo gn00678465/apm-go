@@ -337,3 +337,46 @@ func TestRegression_A2R2_ForceRepairsADegradedRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestRegression_A2R2_AnEmptyMainPlaceKeepsThePendingUntilTheNewPlaceIsWritten(t *testing.T) {
+	for _, op := range []string{"back to the old place", "a third place"} {
+		t.Run(op, func(t *testing.T) {
+			m := startLockedMove(t, true)
+			*m.locked = false
+			e := m.env
+			if err := os.RemoveAll(m.old); err != nil {
+				t.Fatal(err)
+			}
+			want := m.old
+			if op == "a third place" {
+				want = filepath.Join(e.home, "third", "demo")
+			}
+			setOverride(t, e, m.target, filepath.Dir(want))
+			e.svc.NewProjector = func(reg projector.TargetRegistry) Projector {
+				return reviewNoProject{projector.NewDriver(reg, func() bool { return false })}
+			}
+			rep, err := e.svc.Reconcile(Scope{}, false)
+			if err != nil || len(rep.Problems()) == 0 {
+				t.Fatalf("Reconcile with the write failing = %+v, %v; want the failure reported", rep.Results, err)
+			}
+			if got := readSkill(t, m.moved); got != "B" {
+				t.Errorf("the pending deployment %s holds %q after the write failed, want B kept", m.moved, got)
+			}
+			rec := e.state(t).Projections[m.key]
+			if !slices.ContainsFunc(rec.entries(), func(p string) bool { return samePath(p, m.moved) }) || rec.Status != ProjectionError {
+				t.Errorf("record = %+v, want %s still recorded with an error", rec, m.moved)
+			}
+			e.svc.NewProjector = func(reg projector.TargetRegistry) Projector {
+				return projector.NewDriver(reg, func() bool { return false })
+			}
+			reconcileClean(t, e, 2)
+			assertAbsent(t, m.moved)
+			if got := readSkill(t, want); got != "B" {
+				t.Errorf("%s holds %q, want B", want, got)
+			}
+			if rec := e.state(t).Projections[m.key]; rec.Status != ProjectionOK || rec.Pending != nil || !samePath(rec.TargetPath, want) {
+				t.Errorf("record = %+v", rec)
+			}
+		})
+	}
+}
