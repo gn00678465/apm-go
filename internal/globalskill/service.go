@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/apm-go/apm/internal/globalskill/projector"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 type Service struct {
@@ -304,11 +305,24 @@ func (ss *session) needsObject(id SkillID, src Source) (bool, error) {
 	if src.Type == SourceLocalLink {
 		return !ok, nil
 	}
-	if !ok || sk.ActiveRev == "" {
+	if !ok || sk.ActiveRev == "" || !sk.activeMatches(src.Version) {
 		return true, nil
 	}
 	has, err := NewObjectStore(ss.svc.Paths).Has(id, sk.ActiveRev)
 	return !has, err
+}
+
+func (sk SkillState) activeMatches(constraint string) bool {
+	if constraint == "" {
+		return true
+	}
+	for _, r := range sk.Revisions {
+		if r.Rev == sk.ActiveRev {
+			_, ok, err := semver.MaxSatisfying([]semver.TagInfo{{Name: r.ResolvedRef}}, constraint)
+			return err == nil && ok
+		}
+	}
+	return false
 }
 
 func (ss *session) materialize(id SkillID, src Source, fresh bool) (projector.Digest, []error, error) {

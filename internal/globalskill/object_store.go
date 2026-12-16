@@ -197,7 +197,7 @@ func (s ObjectStore) checkSource(src string, copying bool) (string, error) {
 	if !filepath.IsAbs(src) {
 		return "", fmt.Errorf("skill source %q is not an absolute path", src)
 	}
-	real, err := archive.RealPath(src)
+	real, err := projector.Resolve(src)
 	if err != nil {
 		return "", fmt.Errorf("skill source %s: %w", src, err)
 	}
@@ -208,14 +208,14 @@ func (s ObjectStore) checkSource(src string, copying bool) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("skill source %s is not a directory", src)
 	}
-	root, err := archive.RealPath(s.paths.Root())
+	root, err := projector.Resolve(s.paths.Root())
 	if err != nil {
 		return "", fmt.Errorf("global skill root %s: %w", s.paths.Root(), err)
 	}
-	if archive.Within(real, root) {
+	if projector.Inside(real, root) {
 		return "", fmt.Errorf("skill source %s holds the global skill root %s", src, s.paths.Root())
 	}
-	if !copying && archive.Within(root, real) {
+	if !copying && projector.Inside(root, real) {
 		return "", fmt.Errorf("local-link %s is inside the global skill root %s", src, s.paths.Root())
 	}
 	if err := archive.CheckTree(real, "."); err != nil {

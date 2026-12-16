@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -213,7 +212,7 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []str
 		if err != nil {
 			return nil, nil, err
 		}
-		inStore := archive.Within(store, real)
+		inStore := projector.Inside(store, real)
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name(), projector.StagePrefix) {
 				continue

@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/apm-go/apm/internal/archive"
 )
 
 type TargetState int
@@ -211,8 +209,9 @@ func checkOverlap(source, dst string) error {
 		{filepath.Clean(source), filepath.Clean(dst)},
 		{srcReal, t.At()},
 	}
+	c := places{}
 	for _, p := range pairs {
-		if archive.Within(p[0], p[1]) || archive.Within(p[1], p[0]) {
+		if c.within(p[0], p[1]) || c.within(p[1], p[0]) {
 			return &OverlapError{Source: source, Target: dst}
 		}
 	}

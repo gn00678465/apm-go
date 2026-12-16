@@ -246,6 +246,7 @@ type State struct {
 	Skills      map[SkillID]SkillState
 	Projections map[ProjectionKey]SkillProjection
 	Discovered  []DiscoveredSkill
+	unproven    map[ProjectionKey]SkillProjection
 }
 
 type Skill struct {

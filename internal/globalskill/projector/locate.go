@@ -52,10 +52,14 @@ func SameLocation(a, b string) bool {
 	if err != nil {
 		return false
 	}
-	return samePath(ta.At(), tb.At())
+	return places{}.same(ta.At(), tb.At())
 }
 
 func (w *walker) walk(p string, followLast bool) ([]string, string, error) {
+	p, err := plainVolume(filepath.Clean(p))
+	if err != nil {
+		return nil, "", err
+	}
 	if !filepath.IsAbs(p) {
 		return nil, "", fmt.Errorf("path %q is not absolute", p)
 	}
@@ -118,7 +122,9 @@ func (w *walker) walk(p string, followLast bool) ([]string, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("resolve %s: read the link %s: %w", p, next, err)
 		}
-		target = strings.TrimPrefix(target, `\??\`)
+		if target, err = plainVolume(target); err != nil {
+			return nil, "", fmt.Errorf("resolve %s: the link %s: %w", p, next, err)
+		}
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(cur, target)
 		}
@@ -229,21 +235,22 @@ func (f Fence) Check(dst string) error {
 	finals := []string{raw, t.At()}
 	steps := append([]string{raw}, t.Steps...)
 	isFinal := func(s string) bool { return samePath(s, raw) || samePath(s, t.At()) }
+	c := places{}
 	for _, z := range zones {
 		for _, at := range z.at {
 			for _, s := range finals {
-				if archive.Within(s, at) && !samePath(s, at) {
+				if c.within(s, at) && !c.same(s, at) {
 					return &ReservedError{Target: dst, Through: s, Reserved: z.name, Reason: "holds " + z.reason}
 				}
 			}
 			for _, s := range steps {
-				if !archive.Within(at, s) {
+				if !c.within(at, s) {
 					continue
 				}
-				if z.own && isFinal(s) && samePath(s, at) {
+				if z.own && isFinal(s) && c.same(s, at) {
 					continue
 				}
-				if samePath(s, at) && !z.store {
+				if c.same(s, at) && !z.store {
 					return &ReservedError{Target: dst, Through: s, Reserved: z.name, Reason: "is " + z.reason}
 				}
 				return &ReservedError{Target: dst, Through: s, Reserved: z.name, Reason: "lies in " + z.reason}

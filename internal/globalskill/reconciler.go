@@ -391,10 +391,15 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 	}
 	if has && rec.Pending != nil && projector.SameLocation(rec.Pending.TargetPath, rec.TargetPath) {
 		settled, err := settlePending(rec)
-		if err != nil {
+		var conflict *projector.ConflictError
+		switch {
+		case err == nil:
+			rec = settled
+		case force && errors.As(err, &conflict):
+			rec.Pending = nil
+		default:
 			return failed(err)
 		}
-		rec = settled
 	}
 	name := cfg.Skills[k.Skill].Name
 	request := func(policy projector.ReplacePolicy) projector.Request {
@@ -437,6 +442,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		return true, nil
 	}
 	if has && rec.Pending != nil {
+		unwritten := false
 		switch {
 		case projector.SameLocation(rec.TargetPath, path):
 			if err := r.projector.Check(request(recordedPolicy(rec, false))); err != nil {
@@ -460,6 +466,15 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			if err != nil {
 				return failed(err)
 			}
+			if rec.Pending != nil {
+				o, err := projector.Inspect(rec.Pending.TargetPath, rec.Pending.SourcePath)
+				if err != nil {
+					return failed(err)
+				}
+				if unwritten = o.State == projector.Absent; unwritten {
+					break
+				}
+			}
 			if _, err := retire(rec); err != nil {
 				return mark(OutcomeFailed, ProjectionError, err)
 			}
@@ -477,9 +492,11 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 				return mark(OutcomeFailed, ProjectionError, err)
 			}
 		}
-		rec.Pending = nil
-		if err := save(rec); err != nil {
-			return out, true, err
+		if !unwritten {
+			rec.Pending = nil
+			if err := save(rec); err != nil {
+				return out, true, err
+			}
 		}
 	}
 	inPlace := has && projector.SameLocation(rec.TargetPath, path)
@@ -591,6 +608,7 @@ func (st State) clone() State {
 		Skills:      maps.Clone(st.Skills),
 		Projections: maps.Clone(st.Projections),
 		Discovered:  slices.Clone(st.Discovered),
+		unproven:    st.unproven,
 	}
 	if out.Skills == nil {
 		out.Skills = map[SkillID]SkillState{}

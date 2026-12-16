@@ -6,8 +6,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-
-	"github.com/apm-go/apm/internal/archive"
 )
 
 type TargetProfile struct {
@@ -184,7 +182,8 @@ func resolvedOrAsWritten(dir string) string {
 }
 
 func overlap(a, b string) bool {
-	return archive.Within(a, b) || archive.Within(b, a)
+	c := places{}
+	return c.within(a, b) || c.within(b, a)
 }
 
 func samePath(a, b string) bool {
