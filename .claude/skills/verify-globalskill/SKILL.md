@@ -109,4 +109,4 @@ Each must fail with its expected line and the suite must pass again without the 
 
 ## Sync record
 
-The suite and the model were last confirmed to describe the code at commit `79b16493f15aaebc6792ff5a2c061b67b94b650e`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
+The suite and the model were last confirmed to describe the code at commit `4a5baef74cc29337f7f0c27619a377ca26e7f84c`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
