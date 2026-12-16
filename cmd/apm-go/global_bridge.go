@@ -2,23 +2,13 @@ package main
 
 import (
 	"github.com/apm-go/apm/internal/globalskill"
-	"github.com/spf13/cobra"
 )
 
-func runInstallGlobalBridge(cmd *cobra.Command, d globalDeps, args []string, targetFlag string, force bool) error {
-	if err := checkBridgeFlags(cmd, installBridgeFlags()); err != nil {
-		return err
-	}
-	if err := checkInstallBridgeArgs(args); err != nil {
-		return err
-	}
+func runInstallGlobalBridge(d globalDeps, args []string, targetFlag string, force bool) error {
 	return runGlobalInstall(d, globalInstallInput{source: args[0], targets: targetFlag, force: force})
 }
 
-func runUpdateGlobalBridge(cmd *cobra.Command, d globalDeps, args []string) error {
-	if err := checkBridgeFlags(cmd, updateBridgeFlags()); err != nil {
-		return err
-	}
+func runUpdateGlobalBridge(d globalDeps, args []string) error {
 	if len(args) == 0 {
 		return runGlobalUpgrade(d, globalskill.UpgradeRequest{All: true})
 	}
@@ -29,10 +19,7 @@ func runUpdateGlobalBridge(cmd *cobra.Command, d globalDeps, args []string) erro
 	return runGlobalUpgrade(d, globalskill.UpgradeRequest{Skills: ids})
 }
 
-func runUninstallGlobalBridge(cmd *cobra.Command, d globalDeps, args []string) error {
-	if err := checkBridgeFlags(cmd, uninstallBridgeFlags()); err != nil {
-		return err
-	}
+func runUninstallGlobalBridge(d globalDeps, args []string) error {
 	ids, err := resolveBridgeSkills(d, args)
 	if err != nil {
 		return err

@@ -73,7 +73,7 @@ func TestInstallGlobalBridge_Refusals(t *testing.T) {
 		"dev flag":              {[]string{"install", "-g", src, "--dev"}, 2, "--dev cannot be used with --global"},
 		"frozen flag":           {[]string{"install", "-g", src, "--frozen"}, 2, "--frozen cannot be used with --global"},
 		"skill flag":            {[]string{"install", "-g", src, "--skill", "x"}, 2, "--skill cannot be used with --global"},
-		"mcp":                   {[]string{"install", "-g", "--mcp", "srv", "--", "npx", "srv"}, 2, phase2Hint},
+		"mcp":                   {[]string{"install", "-g", "--mcp", "srv", "--", "npx", "srv"}, 2, "planned for Phase 2"},
 		"zero skills":           {[]string{"install", "-g", noSkill}, 1, "has no skill"},
 		"marketplace reference": {[]string{"install", "-g", "plugin@market"}, 1, "marketplace reference"},
 	} {
@@ -143,7 +143,7 @@ func TestUninstallGlobalBridge(t *testing.T) {
 	e.assertNoSkill(projector.TargetClaude, "demo-copy")
 
 	e.mustRun("uninstall", "-g", src)
-	for _, target := range allGlobalTargets {
+	for _, target := range allGlobalTargets() {
 		e.assertNoSkill(target, "demo")
 	}
 	e.runCode(1, "uninstall", "-g", "demo")
@@ -170,21 +170,18 @@ func TestGlobalE2E_GitInProcess(t *testing.T) {
 	if want := (globalskill.Source{Type: globalskill.SourceGit, Ref: url, Subpath: "skills/foo", Branch: "main"}); sk.Source != want {
 		t.Errorf("source = %+v, want %+v", sk.Source, want)
 	}
-	for _, target := range allGlobalTargets {
-		e.assertSkill(target, "foo", skillDoc("foo", "one"))
-	}
 	first := e.state().Skills["foo"].ActiveRev
+	e.assertStep("install", "foo", first, onTargets(skillDoc("foo", "one")))
 
 	e.commit(repo, map[string]string{"skills/foo/SKILL.md": skillDoc("foo", "two")}, "second")
 	if out := e.mustRun("global", "upgrade", "foo", "--check"); !strings.Contains(out, "update available") {
 		t.Errorf("--check = %q", out)
 	}
-	e.assertSkill(projector.TargetClaude, "foo", skillDoc("foo", "one"))
+	e.assertStep("upgrade --check", "foo", first, onTargets(skillDoc("foo", "one")))
 
 	e.mustRun("update", "-g", "foo")
-	for _, target := range allGlobalTargets {
-		e.assertSkill(target, "foo", skillDoc("foo", "two"))
-	}
+	second := e.state().Skills["foo"].ActiveRev
+	e.assertStep("update -g foo", "foo", second, onTargets(skillDoc("foo", "two")))
 	if _, err := os.Stat(e.paths().ObjectDir("foo", first)); err != nil {
 		t.Errorf("first object: %v", err)
 	}
@@ -194,12 +191,19 @@ func TestGlobalE2E_GitInProcess(t *testing.T) {
 	if *e.fetches != before {
 		t.Errorf("rollback fetched %d times, want none", *e.fetches-before)
 	}
-	e.assertSkill(projector.TargetCodex, "foo", skillDoc("foo", "one"))
+	e.assertStep("rollback", "foo", first, onTargets(skillDoc("foo", "one")))
+	e.mustRun("global", "rollback", "foo", "--rev", string(second))
+	if *e.fetches != before {
+		t.Errorf("rollback --rev fetched %d times, want none", *e.fetches-before)
+	}
+	e.assertStep("rollback --rev", "foo", second, onTargets(skillDoc("foo", "two")))
+	e.mustRun("global", "rollback", "foo", "--rev", string(first))
+	e.assertStep("rollback --rev to the first", "foo", first, onTargets(skillDoc("foo", "one")))
 
 	e.mustRun("global", "disable", "foo", "--target", "antigravity")
-	e.assertNoSkill(projector.TargetAntigravity, "foo")
+	e.assertStep("disable antigravity", "foo", first, onTargets(skillDoc("foo", "one"), projector.TargetClaude, projector.TargetCodex))
 	e.mustRun("global", "enable", "foo", "--target", "antigravity")
-	e.assertSkill(projector.TargetAntigravity, "foo", skillDoc("foo", "one"))
+	e.assertStep("enable antigravity", "foo", first, onTargets(skillDoc("foo", "one")))
 	e.assertNoJunctionOnAntigravity()
 
 	if err := os.RemoveAll(e.skillPath(projector.TargetCodex, "foo")); err != nil {
@@ -207,18 +211,152 @@ func TestGlobalE2E_GitInProcess(t *testing.T) {
 	}
 	e.runCode(1, "global", "doctor")
 	e.mustRun("global", "doctor", "--fix")
-	e.assertSkill(projector.TargetCodex, "foo", skillDoc("foo", "one"))
+	e.assertStep("doctor --fix", "foo", first, onTargets(skillDoc("foo", "one")))
 
 	e.mustRun("global", "gc", "--keep", "0")
 	if _, err := os.Stat(e.paths().ObjectDir("foo", first)); err != nil {
 		t.Errorf("gc removed the active object: %v", err)
 	}
+	e.assertStep("gc", "foo", first, onTargets(skillDoc("foo", "one")))
 
 	e.mustRun("uninstall", "-g", "acme/skills/skills/foo")
-	for _, target := range allGlobalTargets {
-		e.assertNoSkill(target, "foo")
+	e.assertStep("uninstall -g", "foo", "", nil)
+}
+
+func TestGlobalBridge_LocalSourceDotGitIsAnotherDirectory(t *testing.T) {
+	e := newGlobalEnv(t)
+	base := t.TempDir()
+	writeSkillPackage(t, filepath.Join(base, "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
+	writeSkillPackage(t, filepath.Join(base, "demo.git"), map[string]string{"SKILL.md": skillDoc("demo", "mirror")})
+	t.Chdir(base)
+	e.mustRun("global", "install", "./demo")
+
+	out := e.runCode(1, "uninstall", "-g", "./demo.git")
+	if !strings.Contains(out, "is not an installed global skill") {
+		t.Errorf("uninstall -g ./demo.git = %q, want not installed", out)
 	}
-	if _, ok := e.config().Skills["foo"]; ok {
-		t.Error("config still has foo")
+	for _, target := range allGlobalTargets() {
+		e.assertSkill(target, "demo", skillDoc("demo", "v1"))
+	}
+	if _, ok := e.config().Skills["demo"]; !ok {
+		t.Fatal("demo left config.yaml")
+	}
+
+	e.mustRun("global", "install", "./demo.git", "--name", "mirror")
+	e.mustRun("update", "-g", "./demo")
+	e.mustRun("uninstall", "-g", "./demo.git")
+	for _, target := range allGlobalTargets() {
+		e.assertSkill(target, "demo", skillDoc("demo", "v1"))
+		e.assertNoSkill(target, "mirror")
+	}
+	if _, ok := e.config().Skills["mirror"]; ok {
+		t.Error("mirror is still in config.yaml")
+	}
+}
+
+func TestMatchGlobalSkill_SourceKinds(t *testing.T) {
+	home := t.TempDir()
+	local := filepath.Join(t.TempDir(), "demo")
+	cfg := globalskill.Config{Skills: map[globalskill.SkillID]globalskill.SkillConfig{
+		"repo":  {Source: globalskill.Source{Type: globalskill.SourceGit, Ref: "https://github.com/acme/pkg"}},
+		"local": {Source: globalskill.Source{Type: globalskill.SourceLocalCopy, Ref: local}},
+	}}
+	for arg, want := range map[string]globalskill.SkillID{
+		"acme/pkg":                         "repo",
+		"https://github.com/acme/pkg.git":  "repo",
+		local:                              "local",
+		local + string(filepath.Separator): "local",
+	} {
+		if got, err := matchGlobalSkill(cfg, home, arg); err != nil || got != want {
+			t.Errorf("matchGlobalSkill(%q) = %q, %v, want %q", arg, got, err, want)
+		}
+	}
+	for _, arg := range []string{local + ".git", filepath.Join(filepath.Dir(local), "acme", "pkg")} {
+		if got, err := matchGlobalSkill(cfg, home, arg); err == nil {
+			t.Errorf("matchGlobalSkill(%q) = %q, want no match", arg, got)
+		}
+	}
+}
+
+func TestGlobalBridge_UsageErrorsExitTwo(t *testing.T) {
+	for _, args := range [][]string{
+		{"install", "-g", "--dry-run", "./demo"},
+		{"install", "-g", "--mcp"},
+		{"install", "-g", "--target"},
+		{"update", "-g", "a", "b"},
+		{"update", "-g", "--frozen", "--no-frozen"},
+		{"uninstall", "-g"},
+		{"uninstall", "-g", "--xyz"},
+		{"uninstall", "-g", "demo", "mirror"},
+		{"update", "--global", "--xyz"},
+		{"install", "--global", "--target"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			e := newGlobalEnv(t)
+			base := t.TempDir()
+			writeSkillPackage(t, filepath.Join(base, "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
+			writeSkillPackage(t, filepath.Join(base, "mirror"), map[string]string{"SKILL.md": skillDoc("mirror", "v1")})
+			t.Chdir(base)
+			e.mustRun("global", "install", "./demo")
+			e.mustRun("global", "install", "./mirror")
+			before := e.config()
+			out, errOut, code := e.run(args...)
+			if code != 2 {
+				t.Fatalf("exit %d, want 2\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+			}
+			if strings.Contains(out+errOut, "Flags:") {
+				t.Errorf("output holds cobra's flag list:\n%s%s", out, errOut)
+			}
+			if got := e.config(); len(got.Skills) != len(before.Skills) {
+				t.Errorf("skills %d, want %d: the usage error changed the store", len(got.Skills), len(before.Skills))
+			}
+			for _, name := range []string{"demo", "mirror"} {
+				for _, target := range allGlobalTargets() {
+					e.assertSkill(target, name, skillDoc(name, "v1"))
+				}
+			}
+		})
+	}
+}
+
+func TestProjectMode_ArgRulesUnchanged(t *testing.T) {
+	s := newI125Scope(t)
+	s.manifest(t, "")
+	stdout, stderr, code := run125(t, "uninstall", "acme/a", "acme/b")
+	if code != 0 || !strings.Contains(stdout, `"acme/a": not found in apm.yml`) || !strings.Contains(stdout, `"acme/b": not found in apm.yml`) {
+		t.Errorf("uninstall of two packages: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"uninstall"}, "requires at least 1 arg(s), only received 0"},
+		{[]string{"update", "a", "b"}, "accepts at most 1 arg(s), received 2"},
+		{[]string{"uninstall", "--xyz"}, "unknown flag: --xyz"},
+	} {
+		stdout, stderr, code := run125(t, tc.args...)
+		if code != 1 || !strings.Contains(stdout+stderr, tc.want) {
+			t.Errorf("%v: exit %d, want 1 and %q\nstdout:\n%s\nstderr:\n%s", tc.args, code, tc.want, stdout, stderr)
+		}
+	}
+}
+
+func TestUpdateGlobalBridge_DryRunHintRuns(t *testing.T) {
+	e := newGlobalEnv(t)
+	src := writeSkillPackage(t, filepath.Join(t.TempDir(), "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
+	e.mustRun("global", "install", src, "--target", "claude")
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"update", "-g", "--dry-run"}, "apm-go global upgrade --check --all"},
+		{[]string{"update", "-g", "--dry-run", "demo"}, "apm-go global upgrade --check demo"},
+	} {
+		out := e.runCode(2, tc.args...)
+		if !strings.Contains(out, "'"+tc.hint+"'") {
+			t.Errorf("%v = %q, want the hint %q", tc.args, out, tc.hint)
+			continue
+		}
+		e.mustRun(strings.Fields(strings.TrimPrefix(tc.hint, "apm-go "))...)
 	}
 }

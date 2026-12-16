@@ -89,10 +89,11 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install [packages...]",
 		Short: "Install dependencies from apm.yml or by URL/shorthand",
+		Args:  bridgeArgs(installBridgeFlags(), installBridgeArgs, nil),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			defer silenceUsageForRuntimeError(cmd, &runErr)
 			if globalFlag {
-				return runInstallGlobalBridge(cmd, gd, args, targetFlag, force)
+				return runInstallGlobalBridge(gd, args, targetFlag, force)
 			}
 			insecureHosts, err := normalizeInsecureHosts(allowInsecureHosts)
 			if err != nil {
@@ -223,6 +224,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 	cmd.Flags().BoolVarP(&globalFlag, "global", "g", false, "install one skill for every project, as apm-go global install does (takes only --target and --force)")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false,
 		"print extra diagnostics (currently: list every pinned dependency after a successful --frozen install)")
+	bridgeFlagErrors(cmd)
 
 	return cmd
 }

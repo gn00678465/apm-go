@@ -45,11 +45,11 @@ apm_modules/, and without deploying any change to a target.
 
 With --global, it upgrades global skills as apm-go global upgrade does:
 the skill named, or every global skill when none is.`,
-		Args: cobra.MaximumNArgs(1),
+		Args: bridgeArgs(updateBridgeFlags(), updateBridgeArgs, cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			defer silenceUsageForRuntimeError(cmd, &runErr)
 			if global {
-				return runUpdateGlobalBridge(cmd, gd, args)
+				return runUpdateGlobalBridge(gd, args)
 			}
 			deps := &installDeps{
 				tags:   &gitops.RealTagLister{},
@@ -73,6 +73,7 @@ the skill named, or every global skill when none is.`,
 	cmd.Flags().BoolVarP(&global, "global", "g", false, "upgrade global skills, as apm-go global upgrade does (every one when no skill is named)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys")
 	cmd.MarkFlagsMutuallyExclusive("frozen", "no-frozen")
+	bridgeFlagErrors(cmd)
 	return cmd
 }
 

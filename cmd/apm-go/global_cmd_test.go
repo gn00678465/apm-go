@@ -12,7 +12,9 @@ import (
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
-var allGlobalTargets = []projector.TargetKey{projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity}
+func allGlobalTargets() []projector.TargetKey {
+	return []projector.TargetKey{projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity}
+}
 
 func TestGlobalInstall_LocalCopyToDetectedTargets(t *testing.T) {
 	e := newGlobalEnv(t)
@@ -23,7 +25,7 @@ func TestGlobalInstall_LocalCopyToDetectedTargets(t *testing.T) {
 	if !strings.Contains(out, "Installed demo") {
 		t.Errorf("stdout = %q, want the Installed line", out)
 	}
-	for _, target := range allGlobalTargets {
+	for _, target := range allGlobalTargets() {
 		e.assertSkill(target, "demo", skillDoc("demo", "v1"))
 	}
 	sk := e.config().Skills["demo"]
@@ -194,7 +196,7 @@ func TestGlobalInstall_SkipsWhatIsNotASkill(t *testing.T) {
 
 	out := e.mustRun("global", "install", src, "--target", "claude")
 
-	if !strings.Contains(out, "skipped what is not a skill: 1 agents, 1 mcp") || !strings.Contains(out, phase2Hint) {
+	if !strings.Contains(out, "skipped what is not a skill: 1 agents, 1 mcp") || !strings.Contains(out, "planned for Phase 2") {
 		t.Errorf("stdout = %q, want the skipped warning with the phase 2 hint", out)
 	}
 	e.assertSkill(projector.TargetClaude, "s", skillDoc("s", "body"))
@@ -296,7 +298,7 @@ func TestGlobalUninstall(t *testing.T) {
 
 	e.mustRun("global", "uninstall", "demo")
 
-	for _, target := range allGlobalTargets {
+	for _, target := range allGlobalTargets() {
 		e.assertNoSkill(target, "demo")
 	}
 	if _, ok := e.config().Skills["demo"]; ok {
@@ -496,7 +498,7 @@ func TestGlobalSkillNotInstalled(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newGlobalEnv(t)
 			e.runCode(1, args...)
-			for _, target := range allGlobalTargets {
+			for _, target := range allGlobalTargets() {
 				e.assertNoSkill(target, "demo")
 			}
 		})

@@ -303,3 +303,56 @@ func (r *testRegistry) publish(t *testing.T, version string, files map[string]st
 }
 
 func (r *testRegistry) ref() string { return r.URL + "/acme/demo" }
+
+func (e *globalEnv) assertNoAgentsDir(step string) {
+	e.t.Helper()
+	if _, err := os.Lstat(filepath.Join(e.home, ".agents")); !os.IsNotExist(err) {
+		e.t.Errorf("%s: ~/.agents was written (err %v)", step, err)
+	}
+}
+
+func (e *globalEnv) assertStep(step, skill string, rev projector.Digest, content map[projector.TargetKey]string) {
+	e.t.Helper()
+	id := globalskill.SkillID(skill)
+	cfg, st := e.config(), e.state()
+	if _, ok := cfg.Skills[id]; ok != (len(content) > 0) {
+		e.t.Errorf("%s: config.yaml skills has %s = %v, want %v", step, skill, ok, len(content) > 0)
+	}
+	if _, ok := st.Skills[id]; ok != (len(content) > 0) {
+		e.t.Errorf("%s: state.json skills has %s = %v, want %v", step, skill, ok, len(content) > 0)
+	}
+	if rev != "" && st.Skills[id].ActiveRev != rev {
+		e.t.Errorf("%s: state.json active_rev of %s = %s, want %s", step, skill, st.Skills[id].ActiveRev, rev)
+	}
+	for _, target := range allGlobalTargets() {
+		body, wanted := content[target]
+		got, err := os.ReadFile(filepath.Join(e.skillPath(target, skill), "SKILL.md"))
+		switch {
+		case wanted && (err != nil || string(got) != body):
+			e.t.Errorf("%s: %s %s SKILL.md = %q (err %v), want %q", step, target, skill, got, err, body)
+		case !wanted:
+			if _, err := os.Lstat(e.skillPath(target, skill)); !os.IsNotExist(err) {
+				e.t.Errorf("%s: %s %s is there (err %v), want nothing", step, target, skill, err)
+			}
+		}
+		if listed := slices.Contains(cfg.Targets[target].Skills, id); listed != wanted {
+			e.t.Errorf("%s: config.yaml targets.%s.skills has %s = %v, want %v", step, target, skill, listed, wanted)
+		}
+		p, recorded := st.Projections[globalskill.ProjectionKey{Target: target, Skill: id}]
+		if recorded != wanted || wanted && (p.Status != globalskill.ProjectionOK || p.Pending != nil) {
+			e.t.Errorf("%s: state.json projection %s:%s = %+v (recorded %v), want recorded %v and ok", step, target, skill, p, recorded, wanted)
+		}
+	}
+	e.assertNoAgentsDir(step)
+}
+
+func onTargets(body string, targets ...projector.TargetKey) map[projector.TargetKey]string {
+	if len(targets) == 0 {
+		targets = allGlobalTargets()
+	}
+	out := map[projector.TargetKey]string{}
+	for _, t := range targets {
+		out[t] = body
+	}
+	return out
+}

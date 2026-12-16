@@ -38,11 +38,11 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "uninstall [packages...]",
 		Short:        "Remove APM packages, their integrated files, and apm.yml entries",
-		Args:         cobra.MinimumNArgs(1),
+		Args:         bridgeArgs(uninstallBridgeFlags(), uninstallBridgeArgs, cobra.MinimumNArgs(1)),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.Global {
-				return runUninstallGlobalBridge(cmd, gd, args)
+				return runUninstallGlobalBridge(gd, args)
 			}
 			return runUninstall(args, opts)
 		},
@@ -50,6 +50,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "preview what would be removed without changing anything")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "print detailed removal information")
 	cmd.Flags().BoolVarP(&opts.Global, "global", "g", false, "uninstall global skills, as apm-go global uninstall does")
+	bridgeFlagErrors(cmd)
 	return cmd
 }
 

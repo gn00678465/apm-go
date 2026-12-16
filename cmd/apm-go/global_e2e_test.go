@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -94,14 +93,12 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		src := writeSkillPackage(t, filepath.Join(t.TempDir(), "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1"), "notes/a.md": "a\n"})
 
 		b.want(0, "global", "install", src, "--tag", "e2e")
-		for _, target := range allGlobalTargets {
-			b.assertSkill(target, "demo", skillDoc("demo", "v1"))
-		}
 		cfg, st := b.ledgerOnDisk()
 		if !strings.Contains(cfg, "type: local-copy") || !strings.Contains(cfg, "tags: [e2e]") || !strings.Contains(st, `"active_rev": "sha256-`) {
 			t.Errorf("ledger after install:\n%s\n%s", cfg, st)
 		}
 		first := b.state().Skills["demo"].ActiveRev
+		b.assertStep("install", "demo", first, onTargets(skillDoc("demo", "v1")))
 		b.assertNoJunctionOnAntigravity()
 
 		var listed globalListOutput
@@ -111,37 +108,33 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		if len(listed.Skills) != 1 || len(listed.Skills[0].Targets) != 3 || listed.Skills[0].ActiveRev != first {
 			t.Errorf("list --json = %+v", listed)
 		}
+		b.assertStep("list --json", "demo", first, onTargets(skillDoc("demo", "v1")))
 
 		writeTestFile(t, filepath.Join(src, "SKILL.md"), skillDoc("demo", "v2"))
 		if out := b.want(0, "global", "upgrade", "--check", "--all"); !strings.Contains(out, "update available") {
 			t.Errorf("upgrade --check = %q", out)
 		}
-		if b.state().Skills["demo"].ActiveRev != first {
-			t.Error("--check changed the active revision")
-		}
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v1"))
+		b.assertStep("upgrade --check", "demo", first, onTargets(skillDoc("demo", "v1")))
 
 		b.want(0, "global", "upgrade", "demo")
 		second := b.state().Skills["demo"].ActiveRev
-		for _, target := range allGlobalTargets {
-			b.assertSkill(target, "demo", skillDoc("demo", "v2"))
+		if second == first {
+			t.Fatal("upgrade kept the active revision")
 		}
+		b.assertStep("upgrade", "demo", second, onTargets(skillDoc("demo", "v2")))
 		if _, err := os.Stat(b.paths().ObjectDir("demo", first)); err != nil {
 			t.Errorf("upgrade touched the old object: %v", err)
 		}
 
 		b.want(0, "global", "rollback", "demo")
-		b.assertSkill(projector.TargetAntigravity, "demo", skillDoc("demo", "v1"))
+		b.assertStep("rollback", "demo", first, onTargets(skillDoc("demo", "v1")))
 		b.want(0, "global", "rollback", "demo", "--rev", string(second))
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v2"))
+		b.assertStep("rollback --rev", "demo", second, onTargets(skillDoc("demo", "v2")))
 
 		b.want(0, "global", "disable", "demo", "--target", "codex")
-		b.assertNoSkill(projector.TargetCodex, "demo")
-		if cfg := b.config(); slices.Contains(cfg.Targets[projector.TargetCodex].Skills, "demo") || !slices.Contains(cfg.Targets[projector.TargetClaude].Skills, "demo") {
-			t.Errorf("config after disable: %+v", cfg.Targets)
-		}
+		b.assertStep("disable codex", "demo", second, onTargets(skillDoc("demo", "v2"), projector.TargetClaude, projector.TargetAntigravity))
 		b.want(0, "global", "enable", "demo", "--target", "codex")
-		b.assertSkill(projector.TargetCodex, "demo", skillDoc("demo", "v2"))
+		b.assertStep("enable codex", "demo", second, onTargets(skillDoc("demo", "v2")))
 
 		if err := os.RemoveAll(b.skillPath(projector.TargetClaude, "demo")); err != nil {
 			t.Fatal(err)
@@ -149,22 +142,30 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		if out := b.want(1, "global", "doctor"); !strings.Contains(out, "missing-projection") {
 			t.Errorf("doctor = %q", out)
 		}
+		b.assertNoSkill(projector.TargetClaude, "demo")
+		b.assertSkill(projector.TargetCodex, "demo", skillDoc("demo", "v2"))
+		b.assertSkill(projector.TargetAntigravity, "demo", skillDoc("demo", "v2"))
+		b.assertNoAgentsDir("doctor")
 		b.want(0, "global", "doctor", "--fix")
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v2"))
+		b.assertStep("doctor --fix", "demo", second, onTargets(skillDoc("demo", "v2")))
 		b.want(0, "global", "doctor")
+		b.assertStep("doctor after the fix", "demo", second, onTargets(skillDoc("demo", "v2")))
 
 		if out := b.want(0, "global", "gc", "--keep", "0", "--dry-run"); !strings.Contains(out, "Would remove demo revision") {
 			t.Errorf("gc --dry-run = %q", out)
 		}
+		if _, err := os.Stat(b.paths().ObjectDir("demo", first)); err != nil {
+			t.Errorf("gc --dry-run removed the old object: %v", err)
+		}
+		b.assertStep("gc --dry-run", "demo", second, onTargets(skillDoc("demo", "v2")))
 		b.want(0, "global", "gc", "--keep", "0")
 		if _, err := os.Stat(b.paths().ObjectDir("demo", first)); !os.IsNotExist(err) {
 			t.Errorf("gc kept the old object (err %v)", err)
 		}
+		b.assertStep("gc", "demo", second, onTargets(skillDoc("demo", "v2")))
 
 		b.want(0, "global", "uninstall", "demo")
-		for _, target := range allGlobalTargets {
-			b.assertNoSkill(target, "demo")
-		}
+		b.assertStep("uninstall", "demo", "", nil)
 		cfg, st = b.ledgerOnDisk()
 		if strings.Contains(cfg, "demo") || strings.Contains(st, `"demo"`) {
 			t.Errorf("ledger after uninstall:\n%s\n%s", cfg, st)
@@ -172,6 +173,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		if out := b.want(0, "global", "list"); !strings.Contains(out, "No global skills installed") {
 			t.Errorf("list = %q", out)
 		}
+		b.assertNoAgentsDir("list")
 	})
 
 	t.Run("local-link lifecycle", func(t *testing.T) {
@@ -179,9 +181,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		src := writeSkillPackage(t, filepath.Join(t.TempDir(), "linked"), map[string]string{"SKILL.md": skillDoc("linked", "v1")})
 
 		b.want(0, "global", "install", src, "--link", "--target", "claude,antigravity")
-		b.assertSkill(projector.TargetClaude, "linked", skillDoc("linked", "v1"))
-		b.assertSkill(projector.TargetAntigravity, "linked", skillDoc("linked", "v1"))
-		b.assertNoSkill(projector.TargetCodex, "linked")
+		b.assertStep("install --link", "linked", "", onTargets(skillDoc("linked", "v1"), projector.TargetClaude, projector.TargetAntigravity))
 		b.assertNoJunctionOnAntigravity()
 		if got := b.config().Skills["linked"].Source.Type; got != globalskill.SourceLocalLink {
 			t.Errorf("source type = %s", got)
@@ -196,13 +196,19 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		if linked {
 			b.assertSkill(projector.TargetClaude, "linked", skillDoc("linked", "v2"))
 		}
+		shown := map[projector.TargetKey]string{}
+		for _, target := range []projector.TargetKey{projector.TargetClaude, projector.TargetAntigravity} {
+			shown[target] = readTestFile(t, filepath.Join(b.skillPath(target, "linked"), "SKILL.md"))
+		}
 
 		if out := b.want(0, "global", "upgrade", "linked"); !strings.Contains(out, "skipped") {
 			t.Errorf("upgrade of a local-link = %q", out)
 		}
+		b.assertStep("upgrade of a local-link", "linked", "", shown)
 		b.want(1, "global", "rollback", "linked")
+		b.assertStep("rollback of a local-link", "linked", "", shown)
 		b.want(0, "global", "uninstall", "linked")
-		b.assertNoSkill(projector.TargetClaude, "linked")
+		b.assertStep("uninstall", "linked", "", nil)
 		if got := readTestFile(t, filepath.Join(src, "SKILL.md")); got != skillDoc("linked", "v2") {
 			t.Errorf("uninstall touched the linked source: %q", got)
 		}
@@ -214,18 +220,21 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		src := writeSkillPackage(t, filepath.Join(t.TempDir(), "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
 
 		b.want(0, "install", "-g", src, "--target", "claude")
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v1"))
+		b.assertStep("install -g", "demo", "", onTargets(skillDoc("demo", "v1"), projector.TargetClaude))
 		writeTestFile(t, filepath.Join(src, "SKILL.md"), skillDoc("demo", "v2"))
 		b.want(0, "update", "-g")
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v2"))
+		b.assertStep("update -g", "demo", "", onTargets(skillDoc("demo", "v2"), projector.TargetClaude))
 		writeTestFile(t, filepath.Join(src, "SKILL.md"), skillDoc("demo", "v3"))
 		b.want(0, "update", "--global", "demo")
-		b.assertSkill(projector.TargetClaude, "demo", skillDoc("demo", "v3"))
-		if out := b.want(2, "update", "-g", "--dry-run"); !strings.Contains(out, "apm-go global upgrade --check") {
+		b.assertStep("update --global demo", "demo", "", onTargets(skillDoc("demo", "v3"), projector.TargetClaude))
+		if out := b.want(2, "update", "-g", "--dry-run"); !strings.Contains(out, "'apm-go global upgrade --check --all'") {
 			t.Errorf("update -g --dry-run = %q", out)
 		}
+		b.assertStep("update -g --dry-run", "demo", "", onTargets(skillDoc("demo", "v3"), projector.TargetClaude))
+		b.want(2, "uninstall", "-g", "demo", src)
+		b.assertStep("uninstall -g with two arguments", "demo", "", onTargets(skillDoc("demo", "v3"), projector.TargetClaude))
 		b.want(0, "uninstall", "-g", src)
-		b.assertNoSkill(projector.TargetClaude, "demo")
+		b.assertStep("uninstall -g", "demo", "", nil)
 		assertLegacyGlobalIntact(t, b.home, legacy)
 	})
 
@@ -241,10 +250,10 @@ func TestGlobalE2E_Binary(t *testing.T) {
 			want string
 		}{
 			{[]string{"global", "install", pkgs["none"]}, 1, "has no skill"},
-			{[]string{"install", "-g", pkgs["none"]}, 1, phase2Hint},
+			{[]string{"install", "-g", pkgs["none"]}, 1, "planned for Phase 2"},
 			{[]string{"global", "install", pkgs["several"]}, 1, "skills/a, skills/b"},
 			{[]string{"global", "install", "plugin@market"}, 1, "marketplace reference"},
-			{[]string{"install", "-g", "--mcp", "srv", "--", "npx", "srv"}, 2, phase2Hint},
+			{[]string{"install", "-g", "--mcp", "srv", "--", "npx", "srv"}, 2, "planned for Phase 2"},
 			{[]string{"global", "install", pkgs["one"], "--version", "1.0.0"}, 2, "--version needs --registry"},
 			{[]string{"install", "-g", pkgs["one"], pkgs["one"]}, 2, "exactly one package"},
 			{[]string{"global", "enable", "one"}, 2, "--target is required"},
@@ -258,6 +267,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 				t.Errorf("%v = %q, want %q", tc.args, out, tc.want)
 			}
 			b.assertNoGlobalStore()
+			b.assertNoAgentsDir(strings.Join(tc.args, " "))
 		}
 	})
 
@@ -277,13 +287,16 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		src := writeSkillPackage(t, filepath.Join(t.TempDir(), "new"), map[string]string{"SKILL.md": skillDoc("new", "v1")})
 
 		b.want(0, "install", "-g", src)
-		b.assertSkill(projector.TargetClaude, "new", skillDoc("new", "v1"))
+		b.assertStep("install -g", "new", "", onTargets(skillDoc("new", "v1")))
 		out := b.want(0, "global", "doctor")
 		if !strings.Contains(out, legacyGlobalNote) {
 			t.Errorf("doctor = %q, want the legacy note", out)
 		}
+		b.assertStep("doctor", "new", "", onTargets(skillDoc("new", "v1")))
 		b.want(0, "global", "doctor", "--fix")
+		b.assertStep("doctor --fix", "new", "", onTargets(skillDoc("new", "v1")))
 		b.want(0, "global", "uninstall", "new")
+		b.assertStep("uninstall", "new", "", nil)
 		assertLinkTarget(t, link, legacySkill)
 		for rel, want := range legacy {
 			if got := readTestFile(t, filepath.Join(b.home, filepath.FromSlash(rel))); got != want {

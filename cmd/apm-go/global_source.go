@@ -256,7 +256,7 @@ func matchGlobalSkill(cfg globalskill.Config, home, arg string) (globalskill.Ski
 	}
 	var found []globalskill.SkillID
 	for id, sk := range cfg.Skills {
-		if sameSourceRef(sk.Source.Ref, src.Ref) && (src.Subpath == "" || sk.Source.Subpath == src.Subpath || strings.HasPrefix(sk.Source.Subpath, src.Subpath+"/")) && (src.Branch == "" || sk.Source.Branch == src.Branch) {
+		if sameGlobalSource(sk.Source, src) && (src.Subpath == "" || sk.Source.Subpath == src.Subpath || strings.HasPrefix(sk.Source.Subpath, src.Subpath+"/")) && (src.Branch == "" || sk.Source.Branch == src.Branch) {
 			found = append(found, id)
 		}
 	}
@@ -274,17 +274,20 @@ func matchGlobalSkill(cfg globalskill.Config, home, arg string) (globalskill.Ski
 	return "", fmt.Errorf("%s matches %d global skills: %s; name one of them by its skill id", arg, len(found), strings.Join(names, ", "))
 }
 
-func sameSourceRef(a, b string) bool {
-	norm := func(s string) string {
-		s = strings.TrimRight(s, `/\`)
-		s = strings.TrimSuffix(s, ".git")
-		return s
+func sameGlobalSource(installed, asked globalskill.Source) bool {
+	switch {
+	case installed.Type == globalskill.SourceGit && asked.Type == globalskill.SourceGit:
+		norm := func(s string) string { return strings.TrimSuffix(strings.TrimRight(s, "/"), ".git") }
+		return norm(installed.Ref) == norm(asked.Ref)
+	case isLocalSource(installed.Type) && isLocalSource(asked.Type):
+		a, b := filepath.Clean(installed.Ref), filepath.Clean(asked.Ref)
+		return a == b || caseInsensitiveFS() && strings.EqualFold(a, b)
 	}
-	a, b = norm(a), norm(b)
-	if a == b {
-		return true
-	}
-	return filepath.IsAbs(a) && filepath.IsAbs(b) && strings.EqualFold(a, b) && caseInsensitiveFS()
+	return false
+}
+
+func isLocalSource(t globalskill.SourceType) bool {
+	return t == globalskill.SourceLocalCopy || t == globalskill.SourceLocalLink
 }
 
 func caseInsensitiveFS() bool {

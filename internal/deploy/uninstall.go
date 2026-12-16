@@ -41,9 +41,7 @@ import (
 // A copy deploy never makes a symlink, so a symlink at a skill's directory,
 // skills/<name>, is the user's: no path at or below it is compared or
 // removed, one diagnostic names the symlink (skillSymlink), and a file that
-// exists there is reported in kept. A deploy that
-// does make symlinks is removed by RemoveStaleLinkedFiles, which calls this
-// function only for paths with no such symlink on them.
+// exists there is reported in kept.
 //
 // A lock also lists each deployed skill's directory, a path with no hash
 // (recordedDir). Such an entry is never removed by itself and gets no
