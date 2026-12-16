@@ -1,14 +1,11 @@
 package marketplace
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
-	"testing/quick"
 )
 
-// encodeTimes percent-encodes marker k times the way a hostile client would
-// layer encodings: "." -> "%2e" on the first round, then every "%" -> "%25".
 func encodeTimes(marker string, k int) string {
 	s := marker
 	for i := 0; i < k; i++ {
@@ -19,21 +16,18 @@ func encodeTimes(marker string, k int) string {
 	return s
 }
 
-// Property: a traversal marker (".", "..", "~") is rejected at every
-// encoding depth the decoder unwinds (0..7), and a plain alnum segment is
-// accepted at every depth (encoding an alnum segment is the identity).
 func TestSegmentTraversalRejectedAtAnyDepthProperty(t *testing.T) {
 	markers := []string{".", "..", "~"}
-	f := func(mi, depth uint8, a, b byte) bool {
-		k := int(depth) % 8
-		hostile := encodeTimes(markers[int(mi)%len(markers)], k)
+	rng := rand.New(rand.NewPCG(3, 30))
+	for i := 0; i < 400; i++ {
+		k := rng.IntN(8)
+		hostile := encodeTimes(markers[rng.IntN(len(markers))], k)
 		if err := validateSourcePathSegment(hostile, "ctx"); err == nil {
-			return false
+			t.Fatalf("case %d: validateSourcePathSegment(%q) accepted traversal marker at depth %d", i, hostile, k)
 		}
-		benign := string([]byte{'a' + a%26, '0' + b%10})
-		return validateSourcePathSegment(encodeTimes(benign, k), "ctx") == nil
-	}
-	if err := quick.Check(f, &quick.Config{MaxCount: 400, Rand: rand.New(rand.NewSource(3))}); err != nil {
-		t.Fatal(err)
+		benign := string([]byte{byte('a' + rng.IntN(26)), byte('0' + rng.IntN(10))})
+		if err := validateSourcePathSegment(encodeTimes(benign, k), "ctx"); err != nil {
+			t.Fatalf("case %d: validateSourcePathSegment(%q) rejected benign segment at depth %d: %v", i, benign, k, err)
+		}
 	}
 }
