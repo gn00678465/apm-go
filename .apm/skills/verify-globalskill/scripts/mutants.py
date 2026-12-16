@@ -1,0 +1,94 @@
+import json, os, sys
+root = os.getcwd()
+out = os.path.abspath(sys.argv[1])
+G = 'internal/globalskill/'
+P = G + 'projector/'
+M = {
+ 'skip-ownership-guard': [(P+'guard.go', 'if o.State == Absent || o.State == LinkToSource {', 'if o.State == Absent || o.State == LinkToSource || true {')],
+ 'antigravity-allows-junction': [(P+'registry.go', '			AllowedModes:       []Mode{ModeSymlink, ModeCopy},', '			AllowedModes:       []Mode{ModeSymlink, ModeJunction, ModeCopy},')],
+ 'gc-deletes-active-rev': [(G+'gc.go', '		kept[sk.ActiveRev] = true\n', '')],
+ 'unchanged-also-commits': [(G+'reconciler.go', '		rep.Results = append(rep.Results, res)\n		if changed {', '		rep.Results = append(rep.Results, res)\n		if true {')],
+ 'reinstall-reuses-old-object': [(G+'service.go', 'fresh := !known || !ss.ledgerFrom(id, req.Source)', 'fresh := known && !ss.ledgerFrom(id, req.Source)')],
+ 'install-ignores-ledger-source': [(G+'service.go', 'fresh := !known || !ss.ledgerFrom(id, req.Source)', 'fresh := !known')],
+ 'move-removes-old-first': [(G+'reconciler.go', '	res, err := r.projector.Project(req)\n', '	if has && !inPlace {\n		if _, err := retire(rec); err != nil {\n			return mark(OutcomeFailed, ProjectionError, err)\n		}\n	}\n	res, err := r.projector.Project(req)\n')],
+ 'move-compares-strings-only': [(G+'reconciler.go', '	inPlace := has && projector.SameLocation(rec.TargetPath, path)', '	inPlace := has && samePath(rec.TargetPath, path)'), (G+'reconciler.go', '		case projector.SameLocation(rec.TargetPath, path):', '		case samePath(rec.TargetPath, path):')],
+ 'move-keeps-no-pending': [(G+'reconciler.go', '	moving.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}', '	moving.Pending = nil')],
+ 'failed-projection-records-new-rev': [(G+'reconciler.go', '	if err != nil {\n		if claimed || claimErr != nil {', '	if err != nil {\n		if has {\n			rec.SourcePath, rec.SourceHash = src, hash\n		}\n		if claimed || claimErr != nil {')],
+ 'fence-compares-only-the-parent': [(P+'locate.go', '	finals := []string{raw, t.At()}\n	steps := append([]string{raw}, t.Steps...)', '	finals := []string{raw}\n	steps := []string{raw, filepath.Dir(raw)}\n	_ = t')],
+ 'fence-without-pending': [(G+'reconciler.go', 'func (p SkillProjection) entries() []string {\n	out := []string{p.TargetPath}\n	if p.Pending != nil {', 'func (p SkillProjection) entries() []string {\n	out := []string{p.TargetPath}\n	if false {')],
+ 'fence-without-local-link-sources': [(G+'reconciler.go', '	}\n	return f\n}', '	}\n	f.Sources = nil\n	return f\n}')],
+ 'move-drops-pending-before-check': [(G+'reconciler.go', '''		default:
+			if err := r.projector.Check(request(projector.NoClobber{})); err != nil {
+				return failed(err)
+			}
+			if _, err := retire(rec.pendingRecord()); err != nil {
+				return mark(OutcomeFailed, ProjectionError, err)
+			}''', '''		default:
+			if _, err := retire(rec.pendingRecord()); err != nil {
+				return mark(OutcomeFailed, ProjectionError, err)
+			}
+			rec.Pending = nil
+			if err := save(rec); err != nil {
+				return out, true, err
+			}
+			if err := r.projector.Check(request(projector.NoClobber{})); err != nil {
+				return failed(err)
+			}''')],
+ 'unrelated-resolve-failure-blocks-all': [(P+'locate.go', '''	entry := func(e string, own bool) {
+		at := []string{filepath.Clean(e)}
+		if t, err := Locate(e); err == nil {
+			at = append(at, t.At())
+		}''', '''	var bad error
+	entry := func(e string, own bool) {
+		at := []string{filepath.Clean(e)}
+		if t, err := Locate(e); err == nil {
+			at = append(at, t.At())
+		} else {
+			bad = err
+		}'''), (P+'locate.go', '''	for _, e := range f.Entries {
+		entry(e, false)
+	}
+	return out, nil''', '''	for _, e := range f.Entries {
+		entry(e, false)
+	}
+	return out, bad''')],
+}
+M.update({
+ 'unreadable-is-a-takeover': [(P+'guard.go', '				return c, &UnreadableError{Observation: o, Policy: policy, Err: err}', '				return refuse("its content cannot be checked against the ledger: " + err.Error())')],
+ 'record-after-write': [(G+'reconciler.go', '	res, err := r.projector.Project(req)\n', '	req.BeforeSwap = nil\n	res, err := r.projector.Project(req)\n')],
+ 'remove-skips-pending': [(G+'reconciler.go', '	if rec.Pending != nil {\n		pending := rec.pendingRecord()', '	if false && rec.Pending != nil {\n		pending := rec.pendingRecord()')],
+ 'rollback-ignores-rev': [(G+'service.go', 'target, err := ss.rollbackTarget(id, sk, to)', 'target, err := ss.rollbackTarget(id, sk, "")')],
+ 'load-fails-on-missing-hash': [(G+'state_store.go', '			if p.unproven() {\n				p.Status, p.LastError', '			if false && p.unproven() {\n				p.Status, p.LastError')],
+ 'hashless-copy-is-ours': [(G+'reconciler.go', '		if !has || force || !rec.unproven() {\n			return false\n		}', '		if _, _ = rec, has; true {\n			return false\n		}'), (G+'reconciler.go', 'func recordedPolicy(rec SkillProjection, force bool) projector.ReplacePolicy {\n	if force {', 'func recordedPolicy(rec SkillProjection, force bool) projector.ReplacePolicy {\n	if force || rec.unproven() {')],
+})
+M.update({
+ 'fence-ignores-extended-prefix': [(P+'locate.go', '	p, err := plainVolume(filepath.Clean(p))\n	if err != nil {\n		return nil, "", err\n	}\n', '	p, err := filepath.Clean(p), error(nil)\n	_ = err\n'), (P+'locate.go', '	c := places{}\n	for _, z := range zones {', '	c := stringPlaces{}\n	for _, z := range zones {'), (P+'place.go', 'func Inside(dir, p string) bool {', 'type stringPlaces struct{}\n\nfunc (stringPlaces) same(a, b string) bool { return samePath(a, b) }\n\nfunc (stringPlaces) within(dir, p string) bool { return archive.Within(dir, p) }\n\nfunc Inside(dir, p string) bool {')],
+ 'absent-pending-retires-first': [(G+'reconciler.go', '				if unwritten = o.State == projector.Absent; unwritten {\n					break\n				}\n', '				_ = o\n')],
+ 'save-trusts-status': [(G+'state_store.go', '		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)', '		mainLoaded, pendingLoaded := p.degraded(), p.degraded()')],
+ 'reuse-ignores-version': [(G+'service.go', '!sk.activeMatches(src.Version)', 'false')],
+})
+M.update({
+ 'enable-ignores-version': [(G+'service.go', '		if err := ss.activeVersionError(id); err != nil {\n			return err\n		}\n', '')],
+ 'reconcile-ignores-version': [(G+'reconciler.go', '	if r.chosen[id] != s.ActiveRev {', '	if false && r.chosen[id] != s.ActiveRev {')],
+ 'doctor-fix-ignores-version': [(G+'doctor.go', ' && !versionHeld(rep.Findings, f.Key) {', ' {')],
+ 'unproven-shallow-copy': [(G+'state_store.go', '				st.unproven[k] = p.snapshot()', '				st.unproven[k] = p')],
+ 'unproven-main-partial': [(G+'state_store.go', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && was.TargetPath == p.TargetPath && was.SourcePath == p.SourcePath && was.Mode == p.Mode && loaded.Mode == now.Mode')],
+})
+for name, edits in M.items():
+    d = os.path.join(out, name)
+    os.makedirs(d, exist_ok=True)
+    files = {}
+    for rel, old, new in edits:
+        src = files.get(rel)
+        if src is None:
+            src = open(os.path.join(root, rel), encoding='utf-8').read()
+        if src.count(old) != 1:
+            sys.exit(f'{name}: {rel}: found {src.count(old)} times')
+        files[rel] = src.replace(old, new)
+    rep = {}
+    for rel, src in files.items():
+        dst = os.path.join(d, os.path.basename(rel))
+        open(dst, 'w', encoding='utf-8', newline='\n').write(src)
+        rep[os.path.normpath(os.path.join(root, rel))] = dst
+    json.dump({'Replace': rep}, open(os.path.join(d, 'overlay.json'), 'w'), indent=1)
+    print(name)

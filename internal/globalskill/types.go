@@ -131,6 +131,12 @@ type Source struct {
 	Ref     string
 	Subpath string
 	Branch  string
+	Version string
+}
+
+func (s Source) origin() Source {
+	s.Version = ""
+	return s
 }
 
 type SkillConfig struct {
@@ -162,6 +168,10 @@ type SkillRevision struct {
 
 type SkillState struct {
 	Description       string           `json:"description,omitempty"`
+	SourceType        SourceType       `json:"source_type,omitempty"`
+	SourceRef         string           `json:"source_ref,omitempty"`
+	SourceSubpath     string           `json:"source_subpath,omitempty"`
+	SourceBranch      string           `json:"source_branch,omitempty"`
 	SourceRefResolved string           `json:"source_ref_resolved"`
 	SourceRevision    string           `json:"source_revision"`
 	RemoteRevision    string           `json:"remote_revision"`
@@ -184,6 +194,14 @@ type SkillProjection struct {
 	SourceHash projector.Digest    `json:"source_hash,omitempty"`
 	SyncedAt   time.Time           `json:"synced_at,omitzero"`
 	LastError  *string             `json:"last_error"`
+	Pending    *PendingProjection  `json:"pending,omitempty"`
+}
+
+type PendingProjection struct {
+	TargetPath string           `json:"target_path"`
+	SourcePath string           `json:"source_path"`
+	Mode       projector.Mode   `json:"mode"`
+	SourceHash projector.Digest `json:"source_hash,omitempty"`
 }
 
 func (p SkillProjection) Key() ProjectionKey {
@@ -228,6 +246,7 @@ type State struct {
 	Skills      map[SkillID]SkillState
 	Projections map[ProjectionKey]SkillProjection
 	Discovered  []DiscoveredSkill
+	unproven    map[ProjectionKey]SkillProjection
 }
 
 type Skill struct {

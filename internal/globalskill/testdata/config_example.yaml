@@ -19,6 +19,14 @@ skills:
     source:
       type: local-link
       ref: D:/Projects/my-skills/my-local-skill
+  release-notes:
+    kind: skill
+    name: release-notes
+    enabled: true
+    source:
+      type: registry
+      ref: https://registry.example.com/org/release-notes
+      version: ^1.2.0                    # registry only; omitted, the highest version
 
 targets:
   claude:
@@ -26,7 +34,7 @@ targets:
     skills: [anti-slop]
   codex:
     enabled: true
-    skills: [anti-slop]
+    skills: [anti-slop, release-notes]
   antigravity:
     enabled: true
     skills: [my-local-skill]

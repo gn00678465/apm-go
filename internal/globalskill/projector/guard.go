@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/apm-go/apm/internal/archive"
 )
 
 type TargetState int
@@ -111,6 +109,18 @@ func (e *ConflictError) Error() string {
 	return fmt.Sprintf("%s is %s; %s refuses to replace it: %s", e.Path, e.State, e.Policy, e.Reason)
 }
 
+type UnreadableError struct {
+	Observation
+	Policy ReplacePolicy
+	Err    error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("%s is %s; %s cannot check its content against the ledger: %v", e.Path, e.State, e.Policy, e.Err)
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
 type OverlapError struct {
 	Source string
 	Target string
@@ -126,13 +136,16 @@ type clearance struct {
 }
 
 func Authorize(dst, source string, policy ReplacePolicy) (Observation, error) {
-	c, err := authorize(dst, source, policy)
+	c, err := authorize(dst, source, policy, Fence{})
 	return c.Observation, err
 }
 
-func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
+func authorize(dst, source string, policy ReplacePolicy, f Fence) (clearance, error) {
 	if policy == nil {
 		return clearance{}, fmt.Errorf("no replace policy given for %s", dst)
+	}
+	if err := f.Check(dst); err != nil {
+		return clearance{}, err
 	}
 	if err := checkOverlap(source, dst); err != nil {
 		return clearance{}, err
@@ -169,7 +182,7 @@ func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
 			}
 			h, err := HashTree(dst)
 			if err != nil {
-				return refuse("its content cannot be checked against the ledger: " + err.Error())
+				return c, &UnreadableError{Observation: o, Policy: policy, Err: err}
 			}
 			if h != p.SourceHash {
 				return refuse("its content changed since apm-go copied it")
@@ -184,21 +197,21 @@ func authorize(dst, source string, policy ReplacePolicy) (clearance, error) {
 }
 
 func checkOverlap(source, dst string) error {
-	src := filepath.Clean(source)
-	dstParent, err := resolveExisting(filepath.Dir(dst))
+	t, err := Locate(dst)
 	if err != nil {
 		return err
 	}
-	srcReal, err := resolveExisting(src)
+	srcReal, err := Resolve(source)
 	if err != nil {
 		return err
 	}
 	pairs := [][2]string{
-		{src, filepath.Clean(dst)},
-		{srcReal, filepath.Join(dstParent, filepath.Base(dst))},
+		{filepath.Clean(source), filepath.Clean(dst)},
+		{srcReal, t.At()},
 	}
+	c := places{}
 	for _, p := range pairs {
-		if archive.Within(p[0], p[1]) || archive.Within(p[1], p[0]) {
+		if c.within(p[0], p[1]) || c.within(p[1], p[0]) {
 			return &OverlapError{Source: source, Target: dst}
 		}
 	}

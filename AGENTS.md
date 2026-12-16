@@ -53,7 +53,7 @@ internal/
   deploy/            per-target adapter pattern (claude, codex, copilot, …)
   experimental/      opt-in feature flags persisted in the user config
   gitops/            hardened git clone, tag listing, env sanitization, stderr translation
-  globalskill/       global skill store: config.yaml, state.json, state.lock, immutable objects (no command uses it yet)
+  globalskill/       global skill store, reconciler, lifecycle services, GC, doctor and fetchers: config.yaml, state.json, state.lock, immutable objects (no command uses it yet)
     projector/       writes a skill into each target's skills directory: target paths, ownership check, symlink / junction / copy (no command uses it yet)
   localbundle/       local package bundling
   lockfile/          apm.lock.yaml parse/write/audit/integrity
@@ -103,7 +103,7 @@ Tests use `t.TempDir()` for filesystem isolation. A git repository a test create
 
 **CI detection is pinned, never inherited.** `cmd/apm-go` and `internal/ux` each have a `TestMain` that unsets `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`, and `JENKINS_URL` before running their tests. Both packages have production code that branches on those variables — `install` defaults to frozen under CI (`lockfile.IsCIEnvironment`, req-lk-018) and `ux.isCI` suppresses interactivity — so without the pin the same test suite is green on a workstation and red in Actions. A test that wants CI semantics opts in with `t.Setenv("CI", "1")`, which overrides the baseline for that test only. Any new package whose code reads those variables needs the same `TestMain`.
 
-**The machine's git configuration is pinned the same way.** `gitops.ValidateURLRewriteSafety` reads the effective git configuration before every network git subprocess, so an `insteadOf` rule on the workstation would decide whether a test passes. The `TestMain` of `cmd/apm-go`, `internal/gitops`, `internal/marketplace`, `internal/marketplace/authoring`, and `internal/marketplace/build` installs `gitops.EmptyGitConfigProbe` through `gitops.SetConfigProbeForTest`; a test of the check installs its own probe. A new package whose tests reach a network git call site needs the same line.
+**The machine's git configuration is pinned the same way.** `gitops.ValidateURLRewriteSafety` reads the effective git configuration before every network git subprocess, so an `insteadOf` rule on the workstation would decide whether a test passes. The `TestMain` of `cmd/apm-go`, `internal/gitops`, `internal/globalskill`, `internal/marketplace`, `internal/marketplace/authoring`, and `internal/marketplace/build` installs `gitops.EmptyGitConfigProbe` through `gitops.SetConfigProbeForTest`; a test of the check installs its own probe. A new package whose tests reach a network git call site needs the same line.
 
 Schema sync tests (`internal/marketplace/build/`, `internal/pack/bundle/`) depend on conformance spec files under `spec/conformance/` — runtime inputs tracked in git, not generated. `TestParseDepString_AbsolutePath` in `internal/manifest` skips its two windows-drive-letter subtests outside `GOOS=windows` (ticket 09); everything else in it runs everywhere.
 

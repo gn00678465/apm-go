@@ -72,10 +72,42 @@ func (s StateStore) Load() (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	return decodeState(path, data)
+	return decodeState(path, data, nil)
 }
 
-func decodeState(path string, data []byte) (State, error) {
+const unprovenText = "the ledger records a copy here without its source_hash, so apm-go cannot prove it made this entry; only --force replaces or removes it"
+
+var errUnproven = errors.New(unprovenText)
+
+func (p SkillProjection) degraded() bool {
+	return p.Status == ProjectionConflict && textOf(p.LastError) == unprovenText
+}
+
+func (p SkillProjection) snapshot() SkillProjection {
+	if p.Pending != nil {
+		pending := *p.Pending
+		p.Pending = &pending
+	}
+	if p.LastError != nil {
+		text := *p.LastError
+		p.LastError = &text
+	}
+	return p
+}
+
+func (st State) loadedWithoutHash(k ProjectionKey, p SkillProjection) (main, pending bool) {
+	was, ok := st.unproven[k]
+	if !ok {
+		return false, false
+	}
+	loaded, now := was, p
+	loaded.Pending, now.Pending = nil, nil
+	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)
+	pending = was.Pending != nil && p.Pending != nil && was.Pending.Mode == projector.ModeCopy && was.Pending.SourceHash == "" && *was.Pending == *p.Pending
+	return main, pending
+}
+
+func decodeState(path string, data []byte, saving *State) (State, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
 		return State{}, &CorruptStateError{Path: path, Err: err}
@@ -117,6 +149,20 @@ func decodeState(path string, data []byte) (State, error) {
 		if sk.Revisions == nil {
 			sk.Revisions = []SkillRevision{}
 			st.Skills[id] = sk
+		}
+	}
+	if saving != nil {
+		st.unproven = saving.unproven
+	} else {
+		for k, p := range st.Projections {
+			if p.unproven() {
+				p.Status, p.LastError = ProjectionConflict, errText(unprovenText)
+				st.Projections[k] = p
+				if st.unproven == nil {
+					st.unproven = map[ProjectionKey]SkillProjection{}
+				}
+				st.unproven[k] = p.snapshot()
+			}
 		}
 	}
 	if err := st.validate(); err != nil {
@@ -326,8 +372,34 @@ func (st State) validate() error {
 		if err := checkDigests(field, p.SourceHash); err != nil {
 			return err
 		}
+		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)
+		if p.Mode == projector.ModeCopy && p.SourceHash == "" && !mainLoaded {
+			return fmt.Errorf("%s.source_hash is missing; a copy needs the digest apm-go copied", field)
+		}
+		if q := p.Pending; q != nil {
+			if q.TargetPath == "" || q.SourcePath == "" {
+				return fmt.Errorf("%s.pending needs a target_path and a source_path", field)
+			}
+			if err := checkText(field+".pending.mode", q.Mode, new(projector.Mode)); err != nil {
+				return err
+			}
+			if err := checkDigests(field+".pending", q.SourceHash); err != nil {
+				return err
+			}
+			if q.Mode == projector.ModeCopy && q.SourceHash == "" && !pendingLoaded {
+				return fmt.Errorf("%s.pending.source_hash is missing; a copy needs the digest apm-go copied", field)
+			}
+		}
 	}
+	ids := map[string]int{}
 	for i, d := range st.Discovered {
+		if d.ID == "" {
+			return fmt.Errorf("discovered[%d].id is missing", i)
+		}
+		if j, dup := ids[d.ID]; dup {
+			return fmt.Errorf("discovered[%d].id: %q is also the id of discovered[%d]", i, d.ID, j)
+		}
+		ids[d.ID] = i
 		if err := checkText(fmt.Sprintf("discovered[%d].target", i), d.Target, new(projector.TargetKey)); err != nil {
 			return err
 		}
@@ -382,7 +454,7 @@ func (s StateStore) Save(st State) error {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
 	data = append(data, '\n')
-	if _, err := decodeState(path, data); err != nil {
+	if _, err := decodeState(path, data, &st); err != nil {
 		var corrupt *CorruptStateError
 		if errors.As(err, &corrupt) {
 			err = corrupt.Err

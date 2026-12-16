@@ -149,6 +149,19 @@ func TestStateStore_RejectsBadFiles(t *testing.T) {
 		{"duplicate field of a revision", strings.Replace(example, `"resolved_ref": "v1.1.0",`, `"resolved_ref": "v1.1.0", "resolved_ref": "v9",`, 1), true},
 		{"duplicate field of a projection", strings.Replace(example, `"mode": "symlink",`, `"mode": "symlink", "mode": "copy",`, 1), true},
 		{"duplicate field of a discovered skill", strings.Replace(example, `"discovered": []`, `"discovered": [{"id": "d", "id": "e", "target": "claude", "found_path": "", "name_guess": "", "fingerprint": ""}]`, 1), true},
+		{"pending with a bad mode", strings.Replace(example, `"last_error": null
+    }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "hardlink"}
+    }`, 1), true},
+		{"pending with no target_path", strings.Replace(example, `"last_error": null
+    }`, `"last_error": null, "pending": {"target_path": "", "source_path": "/b", "mode": "copy"}
+    }`, 1), true},
+		{"pending with an unknown field", strings.Replace(example, `"last_error": null
+    }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "copy", "status": "ok"}
+    }`, 1), true},
+		{"copy pending with an empty source_hash", strings.Replace(example, `"last_error": null
+    }`, `"last_error": null, "pending": {"target_path": "/a", "source_path": "/b", "mode": "copy", "source_hash": ""}
+    }`, 1), true},
+		{"bad source_type", strings.Replace(example, `"source_ref_resolved"`, `"source_type": "ftp", "source_ref_resolved"`, 1), true},
 		{"future schema", strings.Replace(example, `"schema_version": 1`, `"schema_version": 2`, 1), false},
 		{"no schema", strings.Replace(example, `"schema_version": 1,`, ``, 1), false},
 		{"string schema", strings.Replace(example, `"schema_version": 1`, `"schema_version": "1"`, 1), false},
@@ -404,4 +417,87 @@ func TestCheckKeys_FollowsTheGoType(t *testing.T) {
 			t.Errorf("checkKeys(%s) = %v, want %q", tt.data, err, tt.want)
 		}
 	}
+}
+
+func TestStateStore_PendingAndLedgerSourceRoundTrip(t *testing.T) {
+	p := testPaths(t)
+	hash := projector.Digest("sha256-" + strings.Repeat("ab", 32))
+	st := State{
+		Skills: map[SkillID]SkillState{"demo": {SourceType: SourceGit, SourceRef: "https://example.com/r.git", SourceSubpath: "skills/demo", SourceBranch: "main", Status: SkillOK, UpdateStatus: UpdateUnknown, Revisions: []SkillRevision{}}},
+		Projections: map[ProjectionKey]SkillProjection{{Target: projector.TargetCodex, Skill: "demo"}: {
+			SkillID: "demo", Target: projector.TargetCodex, TargetPath: "/old/demo", SourcePath: "/objects/demo/a", Mode: projector.ModeSymlink, Status: ProjectionError, LastError: errText("locked"),
+			Pending: &PendingProjection{TargetPath: "/new/demo", SourcePath: "/objects/demo/b", Mode: projector.ModeCopy, SourceHash: hash},
+		}},
+		Discovered: []DiscoveredSkill{},
+	}
+	if err := NewStateStore(p).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewStateStore(p).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, st) {
+		t.Errorf("round trip:\ngot  %+v\nwant %+v", got, st)
+	}
+}
+
+func TestStateStore_ACopyNeedsItsSourceHash(t *testing.T) {
+	hash := projector.Digest("sha256-" + strings.Repeat("ab", 32))
+	withPending := func(p PendingProjection) State {
+		st := fullState()
+		k := ProjectionKey{Target: projector.TargetAntigravity, Skill: "anti-slop"}
+		rec := st.Projections[k]
+		rec.Pending = &p
+		st.Projections[k] = rec
+		return st
+	}
+	noHash := fullState()
+	k := ProjectionKey{Target: projector.TargetAntigravity, Skill: "anti-slop"}
+	rec := noHash.Projections[k]
+	rec.SourceHash = ""
+	noHash.Projections[k] = rec
+	for name, st := range map[string]State{
+		"a copy pending":    withPending(PendingProjection{TargetPath: "/n/anti-slop", SourcePath: "/s", Mode: projector.ModeCopy}),
+		"a copy projection": noHash,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := testPaths(t)
+			s := NewStateStore(p)
+			if err := s.Save(fullState()); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(p.StateFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Save(st); err == nil {
+				t.Fatal("Save accepted a copy with no source_hash")
+			}
+			if after, err := os.ReadFile(p.StateFile()); err != nil || string(after) != string(before) {
+				t.Errorf("the refused Save changed %s: %v", p.StateFile(), err)
+			}
+		})
+	}
+	t.Run("a link pending", func(t *testing.T) {
+		p := testPaths(t)
+		st := withPending(PendingProjection{TargetPath: "/n/anti-slop", SourcePath: "/s", Mode: projector.ModeSymlink})
+		if err := NewStateStore(p).Save(st); err != nil {
+			t.Fatalf("Save of a link pending with no source_hash: %v", err)
+		}
+		got, err := NewStateStore(p).Load()
+		if err != nil || !reflect.DeepEqual(got, st) {
+			t.Errorf("Load = %+v, %v", got, err)
+		}
+	})
+	t.Run("a copy pending with its hash", func(t *testing.T) {
+		p := testPaths(t)
+		st := withPending(PendingProjection{TargetPath: "/n/anti-slop", SourcePath: "/s", Mode: projector.ModeCopy, SourceHash: hash})
+		if err := NewStateStore(p).Save(st); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewStateStore(p).Load(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

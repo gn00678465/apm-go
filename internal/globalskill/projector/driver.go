@@ -3,10 +3,16 @@ package projector
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+)
+
+const (
+	StagePrefix = ".apm-stage-"
+	StageMarker = ".apm-go-stage"
 )
 
 type Driver struct {
@@ -27,10 +33,12 @@ func NewDriver(r TargetRegistry, symlinkProbe func() bool) Driver {
 }
 
 type Request struct {
-	Target TargetKey
-	Name   string
-	Source string
-	Policy ReplacePolicy
+	Target     TargetKey
+	Name       string
+	Source     string
+	Policy     ReplacePolicy
+	Fence      Fence
+	BeforeSwap func(Result) error
 }
 
 type Result struct {
@@ -52,7 +60,7 @@ func (d Driver) Project(req Request) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	c, err := authorize(dst, src, req.Policy)
+	c, err := authorize(dst, src, req.Policy, req.Fence)
 	if err != nil {
 		return res, err
 	}
@@ -79,14 +87,19 @@ func (d Driver) Project(req Request) (Result, error) {
 	fresh := filepath.Join(stage, "new")
 	b, err := d.build(profile.AllowedModes, src, fresh)
 	if err != nil {
-		return res, errors.Join(err, d.remove(stage))
+		return res, errors.Join(err, d.dropStage(stage))
 	}
 	res.Fallback = b.fallback
+	if req.BeforeSwap != nil {
+		if err := req.BeforeSwap(Result{Path: dst, Mode: b.mode, SourceHash: b.hash, Fallback: b.fallback}); err != nil {
+			return res, errors.Join(err, d.discard(fresh), d.dropStage(stage))
+		}
+	}
 	old := filepath.Join(stage, "old")
 	movedAside := c.State != Absent && !renameReplaces(c.State, b.mode)
 	if movedAside {
 		if err := d.rename(dst, old); err != nil {
-			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.discard(fresh), d.remove(stage))
+			return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.discard(fresh), d.dropStage(stage))
 		}
 	}
 	if err := d.rename(fresh, dst); err != nil {
@@ -97,13 +110,26 @@ func (d Driver) Project(req Request) (Result, error) {
 				return res, errors.Join(err, fmt.Errorf("restore %s from %s: %w", dst, old, rerr), d.discard(fresh))
 			}
 		}
-		return res, errors.Join(err, d.discard(fresh), d.remove(stage))
+		return res, errors.Join(err, d.discard(fresh), d.dropStage(stage))
 	}
 	res.Mode, res.SourceHash, res.Changed = b.mode, b.hash, true
-	if d.discard(old) != nil || d.remove(stage) != nil {
+	if d.discard(old) != nil || d.dropStage(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
+}
+
+func (d Driver) Check(req Request) error {
+	dst, _, err := d.dest(req)
+	if err != nil {
+		return err
+	}
+	src, err := checkSource(req.Source)
+	if err != nil {
+		return err
+	}
+	_, err = authorize(dst, src, req.Policy, req.Fence)
+	return err
 }
 
 func (d Driver) Remove(req Request) (Result, error) {
@@ -115,7 +141,7 @@ func (d Driver) Remove(req Request) (Result, error) {
 	if !filepath.IsAbs(req.Source) {
 		return res, fmt.Errorf("skill source %q is not an absolute path", req.Source)
 	}
-	c, err := authorize(dst, filepath.Clean(req.Source), req.Policy)
+	c, err := authorize(dst, filepath.Clean(req.Source), req.Policy, req.Fence)
 	if err != nil {
 		return res, err
 	}
@@ -135,10 +161,10 @@ func (d Driver) Remove(req Request) (Result, error) {
 	}
 	old := filepath.Join(stage, "old")
 	if err := d.rename(dst, old); err != nil {
-		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.remove(stage))
+		return res, errors.Join(fmt.Errorf("move %s aside: %w", dst, err), d.dropStage(stage))
 	}
 	res.Changed = true
-	if d.discard(old) != nil || d.remove(stage) != nil {
+	if d.discard(old) != nil || d.dropStage(stage) != nil {
 		res.Leftover = stage
 	}
 	return res, nil
@@ -192,6 +218,9 @@ func (d Driver) dest(req Request) (string, TargetProfile, error) {
 	if err != nil {
 		return "", TargetProfile{}, err
 	}
+	if _, err := Resolve(dir); err != nil {
+		return "", TargetProfile{}, &SkillsDirError{Target: profile.Key, Dir: dir, Reason: "cannot be resolved: " + err.Error()}
+	}
 	return filepath.Join(dir, req.Name), profile, nil
 }
 
@@ -200,11 +229,31 @@ func (d Driver) stageDir(dst string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create %s: %w", dir, err)
 	}
-	stage, err := os.MkdirTemp(dir, ".apm-stage-")
+	stage, err := os.MkdirTemp(dir, StagePrefix)
 	if err != nil {
 		return "", fmt.Errorf("create a staging directory in %s: %w", dir, err)
 	}
+	if err := writeStageMarker(stage); err != nil {
+		return "", errors.Join(err, os.Remove(stage))
+	}
 	return stage, nil
+}
+
+func writeStageMarker(stage string) error {
+	if err := os.WriteFile(filepath.Join(stage, StageMarker), []byte("apm-go projector staging directory\n"), 0o644); err != nil {
+		return fmt.Errorf("mark the staging directory %s: %w", stage, err)
+	}
+	return nil
+}
+
+func (d Driver) dropStage(stage string) error {
+	if err := d.remove(filepath.Join(stage, StageMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := d.remove(stage); err != nil {
+		return errors.Join(err, writeStageMarker(stage))
+	}
+	return nil
 }
 
 func checkSource(source string) (string, error) {
