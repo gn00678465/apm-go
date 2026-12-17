@@ -112,6 +112,12 @@ func lawScripts(s script) map[string]lawScript {
 			[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.enable(s.y, false), s.on(s.u, s.enable(s.x, false)), s.mine(s.x), s.mine(s.y),
 				{Kind: opTamperUser, Target: s.u, Skill: s.x, UserKind: "dir"}, again(true), s.mine(s.x), again(false), again(false), again(true), again(true)},
 			[]string{"law10:outside-conflict-kept", "law10:other-target-conflict-kept-by-" + name, "law10:rerun-of-" + name, "law10:forced-by-" + name}}
+		forced := s.on("antigravity", again(true))
+		forced.Then, forced.Kind, forced.Skill, forced.Target, forced.Fail = forced.Kind, opHashless, s.x, "antigravity", true
+		forced.Targets = []string{"antigravity"}
+		out["a move whose pending lost its source_hash, then "+name+" --force"] = lawScript{
+			[]oOp{{Kind: opSymFail, On: true}, s.add(s.g, s.x), s.group(s.g, false, "antigravity"), forced, s.on("antigravity", again(false)), {Kind: opSymFail}},
+			[]string{"hashless-forced-pending"}}
 		for _, off := range []string{"exclude", "skill-off", "target-off"} {
 			out["the user's directory where "+name+" does not deploy: "+off] = lawScript{
 				[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.mine(s.x), s.edit(off, s.x, false), again(true), again(true)},
@@ -249,6 +255,7 @@ func genGroupHistory(seed uint64, index, steps int) oHistory {
 			if op.Kind != opSaveFail {
 				op.Targets = []string{op.Target}
 			}
+			op.Force = op.Kind == opHashless && op.N > 1 && op.Then != opGroupDisable && op.Then != opGroupRemove
 		}
 		return op
 	}

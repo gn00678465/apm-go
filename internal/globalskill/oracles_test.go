@@ -168,7 +168,11 @@ func (o oOp) String() string {
 		if o.Kind == opHashless && o.Fail {
 			s += " (a pending one when there is one)"
 		}
-		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then the fault is gone and a reconcile runs", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src)
+		after := "the fault is gone and a reconcile runs"
+		if o.Kind == opHashless && o.Force {
+			after = "the same again once writes on " + o.Target + " no longer fail; both"
+		}
+		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then %s", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src, after)
 		if o.Group != "" {
 			s += fmt.Sprintf(" (group %s, skills %s)", o.Group, strings.Join(o.Skills, ","))
 		}
@@ -258,7 +262,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		}
 		return out
 	}
-	for range steps {
+	for len(h.ops) < steps {
 		n := rng.IntN(total)
 		var k opKind
 		for _, w := range weights {
@@ -322,9 +326,19 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.Targets = []string{op.Target}
 			op.Src = rng.IntN(oSources)
 		case opHashless:
-			op.Then = []opKind{opDisable, opUpgrade, opUninstall, opMove, opEnable, opRollback, opDoctor}[rng.IntN(7)]
+			pick := rng.IntN(10)
+			op.Then = []opKind{opDisable, opUpgrade, opUninstall, opMove, opEnable, opRollback, opDoctor, opEnable, opEnable, opEnable}[pick]
+			op.Force = pick > 6
 			op.Fail = rng.IntN(2) == 0
+			if op.Force {
+				op.Target = "antigravity"
+			}
 			op.Targets = []string{op.Target}
+			if op.Force {
+				h.ops = append(h.ops, oOp{Kind: opSymFail, On: true}, oOp{Kind: opDisable, Skill: op.Skill, Targets: op.Targets},
+					oOp{Kind: opInstall, Skill: op.Skill, Targets: op.Targets}, op)
+				op = oOp{Kind: opSymFail}
+			}
 		case opRollback:
 			op.Explicit = rng.IntN(2) == 0
 			op.Keep = rng.IntN(3)
@@ -359,6 +373,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		}
 		h.ops = append(h.ops, op)
 	}
+	h.ops = h.ops[:steps]
 	return h
 }
 
@@ -1809,7 +1824,7 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 				return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 			}
 		case opBusy, opSaveFail, opHashless, opEmptyPending:
-			if op.Kind == opEmptyPending {
+			if op.Kind == opEmptyPending || op.Kind == opHashless && op.Force && op.Fail {
 				if msgs := w.leavePending(op, before, agentsBefore, fetches); len(msgs) > 0 {
 					return &oFailure{step: i, msgs: msgs}, i + 1, nil
 				}
@@ -2112,7 +2127,11 @@ func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []str
 		w.pjFailing[op.Target], w.m.pjFailing[op.Target] = false, false
 		return then, w.recover(then, want, &v), v, sutErr
 	}
+	if op.Force && op.Fail {
+		w.rmFailing[op.Target], w.m.rmFailing[op.Target] = false, false
+	}
 	s, at, pending := w.m.hashless(op.Target, op.Skill, op.Fail)
+	dropped := s != ""
 	if s == "" {
 		s = op.Skill
 	} else {
@@ -2135,8 +2154,33 @@ func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []str
 	}
 	then := w.thenOp(op, s)
 	w.pickRollback(&then)
+	if !op.Force {
+		sutErr := w.runSUT(then)
+		return then, w.m.apply(then), v, sutErr
+	}
+	then.Force = true
+	w.pjFailing[op.Target], w.m.pjFailing[op.Target] = true, true
 	sutErr := w.runSUT(then)
-	return then, w.m.apply(then), v, sutErr
+	first := w.m.apply(then)
+	if (sutErr != nil) != first.err {
+		v = append(v, fmt.Sprintf("reference model: while writes on %s fail: %s returned error %v, the model expects an error: %v", op.Target, then, sutErr, first.err))
+	}
+	if led, err := w.ledger(); err != nil {
+		v = append(v, fmt.Sprintf("state.json cannot be read while writes fail: %v", err))
+	} else {
+		for _, d := range w.compareModel(led) {
+			v = append(v, "while writes on "+op.Target+" fail: "+d)
+		}
+	}
+	w.pjFailing[op.Target], w.m.pjFailing[op.Target] = false, false
+	sutErr = w.runSUT(then)
+	want := w.m.apply(then)
+	want.fetches += first.fetches
+	want.scope, want.forced = union(first.scope, want.scope), union(first.forced, want.forced)
+	if nests != nil && dropped {
+		nests["hashless-forced-"+map[bool]string{false: "main", true: "pending"}[pending]]++
+	}
+	return then, want, v, sutErr
 }
 
 func (w *oWorld) leavePending(op oOp, before map[string]string, agentsBefore string, fetches int) []string {
