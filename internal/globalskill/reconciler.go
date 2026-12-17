@@ -309,7 +309,7 @@ func settlePending(rec SkillProjection) (SkillProjection, error) {
 	switch held, err := holds(rec.pendingRecord()); {
 	case err != nil:
 		return rec, err
-	case held:
+	case held && !rec.pendingRecord().unproven():
 		p := rec.pendingRecord()
 		p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
 		return p, nil
@@ -329,18 +329,18 @@ func settlePending(rec SkillProjection) (SkillProjection, error) {
 	return rec, &projector.ConflictError{Observation: o, Policy: recordedPolicy(rec, false), Reason: "it is neither the projection recorded there nor the one an unfinished move left at " + rec.Pending.TargetPath}
 }
 
-func onlyPending(rec SkillProjection) (*SkillProjection, error) {
+func onlyPending(rec SkillProjection) (*SkillProjection, bool, error) {
 	o, err := projector.Inspect(rec.TargetPath, rec.SourcePath)
 	if err != nil || o.State != projector.Absent {
-		return nil, err
-	}
-	held, err := holds(rec.pendingRecord())
-	if err != nil || !held {
-		return nil, err
+		return nil, false, err
 	}
 	p := rec.pendingRecord()
+	held, err := holds(p)
+	if err != nil {
+		return nil, false, err
+	}
 	p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
-	return &p, nil
+	return &p, held && !p.unproven(), nil
 }
 
 func holds(rec SkillProjection) (bool, error) {
@@ -416,16 +416,19 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			return failed(err)
 		}
 	}
+	replacesPending := false
 	if has && rec.Pending != nil && !projector.SameLocation(rec.Pending.TargetPath, path) {
-		moved, err := onlyPending(rec)
-		if err != nil {
+		moved, held, err := onlyPending(rec)
+		switch {
+		case err != nil:
 			return failed(err)
-		}
-		if moved != nil {
+		case held:
 			rec = *moved
 			if err := save(rec); err != nil {
 				return out, true, err
 			}
+		default:
+			replacesPending = force && moved != nil
 		}
 	}
 	name := cfg.Skills[k.Skill].Name
@@ -468,7 +471,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		}
 		return true, nil
 	}
-	if has && rec.Pending != nil {
+	if has && rec.Pending != nil && !replacesPending {
 		unwritten := false
 		switch {
 		case projector.SameLocation(rec.TargetPath, path):
@@ -498,7 +501,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 				if err != nil {
 					return failed(err)
 				}
-				if unwritten = o.State == projector.Absent; unwritten {
+				if unwritten = o.State == projector.Absent || rec.pendingRecord().unproven(); unwritten {
 					break
 				}
 			}
@@ -531,19 +534,20 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 	if inPlace {
 		policy = recordedPolicy(rec, false)
 	}
+	claimOf := func(next SkillProjection) SkillProjection {
+		if has && !replacesPending {
+			claim := rec
+			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
+			return claim
+		}
+		next.Status, next.LastError, next.Pending = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it"), rec.Pending
+		return next
+	}
 	claimed := false
 	var claimErr error
 	req := request(policy)
 	req.BeforeSwap = func(res projector.Result) error {
-		next := entry(res)
-		claim := next
-		if has {
-			claim = rec
-			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
-		} else {
-			claim.Status, claim.LastError = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it")
-		}
-		if err := save(claim); err != nil {
+		if err := save(claimOf(entry(res))); err != nil {
 			claimErr = err
 			return err
 		}
@@ -570,16 +574,18 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		return failed(err)
 	}
 	next := entry(res)
-	if !has || inPlace {
+	if !has || inPlace && !replacesPending {
 		return finish(next, res)
 	}
-	moving := rec
-	moving.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
-	if err := save(moving); err != nil {
+	old := rec
+	if replacesPending {
+		old = rec.pendingRecord()
+	}
+	rec = claimOf(next)
+	if err := save(rec); err != nil {
 		return out, true, err
 	}
-	rec = moving
-	if _, err := retire(rec); err != nil {
+	if _, err := retire(old); err != nil {
 		return mark(OutcomeFailed, ProjectionError, err)
 	}
 	res.Changed = true
