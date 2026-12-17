@@ -21,10 +21,15 @@ const (
 	OnCriticalIgnore = "ignore"
 )
 
-// EffectiveBlock reports whether this policy would block deployment given
-// force, mirroring ScanPolicy.effective_block.
 func (p ScanPolicy) EffectiveBlock(force bool) bool {
-	return p.OnCritical == OnCriticalBlock && !(p.ForceOverrides && force)
+	switch p.OnCritical {
+	case OnCriticalWarn, OnCriticalIgnore:
+		return false
+	case OnCriticalBlock:
+		return !(p.ForceOverrides && force)
+	default:
+		return true
+	}
 }
 
 // Pre-built policies -- use these instead of constructing ad-hoc ones,

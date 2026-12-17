@@ -73,37 +73,79 @@ func TestScanPolicyVerdictProperty(t *testing.T) {
 	warnContent := "hello\u200Bworld"
 	cleanContent := "hello world"
 
-	policies := []ScanPolicy{
-		BlockPolicy,
-		WarnPolicy,
-		ReportPolicy,
-		{OnCritical: OnCriticalBlock, ForceOverrides: false},
+	cases := []struct {
+		name               string
+		policy             ScanPolicy
+		wantBlockNoForce   bool
+		wantBlockWithForce bool
+	}{
+		{"block_force_overrides", BlockPolicy, true, false},
+		{"block_no_override", ScanPolicy{OnCritical: OnCriticalBlock, ForceOverrides: false}, true, true},
+		{"warn", WarnPolicy, false, false},
+		{"warn_force_overrides", ScanPolicy{OnCritical: OnCriticalWarn, ForceOverrides: true}, false, false},
+		{"report", ReportPolicy, false, false},
+		{"report_force_overrides", ScanPolicy{OnCritical: OnCriticalIgnore, ForceOverrides: true}, false, false},
+		{"empty_unknown", ScanPolicy{OnCritical: "", ForceOverrides: false}, true, true},
+		{"empty_unknown_force_overrides", ScanPolicy{OnCritical: "", ForceOverrides: true}, true, true},
+		{"typo_blok", ScanPolicy{OnCritical: "blok", ForceOverrides: true}, true, true},
+		{"unknown_literal", ScanPolicy{OnCritical: "unknown", ForceOverrides: false}, true, true},
 	}
 
-	for _, p := range policies {
-		for _, force := range []bool{false, true} {
-			wantBlock := p.OnCritical == OnCriticalBlock && !(p.ForceOverrides && force)
-			if got := p.EffectiveBlock(force); got != wantBlock {
-				t.Fatalf("EffectiveBlock(%+v, force=%v) = %v, want %v", p, force, got, wantBlock)
-			}
+	for _, tc := range cases {
+		if got := tc.policy.EffectiveBlock(false); got != tc.wantBlockNoForce {
+			t.Fatalf("%s: EffectiveBlock(false) = %v, want %v", tc.name, got, tc.wantBlockNoForce)
+		}
+		if got := tc.policy.EffectiveBlock(true); got != tc.wantBlockWithForce {
+			t.Fatalf("%s: EffectiveBlock(true) = %v, want %v", tc.name, got, tc.wantBlockWithForce)
 		}
 
-		vCrit := (SecurityGate{}).ScanText(critContent, "c.md", p)
+		vCrit := (SecurityGate{}).ScanText(critContent, "c.md", tc.policy)
 		if !vCrit.HasCritical || vCrit.CriticalCount != 1 {
-			t.Fatalf("expected 1 critical finding, got %+v", vCrit)
+			t.Fatalf("%s: expected 1 critical finding, got %+v", tc.name, vCrit)
 		}
-		if vCrit.ShouldBlock != (p.OnCritical == OnCriticalBlock) {
-			t.Fatalf("ScanText(crit, %+v).ShouldBlock = %v, want %v", p, vCrit.ShouldBlock, p.OnCritical == OnCriticalBlock)
+		if vCrit.ShouldBlock != tc.wantBlockNoForce {
+			t.Fatalf("%s: ScanText(crit).ShouldBlock = %v, want %v", tc.name, vCrit.ShouldBlock, tc.wantBlockNoForce)
 		}
 
-		vWarn := (SecurityGate{}).ScanText(warnContent, "w.md", p)
+		vWarn := (SecurityGate{}).ScanText(warnContent, "w.md", tc.policy)
 		if vWarn.HasCritical || vWarn.WarningCount != 1 || vWarn.ShouldBlock {
-			t.Fatalf("warning-only content must not block: %+v", vWarn)
+			t.Fatalf("%s: warning-only content must not block: %+v", tc.name, vWarn)
 		}
 
-		vClean := (SecurityGate{}).ScanText(cleanContent, "ok.md", p)
+		vClean := (SecurityGate{}).ScanText(cleanContent, "ok.md", tc.policy)
 		if vClean.HasCritical || vClean.CriticalCount != 0 || vClean.WarningCount != 0 || vClean.ShouldBlock {
-			t.Fatalf("clean content produced findings: %+v", vClean)
+			t.Fatalf("%s: clean content produced findings: %+v", tc.name, vClean)
+		}
+	}
+}
+
+func TestUnknownScanPolicyBlocksProperty(t *testing.T) {
+	rng := rand.New(rand.NewPCG(601, 602))
+	critContent := "hello\u202Eworld"
+	alphabet := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- "
+
+	for i := 0; i < 150; i++ {
+		n := rng.IntN(16)
+		b := make([]byte, n)
+		for j := range b {
+			b[j] = alphabet[rng.IntN(len(alphabet))]
+		}
+		raw := string(b)
+		if raw == OnCriticalBlock || raw == OnCriticalWarn || raw == OnCriticalIgnore {
+			continue
+		}
+		for _, forceOverrides := range []bool{false, true} {
+			p := ScanPolicy{OnCritical: raw, ForceOverrides: forceOverrides}
+			if !p.EffectiveBlock(false) {
+				t.Fatalf("case %d: unknown policy %q EffectiveBlock(false) = false, want true", i, raw)
+			}
+			if !p.EffectiveBlock(true) {
+				t.Fatalf("case %d: unknown policy %q EffectiveBlock(true) = false, want true", i, raw)
+			}
+			v := (SecurityGate{}).ScanText(critContent, "c.md", p)
+			if !v.HasCritical || !v.ShouldBlock {
+				t.Fatalf("case %d: unknown policy %q did not block critical finding: %+v", i, raw, v)
+			}
 		}
 	}
 }
