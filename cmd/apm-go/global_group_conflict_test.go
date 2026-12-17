@@ -16,7 +16,7 @@ const (
 	disableX     = "global disable x --target antigravity"
 	uninstallX   = "global uninstall x --force"
 	noHashAt     = "apm-go's record of this copy has no source_hash, so apm-go cannot prove it made it"
-	followSteps  = " x 1 target(s) were not updated; follow the steps above, or run 'apm-go global doctor' for details\n"
+	followSteps  = " x 1 target(s) were not updated; follow the steps above\n"
 	antigravityX = "<home>/.gemini/config/skills/x"
 	movedX       = "<home>/other/x"
 )
@@ -398,6 +398,25 @@ func TestGlobalConflict_AFailureGivesNoWayOutButDoctor(t *testing.T) {
 			e.hints(out)
 		})
 	}
+}
+
+func TestGlobalConflict_AConflictBesideAFailureNamesTheStepsAndDoctor(t *testing.T) {
+	e := newGroupEnv(t, false)
+	e.register("x", "y")
+	e.mustRun("global", "group", "create", "g", "x", "y")
+	e.mustRun("global", "enable", "--group", "g", "--target", "antigravity")
+	e.dropHash(tcAntigravity, "x", true, false)
+	e.stuck = true
+	out := e.wantOut(1, `
+ + Disabled group g for antigravity
+   ! antigravity:x conflict at <home>/.gemini/config/skills/x: `+noHashAt+`
+     i to remove it, losing any local changes in it, run both; they change only antigravity:
+        apm-go global enable x --target antigravity --force
+        apm-go global disable x --target antigravity
+   x antigravity:y failed at <home>/.gemini/config/skills/y: injected: the old entry cannot be removed
+ x 2 target(s) were not updated; follow the steps above, or run 'apm-go global doctor' for details
+`, "global", "disable", "--group", "g", "--target", "antigravity")
+	e.hints(out, enableXForce, disableX)
 }
 
 func TestGlobalConflict_ForceChangesOnlyWhatIsNamedAndWanted(t *testing.T) {

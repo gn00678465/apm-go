@@ -203,14 +203,16 @@ type globalRun struct {
 }
 
 func (r globalRun) finish() error {
-	failed, steps := 0, false
+	failed, steps, conflicts := 0, false, true
 	var replaceable []string
 	places := r.recordedPlaces()
 	for _, res := range r.rep.Results {
 		held := r.heldConflict(res)
 		switch {
 		case res.Outcome != globalskill.OutcomeConflict:
-			failed += printResult(res, res.Path, res.Err)
+			n := printResult(res, res.Path, res.Err)
+			failed += n
+			conflicts = conflicts && n == 0
 		case held != nil:
 			failed += printResult(res, strings.Join(held.Paths, " and "), errors.New("apm-go's record of this copy has no source_hash, so apm-go cannot prove it made it"))
 			r.printWayOut(*held)
@@ -243,9 +245,12 @@ func (r globalRun) finish() error {
 	if failed == 0 {
 		return nil
 	}
-	if steps {
+	switch {
+	case steps && conflicts:
+		ux.Error(os.Stdout, "%d target(s) were not updated; follow the steps above", failed)
+	case steps:
 		ux.Error(os.Stdout, "%d target(s) were not updated; follow the steps above, or run 'apm-go global doctor' for details", failed)
-	} else {
+	default:
 		ux.Error(os.Stdout, "%d target(s) were not updated; run 'apm-go global doctor' for details", failed)
 	}
 	return withSilentExitCode(1, fmt.Errorf("%d target(s) were not updated", failed))
