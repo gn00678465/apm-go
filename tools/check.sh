@@ -18,6 +18,7 @@ GOVULNCHECK_VERSION=v1.7.0
 race=
 offline=
 base=
+base_explicit=
 out=
 
 die() { echo "check: $*" >&2; exit 2; }
@@ -26,7 +27,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --race) race=1; shift ;;
     --offline) offline=1; shift ;;
-    --base) [ $# -ge 2 ] || die "--base requires a ref"; base=$2; shift 2 ;;
+    --base) [ $# -ge 2 ] || die "--base requires a ref"; base=$2; base_explicit=1; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out requires a directory"; out=$2; shift 2 ;;
     -h|--help)
       sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
@@ -36,13 +37,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ -z "$base" ]; then
-  if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
+if [ -n "$base_explicit" ]; then
+  git rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1 || die "invalid --base ref: $base (does not resolve to a commit)"
+  git merge-base "$base" HEAD >/dev/null 2>&1 || die "invalid --base ref: $base (no merge-base with HEAD)"
+else
+  if git rev-parse --verify -q "origin/main^{commit}" >/dev/null 2>&1 && git merge-base origin/main HEAD >/dev/null 2>&1; then
     base=origin/main
-  elif git rev-parse --verify -q main >/dev/null 2>&1; then
+  elif git rev-parse --verify -q "main^{commit}" >/dev/null 2>&1 && git merge-base main HEAD >/dev/null 2>&1; then
     base=main
   else
-    base=HEAD
+    base=
   fi
 fi
 
@@ -61,11 +65,11 @@ mkdir -p "$out"
 GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod)"
 export GOTOOLCHAIN
 
-tmpparent="${XDG_CACHE_HOME:-$HOME/.cache}/apm-go-verify"
-TMPDIR="$tmpparent/tmp"
+cacheparent="${XDG_CACHE_HOME:-$HOME/.cache}/apm-go-verify"
+TMPDIR="$cacheparent/tmp"
 export TMPDIR
-mkdir -p "$tmpparent"
-(cd "$tmpparent" && rm -rf tmp)
+mkdir -p "$cacheparent"
+(cd "$cacheparent" && rm -rf tmp)
 mkdir -p "$TMPDIR"
 
 fail=0
@@ -103,15 +107,37 @@ run_gofmt() {
 }
 
 run_vet() {
-  go mod download >/dev/null 2>&1 || return 1
+  if [ -z "$offline" ]; then
+    if ! go mod download > "$out/prewarm-vet.tmp" 2>&1; then
+      cat "$out/prewarm-vet.tmp"
+      rm -f "$out/prewarm-vet.tmp"
+      return 1
+    fi
+    rm -f "$out/prewarm-vet.tmp"
+  fi
   silent go vet ./...
 }
 
 run_staticcheck() {
   checks=$(sed -n 's/^checks *= *\[\(.*\)\].*/\1/p' staticcheck.conf | tr -d ' "')
   [ -n "$checks" ] || { echo "staticcheck.conf has no checks list"; return 2; }
-  go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" -version >/dev/null 2>&1 || return 1
-  silent go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" -checks "$checks" ./...
+  goexe=$(go env GOEXE)
+  sc_dir="$cacheparent/bin/staticcheck-$STATICCHECK_VERSION-$GOTOOLCHAIN"
+  sc_bin="$sc_dir/staticcheck$goexe"
+  if [ ! -x "$sc_bin" ]; then
+    if [ -n "$offline" ]; then
+      echo "staticcheck $STATICCHECK_VERSION ($GOTOOLCHAIN) not cached at $sc_bin; run once online to populate cache"
+      return 1
+    fi
+    mkdir -p "$sc_dir"
+    if ! GOBIN="$sc_dir" go install "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" > "$out/prewarm-sc.tmp" 2>&1; then
+      cat "$out/prewarm-sc.tmp"
+      rm -f "$out/prewarm-sc.tmp"
+      return 1
+    fi
+    rm -f "$out/prewarm-sc.tmp"
+  fi
+  silent "$sc_bin" -checks "$checks" ./...
 }
 
 run_test() {
@@ -131,25 +157,38 @@ run_realexec() {
   [ "$rc" -eq 0 ] && grep -q '^real-execution:' "$out/realexec.out" && ! grep -q '^FAIL' "$out/realexec.out"
 }
 
+file_added_lines() {
+  f=$1
+  if ! git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+    [ -f "$f" ] && cat "$f" || true
+    return 0
+  fi
+  git diff -U0 --no-renames "$base" -- "$f" | grep '^+[^+]' || true
+}
+
 run_triage() {
   tlog="$out/triage.log"
   : > "$tlog"
 
-  changed=$(
+  if [ -z "$base" ]; then
     {
-      git diff --name-only "$base...HEAD" 2>/dev/null || true
-      git diff --name-only 2>/dev/null || true
-      git diff --cached --name-only 2>/dev/null || true
-      git ls-files --others --exclude-standard 2>/dev/null || true
-    } | sort -u
-  )
+      echo "base: none"
+      echo "risk_tier: unknown"
+      echo "error: no valid base branch (origin/main or main) with a merge-base with HEAD; pass --base REF"
+    } > "$tlog"
+    record "FAIL  triage: risk_tier=unknown (no valid base ref; log: $tlog)"
+    fail=1
+    return 0
+  fi
 
-  added_lines=$(
-    {
-      git diff -U0 "$base...HEAD" 2>/dev/null || true
-      git diff -U0 2>/dev/null || true
-      git diff -U0 --cached 2>/dev/null || true
-    } | grep '^+[^+]' || true
+  diff_committed=$(git diff --no-renames --name-only "$base...HEAD")
+  diff_unstaged=$(git diff --no-renames --name-only)
+  diff_staged=$(git diff --no-renames --cached --name-only)
+  diff_untracked=$(git ls-files --others --exclude-standard)
+
+  changed=$(
+    printf '%s\n%s\n%s\n%s\n' "$diff_committed" "$diff_unstaged" "$diff_staged" "$diff_untracked" |
+      sed '/^$/d' | sort -u
   )
 
   tier=T0
@@ -165,8 +204,9 @@ run_triage() {
         ;;
     esac
     case "$f" in
-      REVIEW.md|staticcheck.conf|.github/workflows/ci.yml|.github/workflows/mutation.yml|tools/check.sh|tools/realexec.sh|spec/conformance/*|.agents/skills/verify-apm-go/scripts/verify.sh|.claude/skills/verify-apm-go/scripts/verify.sh)
+      REVIEW.md|staticcheck.conf|.github/workflows/ci.yml|.github/workflows/mutation.yml|tools/check.sh|tools/realexec.sh|spec/conformance/*|.apm/skills/verify-apm-go/scripts/verify.sh|.agents/skills/verify-apm-go/scripts/verify.sh|.claude/skills/verify-apm-go/scripts/verify.sh)
         rule_hits="$rule_hits $f"
+        [ "$tier" = "T0" ] && tier=T1
         ;;
     esac
     case "$f" in
@@ -174,7 +214,7 @@ run_triage() {
         auth_hits="$auth_hits $f"
         [ "$tier" = "T0" ] && tier=T1
         ;;
-      *.go|go.mod|go.sum|tools/*|.github/workflows/*)
+      install.sh|*.go|go.mod|go.sum|tools/*|.github/workflows/*)
         [ "$tier" = "T0" ] && tier=T1
         ;;
     esac
@@ -197,7 +237,7 @@ run_triage() {
     for f in $changed; do
       case "$f" in
         internal/rootfs/*|internal/deploy/*|internal/globalskill/*|internal/archive/*)
-          if printf '%s\n' "$added_lines" | grep -Eq 'filepath\.|os\.Lstat|EvalSymlinks|strings\.Split'; then
+          if file_added_lines "$f" | grep -Eq 'filepath\.|os\.Lstat|EvalSymlinks|strings\.Split'; then
             echo "reliability_hit: R-01 ($f)"
             r_hits=1
             break
@@ -261,7 +301,7 @@ fi
 run_triage
 
 rm -f "$out/findings.tmp"
-(cd "$tmpparent" && rm -rf tmp) 2>/dev/null || true
+(cd "$cacheparent" && rm -rf tmp) 2>/dev/null || true
 
 if [ "$fail" -eq 0 ]; then
   record "check: all steps passed"

@@ -27,10 +27,10 @@
 | 等級 | 適用範圍 | 必經關卡 |
 |---|---|---|
 | **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules 與 `LESSONS.md`）。 |
-| **T1** | 一般新功能、純邏輯變更、一般錯誤修正，以及改動權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`）。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
+| **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`），以及敏感檔案與判定規則檔案（`install.sh`、`staticcheck.conf`、`spec/conformance/**`、各份 `verify.sh` 含 `.apm` 來源、`tools/*`、`.github/workflows/*`）。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
 | **T2** | 安全邊界、憑證／機密、狀態機、併發／去重／鎖定、解析器、檔案系統封限、依賴解析與鎖檔、遠端 Git 操作。 | G0 → G1 ＋ 變異閘門（按需／夜間）＋ 特種挖蟲機（按需）→ G2（必附呼叫端上下文，最多 2 輪）→ 人類審查。 |
 
-改動 `PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md` 或本檔的 PR 不得列為 T0、不能跳過 G2，因為後續 PR 會以這些文件作為 Authority。
+改動 `PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`、`install.sh` 或任一判定規則檔案（`staticcheck.conf`、`spec/conformance/**`、各份 `verify.sh` 含 `.apm` 來源、`tools/check.sh`、`tools/realexec.sh`、`.github/workflows/ci.yml`、`.github/workflows/mutation.yml`）的 PR 不得列為 T0、不能跳過 G2。
 
 **本專案 T2 高危路徑清單**（diff 命中任一路徑即認定為 T2）：
 
@@ -56,7 +56,7 @@
     - `tools/check.sh`
     - `tools/realexec.sh`
     - `spec/conformance/**`
-    - `.agents/skills/verify-apm-go/scripts/verify.sh`（及 `.claude/skills/verify-apm-go/scripts/verify.sh`）
+    - `.apm/skills/verify-apm-go/scripts/verify.sh`（來源）及 `.agents/skills/verify-apm-go/scripts/verify.sh`、`.claude/skills/verify-apm-go/scripts/verify.sh`（部署副本）
   - 刪除、跳過或放寬既有測試／不變量檢查時，也必須列給人類決定。
 - **G1 與 G2 嚴格互斥。** 編譯、格式、vet、staticcheck、單元／性質測試、競態檢查、實機輸出與漏洞掃描全歸 G1；G2 審查 prompt 不塞入 G1 警告，也不重複挑 G1 已覆蓋的純語法或風格問題。
 - **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試（需要實機驗證 CLI 行為時，搭配 `verify-apm-go` skill 在獨立沙盒中留下證據；此為代理操作手冊，不取代 G1 的 CI 測試）。
