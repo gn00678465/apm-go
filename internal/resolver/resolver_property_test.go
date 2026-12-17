@@ -31,26 +31,80 @@ func (p *propertyLoader) LoadPackage(ref *manifest.DependencyReference, resolved
 	return &manifest.Manifest{Name: ref.RepoURL}, nil
 }
 
+func comparePair(a, b [2]int) int {
+	if a[0] != b[0] {
+		if a[0] < b[0] {
+			return -1
+		}
+		return 1
+	}
+	if a[1] != b[1] {
+		if a[1] < b[1] {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
 func TestPickHighestInIntersectionOrderInvarianceProperty(t *testing.T) {
 	rng := rand.New(rand.NewPCG(201, 202))
-	for i := 0; i < 200; i++ {
+	minors := []int{0, 1, 2, 9, 10, 11, 15}
+	patches := []int{0, 1, 9, 10, 12}
+
+	for i := 0; i < 250; i++ {
 		nTags := 2 + rng.IntN(12)
 		tags := make([]semver.TagInfo, nTags)
+		pairs := make([][2]int, nTags)
 		for j := 0; j < nTags; j++ {
+			pairs[j] = [2]int{
+				minors[rng.IntN(len(minors))],
+				patches[rng.IntN(len(patches))],
+			}
 			tags[j] = semver.TagInfo{
-				Name:   fmt.Sprintf("v1.%d.%d", rng.IntN(5), rng.IntN(5)),
+				Name:   fmt.Sprintf("v1.%d.%d", pairs[j][0], pairs[j][1]),
 				Commit: fmt.Sprintf("%040x", j+1),
 			}
 		}
 
-		low := rng.IntN(4)
-		high := 1 + rng.IntN(5)
+		low := minors[rng.IntN(len(minors))]
+		high := minors[rng.IntN(len(minors))]
 		constraints := []ConstraintEntry{
 			{Chain: []string{"root->a", "a->c"}, Constraint: fmt.Sprintf(">=1.%d.0", low), Depth: 2},
 			{Chain: []string{"root->b", "b->c"}, Constraint: fmt.Sprintf("<1.%d.0", high), Depth: 2},
 		}
 
+		wantOK := false
+		var wantPair [2]int
+		wantName := ""
+		for j, p := range pairs {
+			if p[0] < low || p[0] >= high {
+				continue
+			}
+			if !wantOK {
+				wantOK = true
+				wantPair = p
+				wantName = tags[j].Name
+				continue
+			}
+			cmp := comparePair(p, wantPair)
+			if cmp > 0 || (cmp == 0 && tags[j].Name > wantName) {
+				wantPair = p
+				wantName = tags[j].Name
+			}
+		}
+
 		got1, err1 := pickHighestInIntersection(constraints, tags)
+		if wantOK {
+			if err1 != nil {
+				t.Fatalf("case %d: expected winner %q for [>=1.%d.0, <1.%d.0], got error: %v", i, wantName, low, high, err1)
+			}
+			if got1.Name != wantName {
+				t.Fatalf("case %d: winner = %q, independent model wants %q for [>=1.%d.0, <1.%d.0]", i, got1.Name, wantName, low, high)
+			}
+		} else if err1 == nil {
+			t.Fatalf("case %d: expected empty intersection for [>=1.%d.0, <1.%d.0], got %q", i, low, high, got1.Name)
+		}
 
 		revConstraints := []ConstraintEntry{constraints[1], constraints[0]}
 		shufTags := append([]semver.TagInfo(nil), tags...)
@@ -60,39 +114,53 @@ func TestPickHighestInIntersectionOrderInvarianceProperty(t *testing.T) {
 		if (err1 == nil) != (err2 == nil) {
 			t.Fatalf("case %d: error mismatch under permutation: err1=%v err2=%v", i, err1, err2)
 		}
-		if err1 != nil {
-			continue
-		}
-		if got1.Name != got2.Name {
+		if err1 == nil && got1.Name != got2.Name {
 			t.Fatalf("case %d: winner changed under permutation: %q vs %q", i, got1.Name, got2.Name)
-		}
-
-		for _, ce := range constraints {
-			ok, err := semver.Satisfies(semver.StripVPrefix(got1.Name), ce.Constraint)
-			if err != nil || !ok {
-				t.Fatalf("case %d: winner %q does not satisfy %q", i, got1.Name, ce.Constraint)
-			}
 		}
 	}
 }
 
 func TestResolveDiamondDeterminismAndConflictProperty(t *testing.T) {
 	rng := rand.New(rand.NewPCG(301, 302))
-	cTags := []semver.TagInfo{
-		{Name: "v1.0.0", Commit: "0000000000000000000000000000000000000001"},
-		{Name: "v1.1.0", Commit: "0000000000000000000000000000000000000002"},
-		{Name: "v1.2.0", Commit: "0000000000000000000000000000000000000003"},
-		{Name: "v1.3.0", Commit: "0000000000000000000000000000000000000004"},
-		{Name: "v2.0.0", Commit: "0000000000000000000000000000000000000005"},
+	type tagModel struct {
+		info  semver.TagInfo
+		major int
+		minor int
 	}
+	cModels := []tagModel{
+		{info: semver.TagInfo{Name: "v1.0.0", Commit: "0000000000000000000000000000000000000001"}, major: 1, minor: 0},
+		{info: semver.TagInfo{Name: "v1.2.0", Commit: "0000000000000000000000000000000000000002"}, major: 1, minor: 2},
+		{info: semver.TagInfo{Name: "v1.9.0", Commit: "0000000000000000000000000000000000000003"}, major: 1, minor: 9},
+		{info: semver.TagInfo{Name: "v1.10.0", Commit: "0000000000000000000000000000000000000004"}, major: 1, minor: 10},
+		{info: semver.TagInfo{Name: "v1.11.0", Commit: "0000000000000000000000000000000000000005"}, major: 1, minor: 11},
+		{info: semver.TagInfo{Name: "v2.0.0", Commit: "0000000000000000000000000000000000000006"}, major: 2, minor: 0},
+	}
+	cTags := make([]semver.TagInfo, len(cModels))
+	for i, m := range cModels {
+		cTags[i] = m.info
+	}
+	minorChoices := []int{0, 2, 9, 10, 11, 12}
 
-	for i := 0; i < 120; i++ {
-		minMinor := rng.IntN(4)
-		maxMinor := rng.IntN(5)
+	for i := 0; i < 150; i++ {
+		minMinor := minorChoices[rng.IntN(len(minorChoices))]
+		maxMinor := minorChoices[rng.IntN(len(minorChoices))]
+		disjointV2 := rng.IntN(4) == 0
+
 		cFromA := fmt.Sprintf(">=1.%d.0 <2.0.0", minMinor)
 		cFromB := fmt.Sprintf("<=1.%d.0", maxMinor)
-		if rng.IntN(4) == 0 {
+		if disjointV2 {
 			cFromB = ">=2.0.0"
+		}
+
+		wantTag := ""
+		if !disjointV2 {
+			bestMinor := -1
+			for _, m := range cModels {
+				if m.major == 1 && m.minor >= minMinor && m.minor <= maxMinor && m.minor > bestMinor {
+					bestMinor = m.minor
+					wantTag = m.info.Name
+				}
+			}
 		}
 
 		tags := &propertyTagLister{
@@ -120,15 +188,6 @@ func TestResolveDiamondDeterminismAndConflictProperty(t *testing.T) {
 
 		if (errAB == nil) != (errBA == nil) {
 			t.Fatalf("case %d: diamond resolution order changed error state: (%q, %q) errAB=%v errBA=%v", i, cFromA, cFromB, errAB, errBA)
-		}
-
-		wantTag := ""
-		for _, ct := range cTags {
-			okA, _ := semver.Satisfies(semver.StripVPrefix(ct.Name), cFromA)
-			okB, _ := semver.Satisfies(semver.StripVPrefix(ct.Name), cFromB)
-			if okA && okB {
-				wantTag = ct.Name
-			}
 		}
 
 		if wantTag == "" {
