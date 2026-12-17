@@ -622,6 +622,23 @@ func mergeConfig(root *yaml.Node, cfg Config) {
 		got, err := p.target(k, n)
 		return err == nil && sameTarget(got, cfg.Targets[k])
 	}, func(k projector.TargetKey) *yaml.Node { return targetNode(cfg.Targets[k]) })
+	settleLineComments(root, false)
+}
+
+func settleLineComments(m *yaml.Node, flow bool) {
+	flow = flow || m.Style&yaml.FlowStyle != 0
+	for i := 0; m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], m.Content[i+1]
+		if v.Kind == yaml.ScalarNode {
+			continue
+		}
+		comment := strings.TrimSpace(k.LineComment + " " + v.LineComment)
+		k.LineComment, v.LineComment = "", comment
+		if !flow && v.Style&yaml.FlowStyle == 0 && len(v.Content) > 0 {
+			k.LineComment, v.LineComment = comment, ""
+		}
+		settleLineComments(v, flow)
+	}
 }
 
 func hasKey(m *yaml.Node, key string) bool {
