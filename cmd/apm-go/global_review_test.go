@@ -67,9 +67,21 @@ func TestGlobalConflict_TheEqualsFormKeepsTheTargets(t *testing.T) {
 }
 
 func TestPasteable_RefusesWhatPowerShellReadsAsSyntax(t *testing.T) {
-	for _, in := range []string{"--%", "-x:y", "--tag=a:b"} {
-		if got := pasteable([]string{"global", "install", "./x", "--tag", in}); got != "" {
-			t.Errorf("pasteable(..., %q) = %s, want none: PowerShell does not pass it as written", in, got)
+	if got := pasteable([]string{"global", "install", "./x", "--tag", "--%"}); got != "" {
+		t.Errorf("pasteable(..., \"--%%\") = %s, want none: PowerShell stops parsing there, quoted or not", got)
+	}
+	for in, want := range map[string]string{
+		"-x.y":       "'-x.y'",
+		"-a,b":       "'-a,b'",
+		"-x=a.b":     "'-x=a.b'",
+		"-x/y.z":     "'-x/y.z'",
+		"-x:y":       "-x:y",
+		"--x.y":      "--x.y",
+		"--tag=a,b":  "--tag=a,b",
+		"--target=x": "--target=x",
+	} {
+		if got := pasteable([]string{in}); got != "apm-go "+want {
+			t.Errorf("pasteable(%q) = %s, want apm-go %s", in, got, want)
 		}
 	}
 }

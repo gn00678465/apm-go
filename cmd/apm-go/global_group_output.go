@@ -410,10 +410,13 @@ const singleQuotes = "'\u2018\u2019\u201a\u201b"
 
 func quoteArg(s string) (string, bool) {
 	bare := barePrefix(s)
+	if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && strings.ContainsAny(s, ".,") {
+		bare = ""
+	}
 	switch {
 	case s == "" || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f || r == '"' }):
 		return "", false
-	case s == "--%" || strings.HasPrefix(s, "-") && strings.Contains(s, ":"):
+	case s == "--%":
 		return "", false
 	case strings.HasSuffix(s, `\`) && bare != s && strings.Contains(s, " "):
 		return "", false
