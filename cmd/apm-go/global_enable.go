@@ -34,7 +34,9 @@ func parseSkillOrGroup(cmd *cobra.Command, args []string, group, targetCSV strin
 	if !cmd.Flags().Changed("target") {
 		return s, withUsageError(errors.New("--target is required"))
 	}
-	s.targets, err = parseGlobalTargets(targetCSV)
+	if s.targets, err = parseGlobalTargets(targetCSV); err == nil && len(s.targets) == 0 {
+		err = withUsageError(errors.New("--target: name at least one target"))
+	}
 	return s, err
 }
 
@@ -84,8 +86,8 @@ stays excluded until 'apm-go global enable <skill>' names it.`,
 			return run.finish()
 		},
 	}
-	cmd.Flags().StringVarP(&targetCSV, "target", "t", "", "targets to enable the skill or group for, comma-separated (required)")
-	cmd.Flags().StringVar(&group, "group", "", "enable this group in place of one skill")
+	oneStringVar(cmd, &targetCSV, "target", "t", "targets to enable the skill or group for, comma-separated (required)")
+	oneStringVar(cmd, &group, "group", "", "enable this group in place of one skill")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an entry apm-go did not make at the skill's path")
 	return cmd
 }

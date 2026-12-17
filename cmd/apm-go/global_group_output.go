@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -131,7 +133,7 @@ func printHandover(g globalskill.GroupID, h globalskill.Handover, held []globals
 	})
 	for _, l := range bySkill(skipped) {
 		ux.InfoAt(os.Stdout, "  ", "%s is excluded on %s and was skipped there; to end the exclusion, run:", l.skill, targetNames(l.targets))
-		printCommand("  ", fmt.Sprintf("apm-go global enable %s --target %s", l.skill, l.csv()))
+		printCommand("  ", skillCommand("enable", l.skill, "--target "+l.csv()))
 	}
 	if len(h.Inactive) > 0 {
 		ux.InfoAt(os.Stdout, "  ", "disabled in config.yaml: %s; the change is recorded there, but nothing is deployed and the target is not enabled for you", targetNames(h.Inactive))
@@ -206,6 +208,14 @@ func (r globalRun) finish() error {
 	failed, steps, conflicts := 0, false, true
 	var replaceable []string
 	places := r.recordedPlaces()
+	dests, sure := r.destinations()
+	withDest := func(k globalskill.ProjectionKey, paths []string) []string {
+		d, ok := dests[k]
+		if ok && !slices.ContainsFunc(paths, func(p string) bool { return projector.SameLocation(p, d) }) {
+			paths = append(slices.Clone(paths), d)
+		}
+		return paths
+	}
 	for _, res := range r.rep.Results {
 		held := r.heldConflict(res)
 		switch {
@@ -214,16 +224,19 @@ func (r globalRun) finish() error {
 			failed += n
 			conflicts = conflicts && n == 0
 		case held != nil:
-			failed += printResult(res, strings.Join(held.Paths, " and "), errors.New("apm-go's record of this copy has no source_hash, so apm-go cannot prove it made it"))
-			r.printWayOut(*held)
-			steps = true
-		default:
-			place := res.Path
-			if p := places[res.Key]; len(p) > 0 {
-				place = strings.Join(p, " and ")
+			failed += printResult(res, strings.Join(withDest(res.Key, held.Paths), " and "), errors.New("apm-go's record of this copy has no source_hash, so apm-go cannot prove it made it"))
+			if sure {
+				r.printWayOut(*held)
+				steps = true
 			}
-			failed += printResult(res, place, res.Err)
+		default:
+			p := places[res.Key]
+			if len(p) == 0 {
+				p = []string{res.Path}
+			}
+			failed += printResult(res, strings.Join(withDest(res.Key, p), " and "), res.Err)
 			switch {
+			case !sure:
 			case !r.deploy:
 				ux.InfoAt(os.Stdout, "    ", "to replace what is there, losing any local changes in it, run:")
 				printCommand("    ", enableForce(res.Key))
@@ -277,7 +290,7 @@ func (r globalRun) printWayOut(h globalskill.HeldEntry) {
 	if len(off) > 0 {
 		first = fmt.Sprintf("set %s to true in %s, then ", strings.Join(off, " and "), r.svc.Paths.ConfigFile())
 	}
-	disable := fmt.Sprintf("apm-go global disable %s --target %s", k.Skill, k.Target)
+	disable := skillCommand("disable", k.Skill, "--target "+string(k.Target))
 	if r.deploy {
 		why := ""
 		if h.Excluded {
@@ -296,12 +309,57 @@ func (r globalRun) printWayOut(h globalskill.HeldEntry) {
 	}
 	if len(off) > 0 {
 		ux.InfoAt(os.Stdout, "    ", "or remove %s from every target, losing any local changes in it:", k.Skill)
-		printCommand("    ", fmt.Sprintf("apm-go global uninstall %s --force", k.Skill))
+		printCommand("    ", skillCommand("uninstall", k.Skill, "--force"))
 	}
 }
 
 func enableForce(k globalskill.ProjectionKey) string {
-	return fmt.Sprintf("apm-go global enable %s --target %s --force", k.Skill, k.Target)
+	return skillCommand("enable", k.Skill, "--target "+string(k.Target)+" --force")
+}
+
+func skillCommand(verb string, skill globalskill.SkillID, flags string) string {
+	if strings.HasPrefix(string(skill), "-") {
+		return fmt.Sprintf("apm-go global %s %s -- %s", verb, flags, skill)
+	}
+	return fmt.Sprintf("apm-go global %s %s %s", verb, skill, flags)
+}
+
+func (r globalRun) destinations() (map[globalskill.ProjectionKey]string, bool) {
+	out := map[globalskill.ProjectionKey]string{}
+	if !slices.ContainsFunc(r.rep.Results, func(res globalskill.ProjectionResult) bool { return res.Outcome == globalskill.OutcomeConflict }) {
+		return out, true
+	}
+	cfg, _, err := readGlobalLedger(r.svc)
+	if err != nil {
+		return out, false
+	}
+	overrides := map[projector.TargetKey]string{}
+	for t, tc := range cfg.Targets {
+		if tc.OverrideSkillsDir != "" {
+			overrides[t] = tc.OverrideSkillsDir
+		}
+	}
+	reg, err := projector.NewTargetRegistry(r.svc.Home, overrides)
+	if err != nil {
+		return out, false
+	}
+	for _, res := range r.rep.Results {
+		sk, ok := cfg.Skills[res.Key.Skill]
+		if res.Outcome != globalskill.OutcomeConflict || !ok {
+			continue
+		}
+		dir, err := reg.SkillsDir(res.Key.Target)
+		if err != nil {
+			return out, false
+		}
+		p := filepath.Join(dir, sk.Name)
+		if _, err := os.Lstat(p); err == nil {
+			out[res.Key] = p
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return out, false
+		}
+	}
+	return out, true
 }
 
 func (r globalRun) recordedPlaces() map[globalskill.ProjectionKey][]string {
@@ -354,6 +412,8 @@ func quoteArg(s string) (string, bool) {
 	bare := barePrefix(s)
 	switch {
 	case s == "" || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f || r == '"' }):
+		return "", false
+	case s == "--%" || strings.HasPrefix(s, "-") && strings.Contains(s, ":"):
 		return "", false
 	case strings.HasSuffix(s, `\`) && bare != s && strings.Contains(s, " "):
 		return "", false

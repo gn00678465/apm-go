@@ -52,13 +52,13 @@ group enabled in place of the default targets.`,
 			return runGlobalInstall(d, in)
 		},
 	}
-	cmd.Flags().StringVarP(&in.targets, "target", "t", "", "targets to project the skill into, comma-separated (claude, codex, antigravity); default: the targets enabled in config.yaml or found in the home directory")
-	cmd.Flags().StringVar(&in.name, "name", "", "skill id and directory name; default: the last part of the source")
+	oneStringVar(cmd, &in.targets, "target", "t", "targets to project the skill into, comma-separated (claude, codex, antigravity); default: the targets enabled in config.yaml or found in the home directory")
+	oneStringVar(cmd, &in.name, "name", "", "skill id and directory name; default: the last part of the source")
 	cmd.Flags().BoolVar(&in.flags.link, "link", false, "link a local directory (local-link) instead of copying it into the store (local-copy)")
 	cmd.Flags().BoolVar(&in.flags.registry, "registry", false, "the source is a registry package: https://<registry>[/<prefix>]/<owner>/<repo>")
-	cmd.Flags().StringVar(&in.flags.version, "version", "", "with --registry, the version or semver range to install; default: the highest version")
-	cmd.Flags().StringVar(&in.tags, "tag", "", "tags to record for the skill, comma-separated")
-	cmd.Flags().StringVar(&in.group, "group", "", "add the skill to this group and project it into the group's targets")
+	oneStringVar(cmd, &in.flags.version, "version", "", "with --registry, the version or semver range to install; default: the highest version")
+	oneStringVar(cmd, &in.tags, "tag", "", "tags to record for the skill, comma-separated")
+	oneStringVar(cmd, &in.group, "group", "", "add the skill to this group and project it into the group's targets")
 	cmd.Flags().BoolVar(&in.force, "force", false, "replace an entry apm-go did not make at the skill's path")
 	return cmd
 }

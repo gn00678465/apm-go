@@ -66,6 +66,27 @@ skills directory of each target: ~/.claude/skills, ~/.codex/skills and
 	return cmd
 }
 
+type oneValue struct {
+	p   *string
+	set bool
+}
+
+func (v *oneValue) String() string { return *v.p }
+
+func (v *oneValue) Type() string { return "string" }
+
+func (v *oneValue) Set(s string) error {
+	if v.set {
+		return errors.New("given more than once; it takes one value")
+	}
+	v.set, *v.p = true, s
+	return nil
+}
+
+func oneStringVar(cmd *cobra.Command, p *string, name, short, usage string) {
+	cmd.Flags().VarP(&oneValue{p: p}, name, short, usage)
+}
+
 func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		return withUsageError(check(cmd, args))

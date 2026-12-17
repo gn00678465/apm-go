@@ -46,7 +46,7 @@ that no other group and no entry of the target's own gives.`,
 			return globalRun{svc: svc, rep: res.Reconcile, held: res.Held}.finish()
 		},
 	}
-	cmd.Flags().StringVarP(&targetCSV, "target", "t", "", "targets to disable the skill or group for, comma-separated (required)")
-	cmd.Flags().StringVar(&group, "group", "", "disable this group in place of one skill")
+	oneStringVar(cmd, &targetCSV, "target", "t", "targets to disable the skill or group for, comma-separated (required)")
+	oneStringVar(cmd, &group, "group", "", "disable this group in place of one skill")
 	return cmd
 }
