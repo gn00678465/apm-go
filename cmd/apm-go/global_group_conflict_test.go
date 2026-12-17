@@ -491,7 +491,7 @@ func TestGlobalConflict_TheBridgeRetryIsABridgeCommand(t *testing.T) {
 	e.assertSkill(tcCodex, "x", skillDoc("x", "x one"))
 }
 
-func TestPasteable(t *testing.T) {
+func TestGlobalConflict_PasteableInEveryShell(t *testing.T) {
 	for in, want := range map[string]string{
 		"claude,codex":        "claude,codex",
 		"owner/repo/sub#main": "owner/repo/sub#main",
