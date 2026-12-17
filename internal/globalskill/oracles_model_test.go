@@ -309,7 +309,7 @@ func (m *model) project(k mKey, force bool) {
 		return
 	}
 	at := m.here(k)
-	newFirst := false
+	newFirst := has && rec.pend && rec.pdir != at.d && rec.dir == at.d && force
 	if has && rec.pend && rec.pdir != at.d && m.disk[dKey{k.t, k.s, rec.dir}].kind == eAbsent {
 		pAt := dKey{k.t, k.s, rec.pdir}
 		pe := m.disk[pAt]
@@ -322,6 +322,7 @@ func (m *model) project(k mKey, force bool) {
 			rec = rec.pending()
 			rec.status = status
 			m.recs[k] = rec
+			newFirst = false
 		default:
 			newFirst = force
 		}
@@ -352,7 +353,7 @@ func (m *model) project(k mKey, force bool) {
 				fail(st)
 				return
 			}
-			if unwritten = m.disk[at].kind == eAbsent || p.unproven(); unwritten {
+			if unwritten = m.disk[at].kind == eAbsent || force; unwritten {
 				break
 			}
 			if m.unproject(k, rec, force) != pOK {
