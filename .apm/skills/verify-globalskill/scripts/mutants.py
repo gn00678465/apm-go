@@ -12,7 +12,7 @@ M = {
  'install-ignores-ledger-source': [(G+'service.go', 'fresh := !known || !ss.ledgerFrom(id, req.Source)', 'fresh := !known')],
  'move-removes-old-first': [(G+'reconciler.go', '	res, err := r.projector.Project(req)\n', '	if has && !inPlace {\n		if _, err := retire(rec); err != nil {\n			return mark(OutcomeFailed, ProjectionError, err)\n		}\n	}\n	res, err := r.projector.Project(req)\n')],
  'move-compares-strings-only': [(G+'reconciler.go', '	inPlace := has && projector.SameLocation(rec.TargetPath, path)', '	inPlace := has && samePath(rec.TargetPath, path)'), (G+'reconciler.go', '		case projector.SameLocation(rec.TargetPath, path):', '		case samePath(rec.TargetPath, path):')],
- 'move-keeps-no-pending': [(G+'reconciler.go', '	moving.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}', '	moving.Pending = nil')],
+ 'move-keeps-no-pending': [(G+'reconciler.go', '	rec = claimOf(next)\n', '	rec = claimOf(next)\n	rec.Pending = nil\n')],
  'failed-projection-records-new-rev': [(G+'reconciler.go', '	if err != nil {\n		if claimed || claimErr != nil {', '	if err != nil {\n		if has {\n			rec.SourcePath, rec.SourceHash = src, hash\n		}\n		if claimed || claimErr != nil {')],
  'fence-compares-only-the-parent': [(P+'locate.go', '	finals := []string{raw, t.At()}\n	steps := append([]string{raw}, t.Steps...)', '	finals := []string{raw}\n	steps := []string{raw, filepath.Dir(raw)}\n	_ = t')],
  'fence-without-pending': [(G+'reconciler.go', 'func (p SkillProjection) entries() []string {\n	out := []string{p.TargetPath}\n	if p.Pending != nil {', 'func (p SkillProjection) entries() []string {\n	out := []string{p.TargetPath}\n	if false {')],
@@ -63,7 +63,8 @@ M.update({
 })
 M.update({
  'fence-ignores-extended-prefix': [(P+'locate.go', '	p, err := plainVolume(filepath.Clean(p))\n	if err != nil {\n		return nil, "", err\n	}\n', '	p, err := filepath.Clean(p), error(nil)\n	_ = err\n'), (P+'locate.go', '	c := places{}\n	for _, z := range zones {', '	c := stringPlaces{}\n	for _, z := range zones {'), (P+'place.go', 'func Inside(dir, p string) bool {', 'type stringPlaces struct{}\n\nfunc (stringPlaces) same(a, b string) bool { return samePath(a, b) }\n\nfunc (stringPlaces) within(dir, p string) bool { return archive.Within(dir, p) }\n\nfunc Inside(dir, p string) bool {')],
- 'absent-pending-retires-first': [(G+'reconciler.go', '				if unwritten = o.State == projector.Absent; unwritten {\n					break\n				}\n', '				_ = o\n')],
+ 'absent-pending-retires-first': [(G+'reconciler.go', '				if unwritten = o.State == projector.Absent || rec.pendingRecord().unproven(); unwritten {', '				_ = o\n				if unwritten = rec.pendingRecord().unproven(); unwritten {')],
+ 'pending-promoted-without-hash': [(G+'reconciler.go', '	case held && !rec.pendingRecord().unproven():', '	case held:'), (G+'reconciler.go', '	return &p, held && !p.unproven(), nil', '	return &p, held, nil'), (G+'reconciler.go', 'o.State == projector.Absent || rec.pendingRecord().unproven(); unwritten {', 'o.State == projector.Absent; unwritten {')],
  'save-trusts-status': [(G+'state_store.go', '		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)', '		mainLoaded, pendingLoaded := p.degraded(), p.degraded()')],
  'reuse-ignores-version': [(G+'service.go', '!sk.activeMatches(src.Version)', 'false')],
 })
