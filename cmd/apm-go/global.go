@@ -57,6 +57,7 @@ skills directory of each target: ~/.claude/skills, ~/.codex/skills and
 		globalRollbackCmd(d),
 		globalEnableCmd(d),
 		globalDisableCmd(d),
+		globalGroupCmd(d),
 		globalUninstallCmd(d),
 		globalListCmd(d),
 		globalDoctorCmd(d),
@@ -98,6 +99,14 @@ func parseGlobalSkillID(s string) (globalskill.SkillID, error) {
 	return id, nil
 }
 
+func parseGlobalGroupID(s string) (globalskill.GroupID, error) {
+	g, err := globalskill.ParseGroupID(s)
+	if err != nil {
+		return "", withUsageError(err)
+	}
+	return g, nil
+}
+
 func shortRev(d projector.Digest) string {
 	s := strings.TrimPrefix(string(d), "sha256-")
 	if len(s) > 12 {
@@ -126,31 +135,36 @@ func printGlobalWarnings(warnings []error) {
 func printReconcile(rep globalskill.ReconcileReport) int {
 	failed := 0
 	for _, r := range rep.Results {
-		where := fmt.Sprintf("%s:%s", r.Key.Target, r.Key.Skill)
-		switch r.Outcome {
-		case globalskill.OutcomeProjected:
-			ux.SuccessAt(os.Stdout, "  ", "%s -> %s (%s)", where, r.Path, r.Mode)
-		case globalskill.OutcomeUnchanged:
-			ux.InfoAt(os.Stdout, "  ", "%s unchanged (%s)", where, r.Path)
-		case globalskill.OutcomeRemoved:
-			ux.SuccessAt(os.Stdout, "  ", "%s removed %s", where, r.Path)
-		case globalskill.OutcomeReleased:
-			ux.WarnAt(os.Stdout, "  ", "%s left %s to the user: %v", where, r.Path, r.Err)
-		case globalskill.OutcomeConflict:
-			failed++
-			ux.WarnAt(os.Stdout, "  ", "%s conflict at %s: %v", where, r.Path, r.Err)
-		default:
-			if r.Err != nil {
-				failed++
-				ux.ErrorAt(os.Stdout, "  ", "%s failed at %s: %v", where, r.Path, r.Err)
-			}
+		failed += printResult(r, r.Path, r.Err)
+	}
+	return failed
+}
+
+func printResult(r globalskill.ProjectionResult, place string, reason error) (failed int) {
+	where := fmt.Sprintf("%s:%s", r.Key.Target, r.Key.Skill)
+	switch r.Outcome {
+	case globalskill.OutcomeProjected:
+		ux.SuccessAt(os.Stdout, "  ", "%s -> %s (%s)", where, place, r.Mode)
+	case globalskill.OutcomeUnchanged:
+		ux.InfoAt(os.Stdout, "  ", "%s unchanged (%s)", where, place)
+	case globalskill.OutcomeRemoved:
+		ux.SuccessAt(os.Stdout, "  ", "%s removed %s", where, place)
+	case globalskill.OutcomeReleased:
+		ux.WarnAt(os.Stdout, "  ", "%s left %s to the user: %v", where, place, reason)
+	case globalskill.OutcomeConflict:
+		failed = 1
+		ux.WarnAt(os.Stdout, "  ", "%s conflict at %s: %v", where, place, reason)
+	default:
+		if reason != nil {
+			failed = 1
+			ux.ErrorAt(os.Stdout, "  ", "%s failed at %s: %v", where, place, reason)
 		}
-		if r.Fallback != nil {
-			ux.InfoAt(os.Stdout, "    ", "copy deploy: %v", r.Fallback)
-		}
-		if r.Leftover != "" {
-			ux.WarnAt(os.Stdout, "    ", "left %s behind; apm-go global doctor --fix removes it", r.Leftover)
-		}
+	}
+	if r.Fallback != nil {
+		ux.InfoAt(os.Stdout, "    ", "copy deploy: %v", r.Fallback)
+	}
+	if r.Leftover != "" {
+		ux.WarnAt(os.Stdout, "    ", "left %s behind; apm-go global doctor --fix removes it", r.Leftover)
 	}
 	return failed
 }

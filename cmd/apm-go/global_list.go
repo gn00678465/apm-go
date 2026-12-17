@@ -5,20 +5,13 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
-
-type globalListTarget struct {
-	Target  projector.TargetKey `json:"target"`
-	Enabled bool                `json:"enabled"`
-	State   string              `json:"state"`
-	Mode    projector.Mode      `json:"mode,omitempty"`
-	Path    string              `json:"path,omitempty"`
-}
 
 type globalListSkill struct {
 	ID           globalskill.SkillID      `json:"id"`
@@ -85,6 +78,7 @@ func globalListing(cfg globalskill.Config, st globalskill.State, only projector.
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	desired := globalskill.TargetListPolicy{}.Desired(cfg)
 	for _, id := range ids {
 		sk := cfg.Skills[id]
 		if tag != "" && !slices.Contains(sk.Tags, tag) {
@@ -98,12 +92,14 @@ func globalListing(cfg globalskill.Config, st globalskill.State, only projector.
 			if only != "" && t != only {
 				continue
 			}
-			enabled := sk.Enabled && cfg.Targets[t].Enabled && slices.Contains(cfg.Targets[t].Skills, id)
-			rec, recorded := st.Projections[globalskill.ProjectionKey{Target: t, Skill: id}]
-			if !enabled && !recorded {
+			key := globalskill.ProjectionKey{Target: t, Skill: id}
+			from := globalskill.SkillSources(cfg, t, id)
+			sources := sourceLabels(from)
+			rec, recorded := st.Projections[key]
+			if !desired[key] && !recorded && !from.Excluded && len(sources) == 0 {
 				continue
 			}
-			row.Targets = append(row.Targets, globalListTarget{Target: t, Enabled: enabled, State: projectionState(rec, recorded), Mode: rec.Mode, Path: rec.TargetPath})
+			row.Targets = append(row.Targets, globalListTarget{Target: t, Enabled: desired[key], State: projectionState(rec, recorded), Mode: rec.Mode, Path: rec.TargetPath, Sources: sources, Excluded: from.Excluded, disabled: !sk.Enabled || !cfg.Targets[t].Enabled})
 		}
 		if only != "" && len(row.Targets) == 0 {
 			continue
@@ -130,18 +126,13 @@ func printGlobalListing(out globalListOutput) {
 	}
 	rows := make([][]string, 0, len(out.Skills))
 	for _, s := range out.Skills {
-		targets := ""
-		for i, t := range s.Targets {
-			if i > 0 {
-				targets += ", "
+		targets := "-"
+		if len(s.Targets) > 0 {
+			each := make([]string, len(s.Targets))
+			for i, t := range s.Targets {
+				each[i] = t.String()
 			}
-			targets += fmt.Sprintf("%s:%s", t.Target, t.State)
-			if !t.Enabled {
-				targets += "(disabled)"
-			}
-		}
-		if targets == "" {
-			targets = "-"
+			targets = strings.Join(each, ", ")
 		}
 		rows = append(rows, []string{string(s.ID), s.Name, string(s.SourceType), shortRev(s.ActiveRev), string(s.UpdateStatus), targets})
 	}

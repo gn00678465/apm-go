@@ -1,11 +1,21 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/apm-go/apm/internal/globalskill"
 )
 
 func runInstallGlobalBridge(d globalDeps, args []string, targetFlag string, force bool) error {
-	return runGlobalInstall(d, globalInstallInput{source: args[0], targets: targetFlag, force: force})
+	again := []string{"install", "-g", args[0]}
+	if targetFlag != "" {
+		again = append(again, "--target", targetFlag)
+	}
+	in := globalInstallInput{source: args[0], targets: targetFlag, force: force}
+	if !strings.HasPrefix(args[0], "-") {
+		in.again = pasteable(append(again, "--force"))
+	}
+	return runGlobalInstall(d, in)
 }
 
 func runUpdateGlobalBridge(d globalDeps, args []string) error {
