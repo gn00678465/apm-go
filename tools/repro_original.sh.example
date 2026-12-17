@@ -1,0 +1,34 @@
+#!/bin/sh
+# Minimal template for `code-proof` `breeze` replay verification on Go T2 packages
+# (e.g. internal/semver, internal/resolver, internal/security).
+#
+# Copy into `.code-proof/breeze/<case>/repro_original.sh`, replace PKG and TEST,
+# and run. Exits 42 only when TEST compiles and fails (`--- FAIL: TEST`),
+# exits 0 only when TEST runs and passes (`--- PASS: TEST`), and exits 2 on
+# missing go, compile/setup failure, or missing test name.
+set -u
+
+PKG="${PKG:-./internal/semver}"
+TEST="${TEST:-TestReproBugName}"
+
+command -v go >/dev/null 2>&1 || { echo "repro: go not found" >&2; exit 2; }
+
+if ! go test -run '^$' "$PKG" >/dev/null 2>&1; then
+  echo "repro: package $PKG failed to build" >&2
+  exit 2
+fi
+
+out=$(go test -count=1 -v -run "^${TEST}$" "$PKG" 2>&1)
+rc=$?
+printf '%s\n' "$out"
+
+if printf '%s\n' "$out" | grep -Fq -- "--- FAIL: ${TEST}"; then
+  exit 42
+fi
+
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fq -- "--- PASS: ${TEST}"; then
+  exit 0
+fi
+
+echo "repro: test $TEST did not produce PASS or FAIL in $PKG (rc=$rc)" >&2
+exit 2

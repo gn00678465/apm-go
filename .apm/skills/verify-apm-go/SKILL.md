@@ -18,12 +18,12 @@ This skill answers two questions. "Is the tree sound?" is `$V check` (see Check)
 ## Check
 
 ```sh
-$V check            # add --offline to skip govulncheck
+$V check            # delegates to tools/check.sh; supports --race, --offline, --base REF, --out DIR
 ```
 
-Runs on the working tree as it is; nothing has to be committed. Steps, in order: `go build ./...`; `go test -count=1 -shuffle=<seed> ./...` (the seed is printed, rerun with it to replay an order-dependent failure); `go vet`; `gofmt -l` over the tracked `.go` files; `staticcheck` with the list in `staticcheck.conf`; `tools/realexec.sh`, the output contract of the commands that have no Oracle counterpart; `govulncheck`.
+Runs on the working tree as it is; nothing has to be committed. Steps, in order: `gofmt -l` over the tracked `.go` files; `go vet ./...`; `staticcheck` with the list in `staticcheck.conf`; `go build ./...`; `go test -count=1 -shuffle=<seed> [-race] ./...` (the seed is printed, rerun with it to replay an order-dependent failure); `tools/realexec.sh`, the output contract of the commands that have no Oracle counterpart; `govulncheck`; and `REVIEW.md` risk-tier / reliability-item triage.
 
-- Every step runs, also after an earlier one failed. A failed step prints `FAIL  <step>` with the end of its log; the whole log is `.scratch/verify/check/<step>.log`. The command exits 1 when a step failed.
+- Every step runs, also after an earlier one failed. A failed step prints `FAIL  <step>` with the end of its log; all logs (including `summary.txt` and `triage.log`) are written to `.verify-evidence/<run>/gates/`. The command exits 1 when a step failed.
 - `govulncheck` prints `ok` or `note` and never fails the run. A `note` is a finding the code calls or a scan that could not run (no network); read its log and report it, do not ignore it.
 - It runs on the Go version of `go.mod`'s `go` directive and keeps the build work directory and the tests' temporary files under `~/.cache/apm-go-verify/tmp` (removed at the end), not `/tmp`: a small or quota-limited `/tmp` fails the suite at link time.
 - Not covered: comparison with the Oracle (`tools/parity`, by hand), and whether the lines a change touched have a test. Read the diff for that.

@@ -1,0 +1,81 @@
+name: T2 Mutation Gate (Nightly)
+
+# Layer 1 extension: runs gremlins mutation testing ONLY on T2 high-risk
+# packages defined in REVIEW.md. Never triggered on pull_request so fast PR G1
+# stays unaffected. Does not modify go.mod.
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      diff_ref:
+        description: 'Optional git ref for gremlins --diff (empty runs full T2 packages)'
+        required: false
+        default: ''
+      threshold_efficacy:
+        description: 'Minimum mutation test efficacy percentage (0-100)'
+        required: false
+        default: '60'
+
+jobs:
+  mutation-t2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout apm-go
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install gremlins CLI (outside go.mod)
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.1
+
+      - name: Run gremlins unleash on T2 packages
+        shell: bash
+        env:
+          DIFF_REF: ${{ inputs.diff_ref }}
+          THRESHOLD: ${{ inputs.threshold_efficacy || '60' }}
+        run: |
+          set -o pipefail
+          out="${RUNNER_TEMP:-/tmp}/mutation"
+          mkdir -p "$out"
+          T2_PKGS="
+            ./internal/resolver/...
+            ./internal/lockfile/...
+            ./internal/semver/...
+            ./internal/security/...
+            ./internal/credsec/...
+            ./internal/rootfs/...
+            ./internal/deploy/...
+            ./internal/gitops/...
+            ./internal/yamlcore/...
+          "
+          fail=0
+          for pkg in $T2_PKGS; do
+            name=$(echo "$pkg" | sed 's|^\./||; s|/\.\.\.$||; s|/|_|g')
+            echo "=== gremlins: $pkg (threshold=${THRESHOLD}%) ==="
+            if [ -n "$DIFF_REF" ]; then
+              if ! gremlins unleash --diff "$DIFF_REF" --threshold-efficacy "$THRESHOLD" "$pkg" 2>&1 | tee "$out/${name}.log"; then
+                fail=1
+              fi
+            else
+              if ! gremlins unleash --threshold-efficacy "$THRESHOLD" "$pkg" 2>&1 | tee "$out/${name}.log"; then
+                fail=1
+              fi
+            fi
+          done
+          exit "$fail"
+
+      - name: Upload mutation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-t2-evidence
+          path: ${{ runner.temp }}/mutation
+          retention-days: 30

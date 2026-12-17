@@ -32,7 +32,7 @@ Release-size build (same flags CI uses):
 go build -trimpath -ldflags "-s -w" -o bin/apm-go ./cmd/apm-go
 ```
 
-No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository checks are one command, `sh .claude/skills/verify-apm-go/scripts/verify.sh check`: build, the suite in a shuffled order, `go vet`, `gofmt`, `staticcheck` (the list in `staticcheck.conf`), `tools/realexec.sh`, and `govulncheck`, which only reports. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.scratch/verify/check/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it.
+No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository G1 gate is one command, `sh tools/check.sh` (pass `--race` for the race detector, `--offline` to skip `govulncheck`; `verify.sh check` delegates to it): `gofmt`, `go vet`, `staticcheck` (the list in `staticcheck.conf`), `go build`, the suite in a shuffled order, `tools/realexec.sh`, `govulncheck` (report-only), and risk-tier / reliability-item triage. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.verify-evidence/<run>/gates/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it.
 
 ## Release
 
@@ -107,7 +107,7 @@ Tests use `t.TempDir()` for filesystem isolation. A git repository a test create
 
 Schema sync tests (`internal/marketplace/build/`, `internal/pack/bundle/`) depend on conformance spec files under `spec/conformance/` — runtime inputs tracked in git, not generated. `TestParseDepString_AbsolutePath` in `internal/manifest` skips its two windows-drive-letter subtests outside `GOOS=windows` (ticket 09); everything else in it runs everywhere.
 
-`tools/parity` compares apm-go with a release of the Oracle, case by case. CI does not run it: run it by hand when a comparison helps a decision (it needs a checkout of `microsoft/apm` and `uv`; see ARCHITECTURE.md §5). A difference it reports is information, not a failure of the change. CI (`.github/workflows/ci.yml`) runs `go build`, `go test -race`, `go vet`, `gofmt` and `tools/realexec.sh`.
+`tools/parity` compares apm-go with a release of the Oracle, case by case. CI does not run it: run it by hand when a comparison helps a decision (it needs a checkout of `microsoft/apm` and `uv`; see ARCHITECTURE.md §5). A difference it reports is information, not a failure of the change. CI (`.github/workflows/ci.yml`) runs the same G1 gate via `sh tools/check.sh --race`.
 
 ## Promoted rules
 
