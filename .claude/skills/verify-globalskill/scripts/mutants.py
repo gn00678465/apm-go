@@ -74,6 +74,64 @@ M.update({
  'unproven-shallow-copy': [(G+'state_store.go', '				st.unproven[k] = p.snapshot()', '				st.unproven[k] = p')],
  'unproven-main-partial': [(G+'state_store.go', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && was.TargetPath == p.TargetPath && was.SourcePath == p.SourcePath && was.Mode == p.Mode && loaded.Mode == now.Mode')],
 })
+RECONCILE = '		res.Reconcile, res.Held, err = ss.reconcileNamed(res.Targets, res.Skills, force)\n'
+ENABLE = '''		res.Handover = ss.handOver(res.Targets, res.Skills)
+		if err := ss.saveConfig(); err != nil {
+			return err
+		}
+''' + RECONCILE
+M.update({
+ 'policy-skills-overrides-exclude': [(G+'policy.go', '''	for _, id := range tc.Skills {
+		out[id] = true
+	}
+	for _, id := range tc.Exclude {
+		delete(out, id)
+	}
+''', '''	for _, id := range tc.Exclude {
+		delete(out, id)
+	}
+	for _, id := range tc.Skills {
+		out[id] = true
+	}
+''')],
+ 'policy-ignores-disabled-target': [(G+'policy.go', '		if !cfg.Targets[t].Enabled {\n', '		if false {\n')],
+ 'handover-forgets-direct-cleanup': [(G+'group_service.go', 'res.Handover = ss.handOver(res.Targets, res.Skills)', 'res.Handover = ss.handOver(res.Targets, nil)')],
+ 'group-add-handover-touches-unnamed-skill': [(G+'group_service.go', 'return ss.handOver(Subscribers(ss.cfg, g), ids)', 'return ss.handOver(Subscribers(ss.cfg, g), gc.Skills)')],
+ 'disable-checks-desired-instead-of-assigned': [(G+'service.go', '''		if !ss.policy().Assigned(ss.cfg, t)[id] {
+			continue
+		}
+		tc := ss.cfg.Targets[t]
+''', '''		if !ss.policy().Desired(ss.cfg)[ProjectionKey{Target: t, Skill: id}] {
+			continue
+		}
+		tc := ss.cfg.Targets[t]
+''')],
+ 'enable-duplicates-into-target-skills': [(G+'service.go', '''		if !ss.policy().Assigned(ss.cfg, t)[id] {
+			tc.Skills = append(slices.Clone(tc.Skills), id)
+''', '''		if !slices.Contains(tc.Skills, id) {
+			tc.Skills = append(slices.Clone(tc.Skills), id)
+''')],
+ 'group-reconcile-uses-before-after-diff': [(G+'group_service.go', '''		for _, t := range res.Targets {
+			tc := ss.target(t)
+''', '''		before := ss.policy().Desired(ss.cfg)
+		for _, t := range res.Targets {
+			tc := ss.target(t)
+'''), (G+'group_service.go', ENABLE, ENABLE.replace(RECONCILE, '''		after := ss.policy().Desired(ss.cfg)
+		var diff []ProjectionKey
+		for _, t := range projector.TargetKeys() {
+			for id := range ss.cfg.Skills {
+				if k := (ProjectionKey{Target: t, Skill: id}); before[k] != after[k] {
+					diff = append(diff, k)
+				}
+			}
+		}
+		res.Reconcile, err = ss.reconcileKeys(diff, force)
+'''))],
+ 'group-force-uses-target-wide-scope': [(G+'group_service.go', ENABLE, ENABLE.replace(RECONCILE, '		res.Reconcile, err = ss.reconcile(Scope{Targets: res.Targets}, force)\n'))],
+ 'force-applied-to-non-desired': [(G+'service.go', 'rep, err = ss.reconcileKeys(outside, false)', 'rep, err = ss.reconcileKeys(outside, force)')],
+ 'uninstall-leaks-group-membership': [(G+'service.go', '			gc.Skills = without(gc.Skills, id)\n', '')],
+ 'uninstall-leaks-target-exclude': [(G+'service.go', '			tc.Skills = without(tc.Skills, id)\n			tc.Exclude = without(tc.Exclude, id)\n', '			tc.Skills = without(tc.Skills, id)\n')],
+})
 for name, edits in M.items():
     d = os.path.join(out, name)
     os.makedirs(d, exist_ok=True)
