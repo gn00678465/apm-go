@@ -163,6 +163,7 @@ func (ss *session) reconcileKeys(keys []ProjectionKey, force bool) (ReconcileRep
 
 type HeldEntry struct {
 	Result         ProjectionResult
+	Paths          []string
 	Excluded       bool
 	TargetDisabled bool
 	SkillDisabled  bool
@@ -182,6 +183,7 @@ func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, 
 	for _, r := range rep.Problems() {
 		held = append(held, HeldEntry{
 			Result:         r,
+			Paths:          ss.heldPaths(r),
 			Excluded:       SkillSources(ss.cfg, r.Key.Target, r.Key.Skill).Excluded,
 			TargetDisabled: !ss.cfg.Targets[r.Key.Target].Enabled,
 			SkillDisabled:  !ss.cfg.Skills[r.Key.Skill].Enabled,
@@ -193,6 +195,21 @@ func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, 
 	rest, err := ss.reconcileKeys(deployed, force)
 	rep.Results = append(rep.Results, rest.Results...)
 	return rep, held, err
+}
+
+func (ss *session) heldPaths(r ProjectionResult) (out []string) {
+	if !errors.Is(r.Err, errUnproven) {
+		return []string{r.Path}
+	}
+	rec := ss.st.Projections[r.Key]
+	if rec.Pending != nil && rec.pendingRecord().unproven() {
+		out = append(out, rec.Pending.TargetPath)
+	}
+	rec.Pending = nil
+	if rec.unproven() {
+		out = append([]string{rec.TargetPath}, out...)
+	}
+	return out
 }
 
 func keysOf(targets []projector.TargetKey, ids []SkillID) (out []ProjectionKey) {

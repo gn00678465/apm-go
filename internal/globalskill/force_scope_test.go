@@ -2,7 +2,10 @@ package globalskill
 
 import (
 	"errors"
+	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/globalskill/projector"
@@ -13,7 +16,7 @@ type forceEntry struct {
 	restores bool
 }
 
-func forceEntries() map[string]forceEntry {
+func forceEntries(target projector.TargetKey, x SkillID) map[string]forceEntry {
 	group := func(res GroupResult, err error) (ReconcileReport, []HeldEntry, error) {
 		return res.Reconcile, res.Held, err
 	}
@@ -22,20 +25,20 @@ func forceEntries() map[string]forceEntry {
 	}
 	return map[string]forceEntry{
 		"EnableGroup": {run: func(t *testing.T, e svcEnv, force bool) (ReconcileReport, []HeldEntry, error) {
-			return group(e.svc.EnableGroup("g", on(tClaude), force))
+			return group(e.svc.EnableGroup("g", on(target), force))
 		}},
 		"AddGroupSkills": {run: func(t *testing.T, e svcEnv, force bool) (ReconcileReport, []HeldEntry, error) {
-			return group(e.svc.AddGroupSkills("g", ids("x"), force))
+			return group(e.svc.AddGroupSkills("g", []SkillID{x}, force))
 		}},
 		"Install into a group": {run: func(t *testing.T, e svcEnv, force bool) (ReconcileReport, []HeldEntry, error) {
-			return install(e.svc.Install(InstallRequest{Source: e.config(t).Skills["x"].Source, Name: "x", Group: "g", Force: force}))
+			return install(e.svc.Install(InstallRequest{Source: e.config(t).Skills[x].Source, Name: string(x), Group: "g", Force: force}))
 		}},
 		"Enable": {restores: true, run: func(t *testing.T, e svcEnv, force bool) (ReconcileReport, []HeldEntry, error) {
-			res, err := e.svc.Enable("x", on(tClaude), force)
+			res, err := e.svc.Enable(x, on(target), force)
 			return res.Reconcile, res.Held, err
 		}},
 		"Install": {restores: true, run: func(t *testing.T, e svcEnv, force bool) (ReconcileReport, []HeldEntry, error) {
-			return install(e.svc.Install(InstallRequest{Source: e.config(t).Skills["x"].Source, Name: "x", Targets: on(tClaude), Force: force}))
+			return install(e.svc.Install(InstallRequest{Source: e.config(t).Skills[x].Source, Name: string(x), Targets: on(target), Force: force}))
 		}},
 	}
 }
@@ -78,7 +81,7 @@ func takenOver(t *testing.T, w heldWhy) (svcEnv, string) {
 
 func TestForce_LeavesWhatIsNotToBeDeployed(t *testing.T) {
 	t.Parallel()
-	for entry, c := range forceEntries() {
+	for entry, c := range forceEntries(tClaude, "x") {
 		for name, why := range map[string]heldWhy{
 			"excluded": {excluded: true}, "target disabled": {target: true}, "skill disabled": {skill: true},
 		} {
@@ -93,7 +96,7 @@ func TestForce_LeavesWhatIsNotToBeDeployed(t *testing.T) {
 				if err != nil || len(rep.Results) != 1 || rep.Results[0].Outcome != OutcomeReleased {
 					t.Fatalf("with force: %+v, %v; want the record released", rep.Results, err)
 				}
-				if len(held) != 1 || held[0].Result.Path != p || held[0].Result.Err == nil {
+				if len(held) != 1 || !slices.Equal(held[0].Paths, []string{p}) || held[0].Result.Err == nil {
 					t.Errorf("held = %+v, want %s with the reason", held, p)
 				} else if got := (heldWhy{held[0].Excluded, held[0].TargetDisabled, held[0].SkillDisabled}); got != why {
 					t.Errorf("held because of %+v, want %+v", got, why)
@@ -193,7 +196,7 @@ func TestForce_ACopyWithoutItsHashStaysAConflictWithEveryReason(t *testing.T) {
 				if got := (heldWhy{h.Excluded, h.TargetDisabled, h.SkillDisabled}); got != why {
 					t.Errorf("held because of %+v, want %+v", got, why)
 				}
-				if h.Result.Path != p || h.Result.Key != pk(tAntigravity, "x") || !errors.Is(h.Result.Err, errUnproven) {
+				if !slices.Equal(h.Paths, []string{p}) || h.Result.Key != pk(tAntigravity, "x") || !errors.Is(h.Result.Err, errUnproven) {
 					t.Errorf("held = %+v, want %s and why apm-go cannot prove it made it", h.Result, p)
 				}
 				if got := homeSnapshot(p); !mapsEqual(got, before) {
@@ -258,6 +261,152 @@ func TestForce_WaysOutOfACopyWithoutItsHash(t *testing.T) {
 			if st := e.state(t); len(st.Projections) != 0 || len(st.Skills) != 0 {
 				t.Errorf("state after the uninstall = %+v", st)
 			}
+		})
+	}
+}
+
+type lacksHash struct{ main, pending bool }
+
+func lackingHashes() map[string]lacksHash {
+	return map[string]lacksHash{"the record": {main: true}, "its pending": {pending: true}, "both": {true, true}}
+}
+
+func unprovenMove(t *testing.T, lacks lacksHash, w heldWhy) (m lockedMove, unproven []string) {
+	t.Helper()
+	m = startLockedMove(t, false)
+	*m.locked = false
+	for _, p := range []string{m.old, m.moved} {
+		writeTree(t, p, map[string]string{"notes/keep.txt": "mine"})
+	}
+	if lacks.main {
+		dropSourceHash(t, m.env, m.key, false)
+		unproven = append(unproven, m.old)
+	}
+	if lacks.pending {
+		dropSourceHash(t, m.env, m.key, true)
+		unproven = append(unproven, m.moved)
+	}
+	m.env.edit(t, func(c *Config) {
+		c.Groups["g"] = GroupConfig{Skills: ids("demo")}
+		tc := c.Targets[m.target]
+		tc.Groups = []GroupID{"g"}
+		if w.excluded {
+			tc.Skills, tc.Exclude = nil, ids("demo")
+		}
+		c.Targets[m.target] = tc
+		setTargetEnabled(m.target, !w.target)(c)
+		setSkillEnabled("demo", !w.skill)(c)
+	})
+	return m, unproven
+}
+
+func TestForce_HeldNamesEveryPlaceWithoutItsHash(t *testing.T) {
+	t.Parallel()
+	for entry, c := range forceEntries(tAntigravity, "demo") {
+		for name, lacks := range lackingHashes() {
+			t.Run(entry+", "+name, func(t *testing.T) {
+				t.Parallel()
+				m, want := unprovenMove(t, lacks, heldWhy{target: true})
+				before := homeSnapshot(filepath.Dir(m.old))
+				maps.Copy(before, homeSnapshot(filepath.Dir(m.moved)))
+				for range 2 {
+					rep, held, err := c.run(t, m.env, true)
+					if err != nil || len(rep.Results) != 1 || rep.Results[0].Outcome != OutcomeConflict || len(held) != 1 {
+						t.Fatalf("with force: %+v, %+v, %v; want one conflict held", rep.Results, held, err)
+					}
+					if !slices.Equal(held[0].Paths, want) || !held[0].TargetDisabled {
+						t.Errorf("held names %v, want the places without a source_hash %v", held[0].Paths, want)
+					}
+					after := homeSnapshot(filepath.Dir(m.old))
+					maps.Copy(after, homeSnapshot(filepath.Dir(m.moved)))
+					if len(before) < 4 || !mapsEqual(after, before) {
+						t.Errorf("the copies changed: %v", diffKeys(after, before))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestForce_WaysOutOfAMoveWithoutItsHash(t *testing.T) {
+	t.Parallel()
+	for name, lacks := range lackingHashes() {
+		for why, c := range map[string]struct {
+			why  heldWhy
+			turn func(*Config)
+		}{
+			"excluded":        {heldWhy{excluded: true}, func(*Config) {}},
+			"target disabled": {heldWhy{target: true}, setTargetEnabled(tAntigravity, true)},
+			"skill disabled":  {heldWhy{skill: true}, setSkillEnabled("demo", true)},
+		} {
+			if !lacks.pending {
+				t.Run(name+", "+why+": enable with force", func(t *testing.T) {
+					t.Parallel()
+					m, _ := unprovenMove(t, lacks, c.why)
+					m.env.edit(t, c.turn)
+					res, err := m.env.svc.Enable("demo", on(m.target), true)
+					clean(t, "Enable with force", res.Reconcile, err)
+					assertAbsent(t, m.old)
+					if got := homeSnapshot(m.moved); len(got) != 2 || readSkill(t, m.moved) != "A" {
+						t.Errorf("the new place holds %v, want a fresh copy", got)
+					}
+					if rec := m.env.state(t).Projections[m.key]; rec.Status != ProjectionOK || rec.SourceHash == "" || rec.Pending != nil || rec.TargetPath != m.moved {
+						t.Errorf("record = %+v", rec)
+					}
+				})
+			}
+			t.Run(name+", "+why+": uninstall with force", func(t *testing.T) {
+				t.Parallel()
+				m, _ := unprovenMove(t, lacks, c.why)
+				uninstalledWithForce(t, m)
+			})
+		}
+	}
+}
+
+func uninstalledWithForce(t *testing.T, m lockedMove) {
+	t.Helper()
+	res, err := m.env.svc.Uninstall("demo", true)
+	clean(t, "Uninstall with force", res.Reconcile, err)
+	assertAbsent(t, m.old)
+	assertAbsent(t, m.moved)
+	if st := m.env.state(t); len(st.Projections) != 0 || len(st.Skills) != 0 {
+		t.Errorf("state after the uninstall = %+v", st)
+	}
+}
+
+func TestForce_KnownLimit_EnableCannotFinishAMoveWhosePendingLostItsHash(t *testing.T) {
+	t.Parallel()
+	for name, lacks := range lackingHashes() {
+		if !lacks.pending {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := unprovenMove(t, lacks, heldWhy{excluded: true})
+			mine := map[string]map[string]string{}
+			for _, p := range []string{filepath.Join(filepath.Dir(m.old), "mine"), filepath.Join(filepath.Dir(m.moved), "mine")} {
+				writeTree(t, p, map[string]string{"SKILL.md": "private"})
+				mine[p] = homeSnapshot(p)
+			}
+			mine[m.moved] = homeSnapshot(m.moved)
+			kept := func(after string) {
+				t.Helper()
+				for p, want := range mine {
+					if got := homeSnapshot(p); len(want) < 2 || !mapsEqual(got, want) {
+						t.Errorf("after %s %s changed: %v", after, p, diffKeys(got, want))
+					}
+				}
+			}
+			for range 2 {
+				if _, err := m.env.svc.Enable("demo", on(m.target), true); err == nil || !strings.Contains(err.Error(), "source_hash is missing") {
+					t.Fatalf("Enable with force = %v; the limit is gone, so move this case to TestForce_WaysOutOfAMoveWithoutItsHash", err)
+				}
+				kept("the enable")
+			}
+			uninstalledWithForce(t, m)
+			delete(mine, m.moved)
+			kept("the uninstall")
 		})
 	}
 }
