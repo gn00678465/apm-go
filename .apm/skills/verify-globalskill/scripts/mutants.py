@@ -21,10 +21,10 @@ M = {
 			if err := r.projector.Check(request(projector.NoClobber{})); err != nil {
 				return failed(err)
 			}
-			if _, err := retire(rec.pendingRecord()); err != nil {
-				return mark(OutcomeFailed, ProjectionError, err)
-			}''', '''		default:
-			if _, err := retire(rec.pendingRecord()); err != nil {
+			goes := rec.pendingRecord()
+			if force {''', '''		default:
+			goes := rec.pendingRecord()
+			if _, err := retire(goes); err != nil {
 				return mark(OutcomeFailed, ProjectionError, err)
 			}
 			rec.Pending = nil
@@ -33,7 +33,8 @@ M = {
 			}
 			if err := r.projector.Check(request(projector.NoClobber{})); err != nil {
 				return failed(err)
-			}''')],
+			}
+			if force && rec.Pending != nil {''')],
  'unrelated-resolve-failure-blocks-all': [(P+'locate.go', '''	entry := func(e string, own bool) {
 		at := []string{filepath.Clean(e)}
 		if t, err := Locate(e); err == nil {
@@ -63,8 +64,8 @@ M.update({
 })
 M.update({
  'fence-ignores-extended-prefix': [(P+'locate.go', '	p, err := plainVolume(filepath.Clean(p))\n	if err != nil {\n		return nil, "", err\n	}\n', '	p, err := filepath.Clean(p), error(nil)\n	_ = err\n'), (P+'locate.go', '	c := places{}\n	for _, z := range zones {', '	c := stringPlaces{}\n	for _, z := range zones {'), (P+'place.go', 'func Inside(dir, p string) bool {', 'type stringPlaces struct{}\n\nfunc (stringPlaces) same(a, b string) bool { return samePath(a, b) }\n\nfunc (stringPlaces) within(dir, p string) bool { return archive.Within(dir, p) }\n\nfunc Inside(dir, p string) bool {')],
- 'absent-pending-retires-first': [(G+'reconciler.go', '				if unwritten = o.State == projector.Absent || rec.pendingRecord().unproven(); unwritten {', '				_ = o\n				if unwritten = rec.pendingRecord().unproven(); unwritten {')],
- 'pending-promoted-without-hash': [(G+'reconciler.go', '	case held && !rec.pendingRecord().unproven():', '	case held:'), (G+'reconciler.go', '	return &p, held && !p.unproven(), nil', '	return &p, held, nil'), (G+'reconciler.go', 'o.State == projector.Absent || rec.pendingRecord().unproven(); unwritten {', 'o.State == projector.Absent; unwritten {')],
+ 'absent-pending-retires-first': [(G+'reconciler.go', '				if keepsPending = force || o.State == projector.Absent; keepsPending {', '				_ = o\n				if keepsPending = force; keepsPending {')],
+ 'pending-promoted-without-hash': [(G+'reconciler.go', '	case held && !rec.pendingRecord().unproven():', '	case held:'), (G+'reconciler.go', '	return &p, held && !p.unproven(), nil', '	return &p, held, nil'), (G+'reconciler.go', 'keepsPending = force || o.State == projector.Absent;', 'keepsPending = o.State == projector.Absent;')],
  'save-trusts-status': [(G+'state_store.go', '		mainLoaded, pendingLoaded := st.loadedWithoutHash(key, p)', '		mainLoaded, pendingLoaded := p.degraded(), p.degraded()')],
  'reuse-ignores-version': [(G+'service.go', '!sk.activeMatches(src.Version)', 'false')],
 })
@@ -74,6 +75,11 @@ M.update({
  'doctor-fix-ignores-version': [(G+'doctor.go', ' && !versionHeld(rep.Findings, f.Key) {', ' {')],
  'unproven-shallow-copy': [(G+'state_store.go', '				st.unproven[k] = p.snapshot()', '				st.unproven[k] = p')],
  'unproven-main-partial': [(G+'state_store.go', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && sameRecord(loaded, now) && loaded.SyncedAt.Equal(now.SyncedAt)', '	main = was.Mode == projector.ModeCopy && was.SourceHash == "" && was.TargetPath == p.TargetPath && was.SourcePath == p.SourcePath && was.Mode == p.Mode && loaded.Mode == now.Mode')],
+})
+M.update({
+ 'forced-move-back-drops-pending-first': [(G+'reconciler.go', 'replacesPending = force && (moved != nil || projector.SameLocation(rec.TargetPath, path))', 'replacesPending = force && moved != nil')],
+ 'forced-pending-place-retires-record-first': [(G+'reconciler.go', 'keepsPending = force || o.State == projector.Absent;', 'keepsPending = o.State == projector.Absent || rec.pendingRecord().unproven();')],
+ 'forced-third-place-drops-whole-pending': [(G+'reconciler.go', '			if force {\n				if keepsPending, err = r.onlyPendingIsWhole(*st, rec, src); err != nil {', '			if false && force {\n				if keepsPending, err = r.onlyPendingIsWhole(*st, rec, src); err != nil {')],
 })
 RECONCILE = '		res.Reconcile, res.Held, err = ss.reconcileNamed(res.Targets, res.Skills, force)\n'
 ENABLE = '''		res.Handover = ss.handOver(res.Targets, res.Skills)
