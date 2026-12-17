@@ -77,9 +77,9 @@ func TestRegression_A2R1_AnEntryThatCannotBeReadKeepsItsRecords(t *testing.T) {
 			var err error
 			switch op {
 			case "disable":
-				var rep ReconcileReport
-				rep, err = e.svc.Disable("demo", []projector.TargetKey{target})
-				results = rep.Results
+				var res DisableResult
+				res, err = e.svc.Disable("demo", []projector.TargetKey{target})
+				results = res.Reconcile.Results
 			case "uninstall":
 				var res UninstallResult
 				res, err = e.svc.Uninstall("demo", false)
@@ -373,7 +373,8 @@ func TestRegression_A2R1_ACopyWithoutItsHashIsLeftAloneAndTheRestWorks(t *testin
 	if _, err := e.svc.Upgrade(UpgradeRequest{Skills: []SkillID{"demo"}}); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := e.svc.Disable("demo", []projector.TargetKey{target})
+	res, err := e.svc.Disable("demo", []projector.TargetKey{target})
+	rep := res.Reconcile
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,6 +99,20 @@ func (ss *session) saveState() error { return ss.svc.saveState(ss.st) }
 
 func (ss *session) saveConfig() error { return NewConfigStore(ss.svc.Paths).Save(ss.cfg) }
 
+func (ss *session) checkConfig() error {
+	if err := ss.cfg.Validate(); err != nil {
+		return fmt.Errorf("refusing to write %s: %w", ss.svc.Paths.ConfigFile(), err)
+	}
+	return nil
+}
+
+func (ss *session) policy() PolicyResolver {
+	if ss.svc.Policy == nil {
+		return TargetListPolicy{}
+	}
+	return ss.svc.Policy
+}
+
 func (ss *session) registry() (projector.TargetRegistry, error) {
 	overrides := map[projector.TargetKey]string{}
 	for t, tc := range ss.cfg.Targets {
@@ -140,6 +154,56 @@ func (ss *session) reconcile(scope Scope, force bool) (ReconcileReport, error) {
 	return rep, err
 }
 
+func (ss *session) reconcileKeys(keys []ProjectionKey, force bool) (ReconcileReport, error) {
+	if len(keys) == 0 {
+		return ReconcileReport{}, nil
+	}
+	return ss.reconcile(Scope{Keys: keys}, force)
+}
+
+type HeldEntry struct {
+	Result         ProjectionResult
+	Excluded       bool
+	TargetDisabled bool
+	SkillDisabled  bool
+}
+
+func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, force bool) (rep ReconcileReport, held []HeldEntry, err error) {
+	desired := ss.policy().Desired(ss.cfg)
+	var deployed, outside []ProjectionKey
+	for _, k := range keysOf(targets, ids) {
+		if desired[k] {
+			deployed = append(deployed, k)
+		} else {
+			outside = append(outside, k)
+		}
+	}
+	rep, err = ss.reconcileKeys(outside, false)
+	for _, r := range rep.Problems() {
+		held = append(held, HeldEntry{
+			Result:         r,
+			Excluded:       SkillSources(ss.cfg, r.Key.Target, r.Key.Skill).Excluded,
+			TargetDisabled: !ss.cfg.Targets[r.Key.Target].Enabled,
+			SkillDisabled:  !ss.cfg.Skills[r.Key.Skill].Enabled,
+		})
+	}
+	if err != nil {
+		return rep, held, err
+	}
+	rest, err := ss.reconcileKeys(deployed, force)
+	rep.Results = append(rep.Results, rest.Results...)
+	return rep, held, err
+}
+
+func keysOf(targets []projector.TargetKey, ids []SkillID) (out []ProjectionKey) {
+	for _, t := range targets {
+		for _, id := range ids {
+			out = append(out, ProjectionKey{Target: t, Skill: id})
+		}
+	}
+	return out
+}
+
 func (s Service) Reconcile(scope Scope, force bool) (rep ReconcileReport, err error) {
 	err = s.locked(func(ss *session) error {
 		rep, err = ss.reconcile(scope, force)
@@ -152,16 +216,20 @@ type InstallRequest struct {
 	Source  Source
 	Name    string
 	Targets []projector.TargetKey
+	Group   GroupID
 	Tags    []string
 	Force   bool
 }
 
 type InstallResult struct {
-	ID        SkillID
-	Rev       projector.Digest
-	Fetched   bool
-	Targets   []projector.TargetKey
+	ID      SkillID
+	Rev     projector.Digest
+	Fetched bool
+	Targets []projector.TargetKey
+	Handover
+	Restored  []KeySource
 	Reconcile ReconcileReport
+	Held      []HeldEntry
 	Warnings  []error
 }
 
@@ -179,6 +247,9 @@ func SkillNameFromSource(src Source) (string, error) {
 }
 
 func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
+	if req.Group != "" && len(req.Targets) > 0 {
+		return res, fmt.Errorf("name a group or targets, not both")
+	}
 	var t SourceType
 	if err := t.UnmarshalText([]byte(req.Source.Type)); err != nil {
 		return res, err
@@ -198,14 +269,29 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	}
 	res.ID = id
 	err = s.locked(func(ss *session) error {
-		targets, err := ss.installTargets(req.Targets)
-		if err != nil {
+		var err error
+		if req.Group != "" {
+			if _, err := ss.group(req.Group); err != nil {
+				return err
+			}
+			res.Targets = Subscribers(ss.cfg, req.Group)
+		} else if res.Targets, res.Skipped, err = ss.installTargets(req.Targets, id); err != nil {
 			return err
 		}
-		res.Targets = targets
 		existing, known := ss.cfg.Skills[id]
 		if known && existing.Source != req.Source {
 			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", id, existing.Source.Type, existing.Source.Ref)
+		}
+		if !known {
+			ss.cfg.Skills[id] = SkillConfig{Kind: KindSkill, Name: name, Enabled: true, Tags: slices.Clone(req.Tags), Source: req.Source}
+		}
+		if req.Group != "" {
+			res.Handover = ss.addMembers(req.Group, []SkillID{id})
+		} else {
+			res.Restored = ss.enableOn(id, res.Targets)
+		}
+		if err := ss.checkConfig(); err != nil {
+			return err
 		}
 		fresh := !known || !ss.ledgerFrom(id, req.Source)
 		need := fresh
@@ -227,30 +313,35 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 		} else {
 			res.Rev = ss.st.Skills[id].ActiveRev
 		}
-		if !known {
-			ss.cfg.Skills[id] = SkillConfig{Kind: KindSkill, Name: name, Enabled: true, Tags: slices.Clone(req.Tags), Source: req.Source}
-		}
-		for _, t := range targets {
-			ss.enableOn(id, t)
-		}
 		if err := ss.saveConfig(); err != nil {
 			return err
 		}
-		res.Reconcile, err = ss.reconcile(Scope{Targets: targets, Skills: []SkillID{id}}, req.Force)
+		res.Reconcile, res.Held, err = ss.reconcileNamed(res.Targets, []SkillID{id}, req.Force)
 		return err
 	})
 	return res, err
 }
 
-func (ss *session) installTargets(asked []projector.TargetKey) ([]projector.TargetKey, error) {
+func (ss *session) installTargets(asked []projector.TargetKey, id SkillID) (targets []projector.TargetKey, skipped []ProjectionKey, err error) {
 	if len(asked) > 0 {
-		for _, t := range asked {
-			if !slices.Contains(projector.TargetKeys(), t) {
-				return nil, fmt.Errorf("unknown target %q", t)
-			}
-		}
-		return dedupTargets(asked), nil
+		targets, err = checkTargets(asked)
+		return targets, nil, err
 	}
+	found, err := ss.defaultTargets()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, t := range found {
+		if SkillSources(ss.cfg, t, id).Excluded {
+			skipped = append(skipped, ProjectionKey{Target: t, Skill: id})
+		} else {
+			targets = append(targets, t)
+		}
+	}
+	return targets, skipped, nil
+}
+
+func (ss *session) defaultTargets() ([]projector.TargetKey, error) {
 	reg, err := ss.registry()
 	if err != nil {
 		return nil, err
@@ -453,15 +544,32 @@ func (ss *session) activate(id SkillID, src Source, rev SkillRevision, revision 
 	ss.st.Skills[id] = sk
 }
 
-func (ss *session) enableOn(id SkillID, t projector.TargetKey) {
+func (ss *session) target(t projector.TargetKey) TargetConfig {
 	tc, ok := ss.cfg.Targets[t]
 	if !ok {
-		tc = TargetConfig{Enabled: true}
+		tc.Enabled = true
 	}
-	if !slices.Contains(tc.Skills, id) {
-		tc.Skills = append(slices.Clone(tc.Skills), id)
+	return tc
+}
+
+func without(ids []SkillID, drop ...SkillID) []SkillID {
+	return slices.DeleteFunc(slices.Clone(ids), func(id SkillID) bool { return slices.Contains(drop, id) })
+}
+
+func (ss *session) enableOn(id SkillID, targets []projector.TargetKey) (restored []KeySource) {
+	for _, t := range targets {
+		was := SkillSources(ss.cfg, t, id).Excluded
+		tc := ss.target(t)
+		tc.Exclude = without(tc.Exclude, id)
+		ss.cfg.Targets[t] = tc
+		if !ss.policy().Assigned(ss.cfg, t)[id] {
+			tc.Skills = append(slices.Clone(tc.Skills), id)
+			ss.cfg.Targets[t] = tc
+		} else if was {
+			restored = append(restored, KeySource{Key: ProjectionKey{Target: t, Skill: id}, Source: SkillSources(ss.cfg, t, id)})
+		}
 	}
-	ss.cfg.Targets[t] = tc
+	return restored
 }
 
 func (ss *session) skill(id SkillID) (SkillConfig, error) {
@@ -484,10 +592,16 @@ func checkTargets(targets []projector.TargetKey) ([]projector.TargetKey, error) 
 	return dedupTargets(targets), nil
 }
 
-func (s Service) Enable(id SkillID, targets []projector.TargetKey, force bool) (rep ReconcileReport, err error) {
+type EnableResult struct {
+	Restored  []KeySource
+	Reconcile ReconcileReport
+	Held      []HeldEntry
+}
+
+func (s Service) Enable(id SkillID, targets []projector.TargetKey, force bool) (res EnableResult, err error) {
 	targets, err = checkTargets(targets)
 	if err != nil {
-		return rep, err
+		return res, err
 	}
 	err = s.locked(func(ss *session) error {
 		if _, err := ss.skill(id); err != nil {
@@ -496,46 +610,56 @@ func (s Service) Enable(id SkillID, targets []projector.TargetKey, force bool) (
 		if err := ss.activeVersionError(id); err != nil {
 			return err
 		}
-		for _, t := range targets {
-			ss.enableOn(id, t)
-		}
+		res.Restored = ss.enableOn(id, targets)
 		if err := ss.saveConfig(); err != nil {
 			return err
 		}
-		rep, err = ss.reconcile(Scope{Targets: targets, Skills: []SkillID{id}}, force)
+		res.Reconcile, res.Held, err = ss.reconcileNamed(targets, []SkillID{id}, force)
 		return err
 	})
-	return rep, err
+	return res, err
 }
 
-func (s Service) Disable(id SkillID, targets []projector.TargetKey) (rep ReconcileReport, err error) {
+type DisableResult struct {
+	Excluded  []KeySource
+	Reconcile ReconcileReport
+}
+
+func (s Service) Disable(id SkillID, targets []projector.TargetKey) (res DisableResult, err error) {
 	targets, err = checkTargets(targets)
 	if err != nil {
-		return rep, err
+		return res, err
 	}
 	err = s.locked(func(ss *session) error {
 		if _, err := ss.skill(id); err != nil {
 			return err
 		}
-		for _, t := range targets {
-			ss.disableOn(id, t)
-		}
+		res.Excluded = ss.disableOn(id, targets)
 		if err := ss.saveConfig(); err != nil {
 			return err
 		}
-		rep, err = ss.reconcile(Scope{Targets: targets, Skills: []SkillID{id}}, false)
+		res.Reconcile, err = ss.reconcileKeys(keysOf(targets, []SkillID{id}), false)
 		return err
 	})
-	return rep, err
+	return res, err
 }
 
-func (ss *session) disableOn(id SkillID, t projector.TargetKey) {
-	tc, ok := ss.cfg.Targets[t]
-	if !ok {
-		return
+func (ss *session) disableOn(id SkillID, targets []projector.TargetKey) (excluded []KeySource) {
+	for _, t := range targets {
+		if !ss.policy().Assigned(ss.cfg, t)[id] {
+			continue
+		}
+		tc := ss.cfg.Targets[t]
+		tc.Skills = without(tc.Skills, id)
+		ss.cfg.Targets[t] = tc
+		if !ss.policy().Assigned(ss.cfg, t)[id] {
+			continue
+		}
+		tc.Exclude = append(slices.Clone(tc.Exclude), id)
+		ss.cfg.Targets[t] = tc
+		excluded = append(excluded, KeySource{Key: ProjectionKey{Target: t, Skill: id}, Source: SkillSources(ss.cfg, t, id)})
 	}
-	tc.Skills = slices.DeleteFunc(slices.Clone(tc.Skills), func(s SkillID) bool { return s == id })
-	ss.cfg.Targets[t] = tc
+	return excluded
 }
 
 type SkillUpgrade struct {
@@ -773,8 +897,14 @@ func (s Service) Uninstall(id SkillID, force bool) (res UninstallResult, err err
 			return err
 		}
 		delete(ss.cfg.Skills, id)
-		for t := range ss.cfg.Targets {
-			ss.disableOn(id, t)
+		for g, gc := range ss.cfg.Groups {
+			gc.Skills = without(gc.Skills, id)
+			ss.cfg.Groups[g] = gc
+		}
+		for t, tc := range ss.cfg.Targets {
+			tc.Skills = without(tc.Skills, id)
+			tc.Exclude = without(tc.Exclude, id)
+			ss.cfg.Targets[t] = tc
 		}
 		if err := ss.saveConfig(); err != nil {
 			return err

@@ -115,7 +115,8 @@ func TestReconcile_AFailedMoveDoesNotOverwriteWhatTheUserChangedAtTheNewPlace(t 
 func TestDisable_RemovesTheEntryAFailedMoveLeft(t *testing.T) {
 	m := startLockedMove(t, false)
 	*m.locked = false
-	rep, err := m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+	res, err := m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+	rep := res.Reconcile
 	if err != nil || len(rep.Problems()) != 0 {
 		t.Fatalf("Disable = %+v, %v", rep.Results, err)
 	}

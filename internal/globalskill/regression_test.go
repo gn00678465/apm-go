@@ -336,7 +336,9 @@ func TestRegression_R3_PendingCleanup(t *testing.T) {
 				var rep ReconcileReport
 				var err error
 				if kind == "disable" {
-					rep, err = m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+					var res DisableResult
+					res, err = m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+					rep = res.Reconcile
 				} else {
 					rep, err = m.env.svc.Reconcile(Scope{}, false)
 				}
@@ -348,7 +350,9 @@ func TestRegression_R3_PendingCleanup(t *testing.T) {
 			var rep ReconcileReport
 			var err error
 			if kind == "new-edited-disable" {
-				rep, err = m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+				var res DisableResult
+				res, err = m.env.svc.Disable("demo", []projector.TargetKey{m.target})
+				rep = res.Reconcile
 			} else {
 				rep, err = m.env.svc.Reconcile(Scope{}, false)
 			}
@@ -541,7 +545,8 @@ func unrelatedLoop(t *testing.T, link func(t *testing.T, target, link string)) {
 		t.Errorf("codex holds %q", got)
 	}
 	setOverride(t, env, projector.TargetCodex, filepath.Join(env.home, "codex-elsewhere"))
-	rep, err := env.svc.Disable("other", []projector.TargetKey{projector.TargetCodex})
+	res, err := env.svc.Disable("other", []projector.TargetKey{projector.TargetCodex})
+	rep := res.Reconcile
 	if err != nil || len(rep.Problems()) != 0 {
 		t.Fatalf("disable on codex, whose record is in its old directory = %+v, %v", rep.Results, err)
 	}

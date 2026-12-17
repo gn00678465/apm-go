@@ -32,12 +32,12 @@ func globalEnableCmd(d globalDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rep, err := svc.Enable(id, targets, force)
+			res, err := svc.Enable(id, targets, force)
 			if err != nil {
 				return err
 			}
 			ux.Success(os.Stdout, "Enabled %s for %s", id, targetNames(targets))
-			if failed := printReconcile(rep); failed > 0 {
+			if failed := printReconcile(res.Reconcile); failed > 0 {
 				return targetsNotUpdated(failed)
 			}
 			return nil
