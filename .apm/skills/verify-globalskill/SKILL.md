@@ -105,7 +105,7 @@ The suite was shown to fail on each of these changes, and to pass once they were
 | move-compares-strings-only | `samePath` in place of `projector.SameLocation` for the move test | `reconciler.go`, `project` | `Law 1` (a skills directory named through a link is taken for a move) |
 | move-keeps-no-pending | `moving.Pending = nil` | `reconciler.go`, `project` | `reference model` and `Law 1` |
 | failed-projection-records-new-rev | a failed projection records the new `source_path` | `reconciler.go`, `project` | `Law 4` and `reference model` |
-| fence-compares-only-the-parent | `Fence.Check` compares the path and its parent as written, not each place of the trail | `projector/locate.go` | `Law 3` |
+| fence-compares-only-the-parent | `Fence.Check` compares the path and its parent as written, not each place of the trail | `projector/locate.go` | `Law 4` (a directory is made in the store) |
 | fence-without-pending | `entries()` leaves out the `pending` | `reconciler.go` | `Law 3` |
 | fence-without-local-link-sources | `fence` returns no `Sources` | `reconciler.go` | `Law 3` (the `local-link` source changed) |
 | move-drops-pending-before-check | a `pending` at a third place is removed before `Driver.Check` of the new place | `reconciler.go`, `project` | `reference model` |
