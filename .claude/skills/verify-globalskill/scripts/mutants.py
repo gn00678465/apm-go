@@ -129,6 +129,11 @@ M.update({
 '''))],
  'group-force-uses-target-wide-scope': [(G+'group_service.go', ENABLE, ENABLE.replace(RECONCILE, '		res.Reconcile, err = ss.reconcile(Scope{Targets: res.Targets}, force)\n'))],
  'force-applied-to-non-desired': [(G+'service.go', 'rep, err = ss.reconcileKeys(outside, false)', 'rep, err = ss.reconcileKeys(outside, force)')],
+ 'group-force-reaches-other-targets': [(G+'service.go', '	rest, err := ss.reconcileKeys(deployed, force)\n', '''	if force && len(deployed) > 0 {
+		deployed = slices.DeleteFunc(keysOf(projector.TargetKeys(), ids), func(k ProjectionKey) bool { return !desired[k] })
+	}
+	rest, err := ss.reconcileKeys(deployed, force)
+''')],
  'uninstall-leaks-group-membership': [(G+'service.go', '			gc.Skills = without(gc.Skills, id)\n', '')],
  'uninstall-leaks-target-exclude': [(G+'service.go', '			tc.Skills = without(tc.Skills, id)\n			tc.Exclude = without(tc.Exclude, id)\n', '			tc.Skills = without(tc.Skills, id)\n')],
 })

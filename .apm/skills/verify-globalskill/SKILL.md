@@ -134,6 +134,7 @@ The suite was shown to fail on each of these changes, and to pass once they were
 | group-reconcile-uses-before-after-diff | `EnableGroup` reconciles the keys whose `Desired` changed, not the ones it names | `group_service.go`, `EnableGroup` | `Law 10` (a rerun, and a rerun with `--force`, does not converge) |
 | group-force-uses-target-wide-scope | `EnableGroup` reconciles `Scope{Targets: ...}` with `force` | `group_service.go`, `EnableGroup` | `Law 10` (a user's directory of another skill is gone) |
 | force-applied-to-non-desired | `reconcileNamed` gives `force` to the keys that are not to be deployed | `service.go`, `reconcileNamed` | `Law 10` (and `TestForce_LeavesWhatIsNotToBeDeployed`) |
+| group-force-reaches-other-targets | a `force` that deploys something covers the same skills on every target | `service.go`, `reconcileNamed` | `Law 10` (a user's directory on a target that does not have the group is gone; each of the three histories `the user's directories in and out of the scope of ...` finds it) |
 | uninstall-leaks-group-membership | `Uninstall` leaves the skill in `groups.<g>.skills` | `service.go`, `Uninstall` | `Law 11` (the config does not validate, so the uninstall fails) |
 | uninstall-leaks-target-exclude | `Uninstall` leaves the skill in `targets.<t>.exclude` | `service.go`, `Uninstall` | `Law 11` (the same) |
 
@@ -148,4 +149,4 @@ Each must fail with its expected line and the suite must pass again without the 
 
 ## Sync record
 
-The suite and the model were last confirmed to describe the code at commit `4101a17d07b3d83b03b8305727dbd40b9a544c4e`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
+The suite and the model were last confirmed to describe the code at commit `773c924cef7699638bd58678651529e7ce39f73a`. When the covered files change after that commit, rerun the suite and read the model against the change. Move the commit forward only after you have confirmed that the model and the Laws still describe the code at the new commit.
