@@ -423,7 +423,10 @@ func TestGlobalConflict_ForceChangesOnlyWhatIsNamedAndWanted(t *testing.T) {
 			for _, skill := range []string{"excluded", "unnamed"} {
 				kept = append(kept, e.userDir(tcAntigravity, skill))
 			}
-			kept = append(kept, e.skillPath(tcAntigravity, "nohash"), e.skillPath(tcCodex, "wanted"))
+			kept = append(kept, e.skillPath(tcAntigravity, "nohash"))
+			if name == "enable --group" {
+				kept = append(kept, e.skillPath(tcCodex, "wanted"))
+			}
 			wanted := e.userDir(tcAntigravity, "wanted")
 			all := e.watch(append(slices.Clone(kept), wanted)...).files()
 			out := e.runCode(1, args...)
@@ -451,6 +454,7 @@ func TestGlobalConflict_ForceChangesOnlyWhatIsNamedAndWanted(t *testing.T) {
 				t.Errorf("wanted holds %v, want a fresh copy", got)
 			}
 			e.assertSkill(tcAntigravity, "wanted", skillDoc("wanted", "wanted one"))
+			e.assertSkill(tcCodex, "wanted", skillDoc("wanted", "wanted one"))
 			if got, _ := e.ledgerBytes(); got != config {
 				t.Errorf("--force changed config.yaml:\n%s\nwas\n%s", got, config)
 			}
