@@ -506,9 +506,13 @@ func (c *lawsCheck) scoped(sutErr error) {
 		if key := k.t + ":" + k.s; at.d == 0 && c.fault != opHashless && !c.sameRecord(k) {
 			c.bad(lawScope, "the record of %s is outside the named scope %v, it changed: %v -> %v", key, named, c.b.recs[key], c.recs[key])
 		}
-		if c.op.Force && c.b.m.desired(k) && at == c.b.m.here(k) && c.b.m.disk[at].kind == eUser &&
-			slices.ContainsFunc(named, func(n mKey) bool { return n.t == k.t }) {
-			c.ran("law10:outside-conflict-kept")
+		if c.op.Force && c.b.m.desired(k) && at == c.b.m.here(k) && c.b.m.disk[at].kind == eUser {
+			if slices.ContainsFunc(named, func(n mKey) bool { return n.t == k.t }) {
+				c.ran("law10:outside-conflict-kept")
+			}
+			if slices.ContainsFunc(named, func(n mKey) bool { return n.s == k.s && c.b.m.desired(n) }) && !slices.Contains(c.b.cfg.subscribers(c.op.Group), k.t) {
+				c.ran("law10:other-target-conflict-kept-by-" + opNames[c.op.Kind])
+			}
 		}
 	})
 	if len(named) == 0 {

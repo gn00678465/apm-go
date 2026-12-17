@@ -109,8 +109,9 @@ func lawScripts(s script) map[string]lawScript {
 		"install-into-group": func(force bool) oOp { return s.into(s.g, s.x, force) },
 	} {
 		out["the user's directories in and out of the scope of "+name] = lawScript{
-			[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.enable(s.y, false), s.mine(s.x), s.mine(s.y), again(true), s.mine(s.x), again(false), again(false), again(true), again(true)},
-			[]string{"law10:outside-conflict-kept", "law10:rerun-of-" + name, "law10:forced-by-" + name}}
+			[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.enable(s.y, false), s.on(s.u, s.enable(s.x, false)), s.mine(s.x), s.mine(s.y),
+				{Kind: opTamperUser, Target: s.u, Skill: s.x, UserKind: "dir"}, again(true), s.mine(s.x), again(false), again(false), again(true), again(true)},
+			[]string{"law10:outside-conflict-kept", "law10:other-target-conflict-kept-by-" + name, "law10:rerun-of-" + name, "law10:forced-by-" + name}}
 		for _, off := range []string{"exclude", "skill-off", "target-off"} {
 			out["the user's directory where "+name+" does not deploy: "+off] = lawScript{
 				[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.mine(s.x), s.edit(off, s.x, false), again(true), again(true)},
