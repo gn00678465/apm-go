@@ -3,10 +3,12 @@ package globalskill
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -268,14 +270,14 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		unreadable, broken string
-		other              bool
+		other, spare       bool
 		kept               []string
 	}{
 		"the record's place unreadable, the pending whole":         {unreadable: "old", kept: []string{"old", "moved"}},
 		"the record's place unreadable, the pending incomplete":    {unreadable: "old", broken: "moved", kept: []string{"old"}},
 		"the record's place incomplete, the pending unreadable":    {unreadable: "moved", broken: "old", kept: []string{"moved"}},
-		"the record's place whole, the pending unreadable":         {unreadable: "moved", kept: []string{"old"}},
-		"another revision at the record's, the pending unreadable": {unreadable: "moved", other: true, kept: []string{"old"}},
+		"the record's place whole, the pending unreadable":         {unreadable: "moved", spare: true, kept: []string{"old"}},
+		"another revision at the record's, the pending unreadable": {unreadable: "moved", other: true, spare: true, kept: []string{"old"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -292,6 +294,10 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			removed := c.spare && runtime.GOOS != "windows"
+			if c.spare && !removed {
+				c.kept = append(c.kept, c.unreadable)
+			}
 			before := map[string]map[string]string{}
 			for _, place := range c.kept {
 				before[place] = homeSnapshot(x.places[place])
@@ -302,7 +308,11 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 			if rep, err := x.force(); err == nil && len(rep.Problems()) == 0 {
 				t.Fatalf("Enable with force while nothing can be written = %+v, want a problem", rep.Results)
 			}
-			free()
+			if !removed {
+				free()
+			} else if _, err := os.Lstat(x.places[c.unreadable]); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s: %v, want it removed, as the record's place is whole", x.places[c.unreadable], err)
+			}
 			for place, want := range before {
 				if got := homeSnapshot(x.places[place]); !mapsEqual(got, want) {
 					t.Errorf("%s changed: %v", x.places[place], diffKeys(got, want))
