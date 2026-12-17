@@ -206,7 +206,7 @@ func (ss *session) heldPaths(r ProjectionResult) (out []string) {
 		out = append(out, rec.Pending.TargetPath)
 	}
 	rec.Pending = nil
-	if rec.unproven() {
+	if rec.unproven() && !slices.Contains(out, rec.TargetPath) {
 		out = append([]string{rec.TargetPath}, out...)
 	}
 	return out

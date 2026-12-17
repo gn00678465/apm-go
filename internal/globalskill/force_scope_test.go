@@ -1,8 +1,10 @@
 package globalskill
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -325,6 +327,47 @@ func TestForce_HeldNamesEveryPlaceWithoutItsHash(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestForce_APendingInPlaceIsNamedOnceAndForceConverges(t *testing.T) {
+	t.Parallel()
+	for name, lacks := range lackingHashes() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := unprovenMove(t, lacks, heldWhy{target: true})
+			data, err := os.ReadFile(m.env.svc.Paths.StateFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			rec := doc["projections"].(map[string]any)[keyText(t, m.key)].(map[string]any)
+			rec["pending"].(map[string]any)["target_path"] = m.old
+			if data, err = json.Marshal(doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(m.env.svc.Paths.StateFile(), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			m.env.edit(t, func(c *Config) {
+				tc := c.Targets[m.target]
+				tc.OverrideSkillsDir = ""
+				c.Targets[m.target] = tc
+			})
+			res, err := m.env.svc.Enable("demo", on(m.target), true)
+			if err != nil || len(res.Held) != 1 || !slices.Equal(res.Held[0].Paths, []string{m.old}) {
+				t.Fatalf("held %+v, %v; want %s named once", res.Held, err, m.old)
+			}
+			m.env.edit(t, setTargetEnabled(m.target, true))
+			res, err = m.env.svc.Enable("demo", on(m.target), true)
+			clean(t, "Enable with force", res.Reconcile, err)
+			if rec := m.env.state(t).Projections[m.key]; rec.Status != ProjectionOK || rec.SourceHash == "" || rec.Pending != nil || rec.TargetPath != m.old {
+				t.Errorf("record = %+v", rec)
+			}
+		})
 	}
 }
 
