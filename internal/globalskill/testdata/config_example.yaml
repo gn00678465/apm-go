@@ -39,7 +39,11 @@ targets:
     enabled: true
     skills: [my-local-skill]
 
-# reserved for Phase 2
-# scenarios:
+# a group names skills; a target takes all of them but the ones it excludes
+# groups:
 #   go-dev:
-#     name: Go Development
+#     skills: [anti-slop, release-notes]
+# targets:
+#   claude:
+#     groups: [go-dev]
+#     exclude: [release-notes]

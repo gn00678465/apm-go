@@ -26,6 +26,24 @@ func (id *SkillID) UnmarshalText(b []byte) error {
 	return nil
 }
 
+type GroupID string
+
+func ParseGroupID(s string) (GroupID, error) {
+	if err := checkDirName(s); err != nil {
+		return "", fmt.Errorf("invalid group name %q: %w", s, err)
+	}
+	return GroupID(s), nil
+}
+
+func (g *GroupID) UnmarshalText(b []byte) error {
+	v, err := ParseGroupID(string(b))
+	if err != nil {
+		return err
+	}
+	*g = v
+	return nil
+}
+
 func checkDirName(s string) error {
 	if s == "" {
 		return fmt.Errorf("empty")
@@ -147,14 +165,21 @@ type SkillConfig struct {
 	Source  Source
 }
 
+type GroupConfig struct {
+	Skills []SkillID
+}
+
 type TargetConfig struct {
 	Enabled           bool
+	Groups            []GroupID
 	Skills            []SkillID
+	Exclude           []SkillID
 	OverrideSkillsDir string
 }
 
 type Config struct {
 	Skills  map[SkillID]SkillConfig
+	Groups  map[GroupID]GroupConfig
 	Targets map[projector.TargetKey]TargetConfig
 }
 
