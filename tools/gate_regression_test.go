@@ -1,0 +1,405 @@
+package tools_test
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func requireSH(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skipf("sh not available on PATH: %v", err)
+	}
+	return p
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Dir(wd)
+}
+
+func isolatedGitEnv(home, cache, pathEnv string) []string {
+	env := []string{
+		"PATH=" + pathEnv,
+		"HOME=" + home,
+		"XDG_CACHE_HOME=" + cache,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	}
+	if runtime.GOOS == "windows" {
+		for _, k := range []string{"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "PATHEXT"} {
+			if v := os.Getenv(k); v != "" {
+				env = append(env, k+"="+v)
+			}
+		}
+	}
+	return env
+}
+
+func runGit(t *testing.T, dir string, env []string, args ...string) {
+	t.Helper()
+	full := append([]string{"-c", "maintenance.auto=false"}, args...)
+	cmd := exec.Command("git", full...)
+	cmd.Dir = dir
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+}
+
+func writeTextFile(t *testing.T, p, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupFakeCheckRepo(t *testing.T, initBranch string, fakeGoScript string) (string, string, string, []string) {
+	t.Helper()
+	root := repoRoot(t)
+	checkBytes, err := os.ReadFile(filepath.Join(root, "tools", "check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	fakeBin := filepath.Join(base, "bin")
+	home := filepath.Join(base, "home")
+	cache := filepath.Join(base, "cache")
+	for _, d := range []string{repo, fakeBin, home, cache} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if fakeGoScript == "" {
+		fakeGoScript = `#!/bin/sh
+case "$1" in
+  env)
+    if [ "${2:-}" = "GOEXE" ]; then echo ""; exit 0; fi
+    ;;
+  install)
+    if [ -n "${GOBIN:-}" ]; then
+      mkdir -p "$GOBIN"
+      printf '#!/bin/sh\nexit 0\n' > "$GOBIN/staticcheck"
+      chmod +x "$GOBIN/staticcheck"
+    fi
+    exit 0
+    ;;
+  build)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "-o" ] && [ $# -ge 2 ]; then
+        printf '#!/bin/sh\nexit 0\n' > "$2"
+        chmod +x "$2"
+      fi
+      shift
+    done
+    exit 0
+    ;;
+  mod|vet|test|run)
+    exit 0
+    ;;
+esac
+exit 0
+`
+	}
+	writeTextFile(t, filepath.Join(fakeBin, "go"), fakeGoScript, 0o755)
+	writeTextFile(t, filepath.Join(fakeBin, "gofmt"), "#!/bin/sh\nexit 0\n", 0o755)
+
+	pathEnv := fakeBin + string(os.PathListSeparator) + os.Getenv("PATH")
+	env := isolatedGitEnv(home, cache, pathEnv)
+
+	writeTextFile(t, filepath.Join(repo, "tools", "check.sh"), string(checkBytes), 0o755)
+	writeTextFile(t, filepath.Join(repo, "tools", "realexec.sh"), "#!/bin/sh\necho 'real-execution: 1/1 ok'\n", 0o755)
+	writeTextFile(t, filepath.Join(repo, "go.mod"), "module example.com/fake\n\ngo 1.26.12\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "staticcheck.conf"), "checks = [\"all\"]\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "a.go"), "package fake\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "README.md"), "readme\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "install.sh"), "#!/bin/sh\n", 0o755)
+	writeTextFile(t, filepath.Join(repo, "REVIEW.md"), "review\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "spec", "conformance", "a.md"), "spec\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "internal", "rootfs", "a.go"), "package rootfs\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean.go"), "package archive\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, ".apm", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
+	writeTextFile(t, filepath.Join(repo, ".agents", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
+	writeTextFile(t, filepath.Join(repo, ".claude", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
+	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "ci.yml"), "name: ci\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "mutation.yml"), "name: mut\n", 0o644)
+
+	runGit(t, repo, env, "init", "-q", "-b", initBranch)
+	runGit(t, repo, env, "add", ".")
+	runGit(t, repo, env, "commit", "-q", "-m", "init")
+	if initBranch == "main" {
+		runGit(t, repo, env, "checkout", "-q", "-b", "feat")
+	}
+	return repo, fakeBin, cache, env
+}
+
+func runCheckSH(t *testing.T, shPath, repo string, env []string, args ...string) (int, string, string) {
+	t.Helper()
+	outDir := filepath.Join(t.TempDir(), "gates")
+	fullArgs := append([]string{"tools/check.sh", "--out", filepath.ToSlash(outDir)}, args...)
+	cmd := exec.Command(shPath, fullArgs...)
+	cmd.Dir = repo
+	cmd.Env = env
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	rc := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			rc = ee.ExitCode()
+		} else {
+			t.Fatalf("failed to run sh tools/check.sh: %v", err)
+		}
+	}
+	return rc, buf.String(), outDir
+}
+
+func readFileOrEmpty(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func TestCheckSH_BaseValidation(t *testing.T) {
+	shPath := requireSH(t)
+
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	rc, out, _ := runCheckSH(t, shPath, repo, env, "--base", "no-such-ref")
+	if rc != 2 {
+		t.Fatalf("invalid --base exit code = %d, want 2\n%s", rc, out)
+	}
+
+	nomainRepo, _, _, nomainEnv := setupFakeCheckRepo(t, "onlybranch", "")
+	rc, out, outDir := runCheckSH(t, shPath, nomainRepo, nomainEnv)
+	if rc == 0 {
+		t.Fatalf("missing base branch must exit non-zero, got 0\n%s", out)
+	}
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if !strings.Contains(triage, "risk_tier: unknown") {
+		t.Fatalf("missing base triage.log = %q, want risk_tier: unknown", triage)
+	}
+}
+
+func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
+	shPath := requireSH(t)
+
+	repoRen, _, _, envRen := setupFakeCheckRepo(t, "main", "")
+	if err := os.MkdirAll(filepath.Join(repoRen, "internal", "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repoRen, envRen, "mv", "internal/rootfs/a.go", "internal/other/a.go")
+	runGit(t, repoRen, envRen, "mv", "staticcheck.conf", "other.conf")
+	writeTextFile(t, filepath.Join(repoRen, "staticcheck.conf"), "checks = [\"all\"]\n", 0o644)
+	runGit(t, repoRen, envRen, "commit", "-q", "-m", "rename")
+	rc, out, outDir := runCheckSH(t, shPath, repoRen, envRen, "--offline")
+	if rc != 0 && !strings.Contains(out, "not cached") {
+		t.Fatalf("unexpected failure in rename test (rc=%d):\n%s", rc, out)
+	}
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if !strings.Contains(triage, "risk_tier: T2") || !strings.Contains(triage, "internal/rootfs/a.go") {
+		t.Fatalf("rename did not preserve T2 old path:\n%s", triage)
+	}
+	if !strings.Contains(triage, "rule_files_require_human_decision:") || !strings.Contains(triage, "staticcheck.conf") {
+		t.Fatalf("rename did not flag staticcheck.conf:\n%s", triage)
+	}
+
+	repoUnt, _, _, envUnt := setupFakeCheckRepo(t, "main", "")
+	writeTextFile(t, filepath.Join(repoUnt, "internal", "archive", "zz.go"), "package archive\nvar _ = filepath.EvalSymlinks\n", 0o644)
+	_, _, outDir = runCheckSH(t, shPath, repoUnt, envUnt)
+	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if !strings.Contains(triage, "reliability_hit: R-01 (internal/archive/zz.go)") {
+		t.Fatalf("untracked file did not trigger R-01:\n%s", triage)
+	}
+
+	repoCross, _, _, envCross := setupFakeCheckRepo(t, "main", "")
+	writeTextFile(t, filepath.Join(repoCross, "internal", "archive", "clean.go"), "package archive\nconst x = 1\n", 0o644)
+	writeTextFile(t, filepath.Join(repoCross, "README.md"), "readme\nfilepath.Join\n", 0o644)
+	_, _, outDir = runCheckSH(t, shPath, repoCross, envCross)
+	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if !strings.Contains(triage, "reliability_hit: none") {
+		t.Fatalf("cross-file filepath.Join falsely triggered R-01:\n%s", triage)
+	}
+}
+
+func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
+	shPath := requireSH(t)
+	sensitive := []string{
+		"install.sh",
+		"staticcheck.conf",
+		"spec/conformance/a.md",
+		".apm/skills/verify-apm-go/scripts/verify.sh",
+		".agents/skills/verify-apm-go/scripts/verify.sh",
+		".claude/skills/verify-apm-go/scripts/verify.sh",
+		"REVIEW.md",
+		"tools/check.sh",
+		"tools/realexec.sh",
+		".github/workflows/ci.yml",
+		".github/workflows/mutation.yml",
+	}
+
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	for _, rel := range sensitive {
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		orig, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, append(orig, []byte("\n# touch\n")...), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+		_, _, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		if err := os.WriteFile(full, orig, 0o644); err != nil {
+			t.Fatalf("restore %s: %v", rel, err)
+		}
+		if !strings.Contains(triage, "risk_tier: T1") {
+			t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
+		}
+	}
+}
+
+func TestCheckSH_OfflineAndPrewarmErrors(t *testing.T) {
+	shPath := requireSH(t)
+
+	forbidDownloadGo := `#!/bin/sh
+case "$1" in
+  env)
+    if [ "${2:-}" = "GOEXE" ]; then echo ""; exit 0; fi
+    ;;
+  mod)
+    echo "FORBIDDEN_MOD_DOWNLOAD" >&2
+    exit 1
+    ;;
+  install)
+    echo "FORBIDDEN_GO_INSTALL" >&2
+    exit 1
+    ;;
+  build)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "-o" ] && [ $# -ge 2 ]; then
+        printf '#!/bin/sh\nexit 0\n' > "$2"
+        chmod +x "$2"
+      fi
+      shift
+    done
+    exit 0
+    ;;
+  vet|test|run)
+    exit 0
+    ;;
+esac
+exit 0
+`
+	repo, _, cache, env := setupFakeCheckRepo(t, "main", forbidDownloadGo)
+
+	scBin := filepath.Join(cache, "apm-go-verify", "bin", "staticcheck-2026.2.1-go1.26.12", "staticcheck")
+	writeTextFile(t, scBin, "#!/bin/sh\nexit 0\n", 0o755)
+	rc, out, _ := runCheckSH(t, shPath, repo, env, "--offline")
+	if rc != 0 {
+		t.Fatalf("--offline with cached staticcheck failed (rc=%d):\n%s", rc, out)
+	}
+
+	if err := os.Remove(scBin); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, outDir := runCheckSH(t, shPath, repo, env, "--offline")
+	if rc == 0 {
+		t.Fatalf("--offline without cached staticcheck must fail")
+	}
+	scLog := readFileOrEmpty(filepath.Join(outDir, "staticcheck.log"))
+	if !strings.Contains(scLog, "not cached") {
+		t.Fatalf("offline missing staticcheck log = %q, want explanation mentioning not cached", scLog)
+	}
+
+	rc, _, outDir = runCheckSH(t, shPath, repo, env)
+	if rc == 0 {
+		t.Fatalf("online prewarm failure must fail")
+	}
+	vetLog := readFileOrEmpty(filepath.Join(outDir, "vet.log"))
+	if !strings.Contains(vetLog, "FORBIDDEN_MOD_DOWNLOAD") {
+		t.Fatalf("vet prewarm failure log empty or missing error: %q", vetLog)
+	}
+	scLog = readFileOrEmpty(filepath.Join(outDir, "staticcheck.log"))
+	if !strings.Contains(scLog, "FORBIDDEN_GO_INSTALL") {
+		t.Fatalf("staticcheck prewarm failure log empty or missing error: %q", scLog)
+	}
+}
+
+func TestReproOriginalTemplate_ExitCodes(t *testing.T) {
+	shPath := requireSH(t)
+	root := repoRoot(t)
+	templatePath := filepath.Join(root, "tools", "repro_original.sh.example")
+
+	modDir := t.TempDir()
+	writeTextFile(t, filepath.Join(modDir, "go.mod"), "module example.com/repro\n\ngo 1.26.12\n", 0o644)
+	writeTextFile(t, filepath.Join(modDir, "ok", "sample_test.go"), "package ok\nimport \"testing\"\nfunc TestPass(t *testing.T) {}\nfunc TestFail(t *testing.T) { t.Fatal(\"boom\") }\n", 0o644)
+	writeTextFile(t, filepath.Join(modDir, "bad", "broken_test.go"), "package bad\nfunc Broken( { }\n", 0o644)
+
+	runRepro := func(pkg, testName string, pathOverride string) int {
+		cmd := exec.Command(shPath, filepath.ToSlash(templatePath))
+		cmd.Dir = modDir
+		env := append([]string{}, os.Environ()...)
+		env = append(env, "PKG="+pkg, "TEST="+testName)
+		if pathOverride != "" {
+			filtered := make([]string, 0, len(env))
+			for _, e := range env {
+				if strings.HasPrefix(strings.ToUpper(e), "PATH=") {
+					continue
+				}
+				filtered = append(filtered, e)
+			}
+			env = append(filtered, "PATH="+pathOverride)
+		}
+		cmd.Env = env
+		err := cmd.Run()
+		if err == nil {
+			return 0
+		}
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		t.Fatalf("repro invocation failed: %v", err)
+		return -1
+	}
+
+	if rc := runRepro("./ok", "TestPass", ""); rc != 0 {
+		t.Fatalf("passing test exit code = %d, want 0", rc)
+	}
+	if rc := runRepro("./ok", "TestFail", ""); rc != 42 {
+		t.Fatalf("failing test exit code = %d, want 42", rc)
+	}
+	if rc := runRepro("./ok", "TestMissing", ""); rc != 2 {
+		t.Fatalf("missing test exit code = %d, want 2", rc)
+	}
+	if rc := runRepro("./bad", "TestPass", ""); rc != 2 {
+		t.Fatalf("compile error exit code = %d, want 2", rc)
+	}
+	emptyDir := t.TempDir()
+	if rc := runRepro("./ok", "TestPass", emptyDir); rc != 2 {
+		t.Fatalf("missing go binary exit code = %d, want 2", rc)
+	}
+}
