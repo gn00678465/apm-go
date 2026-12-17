@@ -180,8 +180,21 @@ func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, 
 		}
 	}
 	rep, err = ss.reconcileKeys(outside, false)
+	held = ss.heldEntries(rep, desired)
+	if err != nil {
+		return rep, held, err
+	}
+	rest, err := ss.reconcileKeys(deployed, force)
+	rep.Results = append(rep.Results, rest.Results...)
+	return rep, held, err
+}
+
+func (ss *session) heldEntries(rep ReconcileReport, desired map[ProjectionKey]bool) (out []HeldEntry) {
 	for _, r := range rep.Problems() {
-		held = append(held, HeldEntry{
+		if desired[r.Key] {
+			continue
+		}
+		out = append(out, HeldEntry{
 			Result:         r,
 			Paths:          ss.heldPaths(r),
 			Excluded:       SkillSources(ss.cfg, r.Key.Target, r.Key.Skill).Excluded,
@@ -189,12 +202,7 @@ func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, 
 			SkillDisabled:  !ss.cfg.Skills[r.Key.Skill].Enabled,
 		})
 	}
-	if err != nil {
-		return rep, held, err
-	}
-	rest, err := ss.reconcileKeys(deployed, force)
-	rep.Results = append(rep.Results, rest.Results...)
-	return rep, held, err
+	return out
 }
 
 func (ss *session) heldPaths(r ProjectionResult) (out []string) {
@@ -640,6 +648,7 @@ func (s Service) Enable(id SkillID, targets []projector.TargetKey, force bool) (
 type DisableResult struct {
 	Excluded  []KeySource
 	Reconcile ReconcileReport
+	Held      []HeldEntry
 }
 
 func (s Service) Disable(id SkillID, targets []projector.TargetKey) (res DisableResult, err error) {
@@ -656,6 +665,7 @@ func (s Service) Disable(id SkillID, targets []projector.TargetKey) (res Disable
 			return err
 		}
 		res.Reconcile, err = ss.reconcileKeys(keysOf(targets, []SkillID{id}), false)
+		res.Held = ss.heldEntries(res.Reconcile, ss.policy().Desired(ss.cfg))
 		return err
 	})
 	return res, err
