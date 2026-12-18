@@ -121,6 +121,7 @@ func (ss *session) withdraw(res *GroupResult) (err error) {
 		}
 	}
 	res.Reconcile, err = ss.reconcileKeys(keys, false)
+	res.Held = ss.heldEntries(res.Reconcile, desired)
 	for _, r := range res.Reconcile.Results {
 		if r.Outcome == OutcomeRemoved {
 			res.Removed = append(res.Removed, r.Key)
