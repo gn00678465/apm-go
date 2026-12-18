@@ -13,8 +13,6 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const phase2Hint = "global installs take skills only in Phase 1; agents, rules, prompts, hooks and MCP servers are planned for Phase 2"
-
 type globalSourceFlags struct {
 	link       bool
 	registry   bool
@@ -40,15 +38,34 @@ func updateBridgeFlags() []string { return []string{"global"} }
 
 func uninstallBridgeFlags() []string { return []string{"global"} }
 
+type flagValues map[string][]string
+
+func (v flagValues) has(name string) bool {
+	_, ok := v[name]
+	return ok
+}
+
+func (v flagValues) last(name string) string {
+	if vals := v[name]; len(vals) > 0 {
+		return vals[len(vals)-1]
+	}
+	return ""
+}
+
 func checkBridgeFlags(cmd *cobra.Command, allowed, args []string) error {
-	var names, refused []string
+	var refused []string
+	seen := flagValues{}
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		names = append(names, f.Name)
+		if many, ok := f.Value.(pflag.SliceValue); ok {
+			seen[f.Name] = many.GetSlice()
+		} else {
+			seen[f.Name] = []string{f.Value.String()}
+		}
 		if !slices.Contains(allowed, f.Name) {
 			refused = append(refused, "--"+f.Name)
 		}
 	})
-	if err := bridgeFlagRefusal(cmd.Name(), names, args); err != nil {
+	if err := bridgeFlagRefusal(cmd.Name(), seen, args); err != nil {
 		return err
 	}
 	if len(refused) > 0 {
@@ -57,14 +74,33 @@ func checkBridgeFlags(cmd *cobra.Command, allowed, args []string) error {
 	return nil
 }
 
-func bridgeFlagRefusal(cmdName string, names, args []string) error {
+func bridgeFlagRefusal(cmdName string, seen flagValues, args []string) error {
 	switch {
-	case cmdName == "install" && slices.Contains(names, "mcp"):
-		return withUsageError(fmt.Errorf("--mcp cannot be used with --global: %s; nothing was changed", phase2Hint))
-	case cmdName == "update" && slices.Contains(names, "dry-run"):
+	case cmdName == "install" && seen.has("mcp"):
+		return withUsageError(fmt.Errorf("--mcp cannot be used with --global: %s; nothing was changed", globalskill.Phase2Hint))
+	case cmdName == "install" && seen.has("skill"):
+		return withUsageError(fmt.Errorf("--skill cannot be used with --global; --global/-g is deprecated, run '%s' instead", skillInstallHint(args, seen)))
+	case cmdName == "update" && seen.has("dry-run"):
 		return withUsageError(fmt.Errorf("--dry-run cannot be used with --global; to check for updates without installing them, run '%s'", upgradeCheckHint(args)))
 	}
 	return nil
+}
+
+func skillInstallHint(args []string, seen flagValues) string {
+	if len(args) != 1 {
+		return genericSkillInstallHint
+	}
+	var flags []string
+	for _, s := range seen["skill"] {
+		flags = append(flags, "--skill", s)
+	}
+	if seen.has("target") {
+		flags = append(flags, "--target", seen.last("target"))
+	}
+	if force, _ := strconv.ParseBool(seen.last("force")); force {
+		flags = append(flags, "--force")
+	}
+	return orGeneric(globalCommand("install", args, flags...), genericSkillInstallHint)
 }
 
 func upgradeCheckHint(args []string) string {
@@ -116,16 +152,16 @@ func executeRoot(root *cobra.Command, args []string) (*cobra.Command, error) {
 
 type rawFlagScan struct {
 	global   bool
-	names    []string
+	seen     flagValues
 	args     []string
 	group    string
 	groupSet bool
 }
 
 func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
-	var r rawFlagScan
+	r := rawFlagScan{seen: flagValues{}}
 	take := func(f *pflag.Flag, value string) {
-		r.names = append(r.names, f.Name)
+		r.seen[f.Name] = append(r.seen[f.Name], value)
 		if f.Name == "global" {
 			r.global, _ = strconv.ParseBool(value)
 		}
@@ -198,7 +234,7 @@ func bridgeFlagErrors(cmd *cobra.Command) {
 		}
 		depth := len(strings.Fields(c.CommandPath())) - 1
 		args := r.args[min(depth, len(r.args)):]
-		if refusal := bridgeFlagRefusal(c.Name(), r.names, args); refusal != nil {
+		if refusal := bridgeFlagRefusal(c.Name(), r.seen, args); refusal != nil {
 			return bridgeUsageError(c, refusal)
 		}
 		if c.Name() == "install" && r.groupSet {

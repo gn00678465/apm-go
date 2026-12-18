@@ -14,6 +14,8 @@ const (
 	genericUpgradeHint   = "apm-go global upgrade <skill...>"
 	genericUninstallHint = "apm-go global uninstall <skill>"
 	genericGroupHint     = "apm-go global install <pkg> --group <g>"
+
+	genericSkillInstallHint = "apm-go global install <source> --skill <name>"
 )
 
 func warnGlobalDeprecated(hint string) {

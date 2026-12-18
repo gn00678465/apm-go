@@ -232,8 +232,9 @@ func (e *globalEnv) commit(dir string, files map[string]string, msg string) stri
 
 type testRegistry struct {
 	*httptest.Server
-	mu       sync.Mutex
-	versions map[string][]byte
+	mu        sync.Mutex
+	versions  map[string][]byte
+	downloads int
 }
 
 func newTestRegistry(t *testing.T) *testRegistry {
@@ -258,6 +259,7 @@ func newTestRegistry(t *testing.T) *testRegistry {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"package":"acme/demo","versions":[%s]}`, strings.Join(entries, ","))
 		case strings.HasPrefix(req.URL.Path, prefix+"/") && strings.HasSuffix(req.URL.Path, "/download"):
+			r.downloads++
 			body, ok := r.versions[strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, prefix+"/"), "/download")]
 			if !ok {
 				http.Error(w, "not found", http.StatusNotFound)

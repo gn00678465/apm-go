@@ -300,7 +300,7 @@ func TestGlobalDeprecation_UsageErrorsPrintNoNotice(t *testing.T) {
 		{[]string{"install", "-g", "./demo", "--dev"}, "Error: --dev cannot be used with --global\n"},
 		{[]string{"install", "-g", "./demo", "--target", "bogus"}, "Error: --target: unknown target \"bogus\": want one of claude, codex, antigravity\n"},
 		{[]string{"install", "-g", "  "}, "Error: name a source\n"},
-		{[]string{"install", "-g", "--mcp", "srv"}, "Error: --mcp cannot be used with --global: " + phase2Hint + "; nothing was changed\n"},
+		{[]string{"install", "-g", "--mcp", "srv"}, "Error: --mcp cannot be used with --global: " + globalskill.Phase2Hint + "; nothing was changed\n"},
 		{[]string{"update", "-g", "demo", "demo"}, "Error: update --global takes at most one skill or source, got 2\n"},
 		{[]string{"update", "-g", "--dry-run"}, "Error: --dry-run cannot be used with --global; to check for updates without installing them, run 'apm-go global upgrade --check --all'\n"},
 		{[]string{"update", "--global", "--xyz"}, "Error: unknown flag: --xyz\n"},

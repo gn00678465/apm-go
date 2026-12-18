@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,83 +91,11 @@ func parseRegistrySource(arg, version string) (globalskill.Source, error) {
 	return globalskill.Source{Type: globalskill.SourceRegistry, Ref: strings.TrimRight(arg, "/"), Version: strings.TrimSpace(version)}, nil
 }
 
-type globalPackage struct {
-	subpath  string
-	warnings []string
-}
-
-func inspectGlobalPackage(svc globalskill.Service, src globalskill.Source) (globalPackage, error) {
-	if src.Type == globalskill.SourceLocalCopy || src.Type == globalskill.SourceLocalLink {
-		info, err := os.Stat(src.Ref)
-		if err != nil {
-			return globalPackage{}, fmt.Errorf("local source %s: %w", src.Ref, err)
-		}
-		if !info.IsDir() {
-			return globalPackage{}, fmt.Errorf("local source %s is not a directory", src.Ref)
-		}
-		return pickGlobalSkill(src.Ref)
-	}
-	fetcher, ok := svc.Fetchers[src.Type]
-	if !ok || fetcher == nil {
-		return globalPackage{}, fmt.Errorf("no fetcher for source type %s", src.Type)
-	}
-	scratch, err := os.MkdirTemp("", "apm-go-global-inspect-")
-	if err != nil {
-		return globalPackage{}, err
-	}
-	defer os.RemoveAll(scratch)
-	res, err := fetcher.Fetch(src, scratch)
-	if err != nil {
-		return globalPackage{}, fmt.Errorf("fetch %s: %w", src.Ref, err)
-	}
-	return pickGlobalSkill(res.Dir)
-}
-
-func pickGlobalSkill(root string) (globalPackage, error) {
-	var pkg globalPackage
-	candidates := skillCandidates(root)
-	if isRegularFile(filepath.Join(root, "SKILL.md")) {
-		if len(candidates) > 0 {
-			pkg.warnings = append(pkg.warnings, fmt.Sprintf("the package root is a skill; its other skills are not installed: %s", strings.Join(candidates, ", ")))
-		}
-	} else {
-		switch len(candidates) {
-		case 0:
-			return globalPackage{}, fmt.Errorf("the package has no skill (no SKILL.md at its root, in .apm/skills/<name>/ or in skills/<name>/); %s; nothing was changed", phase2Hint)
-		case 1:
-			pkg.subpath = candidates[0]
-		default:
-			return globalPackage{}, fmt.Errorf("the package has %d skills; install one at a time by naming its subpath (for example owner/repo/%s): %s; nothing was changed", len(candidates), candidates[0], strings.Join(candidates, ", "))
-		}
-	}
+func nonSkillNotes(root string) []string {
 	if skipped := nonSkillPrimitives(root); len(skipped) > 0 {
-		pkg.warnings = append(pkg.warnings, fmt.Sprintf("skipped what is not a skill: %s; %s", strings.Join(skipped, ", "), phase2Hint))
+		return []string{fmt.Sprintf("skipped what is not a skill: %s; %s", strings.Join(skipped, ", "), globalskill.Phase2Hint)}
 	}
-	return pkg, nil
-}
-
-func skillCandidates(root string) []string {
-	var out []string
-	for _, dir := range []string{".apm/skills", "skills"} {
-		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			if isRegularFile(filepath.Join(root, filepath.FromSlash(dir), e.Name(), "SKILL.md")) {
-				out = append(out, dir+"/"+e.Name())
-			}
-		}
-	}
-	return out
-}
-
-func isRegularFile(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.Mode().IsRegular()
+	return nil
 }
 
 func nonSkillPrimitives(root string) []string {
@@ -214,16 +141,6 @@ func yamlMapEntry(node *yamllib.Node, key string) *yamllib.Node {
 		return nil
 	}
 	return mappingValue(node, key)
-}
-
-func joinSubpath(a, b string) string {
-	switch {
-	case a == "":
-		return b
-	case b == "":
-		return a
-	}
-	return path.Join(a, b)
 }
 
 func resolveGlobalSkillArgs(svc globalskill.Service, home string, args []string) ([]globalskill.SkillID, error) {
