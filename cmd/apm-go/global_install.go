@@ -20,7 +20,6 @@ type globalInstallInput struct {
 	tags    string
 	byGroup bool
 	named   bool
-	aimed   bool
 	group   string
 	force   bool
 	again   string
@@ -54,7 +53,6 @@ group enabled in place of the default targets.`,
 			in.flags.versionSet = cmd.Flags().Changed("version")
 			in.byGroup = cmd.Flags().Changed("group")
 			in.named = cmd.Flags().Changed("name")
-			in.aimed = cmd.Flags().Changed("target")
 			if in.byGroup && cmd.Flags().Changed("target") {
 				return withUsageError(errors.New("--group and --target cannot be used together; the group's targets get the skill"))
 			}
@@ -81,9 +79,6 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 	targets, err := parseGlobalTargets(in.targets)
 	if err != nil {
 		return err
-	}
-	if in.aimed && len(targets) == 0 {
-		return withUsageError(errors.New("--target: name at least one target"))
 	}
 	var group globalskill.GroupID
 	if in.byGroup {

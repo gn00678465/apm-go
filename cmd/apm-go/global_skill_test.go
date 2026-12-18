@@ -227,7 +227,6 @@ func TestGlobalInstallSkill_UsageErrorsComeFirst(t *testing.T) {
 		{[]string{"--name=", "--skill", "a", "--skill", "b", "--target", "claude"}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
 		{[]string{"--skill", "a", "--skill", "b", "--name", ""}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
 		{[]string{"--skill", "a", "--name="}, `invalid skill id "": empty`, ""},
-		{[]string{"--skill", "a", "--target="}, "--target: name at least one target", ""},
 		{[]string{"--skill", "a", "--group=", "--target=claude"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
 		{[]string{"--skill", "a", "--target=", "--group", "g"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
 	} {
