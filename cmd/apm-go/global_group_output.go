@@ -411,7 +411,7 @@ const singleQuotes = "'\u2018\u2019\u201a\u201b"
 
 func quoteArg(s string) (string, bool) {
 	bare := barePrefix(s)
-	if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && strings.ContainsAny(s, ".,:") {
+	if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && (strings.ContainsAny(s, ".,") || strings.Contains(bare, ":")) {
 		bare = ""
 	}
 	switch {

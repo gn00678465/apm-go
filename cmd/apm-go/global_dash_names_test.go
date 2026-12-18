@@ -70,3 +70,50 @@ func TestGlobalConflict_TheRetryQuotesADashValueWithAColon(t *testing.T) {
 		t.Errorf("tags = %q, want [-a:b]", got)
 	}
 }
+
+func TestGlobalQuoting_ADashValueWithAQuoteADollarAndAColonKeepsItsCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		code    int
+		hint    string
+		errLine string
+	}{
+		{[]string{"install", "-g", "--", `-a'$:b`}, 1, `apm-go global install -- -a"'"'$:b'`, ""},
+		{[]string{"install", "-g", "--group", "g", "--", `-a'$:b`}, 2, `apm-go global install --group g -- -a"'"'$:b'`, "Error: --group cannot be used with --global; use 'apm-go global install --group g -- -a\"'\"'$:b'' instead\n"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			e := newGlobalEnv(t)
+			e.mustRun("global", "group", "create", "g")
+			out, errOut, code := e.run(tc.args...)
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tc.code, out, errOut)
+			}
+			if tc.errLine == "" {
+				want := " ! --global/-g is deprecated; use '" + tc.hint + "' instead. It will be removed in a future release.\n"
+				if !strings.HasPrefix(out, want) {
+					t.Errorf("stdout =\n%s\nwant it to start with\n%s", out, want)
+				}
+			} else if !strings.HasSuffix(errOut, tc.errLine) {
+				t.Errorf("stderr =\n%s\nwant it to end with\n%s", errOut, tc.errLine)
+			}
+			out, errOut, code = e.run(splitHint(t, tc.hint)...)
+			if code != 1 || !strings.Contains(out+errOut, `dependency "-a'$:b" does not match`) {
+				t.Errorf("the hint %q exits %d, want 1 naming the source -a'$:b whole\nstdout:\n%s\nstderr:\n%s", tc.hint, code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestGlobalConflict_TheRetryQuotesADashValueWithAQuoteADollarAndAColon(t *testing.T) {
+	e := newGroupEnv(t, false)
+	e.source("x")
+	t.Chdir(e.src)
+	e.userDir(tcCodex, "x")
+	out := e.runCode(1, "global", "install", "./x", "--target", "codex", "--tag", `-a'$:b`)
+	e.pasteHints(out, `apm-go global install ./x --target codex --tag -a"'"'$:b' --force`)
+	e.assertSkill(tcCodex, "x", skillDoc("x", "x one"))
+	if got := e.config().Skills["x"].Tags; !slices.Equal(got, []string{`-a'$:b`}) {
+		t.Errorf("tags = %q, want [-a'$:b]", got)
+	}
+}
