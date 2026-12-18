@@ -118,6 +118,15 @@ func TestGlobalInstallSkill_DefaultsAndSelectionErrors(t *testing.T) {
 		"skills/rooted/SKILL.md": skillDoc("rooted", "nested"),
 		"skills/other/SKILL.md":  skillDoc("other", "other"),
 	})
+	twin := writeSkillPackage(t, filepath.Join(e.src, "twin"), map[string]string{
+		"SKILL.md":      skillDoc("twin", "root"),
+		"twin/SKILL.md": skillDoc("twin", "beside"),
+	})
+	twins := writeSkillPackage(t, filepath.Join(e.src, "three", "twin"), map[string]string{
+		"SKILL.md":             skillDoc("twin", "root"),
+		"twin/SKILL.md":        skillDoc("twin", "beside"),
+		"skills/twin/SKILL.md": skillDoc("twin", "nested"),
+	})
 	empty := writeSkillPackage(t, filepath.Join(e.src, "empty"), map[string]string{"apm.yml": "name: e\nversion: 1.0.0\n", ".apm/agents/a.agent.md": "a\n"})
 	for _, tc := range []struct {
 		name string
@@ -135,6 +144,8 @@ func TestGlobalInstallSkill_DefaultsAndSelectionErrors(t *testing.T) {
 		{"ambiguous with the root", []string{rooted, "--skill", "rooted"}, " x --skill rooted matches 2 skills in the package: rooted (the package root), skills/rooted; name its subpath with --skill (for example --skill skills/rooted); nothing was changed\n"},
 		{"unknown with the root", []string{rooted, "--skill", "x"}, " x --skill: unknown skill(s): x; available in package: other, rooted (the package root), skills/rooted; nothing was changed\n"},
 		{"one id twice", []string{same, "--skill", "skills/notes", "--skill", ".apm/skills/notes"}, " x --skill skills/notes and --skill .apm/skills/notes resolve to the same skill id \"notes\"; install one at a time with --name to give them different ids; nothing was changed\n"},
+		{"the root and its namesake directory", []string{twin, "--skill", "twin"}, " x --skill twin matches 2 skills in the package: twin, twin (the package root); omit --skill to install the package root, or name the subpath in <source> (for example <source>/twin); nothing was changed\n"},
+		{"the root, its namesake directory and skills/twin", []string{twins, "--skill", "twin"}, " x --skill twin matches 3 skills in the package: skills/twin, twin, twin (the package root); omit --skill to install the package root, or name the subpath in <source> (for example <source>/twin); nothing was changed\n"},
 		{"one id twice with --name", []string{same, "--skill", "skills/notes", "--name", "x", "--skill", "hello"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +174,20 @@ func TestGlobalInstallSkill_DefaultsAndSelectionErrors(t *testing.T) {
 	}
 	e.assertSkill(tcClaude, "rooted", skillDoc("rooted", "root"))
 	if got := e.config().Skills["rooted"].Source.Subpath; got != "" {
+		t.Errorf("the root skill has subpath %q", got)
+	}
+
+	out = e.mustRun("global", "install", twin, "--target", "codex")
+	rec, _ = e.record(tcCodex, "twin")
+	want = ` ! the package root is a skill; its other skills are not installed: twin; use --skill <name> to install them
+ + Installed twin (` + e.rev("twin") + `) for codex
+   + codex:twin -> <home>/.codex/skills/twin (` + string(rec.Mode) + `)
+`
+	if got := withoutFallbacks(e.plain(out), false); got != want {
+		t.Errorf("printed\n%s\nwant\n%s", got, want)
+	}
+	e.assertSkill(tcCodex, "twin", skillDoc("twin", "root"))
+	if got := e.config().Skills["twin"].Source.Subpath; got != "" {
 		t.Errorf("the root skill has subpath %q", got)
 	}
 }
@@ -199,6 +224,12 @@ func TestGlobalInstallSkill_UsageErrorsComeFirst(t *testing.T) {
 		{[]string{"--skill", "a", "--skill", "b", "--name", "x"}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
 		{[]string{"--skill", "a", "--skill", "skills/a", "--name", "x"}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
 		{[]string{"--skill", "a", "--group", "g", "--target", "claude"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
+		{[]string{"--name=", "--skill", "a", "--skill", "b", "--target", "claude"}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
+		{[]string{"--skill", "a", "--skill", "b", "--name", ""}, "--name cannot be used when installing more than one --skill; omit --name to use each skill's own name", nameLaw},
+		{[]string{"--skill", "a", "--name="}, `invalid skill id "": empty`, ""},
+		{[]string{"--skill", "a", "--target="}, "--target: name at least one target", ""},
+		{[]string{"--skill", "a", "--group=", "--target=claude"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
+		{[]string{"--skill", "a", "--target=", "--group", "g"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
 	} {
 		for _, source := range []string{"acme/skills", missing} {
 			args := append([]string{"global", "install", source}, tc.args...)

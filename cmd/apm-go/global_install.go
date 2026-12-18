@@ -19,6 +19,8 @@ type globalInstallInput struct {
 	name    string
 	tags    string
 	byGroup bool
+	named   bool
+	aimed   bool
 	group   string
 	force   bool
 	again   string
@@ -51,6 +53,8 @@ group enabled in place of the default targets.`,
 			in.source = args[0]
 			in.flags.versionSet = cmd.Flags().Changed("version")
 			in.byGroup = cmd.Flags().Changed("group")
+			in.named = cmd.Flags().Changed("name")
+			in.aimed = cmd.Flags().Changed("target")
 			if in.byGroup && cmd.Flags().Changed("target") {
 				return withUsageError(errors.New("--group and --target cannot be used together; the group's targets get the skill"))
 			}
@@ -78,14 +82,12 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 	if err != nil {
 		return err
 	}
+	if in.aimed && len(targets) == 0 {
+		return withUsageError(errors.New("--target: name at least one target"))
+	}
 	var group globalskill.GroupID
 	if in.byGroup {
 		if group, err = parseGlobalGroupID(in.group); err != nil {
-			return err
-		}
-	}
-	if in.name != "" {
-		if _, err := parseGlobalSkillID(in.name); err != nil {
 			return err
 		}
 	}
@@ -93,8 +95,13 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 	if err != nil {
 		return withUsageError(err)
 	}
-	if in.name != "" && sel.Len() > 1 {
+	if in.named && sel.Len() > 1 {
 		return withUsageError(errors.New("--name cannot be used when installing more than one --skill; omit --name to use each skill's own name"))
+	}
+	if in.named {
+		if _, err := parseGlobalSkillID(in.name); err != nil {
+			return err
+		}
 	}
 	home, err := d.homeDir()
 	if err != nil {
