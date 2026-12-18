@@ -16,7 +16,10 @@ import (
 func objectTree(p Paths) []string {
 	var out []string
 	filepath.WalkDir(p.ObjectsDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && path == p.ObjectsDir():
+			return nil
+		case err != nil:
 			out = append(out, "error: "+err.Error())
 			return nil
 		}
