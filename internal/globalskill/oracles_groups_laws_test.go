@@ -175,7 +175,8 @@ func (b *lawsBefore) refused(w *oWorld, op oOp) bool {
 	case opGroupEnable, opGroupDisable:
 		return !exists
 	case opInstallGroup:
-		return !exists || known && sk.ref != w.srcDir(op.Skill, op.Src)
+		src := w.source(op.Skill, op.Src)
+		return !exists || known && (sk.ref != src.Ref || sk.subpath != src.Subpath)
 	}
 	return false
 }

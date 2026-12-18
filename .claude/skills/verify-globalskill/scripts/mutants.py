@@ -2,14 +2,15 @@ import json, os, sys
 root = os.getcwd()
 out = os.path.abspath(sys.argv[1])
 G = 'internal/globalskill/'
+C = 'cmd/apm-go/'
 P = G + 'projector/'
 M = {
  'skip-ownership-guard': [(P+'guard.go', 'if o.State == Absent || o.State == LinkToSource {', 'if o.State == Absent || o.State == LinkToSource || true {')],
  'antigravity-allows-junction': [(P+'registry.go', '			AllowedModes:       []Mode{ModeSymlink, ModeCopy},', '			AllowedModes:       []Mode{ModeSymlink, ModeJunction, ModeCopy},')],
  'gc-deletes-active-rev': [(G+'gc.go', '		kept[sk.ActiveRev] = true\n', '')],
  'unchanged-also-commits': [(G+'reconciler.go', '		rep.Results = append(rep.Results, res)\n		if changed {', '		rep.Results = append(rep.Results, res)\n		if true {')],
- 'reinstall-reuses-old-object': [(G+'service.go', 'fresh := !known || !ss.ledgerFrom(id, req.Source)', 'fresh := known && !ss.ledgerFrom(id, req.Source)')],
- 'install-ignores-ledger-source': [(G+'service.go', 'fresh := !known || !ss.ledgerFrom(id, req.Source)', 'fresh := !known')],
+ 'reinstall-reuses-old-object': [(G+'service.go', 'fresh := !known[i] || !ss.ledgerFrom(it.id, it.src)', 'fresh := known[i] && !ss.ledgerFrom(it.id, it.src)')],
+ 'install-ignores-ledger-source': [(G+'service.go', 'fresh := !known[i] || !ss.ledgerFrom(it.id, it.src)', 'fresh := !known[i]')],
  'move-removes-old-first': [(G+'reconciler.go', '	res, err := r.projector.Project(req)\n', '	if has && !inPlace {\n		if _, err := retire(rec); err != nil {\n			return mark(OutcomeFailed, ProjectionError, err)\n		}\n	}\n	res, err := r.projector.Project(req)\n')],
  'move-compares-strings-only': [(G+'reconciler.go', '	inPlace := has && projector.SameLocation(rec.TargetPath, path)', '	inPlace := has && samePath(rec.TargetPath, path)'), (G+'reconciler.go', '		case projector.SameLocation(rec.TargetPath, path):', '		case samePath(rec.TargetPath, path):')],
  'move-keeps-no-pending': [(G+'reconciler.go', '	rec = claimOf(next)\n', '	rec = claimOf(next)\n	rec.Pending = nil\n')],
@@ -143,6 +144,25 @@ M.update({
 ''')],
  'uninstall-leaks-group-membership': [(G+'service.go', '			gc.Skills = without(gc.Skills, id)\n', '')],
  'uninstall-leaks-target-exclude': [(G+'service.go', '			tc.Skills = without(tc.Skills, id)\n			tc.Exclude = without(tc.Exclude, id)\n', '			tc.Skills = without(tc.Skills, id)\n')],
+})
+M.update({
+ 'batch-install-partial-commit-on-conflict': [(G+'service.go', '''		if ok && existing.Source != it.src {
+			return fmt.Errorf(''', '''		if ok && existing.Source != it.src {
+			for _, done := range items[:i] {
+				ss.cfg.Skills[done.id] = SkillConfig{Kind: KindSkill, Name: string(done.id), Enabled: true, Source: done.src}
+			}
+			_ = ss.saveConfig()
+			return fmt.Errorf(''')],
+ 'batch-install-fetches-per-skill': [(G+'service.go', '	items, err := pkg.items(req, picked)\n', '''	for range picked[1:] {
+		if again, err := s.openPackage(req.Source); err == nil {
+			again.close()
+		}
+	}
+	items, err := pkg.items(req, picked)
+''')],
+ 'batch-install-ignores-unknown-skill': [(G+'install_select.go', '			missing = append(missing, v)\n', '')],
+ 'batch-install-force-touches-unrelated': [(G+'service.go', '	res.Reconcile, res.Held, err = ss.reconcileNamed(targets, ids, req.Force, skip...)\n', '	res.Reconcile, err = ss.reconcile(Scope{Targets: targets}, req.Force)\n')],
+ 'batch-install-allows-name-with-multi-skill': [(C+'global_install.go', '	if in.name != "" && sel.Len() > 1 {', '	if false && in.name != "" && sel.Len() > 1 {')],
 })
 for name, edits in M.items():
     d = os.path.join(out, name)

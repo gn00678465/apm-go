@@ -123,7 +123,7 @@ func newModel(windows, canSym bool) *model {
 		m.exclude[t] = map[string]bool{}
 	}
 	for _, s := range oSkills {
-		m.src[s] = make([]int, oSources)
+		m.src[s] = make([]int, oSources+1)
 		for i := range m.src[s] {
 			m.src[s][i] = 1
 		}
@@ -437,6 +437,7 @@ func onTarget(t string) func(mKey) bool { return func(k mKey) bool { return k.t 
 
 type mResult struct {
 	err     bool
+	why     string
 	fetches int
 	scope   []mKey
 	force   bool
@@ -454,8 +455,15 @@ func (r mResult) forcedKeys() []mKey {
 	return r.scope
 }
 
+func fetchesOf(s string) int {
+	if s == oLinkSkill {
+		return 0
+	}
+	return 1
+}
+
 func (m *model) register(op oOp) mResult {
-	var r mResult
+	r := mResult{fetches: fetchesOf(op.Skill)}
 	if m.cfg[op.Skill] && m.cfgSrc[op.Skill] != op.Src {
 		r.err = true
 		return r
@@ -466,7 +474,6 @@ func (m *model) register(op oOp) mResult {
 			m.st[op.Skill] = &mSkill{link: true, src: op.Src}
 		} else {
 			m.fetch(op.Skill, true)
-			r.fetches = 1
 		}
 	}
 	m.cfg[op.Skill] = true
@@ -626,6 +633,8 @@ func (m *model) apply(op oOp) mResult {
 				}
 			}
 		}
+	case opBatchInstall:
+		return m.batchInstall(op)
 	default:
 		return m.applyGroup(op)
 	}

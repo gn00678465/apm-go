@@ -257,6 +257,13 @@ func genGroupHistory(seed uint64, index, steps int) oHistory {
 			}
 			op.Force = op.Kind == opHashless && op.N > 1 && op.Then != opGroupDisable && op.Then != opGroupRemove
 		}
+		if rng.IntN(12) == 0 {
+			group := ""
+			if rng.IntN(2) == 0 {
+				group = op.Group
+			}
+			op = genBatch(rng, op.Targets, group)
+		}
 		return op
 	}
 	scripted := func(n int) {
@@ -324,7 +331,7 @@ func TestOracles_RandomHistoriesKeepTheGroupLaws(t *testing.T) {
 		}
 	}
 	var kinds []string
-	for k := opInstall; k <= opEditConfig; k++ {
+	for k := opInstall; k <= opBatchInstall; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
 	for _, k := range slices.Sorted(maps.Keys(cover)) {

@@ -63,6 +63,7 @@ const (
 	opInstallGroup
 	opInstallDefault
 	opEditConfig
+	opBatchInstall
 )
 
 var opNames = map[opKind]string{
@@ -75,7 +76,7 @@ var opNames = map[opKind]string{
 	opEmptyPending: "pending-place-emptied", opLastCopy: "incomplete-copy-forced",
 	opGroupCreate: "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
 	opGroupEnable: "enable-group", opGroupDisable: "disable-group", opInstallGroup: "install-into-group",
-	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config",
+	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config", opBatchInstall: "batch-install",
 }
 
 type oOp struct {
@@ -196,6 +197,16 @@ func (o oOp) String() string {
 		s += fmt.Sprintf(" %s --target %s", o.Group, strings.Join(o.Targets, ","))
 	case opInstallGroup:
 		s += fmt.Sprintf(" %s --group %s (source %d)", o.Skill, o.Group, o.Src)
+	case opBatchInstall:
+		s += " <package>"
+		for _, v := range o.Skills {
+			s += " --skill " + v
+		}
+		if o.Group != "" {
+			s += " --group " + o.Group
+		} else {
+			s += " --target " + strings.Join(o.Targets, ",")
+		}
 	case opEditConfig:
 		s += fmt.Sprintf(" %s (skill %s, target %s), then reconcile: %v", o.Edit, o.Skill, o.Target, o.Fix)
 	case opGC:
@@ -228,6 +239,7 @@ type oHistory struct {
 	preUser []dKey
 	ops     []oOp
 	groups  bool
+	final   func(*oWorld)
 }
 
 func genHistory(seed uint64, index, steps int) oHistory {
@@ -243,7 +255,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 	src := map[string][]int{}
 	maxV := map[string][]int{}
 	for _, s := range oSkills {
-		src[s], maxV[s] = []int{1, 1}, []int{1, 1}
+		src[s], maxV[s] = []int{1, 1, 1}, []int{1, 1, 1}
 	}
 	weights := []struct {
 		k opKind
@@ -252,7 +264,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		{opInstall, 14}, {opEnable, 10}, {opDisable, 10}, {opUpgrade, 8}, {opUpstream, 8}, {opRollback, 7},
 		{opUninstall, 5}, {opGC, 6}, {opDoctor, 8}, {opTamperDelete, 7}, {opTamperUser, 7}, {opSymFail, 5}, {opTargetFail, 5},
 		{opReinstall, 5}, {opMove, 5}, {opRemoveFail, 4}, {opAlias, 4}, {opEditSource, 5}, {opNest, 9}, {opLoop, 3},
-		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4}, {opLastCopy, 4},
+		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4}, {opLastCopy, 4}, {opBatchInstall, 8},
 	}
 	total := 0
 	for _, w := range weights {
@@ -286,6 +298,8 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.Force = k != opDisable && rng.IntN(10) == 0
 			if k == opInstall && rng.IntN(5) == 0 {
 				op.Src = 1
+			} else if _, inPkg := oPkgSkills[op.Skill]; k == opInstall && inPkg && rng.IntN(5) == 0 {
+				op.Src = oPkgSrc
 			}
 		case opReinstall:
 			op.Targets = pickTargets()
@@ -367,6 +381,9 @@ func genHistory(seed uint64, index, steps int) oHistory {
 				op.Skill = "s0"
 			}
 			op.Src = rng.IntN(oSources)
+			if _, inPkg := oPkgSkills[op.Skill]; inPkg && rng.IntN(4) == 0 {
+				op.Src = oPkgSrc
+			}
 			cur, top := &src[op.Skill][op.Src], &maxV[op.Skill][op.Src]
 			if *cur > 1 && rng.IntN(5) == 0 {
 				*cur--
@@ -384,6 +401,8 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.On = rng.IntN(2) == 0
 		case opTargetFail:
 			op.On = rng.IntN(3) == 0
+		case opBatchInstall:
+			op = genBatch(rng, pickTargets(), "")
 		}
 		h.ops = append(h.ops, op)
 	}
@@ -433,6 +452,7 @@ type oWorld struct {
 	faulted                       int
 	swapAborts                    bool
 	swapAborted                   bool
+	lastErr                       error
 }
 
 type countingFetcher struct {
@@ -567,6 +587,8 @@ func (w *oWorld) gitSource(s string, src int) bool { return s == "s2" && src == 
 
 func (w *oWorld) source(s string, src int) Source {
 	switch {
+	case src == oPkgSrc:
+		return Source{Type: SourceLocalCopy, Ref: w.pkgRoot(), Subpath: oPkgSkills[s]}
 	case s == oLinkSkill:
 		return Source{Type: SourceLocalLink, Ref: w.srcDir(s, src)}
 	case w.gitSource(s, src):
@@ -598,6 +620,9 @@ func newWorld(parent string, h oHistory) (*oWorld, error) {
 				return nil, err
 			}
 		}
+	}
+	if err := w.writePackage(); err != nil {
+		return nil, err
 	}
 	for src := range oSources {
 		dir := w.srcDir(oLinkSkill, src)
@@ -766,7 +791,7 @@ func (w *oWorld) tamperAt(op oOp) dKey {
 func (w *oWorld) applyEnv(op oOp) error {
 	switch op.Kind {
 	case opUpstream:
-		dir := w.srcDir(op.Skill, op.Src)
+		dir := w.contentDir(op.Skill, op.Src)
 		if err := os.RemoveAll(filepath.Join(dir, "notes")); err != nil {
 			return err
 		}
@@ -1159,6 +1184,8 @@ func (w *oWorld) command(op oOp) error {
 		}
 	case opDoctor:
 		_, err = w.svc.Doctor(op.Fix)
+	case opBatchInstall:
+		err = w.batchInstall(op)
 	default:
 		err = w.runGroupSUT(op)
 	}
@@ -1168,7 +1195,7 @@ func (w *oWorld) command(op oOp) error {
 func (op oOp) reconciles() bool {
 	switch op.Kind {
 	case opInstall, opEnable, opDisable, opUpgrade, opRollback, opUninstall, opReinstall, opMove, opAlias, opEditSource, opNest, opLoop,
-		opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
+		opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig, opBatchInstall:
 		return true
 	case opDoctor:
 		return op.Fix
@@ -1196,7 +1223,7 @@ func (op oOp) lawTwoScope(modelScope []mKey) []mKey {
 			out = append(out, mKey{op.Target, s})
 		}
 		return out
-	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig, opBatchInstall:
 		return modelScope
 	}
 	return nil
@@ -1208,7 +1235,7 @@ func (op oOp) sutScope(modelScope []mKey) Scope {
 		return Scope{Targets: targetKeys(op.Targets), Skills: []SkillID{SkillID(op.Skill)}}
 	case opMove, opAlias:
 		return Scope{Targets: []projector.TargetKey{projector.TargetKey(op.Target)}}
-	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig, opBatchInstall:
 		var keys []ProjectionKey
 		for _, k := range modelScope {
 			keys = append(keys, ProjectionKey{Target: projector.TargetKey(k.t), Skill: SkillID(k.s)})
@@ -1224,7 +1251,7 @@ func (op oOp) modelScope(modelScope []mKey) func(mKey) bool {
 		return inScope(op.Targets, op.Skill)
 	case opMove, opAlias:
 		return onTarget(op.Target)
-	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig, opBatchInstall:
 		return func(k mKey) bool { return slices.Contains(modelScope, k) }
 	}
 	return inScope(nil, op.Skill)
@@ -1700,8 +1727,8 @@ func (w *oWorld) compareModel(led oLedger) []string {
 				bad("config.yaml has skill %s: %v, the model expects %v", s, ok, m.cfg[s])
 				continue
 			}
-			if ok && (sk.enabled == m.sOff[s] || sk.ref != w.srcDir(s, m.cfgSrc[s])) {
-				bad("config.yaml skill %s is enabled=%v from %s, the model expects enabled=%v from %s", s, sk.enabled, sk.ref, !m.sOff[s], w.srcDir(s, m.cfgSrc[s]))
+			if want := w.source(s, m.cfgSrc[s]); ok && (sk.enabled == m.sOff[s] || sk.ref != want.Ref || sk.subpath != want.Subpath) {
+				bad("config.yaml skill %s is enabled=%v from %s %q, the model expects enabled=%v from %s %q", s, sk.enabled, sk.ref, sk.subpath, !m.sOff[s], want.Ref, want.Subpath)
 			}
 		}
 		for _, t := range oTargets {
@@ -1742,6 +1769,7 @@ func (w *oWorld) compareModel(led oLedger) []string {
 type oSkillConfig struct {
 	enabled bool
 	ref     string
+	subpath string
 }
 
 type oTargetConfig struct {
@@ -1806,7 +1834,8 @@ func (w *oWorld) readConfig() (oConfig, error) {
 	}
 	root := doc.Content[0]
 	for id, n := range yamlEntries(yamlField(root, "skills")) {
-		c.skills[id] = oSkillConfig{enabled: yamlText(yamlField(n, "enabled")) == "true", ref: yamlText(yamlField(yamlField(n, "source"), "ref"))}
+		src := yamlField(n, "source")
+		c.skills[id] = oSkillConfig{enabled: yamlText(yamlField(n, "enabled")) == "true", ref: yamlText(yamlField(src, "ref")), subpath: yamlText(yamlField(src, "subpath"))}
 	}
 	for t, n := range yamlEntries(yamlField(root, "targets")) {
 		tc := oTargetConfig{enabled: yamlText(yamlField(n, "enabled")) == "true", override: yamlText(yamlField(n, "override_skills_dir"))}
@@ -1888,8 +1917,13 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 			if nests != nil && op.RevID != "" {
 				nests["rollback-explicit"]++
 			}
+			batch := w.beforeBatch(op)
 			sutErr = w.runSUT(op)
 			want = w.m.apply(op)
+			w.lastErr = sutErr
+			if msgs := append(w.fetchedOnce(op, fetches), w.checkBatchLaws(op, batch, sutErr, want, nests)...); len(msgs) > 0 {
+				return &oFailure{step: i, msgs: msgs}, i + 1, nil
+			}
 			if nests != nil && w.nestRan != "" {
 				nests[w.nestRan]++
 				nests["then-"+opNames[op.Then]]++
@@ -1904,6 +1938,9 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 		if len(msgs) > 0 {
 			return &oFailure{step: i, msgs: msgs}, i + 1, nil
 		}
+	}
+	if h.final != nil {
+		h.final(w)
 	}
 	return nil, len(h.ops), nil
 }
@@ -2011,6 +2048,7 @@ func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 	for k := opInstall; k <= opLastCopy; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
+	kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[opBatchInstall], counts[opBatchInstall]))
 	for _, k := range slices.Sorted(maps.Keys(nests)) {
 		kinds = append(kinds, fmt.Sprintf("ran:%s=%d", k, nests[k]))
 	}
