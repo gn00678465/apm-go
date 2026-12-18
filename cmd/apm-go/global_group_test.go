@@ -59,7 +59,10 @@ func TestGlobalGroup_UsageErrorsExitTwoAndChangeNothing(t *testing.T) {
 	t.Run("bridge", func(t *testing.T) {
 		src, before := e.source("x"), homeTree(e.globalEnv)
 		for _, args := range [][]string{{"install", "-g", src, "--group", "g"}, {"install", "--group", "g", "-g", src}} {
-			if _, errOut, code := e.run(args...); code != 2 || !strings.Contains(errOut, "unknown flag: --group") {
+			_, errOut, code := e.run(args...)
+			hint, _ := strings.CutPrefix(errOut, "Usage: apm-go install [packages...] [flags]\nTry 'apm-go install --help' for help.\n\nError: --group cannot be used with --global; use 'apm-go global install ")
+			hint, _ = strings.CutSuffix(hint, " --group g' instead\n")
+			if code != 2 || strings.Trim(hint, "'") != src {
 				t.Errorf("%v: exit %d, stderr %q", args, code, errOut)
 			}
 		}
