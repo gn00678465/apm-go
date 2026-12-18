@@ -124,7 +124,7 @@ func printCommand(indent, command string) {
 
 func printHandover(g globalskill.GroupID, h globalskill.Handover, held []globalskill.HeldEntry) {
 	for _, l := range bySkill(h.HandedOver) {
-		ux.InfoAt(os.Stdout, "  ", "group %s now gives %s to %s in place of the target's own entry; 'apm-go global disable --group %s --target %s' removes it there too, unless another group gives it", g, l.skill, targetNames(l.targets), g, l.csv())
+		ux.InfoAt(os.Stdout, "  ", "group %s now gives %s to %s in place of the target's own entry; '%s' removes it there too, unless another group gives it", g, l.skill, targetNames(l.targets), disableGroupCommand(g, l))
 	}
 	skipped := slices.DeleteFunc(slices.Clone(h.Skipped), func(k globalskill.ProjectionKey) bool {
 		return slices.ContainsFunc(held, func(e globalskill.HeldEntry) bool {
@@ -165,8 +165,12 @@ func groupInUse(err error) error {
 	}
 	on := targetLine{targets: inUse.Targets}
 	ux.Error(os.Stdout, "group %s is enabled on %s, so it was not deleted; disable it there first:", inUse.Group, targetNames(on.targets))
-	printCommand("", fmt.Sprintf("apm-go global disable --group %s --target %s", inUse.Group, on.csv()))
+	printCommand("", disableGroupCommand(inUse.Group, on))
 	return withSilentExitCode(1, err)
+}
+
+func disableGroupCommand(g globalskill.GroupID, on targetLine) string {
+	return pasteable([]string{"global", "disable", "--group", string(g), "--target", on.csv()})
 }
 
 func versionMismatches(err error) error {
@@ -318,10 +322,7 @@ func enableForce(k globalskill.ProjectionKey) string {
 }
 
 func skillCommand(verb string, skill globalskill.SkillID, flags string) string {
-	if strings.HasPrefix(string(skill), "-") {
-		return pasteable(slices.Concat([]string{"global", verb}, strings.Fields(flags), []string{"--", string(skill)}))
-	}
-	return pasteable(slices.Concat([]string{"global", verb, string(skill)}, strings.Fields(flags)))
+	return globalCommand(verb, []string{string(skill)}, strings.Fields(flags)...)
 }
 
 func (r globalRun) destinations() (map[globalskill.ProjectionKey]string, bool) {
@@ -410,7 +411,7 @@ const singleQuotes = "'\u2018\u2019\u201a\u201b"
 
 func quoteArg(s string) (string, bool) {
 	bare := barePrefix(s)
-	if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && strings.ContainsAny(s, ".,") {
+	if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && (strings.ContainsAny(s, ".,") || strings.Contains(bare, ":")) {
 		bare = ""
 	}
 	switch {

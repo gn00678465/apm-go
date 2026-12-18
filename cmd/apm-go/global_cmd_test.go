@@ -437,7 +437,7 @@ func TestGlobalDoctor_NotesLegacyGlobalLeftover(t *testing.T) {
 	}
 
 	out := e.mustRun("global", "doctor")
-	if !strings.Contains(out, "discovered-unmanaged") || !strings.Contains(out, legacyGlobalNote) {
+	if !strings.Contains(out, "discovered-unmanaged") || !strings.Contains(out, "a leftover of apm-go's earlier --global install (it links into ~/.apm/apm_modules); check it and remove it by hand, or take it over with 'apm-go global install --force'") {
 		t.Errorf("doctor = %q, want the legacy note", out)
 	}
 	var rep globalDoctorOutput

@@ -24,10 +24,17 @@ func warnGlobalDeprecated(hint string) {
 
 func globalCommand(verb string, operands []string, flags ...string) string {
 	args := []string{"global", verb}
-	if slices.ContainsFunc(operands, func(s string) bool { return strings.HasPrefix(s, "-") }) {
-		return pasteable(slices.Concat(args, flags, []string{"--"}, operands))
+	if ops := afterDash(operands); len(ops) > len(operands) {
+		return pasteable(slices.Concat(args, flags, ops))
 	}
 	return pasteable(slices.Concat(args, operands, flags))
+}
+
+func afterDash(operands []string) []string {
+	if slices.ContainsFunc(operands, func(s string) bool { return strings.HasPrefix(s, "-") }) {
+		return slices.Concat([]string{"--"}, operands)
+	}
+	return operands
 }
 
 func orGeneric(cmd, generic string) string {

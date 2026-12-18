@@ -292,7 +292,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		b.want(0, "install", "-g", src)
 		b.assertStep("install -g", "new", "", onTargets(skillDoc("new", "v1")))
 		out := b.want(0, "global", "doctor")
-		if !strings.Contains(out, legacyGlobalNote) {
+		if !strings.Contains(out, "a leftover of apm-go's earlier --global install (it links into ~/.apm/apm_modules); check it and remove it by hand, or take it over with 'apm-go global install --force'") {
 			t.Errorf("doctor = %q, want the legacy note", out)
 		}
 		b.assertStep("doctor", "new", "", onTargets(skillDoc("new", "v1")))
