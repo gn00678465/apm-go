@@ -46,3 +46,24 @@ func dirLinkKinds() map[string]func(t *testing.T, target, link string) {
 		"symlink":  symlink,
 	}
 }
+
+func TestDiscoverPackageSkills_ADirectoryLinkIsNoSkill(t *testing.T) {
+	for kind, link := range dirLinkKinds() {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "pkg")
+			writeTree(t, root, map[string]string{"skills/in/SKILL.md": "in", "docs/kept/SKILL.md": "kept"})
+			writeTree(t, filepath.Join(base, "outside"), map[string]string{"SKILL.md": "out"})
+			link(t, filepath.Join(base, "outside"), filepath.Join(root, "skills", "out"))
+			link(t, filepath.Join(root, "docs", "kept"), filepath.Join(root, "skills", "near"))
+			link(t, filepath.Join(base, "outside"), filepath.Join(root, "away"))
+			link(t, filepath.Join(base, "outside"), filepath.Join(root, "skills", "leak", "inner"))
+			symlink(t, filepath.Join(base, "outside", "SKILL.md"), filepath.Join(root, "skills", "leak", "SKILL.md"))
+			got := DiscoverPackageSkills(root, Source{Ref: root})
+			want := []SkillCandidate{{Name: "in", Subpath: "skills/in"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("candidates = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
