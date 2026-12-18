@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
@@ -41,8 +42,10 @@ func withoutFallbacks(out string, links bool) string {
 		return out
 	}
 	var b strings.Builder
+	inNote := false
 	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, "     i copy deploy: ") {
+		inNote = strings.HasPrefix(line, "     i copy deploy: ") || inNote && !strings.HasPrefix(line, " ")
+		if !inNote {
 			b.WriteString(line)
 		}
 	}
@@ -155,7 +158,7 @@ func TestGlobalInstallSkill_DefaultsAndSelectionErrors(t *testing.T) {
  + Installed rooted (` + e.rev("rooted") + `) for claude
    + claude:rooted -> <home>/.claude/skills/rooted (` + string(rec.Mode) + `)
 `
-	if got := e.plain(out); !strings.HasPrefix(got, want) || strings.Count(got, "\n") > 4 {
+	if got := withoutFallbacks(e.plain(out), false); got != want {
 		t.Errorf("printed\n%s\nwant\n%s", got, want)
 	}
 	e.assertSkill(tcClaude, "rooted", skillDoc("rooted", "root"))
@@ -315,9 +318,23 @@ func TestGlobalInstallSkill_ConflictAndForceRetry(t *testing.T) {
 			e.assertSkill(tcClaude, "notes", skillDoc("notes", "notes one"))
 			e.assertSkill(tcClaude, "hello", skillDoc("hello", "hello one"))
 			keep.unchanged("the retry with --force")
-			if again := e.mustRun(cmds[0]...); strings.Contains(again, "->") {
-				t.Errorf("a second retry changed something:\n%s", again)
+			settled := map[string]globalskill.SkillProjection{}
+			for _, s := range []string{"hello", "notes"} {
+				settled[s], _ = e.record(tcClaude, s)
 			}
+			again := e.mustRun(cmds[0]...)
+			for s, was := range settled {
+				rec, _ := e.record(tcClaude, s)
+				rec.SyncedAt, was.SyncedAt = time.Time{}, time.Time{}
+				if got, want := recordText(t, rec), recordText(t, was); got != want {
+					t.Errorf("a second retry changed the record of claude:%s:\n%s\nwas\n%s", s, got, want)
+				}
+				e.assertSkill(tcClaude, s, skillDoc(s, s+" one"))
+				if was.Mode != projector.ModeCopy && strings.Contains(again, "claude:"+s+" ->") {
+					t.Errorf("a second retry projected the %s of claude:%s again:\n%s", was.Mode, s, again)
+				}
+			}
+			keep.unchanged("a second retry with --force")
 
 			e.mustRun("global", "install", src, "--skill", "tools", "--force")
 			keep.unchanged("a forced install where the skill is excluded")
