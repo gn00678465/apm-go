@@ -1,13 +1,10 @@
 package globalskill
 
 import (
-	"encoding/json"
 	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/globalskill/projector"
@@ -336,22 +333,9 @@ func TestForce_APendingInPlaceIsNamedOnceAndForceConverges(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, _ := unprovenMove(t, lacks, heldWhy{target: true})
-			data, err := os.ReadFile(m.env.svc.Paths.StateFile())
-			if err != nil {
-				t.Fatal(err)
-			}
-			var doc map[string]any
-			if err := json.Unmarshal(data, &doc); err != nil {
-				t.Fatal(err)
-			}
-			rec := doc["projections"].(map[string]any)[keyText(t, m.key)].(map[string]any)
-			rec["pending"].(map[string]any)["target_path"] = m.old
-			if data, err = json.Marshal(doc); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(m.env.svc.Paths.StateFile(), data, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			editRecord(t, m.env, m.key, func(rec map[string]any) {
+				rec["pending"].(map[string]any)["target_path"] = m.old
+			})
 			m.env.edit(t, func(c *Config) {
 				tc := c.Targets[m.target]
 				tc.OverrideSkillsDir = ""
@@ -382,26 +366,31 @@ func TestForce_WaysOutOfAMoveWithoutItsHash(t *testing.T) {
 			"target disabled": {heldWhy{target: true}, setTargetEnabled(tAntigravity, true)},
 			"skill disabled":  {heldWhy{skill: true}, setSkillEnabled("demo", true)},
 		} {
-			if !lacks.pending {
-				t.Run(name+", "+why+": enable with force", func(t *testing.T) {
-					t.Parallel()
-					m, _ := unprovenMove(t, lacks, c.why)
-					m.env.edit(t, c.turn)
-					res, err := m.env.svc.Enable("demo", on(m.target), true)
-					clean(t, "Enable with force", res.Reconcile, err)
-					assertAbsent(t, m.old)
-					if got := homeSnapshot(m.moved); len(got) != 2 || readSkill(t, m.moved) != "A" {
-						t.Errorf("the new place holds %v, want a fresh copy", got)
-					}
-					if rec := m.env.state(t).Projections[m.key]; rec.Status != ProjectionOK || rec.SourceHash == "" || rec.Pending != nil || rec.TargetPath != m.moved {
-						t.Errorf("record = %+v", rec)
-					}
-				})
-			}
+			t.Run(name+", "+why+": enable with force", func(t *testing.T) {
+				t.Parallel()
+				m, _ := unprovenMove(t, lacks, c.why)
+				mine := besides(t, m.old, m.moved)
+				m.env.edit(t, c.turn)
+				res, err := m.env.svc.Enable("demo", on(m.target), true)
+				clean(t, "Enable with force", res.Reconcile, err)
+				assertAbsent(t, m.old)
+				if got := homeSnapshot(m.moved); len(got) != 2 || readSkill(t, m.moved) != "A" {
+					t.Errorf("the new place holds %v, want a fresh copy", got)
+				}
+				if rec := m.env.state(t).Projections[m.key]; rec.Status != ProjectionOK || rec.SourceHash == "" || rec.Pending != nil || rec.TargetPath != m.moved {
+					t.Errorf("record = %+v", rec)
+				}
+				mine.kept(t, "the enable")
+				unchangedWithoutForce(t, m.env, m.key)
+				uninstalledWithForce(t, m)
+				mine.kept(t, "the enable and the uninstall")
+			})
 			t.Run(name+", "+why+": uninstall with force", func(t *testing.T) {
 				t.Parallel()
 				m, _ := unprovenMove(t, lacks, c.why)
+				mine := besides(t, m.old, m.moved)
 				uninstalledWithForce(t, m)
+				mine.kept(t, "the uninstall")
 			})
 		}
 	}
@@ -415,42 +404,6 @@ func uninstalledWithForce(t *testing.T, m lockedMove) {
 	assertAbsent(t, m.moved)
 	if st := m.env.state(t); len(st.Projections) != 0 || len(st.Skills) != 0 {
 		t.Errorf("state after the uninstall = %+v", st)
-	}
-}
-
-func TestForce_KnownLimit_EnableCannotFinishAMoveWhosePendingLostItsHash(t *testing.T) {
-	t.Parallel()
-	for name, lacks := range lackingHashes() {
-		if !lacks.pending {
-			continue
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			m, _ := unprovenMove(t, lacks, heldWhy{excluded: true})
-			mine := map[string]map[string]string{}
-			for _, p := range []string{filepath.Join(filepath.Dir(m.old), "mine"), filepath.Join(filepath.Dir(m.moved), "mine")} {
-				writeTree(t, p, map[string]string{"SKILL.md": "private"})
-				mine[p] = homeSnapshot(p)
-			}
-			mine[m.moved] = homeSnapshot(m.moved)
-			kept := func(after string) {
-				t.Helper()
-				for p, want := range mine {
-					if got := homeSnapshot(p); len(want) < 2 || !mapsEqual(got, want) {
-						t.Errorf("after %s %s changed: %v", after, p, diffKeys(got, want))
-					}
-				}
-			}
-			for range 2 {
-				if _, err := m.env.svc.Enable("demo", on(m.target), true); err == nil || !strings.Contains(err.Error(), "source_hash is missing") {
-					t.Fatalf("Enable with force = %v; the limit is gone, so move this case to TestForce_WaysOutOfAMoveWithoutItsHash", err)
-				}
-				kept("the enable")
-			}
-			uninstalledWithForce(t, m)
-			delete(mine, m.moved)
-			kept("the uninstall")
-		})
 	}
 }
 

@@ -67,6 +67,23 @@ func fixedHistories() map[string]oHistory {
 		out["copy: a pending without its source_hash, then "+opNames[then]] = []oOp{copies, install("s0"), moveFails, released,
 			{Kind: opHashless, Fail: true, Then: then, Skill: "s0", Target: ag, Targets: on}, {Kind: opUninstall, Skill: "s0", Force: true}}
 	}
+	forced := oOp{Kind: opHashless, Fail: true, Then: opEnable, Skill: "s0", Target: ag, Targets: on, Force: true}
+	moveBack := oOp{Kind: opMove, Target: ag}
+	for name, h := range map[string][]oOp{
+		"a pending without its source_hash":                               {released},
+		"a pending without its source_hash after an upgrade":              {released, upstream(2), {Kind: opHashless, Fail: true, Then: opUpgrade, Skill: "s0", Target: ag, Targets: on}},
+		"a record and its pending without their source_hash":              {released, {Kind: opHashless, Then: opDoctor, Skill: "s0", Target: ag, Targets: on}},
+		"a pending without its source_hash and nothing at the old place":  {released, {Kind: opTamperDelete, Target: ag, Skill: "s0", Other: true}},
+		"a pending without its source_hash after a move back":             {moveBack, released},
+		"a pending without its source_hash is all a move back finds left": {moveBack, released, {Kind: opTamperDelete, Target: ag, Skill: "s0"}},
+	} {
+		h = append([]oOp{copies, install("s0"), moveFails}, h...)
+		if strings.Contains(name, "upgrade") {
+			out["copy: "+name+", then enable --force"] = append(h, oOp{Kind: opEnable, Skill: "s0", Targets: on, Force: true})
+			continue
+		}
+		out["copy: "+name+", then enable --force while writes fail"] = append(h, forced)
+	}
 	for _, then := range []opKind{opUpgrade, opDisable, opUninstall, opMove, opDoctor} {
 		out["copy: a record without its source_hash beside a normal one, then "+opNames[then]] = []oOp{copies, install("s0"), install("s1"), upstream(2),
 			{Kind: opHashless, Then: then, Skill: "s0", Target: ag, Targets: on}, {Kind: opUpgrade, Skill: "s1"}, {Kind: opDisable, Skill: "s1", Targets: on},
@@ -115,6 +132,9 @@ func TestOracles_FixedHistoriesKeepTheSixLaws(t *testing.T) {
 					fmt.Fprintf(&b, "  %d. %s\n", j+1, op)
 				}
 				t.Fatalf("failed at step %d:\n%s%s", fail.step+1, b.String(), strings.Join(fail.msgs, "\n"))
+			}
+			if strings.Contains(name, "--force while writes fail") && ran["hashless-forced-pending"] == 0 {
+				t.Errorf("the history did not force a pending without its source_hash: ran %v", ran)
 			}
 			for _, want := range []string{"busy", "save-failure", "hashless", "rollback", "empty-pending", "nest"} {
 				if strings.Contains(name, map[string]string{"busy": "unreadable", "save-failure": "commit 1 ", "hashless": "source_hash", "rollback": "rollback to", "empty-pending": "emptied", "nest": "two junctions"}[want]) &&

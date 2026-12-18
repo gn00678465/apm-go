@@ -53,6 +53,7 @@ const (
 	opSaveFail
 	opHashless
 	opEmptyPending
+	opLastCopy
 	opGroupCreate
 	opGroupDelete
 	opGroupAdd
@@ -71,8 +72,8 @@ var opNames = map[opKind]string{
 	opReinstall: "reinstall-other-source", opMove: "move-skills-dir", opRemoveFail: "remove-failure",
 	opAlias: "skills-dir-through-link", opEditSource: "edit-source-then-install", opNest: "skills-dir-under-a-reserved-place",
 	opLoop: "unrelated-record-loops", opBusy: "content-unreadable", opSaveFail: "state-save-failure", opHashless: "drop-copy-source-hash",
-	opEmptyPending: "pending-place-emptied",
-	opGroupCreate:  "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
+	opEmptyPending: "pending-place-emptied", opLastCopy: "incomplete-copy-forced",
+	opGroupCreate: "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
 	opGroupEnable: "enable-group", opGroupDisable: "disable-group", opInstallGroup: "install-into-group",
 	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config",
 }
@@ -106,6 +107,10 @@ type oOp struct {
 	Skills   []string
 	Edit     string
 	Detected []string
+	Goal     string
+	Broken   string
+	Lost     string
+	Faults   []string
 }
 
 var oAnchors = []string{"entry", "entry", "pending", "object", "link-source", "store"}
@@ -162,13 +167,19 @@ func (o oOp) String() string {
 		s += fmt.Sprintf(" %s moves to its other skills directory and the one it leaves becomes a link to itself, then install %s --target %s (source %d), then both back", o.Target, o.Skill, strings.Join(o.Targets, ","), o.Src)
 	case opEmptyPending:
 		s += fmt.Sprintf(": the new place of a pending move on %s (first from %s on) is emptied, then %s of that skill --target %s (source %d) while writes on %[1]s fail, then the fault is gone and a reconcile runs", o.Target, o.Skill, opNames[o.Then], strings.Join(o.Targets, ","), o.Src)
+	case opLastCopy:
+		s += fmt.Sprintf(" %s (first from %s on): the %s copy lacks SKILL.md, the source_hash of %s is gone, the goal is %s, then enable --force failing at %s", o.Target, o.Skill, o.Broken, o.Lost, o.Goal, strings.Join(o.Faults, ", then at "))
 	case opBusy, opSaveFail, opHashless:
 		what := map[opKind]string{opBusy: "the content of %[1]s's copies apm-go recorded cannot be read", opSaveFail: "commit %[2]d of state.json fails on %[1]s", opHashless: "the source_hash of a copy record on %[1]s is gone"}[o.Kind]
 		s = opNames[o.Kind] + ": " + fmt.Sprintf(what, o.Target, o.N)
 		if o.Kind == opHashless && o.Fail {
 			s += " (a pending one when there is one)"
 		}
-		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then the fault is gone and a reconcile runs", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src)
+		after := "the fault is gone and a reconcile runs"
+		if o.Kind == opHashless && o.Force {
+			after = "the same again once writes on " + o.Target + " no longer fail; both"
+		}
+		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then %s", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src, after)
 		if o.Group != "" {
 			s += fmt.Sprintf(" (group %s, skills %s)", o.Group, strings.Join(o.Skills, ","))
 		}
@@ -241,7 +252,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		{opInstall, 14}, {opEnable, 10}, {opDisable, 10}, {opUpgrade, 8}, {opUpstream, 8}, {opRollback, 7},
 		{opUninstall, 5}, {opGC, 6}, {opDoctor, 8}, {opTamperDelete, 7}, {opTamperUser, 7}, {opSymFail, 5}, {opTargetFail, 5},
 		{opReinstall, 5}, {opMove, 5}, {opRemoveFail, 4}, {opAlias, 4}, {opEditSource, 5}, {opNest, 9}, {opLoop, 3},
-		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4},
+		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4}, {opLastCopy, 4},
 	}
 	total := 0
 	for _, w := range weights {
@@ -258,7 +269,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		}
 		return out
 	}
-	for range steps {
+	for len(h.ops) < steps {
 		n := rng.IntN(total)
 		var k opKind
 		for _, w := range weights {
@@ -322,9 +333,26 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.Targets = []string{op.Target}
 			op.Src = rng.IntN(oSources)
 		case opHashless:
-			op.Then = []opKind{opDisable, opUpgrade, opUninstall, opMove, opEnable, opRollback, opDoctor}[rng.IntN(7)]
+			pick := rng.IntN(10)
+			op.Then = []opKind{opDisable, opUpgrade, opUninstall, opMove, opEnable, opRollback, opDoctor, opEnable, opEnable, opEnable}[pick]
+			op.Force = pick > 6
 			op.Fail = rng.IntN(2) == 0
+			if op.Force {
+				op.Target = "antigravity"
+			}
 			op.Targets = []string{op.Target}
+			if op.Force {
+				h.ops = append(h.ops, oOp{Kind: opSymFail, On: true}, oOp{Kind: opDisable, Skill: op.Skill, Targets: op.Targets},
+					oOp{Kind: opInstall, Skill: op.Skill, Targets: op.Targets}, op)
+				op = oOp{Kind: opSymFail}
+			}
+		case opLastCopy:
+			op.Target = "antigravity"
+			op.Goal, op.Broken, op.Lost = oGoals[rng.IntN(len(oGoals))], oPlaces[rng.IntN(len(oPlaces))], oLostHashes[rng.IntN(len(oLostHashes))]
+			op.Faults = []string{oFaults[rng.IntN(len(oFaults))], oFaults[rng.IntN(len(oFaults))]}
+			on := []string{op.Target}
+			h.ops = append(h.ops, oOp{Kind: opSymFail, On: true}, oOp{Kind: opDisable, Skill: op.Skill, Targets: on}, oOp{Kind: opInstall, Skill: op.Skill, Targets: on}, op)
+			op = oOp{Kind: opSymFail}
 		case opRollback:
 			op.Explicit = rng.IntN(2) == 0
 			op.Keep = rng.IntN(3)
@@ -359,6 +387,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		}
 		h.ops = append(h.ops, op)
 	}
+	h.ops = h.ops[:steps]
 	return h
 }
 
@@ -400,6 +429,10 @@ type oWorld struct {
 	lastGroup                     string
 	lastConfig                    string
 	emptied                       []dKey
+	lost                          []string
+	faulted                       int
+	swapAborts                    bool
+	swapAborted                   bool
 }
 
 type countingFetcher struct {
@@ -423,7 +456,18 @@ var errInjected = errors.New("injected failure: the target directory is locked")
 
 func (f faultProjector) Project(req projector.Request) (projector.Result, error) {
 	if f.w.failing[string(req.Target)] || f.w.pjFailing[string(req.Target)] {
+		f.w.faulted++
 		return projector.Result{}, errInjected
+	}
+	if claim := req.BeforeSwap; f.w.swapAborts && claim != nil {
+		req.BeforeSwap = func(res projector.Result) error {
+			if err := claim(res); err != nil {
+				return err
+			}
+			f.w.swapAborted = true
+			f.w.faulted++
+			return errInjected
+		}
 	}
 	res, err := f.inner.Project(req)
 	if res.Changed {
@@ -441,6 +485,7 @@ func (f faultProjector) Check(req projector.Request) error {
 
 func (f faultProjector) Remove(req projector.Request) (projector.Result, error) {
 	if f.w.failing[string(req.Target)] || f.w.rmFailing[string(req.Target)] {
+		f.w.faulted++
 		return projector.Result{}, errInjected
 	}
 	res, err := f.inner.Remove(req)
@@ -1063,7 +1108,7 @@ func (w *oWorld) editSource(op oOp) error {
 	return w.install(op)
 }
 
-func (w *oWorld) runSUT(op oOp) error {
+func (w *oWorld) command(op oOp) error {
 	id := SkillID(op.Skill)
 	var err error
 	switch op.Kind {
@@ -1325,6 +1370,7 @@ func entryString(e mEntry) string {
 func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string]string, agentsBefore string, fetchesBefore int) []string {
 	var v []string
 	bad := func(format string, args ...any) { v = append(v, fmt.Sprintf(format, args...)) }
+	v, w.lost = append(v, w.lost...), nil
 	if (sutErr != nil) != want.err {
 		bad("reference model: %s returned error %v, the model expects an error: %v", op, sutErr, want.err)
 	}
@@ -1808,8 +1854,8 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 			if err := w.applyEnv(op); err != nil {
 				return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 			}
-		case opBusy, opSaveFail, opHashless, opEmptyPending:
-			if op.Kind == opEmptyPending {
+		case opBusy, opSaveFail, opHashless, opEmptyPending, opLastCopy:
+			if op.Kind == opEmptyPending || op.Kind == opLastCopy || op.Kind == opHashless && op.Force && op.Fail {
 				if msgs := w.leavePending(op, before, agentsBefore, fetches); len(msgs) > 0 {
 					return &oFailure{step: i, msgs: msgs}, i + 1, nil
 				}
@@ -1956,8 +2002,13 @@ func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 			t.Fatal(b.String())
 		}
 	}
+	for _, goal := range oGoals {
+		if histories >= 100 && nests["last-copy-to-"+goal+"-failed-again"] == 0 {
+			t.Errorf("no history failed twice with an incomplete copy on its way to the %s place: %v", goal, nests)
+		}
+	}
 	var kinds []string
-	for k := opInstall; k <= opEmptyPending; k++ {
+	for k := opInstall; k <= opLastCopy; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
 	for _, k := range slices.Sorted(maps.Keys(nests)) {
@@ -2014,6 +2065,8 @@ func (w *oWorld) pickRollback(op *oOp) {
 func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []string, error) {
 	var v []string
 	switch op.Kind {
+	case opLastCopy:
+		return w.runLastCopy(op, nests)
 	case opBusy:
 		s, locks := w.m.lockable(op.Target, op.Skill)
 		then := w.thenOp(op, s)
@@ -2112,7 +2165,11 @@ func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []str
 		w.pjFailing[op.Target], w.m.pjFailing[op.Target] = false, false
 		return then, w.recover(then, want, &v), v, sutErr
 	}
+	if op.Force && op.Fail {
+		w.rmFailing[op.Target], w.m.rmFailing[op.Target] = false, false
+	}
 	s, at, pending := w.m.hashless(op.Target, op.Skill, op.Fail)
+	dropped := s != ""
 	if s == "" {
 		s = op.Skill
 	} else {
@@ -2135,8 +2192,33 @@ func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []str
 	}
 	then := w.thenOp(op, s)
 	w.pickRollback(&then)
+	if !op.Force {
+		sutErr := w.runSUT(then)
+		return then, w.m.apply(then), v, sutErr
+	}
+	then.Force = true
+	w.pjFailing[op.Target], w.m.pjFailing[op.Target] = true, true
 	sutErr := w.runSUT(then)
-	return then, w.m.apply(then), v, sutErr
+	first := w.m.apply(then)
+	if (sutErr != nil) != first.err {
+		v = append(v, fmt.Sprintf("reference model: while writes on %s fail: %s returned error %v, the model expects an error: %v", op.Target, then, sutErr, first.err))
+	}
+	if led, err := w.ledger(); err != nil {
+		v = append(v, fmt.Sprintf("state.json cannot be read while writes fail: %v", err))
+	} else {
+		for _, d := range w.compareModel(led) {
+			v = append(v, "while writes on "+op.Target+" fail: "+d)
+		}
+	}
+	w.pjFailing[op.Target], w.m.pjFailing[op.Target] = false, false
+	sutErr = w.runSUT(then)
+	want := w.m.apply(then)
+	want.fetches += first.fetches
+	want.scope, want.forced = union(first.scope, want.scope), union(first.forced, want.forced)
+	if nests != nil && dropped {
+		nests["hashless-forced-"+map[bool]string{false: "main", true: "pending"}[pending]]++
+	}
+	return then, want, v, sutErr
 }
 
 func (w *oWorld) leavePending(op oOp, before map[string]string, agentsBefore string, fetches int) []string {

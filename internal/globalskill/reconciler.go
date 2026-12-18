@@ -1,14 +1,19 @@
 package globalskill
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -309,7 +314,7 @@ func settlePending(rec SkillProjection) (SkillProjection, error) {
 	switch held, err := holds(rec.pendingRecord()); {
 	case err != nil:
 		return rec, err
-	case held:
+	case held && !rec.pendingRecord().unproven():
 		p := rec.pendingRecord()
 		p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
 		return p, nil
@@ -329,18 +334,89 @@ func settlePending(rec SkillProjection) (SkillProjection, error) {
 	return rec, &projector.ConflictError{Observation: o, Policy: recordedPolicy(rec, false), Reason: "it is neither the projection recorded there nor the one an unfinished move left at " + rec.Pending.TargetPath}
 }
 
-func onlyPending(rec SkillProjection) (*SkillProjection, error) {
+func onlyPending(rec SkillProjection) (*SkillProjection, bool, error) {
 	o, err := projector.Inspect(rec.TargetPath, rec.SourcePath)
 	if err != nil || o.State != projector.Absent {
-		return nil, err
-	}
-	held, err := holds(rec.pendingRecord())
-	if err != nil || !held {
-		return nil, err
+		return nil, false, err
 	}
 	p := rec.pendingRecord()
+	held, err := holds(p)
+	if err != nil {
+		return nil, false, err
+	}
 	p.Status, p.LastError, p.SyncedAt = rec.Status, rec.LastError, rec.SyncedAt
-	return &p, nil
+	return &p, held && !p.unproven(), nil
+}
+
+func (r Reconciler) onlyPendingIsWhole(st State, rec SkillProjection, src string) (bool, error) {
+	main, err := r.whole(st, rec, src)
+	if main {
+		return false, nil
+	}
+	pending, perr := r.whole(st, rec.pendingRecord(), src)
+	if pending || perr != nil {
+		return err == nil, err
+	}
+	return false, nil
+}
+
+func (r Reconciler) whole(st State, rec SkillProjection, src string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(rec.TargetPath, "SKILL.md")); err != nil {
+		return false, unlessMissing(err)
+	}
+	sources := []string{rec.SourcePath, src}
+	for _, rev := range st.Skills[rec.SkillID].Revisions {
+		sources = append(sources, r.Paths.ObjectDir(rec.SkillID, rev.Rev))
+	}
+	var unread error
+	for _, s := range sources {
+		ok, err := holdsTree(rec.TargetPath, s)
+		if ok {
+			return true, nil
+		}
+		unread = errors.Join(unread, err)
+	}
+	if unread != nil || rec.SourceHash == "" {
+		return false, unread
+	}
+	h, err := projector.HashTree(rec.TargetPath)
+	return h == rec.SourceHash, unlessMissing(err)
+}
+
+func holdsTree(dir, source string) (bool, error) {
+	entries, err := projector.ListTree(source)
+	if err != nil || !slices.ContainsFunc(entries, func(e projector.TreeEntry) bool { return e.Rel == "SKILL.md" }) {
+		return false, unlessMissing(err)
+	}
+	for _, e := range append([]projector.TreeEntry{{Abs: source, Dir: true}}, entries...) {
+		p := filepath.Join(dir, filepath.FromSlash(e.Rel))
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() != e.Dir {
+			return false, unlessMissing(err)
+		}
+		if e.Dir {
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Size() != e.Size {
+			return false, nil
+		}
+		want, err := os.ReadFile(e.Abs)
+		if err != nil {
+			return false, err
+		}
+		if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, want) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func unlessMissing(err error) error {
+	var link *archive.SymlinkError
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.As(err, &link) {
+		return nil
+	}
+	return err
 }
 
 func holds(rec SkillProjection) (bool, error) {
@@ -416,16 +492,19 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			return failed(err)
 		}
 	}
+	replacesPending := false
 	if has && rec.Pending != nil && !projector.SameLocation(rec.Pending.TargetPath, path) {
-		moved, err := onlyPending(rec)
-		if err != nil {
+		moved, held, err := onlyPending(rec)
+		switch {
+		case err != nil:
 			return failed(err)
-		}
-		if moved != nil {
+		case held:
 			rec = *moved
 			if err := save(rec); err != nil {
 				return out, true, err
 			}
+		default:
+			replacesPending = force && (moved != nil || projector.SameLocation(rec.TargetPath, path))
 		}
 	}
 	name := cfg.Skills[k.Skill].Name
@@ -468,8 +547,8 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		}
 		return true, nil
 	}
-	if has && rec.Pending != nil {
-		unwritten := false
+	if has && rec.Pending != nil && !replacesPending {
+		keepsPending := false
 		switch {
 		case projector.SameLocation(rec.TargetPath, path):
 			if err := r.projector.Check(request(recordedPolicy(rec, false))); err != nil {
@@ -498,7 +577,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 				if err != nil {
 					return failed(err)
 				}
-				if unwritten = o.State == projector.Absent; unwritten {
+				if keepsPending = force || o.State == projector.Absent; keepsPending {
 					break
 				}
 			}
@@ -515,11 +594,20 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			if err := r.projector.Check(request(projector.NoClobber{})); err != nil {
 				return failed(err)
 			}
-			if _, err := retire(rec.pendingRecord()); err != nil {
+			goes := rec.pendingRecord()
+			if force {
+				if keepsPending, err = r.onlyPendingIsWhole(*st, rec, src); err != nil {
+					return failed(err)
+				}
+				if replacesPending = keepsPending; keepsPending {
+					goes = rec
+				}
+			}
+			if _, err := retire(goes); err != nil {
 				return mark(OutcomeFailed, ProjectionError, err)
 			}
 		}
-		if !unwritten {
+		if !keepsPending {
 			rec.Pending = nil
 			if err := save(rec); err != nil {
 				return out, true, err
@@ -531,19 +619,20 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 	if inPlace {
 		policy = recordedPolicy(rec, false)
 	}
+	claimOf := func(next SkillProjection) SkillProjection {
+		if has && !replacesPending {
+			claim := rec
+			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
+			return claim
+		}
+		next.Status, next.LastError, next.Pending = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it"), rec.Pending
+		return next
+	}
 	claimed := false
 	var claimErr error
 	req := request(policy)
 	req.BeforeSwap = func(res projector.Result) error {
-		next := entry(res)
-		claim := next
-		if has {
-			claim = rec
-			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
-		} else {
-			claim.Status, claim.LastError = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it")
-		}
-		if err := save(claim); err != nil {
+		if err := save(claimOf(entry(res))); err != nil {
 			claimErr = err
 			return err
 		}
@@ -570,16 +659,18 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		return failed(err)
 	}
 	next := entry(res)
-	if !has || inPlace {
+	if !has || inPlace && !replacesPending {
 		return finish(next, res)
 	}
-	moving := rec
-	moving.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
-	if err := save(moving); err != nil {
+	old := rec
+	if replacesPending {
+		old = rec.pendingRecord()
+	}
+	rec = claimOf(next)
+	if err := save(rec); err != nil {
 		return out, true, err
 	}
-	rec = moving
-	if _, err := retire(rec); err != nil {
+	if _, err := retire(old); err != nil {
 		return mark(OutcomeFailed, ProjectionError, err)
 	}
 	res.Changed = true

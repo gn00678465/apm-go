@@ -309,6 +309,7 @@ func (m *model) project(k mKey, force bool) {
 		return
 	}
 	at := m.here(k)
+	newFirst := has && rec.pend && rec.pdir != at.d && rec.dir == at.d && force
 	if has && rec.pend && rec.pdir != at.d && m.disk[dKey{k.t, k.s, rec.dir}].kind == eAbsent {
 		pAt := dKey{k.t, k.s, rec.pdir}
 		pe := m.disk[pAt]
@@ -316,18 +317,21 @@ func (m *model) project(k mKey, force bool) {
 		case m.busy[pAt] && pe.kind == eOurs && pe.mode == "copy" && rec.pmode == "copy":
 			fail(pError)
 			return
-		case matchesRecord(pe, rec.pending()) && !(rec.pnohash && rec.pmode == "copy"):
+		case matchesRecord(pe, rec.pending()) && !rec.pending().unproven():
 			status := rec.status
 			rec = rec.pending()
 			rec.status = status
 			m.recs[k] = rec
+			newFirst = false
+		default:
+			newFirst = force
 		}
 	}
 	if m.failing[k.t] || at.d == dNested {
 		fail(pError)
 		return
 	}
-	if has && rec.pend {
+	if has && rec.pend && !newFirst {
 		unwritten := false
 		switch at.d {
 		case rec.dir:
@@ -349,7 +353,7 @@ func (m *model) project(k mKey, force bool) {
 				fail(st)
 				return
 			}
-			if unwritten = m.disk[at].kind == eAbsent; unwritten {
+			if unwritten = m.disk[at].kind == eAbsent || force; unwritten {
 				break
 			}
 			if m.unproject(k, rec, force) != pOK {
@@ -391,7 +395,18 @@ func (m *model) project(k mKey, force bool) {
 	}
 	m.disk[at] = e
 	next := mRec{dir: at.d, version: ver, mode: e.mode, status: "ok"}
-	if has && !inPlace {
+	if newFirst {
+		left := rec.pending()
+		rec = next
+		rec.pend, rec.pdir, rec.pver, rec.pmode, rec.pnohash = true, left.dir, left.version, left.mode, left.nohash
+		if rec.unproven() {
+			rec.status = "conflict"
+		}
+		if m.unproject(k, left, force) != pOK {
+			fail(pError)
+			return
+		}
+	} else if has && !inPlace {
 		rec.pend, rec.pdir, rec.pver, rec.pmode, rec.pnohash = true, at.d, ver, e.mode, false
 		if m.unproject(k, rec, force) != pOK {
 			fail(pError)
