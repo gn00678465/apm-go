@@ -319,9 +319,9 @@ func enableForce(k globalskill.ProjectionKey) string {
 
 func skillCommand(verb string, skill globalskill.SkillID, flags string) string {
 	if strings.HasPrefix(string(skill), "-") {
-		return fmt.Sprintf("apm-go global %s %s -- %s", verb, flags, skill)
+		return pasteable(slices.Concat([]string{"global", verb}, strings.Fields(flags), []string{"--", string(skill)}))
 	}
-	return fmt.Sprintf("apm-go global %s %s %s", verb, skill, flags)
+	return pasteable(slices.Concat([]string{"global", verb, string(skill)}, strings.Fields(flags)))
 }
 
 func (r globalRun) destinations() (map[globalskill.ProjectionKey]string, bool) {

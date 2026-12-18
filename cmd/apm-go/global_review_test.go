@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,5 +104,85 @@ func TestGlobalConflict_TheHintNamesTheMovedPlaceItWouldReplace(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func (e *groupEnv) pasteHints(out string, want ...string) {
+	e.t.Helper()
+	var got []string
+	for line := range strings.Lines(out) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "apm-go ") {
+			got = append(got, line)
+		}
+	}
+	if !slices.Equal(got, want) {
+		e.t.Fatalf("the output hints at %q, want %q:\n%s", got, want, out)
+	}
+	for _, line := range got {
+		e.mustRun(shellWords(e.t, strings.TrimPrefix(line, "apm-go "))...)
+	}
+}
+
+func TestGlobalConflict_ASkillNamedWithADashAndADotGetsCommandsPowerShellPassesWhole(t *testing.T) {
+	e := newGroupEnv(t, false)
+	e.mustRun("global", "install", e.source("-x.y"), "--target", "antigravity")
+	e.dropHash(tcAntigravity, "-x.y", true, false)
+	out := e.runCode(1, "global", "disable", "--target", "antigravity", "--", "-x.y")
+	e.pasteHints(out, "apm-go global enable --target antigravity --force -- '-x.y'", "apm-go global disable --target antigravity -- '-x.y'")
+	e.assertNoSkill(tcAntigravity, "-x.y")
+
+	e.mustRun("global", "enable", "--target", "antigravity", "--", "-x.y")
+	e.dropHash(tcAntigravity, "-x.y", true, false)
+	e.editTarget(tcAntigravity, func(c *globalskill.TargetConfig) { c.Enabled = false })
+	out = e.runCode(1, "global", "enable", "--target", "antigravity", "--", "-x.y")
+	cmds := e.hints(out, "global enable --target antigravity --force -- -x.y", "global uninstall --force -- -x.y")
+	if !strings.Contains(out, "    apm-go global uninstall --force -- '-x.y'\n") || !strings.Contains(out, "    apm-go global enable --target antigravity --force -- '-x.y'\n") {
+		t.Fatalf("the hints do not quote -x.y, which PowerShell splits into -x and .y:\n%s", out)
+	}
+	e.mustRun(cmds[1]...)
+	e.assertNoSkill(tcAntigravity, "-x.y")
+	if _, ok := e.config().Skills["-x.y"]; ok {
+		t.Error("the hinted uninstall left -x.y in config.yaml")
+	}
+}
+
+func TestGlobalGroup_TheExclusionHintQuotesADashSkill(t *testing.T) {
+	e := newGroupEnv(t, false)
+	e.mustRun("global", "install", e.source("-x.y"), "--target", "claude")
+	e.mustRun("global", "group", "create", "--", "g", "-x.y")
+	e.mustRun("global", "enable", "--group", "g", "--target", "codex")
+	e.mustRun("global", "disable", "--target", "codex", "--", "-x.y")
+	e.mustRun("global", "disable", "--group", "g", "--target", "codex")
+	out := e.mustRun("global", "enable", "--group", "g", "--target", "codex")
+	e.pasteHints(out, "apm-go global enable --target codex -- '-x.y'")
+	e.assertSkill(tcCodex, "-x.y", skillDoc("-x.y", "-x.y one"))
+}
+
+func TestPasteable_SkillHintsQuoteWhatPowerShellSplits(t *testing.T) {
+	for in, want := range map[string]string{
+		"-x.y": "apm-go global enable --target codex --force -- '-x.y'",
+		"-x,y": "apm-go global enable --target codex --force -- '-x,y'",
+		"-x":   "apm-go global enable --target codex --force -- -x",
+		"-x_y": "apm-go global enable --target codex --force -- -x_y",
+		"--x":  "apm-go global enable --target codex --force -- --x",
+		"x.y":  "apm-go global enable x.y --target codex --force",
+	} {
+		if got := enableForce(globalskill.ProjectionKey{Target: tcCodex, Skill: globalskill.SkillID(in)}); got != want {
+			t.Errorf("enableForce(%q) = %s, want %s", in, got, want)
+		}
+	}
+	chars := "aZ09._-"
+	for _, a := range chars {
+		for _, b := range chars {
+			for _, c := range chars {
+				name := string([]rune{a, b, c})
+				if _, err := globalskill.ParseSkillID(name); err != nil {
+					continue
+				}
+				if _, ok := quoteArg(name); !ok {
+					t.Errorf("quoteArg(%q) has no pasteable form, but %q is a valid skill id", name, name)
+				}
+			}
+		}
 	}
 }
