@@ -153,6 +153,7 @@ type batchBefore struct {
 	config, state string
 	disk          map[string]string
 	users         map[string]string
+	objects       []string
 	m             *model
 }
 
@@ -165,7 +166,7 @@ func (w *oWorld) beforeBatch(op oOp) *batchBefore {
 	if op.Kind != opBatchInstall {
 		return nil
 	}
-	return &batchBefore{config: w.rawConfig(), state: w.rawState(), disk: w.targetSnapshot(), users: maps.Clone(w.users), m: w.m.clone()}
+	return &batchBefore{config: w.rawConfig(), state: w.rawState(), disk: w.targetSnapshot(), users: maps.Clone(w.users), objects: objectTree(w.svc.Paths), m: w.m.clone()}
 }
 
 func (w *oWorld) checkBatchLaws(op oOp, b *batchBefore, sutErr error, want mResult, cover map[string]int) []string {
@@ -197,6 +198,9 @@ func (w *oWorld) checkBatchLaws(op oOp, b *batchBefore, sutErr error, want mResu
 			if b.disk[name] != after[name] {
 				bad("12.1", "the refused %s changed %s: %q -> %q", op, name, b.disk[name], after[name])
 			}
+		}
+		if got := objectTree(w.svc.Paths); !slices.Equal(got, b.objects) {
+			bad("12.1", "the refused %s changed objects/: %q, was %q", op, got, b.objects)
 		}
 		return v
 	}

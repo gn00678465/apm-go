@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +28,8 @@ type Service struct {
 	stateSaves   *int
 	commitFault  func() error
 	configFault  func() error
+	stateFault   func() error
+	storeFault   func(SkillID) error
 }
 
 func NewService(home string) (Service, error) {
@@ -83,6 +87,11 @@ func (s Service) locked(fn func(*session) error) (err error) {
 func (s Service) saveState(st State) error {
 	if s.stateSaves != nil {
 		*s.stateSaves++
+	}
+	if s.stateFault != nil {
+		if err := s.stateFault(); err != nil {
+			return err
+		}
 	}
 	return NewStateStore(s.Paths).Save(st)
 }
@@ -307,10 +316,14 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 		return res, fmt.Errorf("source version: %w", err)
 	}
 	pkg, err := s.openPackage(req.Source)
+	defer func() {
+		if rmErr := pkg.close(); rmErr != nil {
+			res.Warnings = append(res.Warnings, rmErr)
+		}
+	}()
 	if err != nil {
 		return res, err
 	}
-	defer pkg.close()
 	picked, notes, err := req.Skills.pick(DiscoverPackageSkills(pkg.res.Dir, req.Source))
 	if err != nil {
 		return res, err
@@ -330,8 +343,10 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 }
 
 type openedPackage struct {
-	res     FetchResult
-	scratch string
+	res       FetchResult
+	scratch   string
+	home      string
+	removeAll func(string) error
 }
 
 func (s Service) openPackage(src Source) (openedPackage, error) {
@@ -356,33 +371,42 @@ func (s Service) openPackage(src Source) (openedPackage, error) {
 	if !ok || f == nil {
 		return openedPackage{}, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
-	var pkg openedPackage
-	if src.Type != SourceLocalCopy {
-		scratch, err := os.MkdirTemp("", "apm-go-global-fetch-")
-		if err != nil {
-			return openedPackage{}, err
-		}
-		pkg.scratch = scratch
-	}
-	res, err := f.Fetch(src, pkg.scratch)
+	pkg := openedPackage{home: s.Home, removeAll: s.removeAll}
+	scratch, err := os.MkdirTemp("", "apm-go-global-fetch-")
 	if err != nil {
-		pkg.close()
-		return openedPackage{}, fmt.Errorf("fetch %s: %w", src.Ref, err)
+		return openedPackage{}, err
+	}
+	pkg.scratch = scratch
+	fetchDir := scratch
+	if src.Type == SourceLocalCopy {
+		fetchDir = ""
+	}
+	res, err := f.Fetch(src, fetchDir)
+	if err != nil {
+		return pkg, fmt.Errorf("fetch %s: %w", src.Ref, err)
 	}
 	pkg.res = res
 	return pkg, nil
 }
 
-func (p openedPackage) close() {
-	if p.scratch != "" {
-		os.RemoveAll(p.scratch)
+func (p openedPackage) close() error {
+	if p.scratch == "" {
+		return nil
 	}
+	removeAll := p.removeAll
+	if removeAll == nil {
+		removeAll = os.RemoveAll
+	}
+	if err := removeAll(p.scratch); err != nil {
+		return &StagingCleanupError{Dir: p.scratch, Err: err}
+	}
+	return nil
 }
 
 func (p openedPackage) items(req InstallRequest, picked []pickedSkill) ([]installItem, error) {
 	var items []installItem
 	by := map[SkillID]string{}
-	for _, c := range picked {
+	for i, c := range picked {
 		src := req.Source
 		src.Subpath = path.Join(req.Source.Subpath, c.Subpath)
 		name := req.Name
@@ -410,6 +434,10 @@ func (p openedPackage) items(req InstallRequest, picked []pickedSkill) ([]instal
 			tree.Dir = dir
 			if src.Type == SourceLocalCopy {
 				tree.ResolvedSource = dir
+				tree.Dir = filepath.Join(p.scratch, strconv.Itoa(i))
+				if err := copyLocalSkill(p.home, src, tree.Dir); err != nil {
+					return nil, err
+				}
 			}
 			it.tree = &tree
 		}
@@ -465,6 +493,20 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 	if err := ss.checkConfig(); err != nil {
 		return err
 	}
+	var u storedObjects
+	if err := ss.store(items, known, res, &u); err != nil {
+		res.Warnings = append(res.Warnings, ss.undo(u)...)
+		return err
+	}
+	if err := ss.saveConfig(); err != nil {
+		return err
+	}
+	var err error
+	res.Reconcile, res.Held, err = ss.reconcileNamed(targets, ids, req.Force, skip...)
+	return err
+}
+
+func (ss *session) store(items []installItem, known []bool, res *InstallResult, u *storedObjects) error {
 	stored := false
 	for i, it := range items {
 		fresh := !known[i] || !ss.ledgerFrom(it.id, it.src)
@@ -479,25 +521,23 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 			res.Skills[i].Rev = ss.st.Skills[it.id].ActiveRev
 			continue
 		}
+		var had map[string]bool
+		if it.src.Type != SourceLocalLink {
+			had = u.before(ss.svc.Paths, it.id)
+		}
 		rev, warnings, err := ss.materialize(it.id, it.src, fresh, it.tree)
 		res.Warnings = append(res.Warnings, warnings...)
+		u.after(ss.svc.Paths, it.id, rev, had)
 		if err != nil {
 			return err
 		}
 		res.Skills[i].Rev, res.Skills[i].Fetched = rev, it.src.Type != SourceLocalLink
 		stored = true
 	}
-	if stored {
-		if err := ss.saveState(); err != nil {
-			return err
-		}
+	if !stored {
+		return nil
 	}
-	if err := ss.saveConfig(); err != nil {
-		return err
-	}
-	var err error
-	res.Reconcile, res.Held, err = ss.reconcileNamed(targets, ids, req.Force, skip...)
-	return err
+	return ss.saveState()
 }
 
 func (ss *session) installTargets(asked []projector.TargetKey, ids []SkillID) (targets []projector.TargetKey, skipped []ProjectionKey, err error) {
@@ -683,11 +723,22 @@ func (ss *session) fetch(id SkillID, src Source) (rev SkillRevision, revision st
 	if err != nil {
 		return rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)
 	}
+	if src.Type == SourceLocalCopy {
+		res.Dir = filepath.Join(scratch, "skill")
+		if err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {
+			return rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)
+		}
+	}
 	rev, revision, warnings, err = ss.ingest(id, res)
 	return rev, revision, res, warnings, err
 }
 
 func (ss *session) ingest(id SkillID, res FetchResult) (rev SkillRevision, revision string, warnings []error, err error) {
+	if ss.svc.storeFault != nil {
+		if err := ss.svc.storeFault(id); err != nil {
+			return rev, "", nil, fmt.Errorf("store skill %s: %w", id, err)
+		}
+	}
 	digest, err := NewObjectStore(ss.svc.Paths).Ingest(id, res.Dir)
 	if err != nil {
 		var cleanup *StagingCleanupError
