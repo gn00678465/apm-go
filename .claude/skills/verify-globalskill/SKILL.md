@@ -151,6 +151,12 @@ The suite was shown to fail on each of these changes, and to pass once they were
 | batch-install-ignores-unknown-skill | `pick` skips an unknown `--skill` value and installs the others | `install_select.go`, `pick` | `Law 12` (`12.1 ... installed, it has to be refused (unknown)`) |
 | batch-install-force-touches-unrelated | a batch reconciles `Scope{Targets: ...}` with `force`, not the keys it names | `service.go`, `session.install` | `Law 12` (`12.4 ... replaced the user's entry`) |
 | batch-install-allows-name-with-multi-skill | `global install` takes `--name` with more than one `--skill` | `cmd/apm-go/global_install.go`, `runGlobalInstall` | `Law 12` in `TestGlobalInstallSkill_UsageErrorsComeFirst` (`12.1 --name with several --skill has to be a usage error before the fetch`) |
+| batch-install-keeps-stored-objects | a batch whose later skill fails to store keeps the objects the call stored before it | `service.go`, `session.install` | `TestInstall_AFailedStoreTakesBackTheObjectsOfTheCall` (`objects/ holds ...`) |
+| local-copy-stores-from-the-live-tree | a `local-copy` skill is stored from the package directory as it is at the store, not from the copy made through the package root | `service.go`, `openedPackage.items` and `session.fetch` | `TestInstall_LocalCopyStoresOnlyWhatIsInThePackage` and `TestUpgrade_LocalCopyStoresOnlyWhatIsInThePackage` (`... holds "outside"`) |
+| empty-name-is-no-name | `global install --name=` counts as no `--name` | `cmd/apm-go/global_install.go`, `runGlobalInstall` | `Law 12` in `TestGlobalInstallSkill_UsageErrorsComeFirst` (`12.1 --name with several --skill ...`) |
+| empty-target-is-the-default | `global install --target=` installs on the default targets | `cmd/apm-go/global_install.go`, `runGlobalInstall` | `TestGlobalInstallSkill_UsageErrorsComeFirst` (`--target: name at least one target`) |
+| scratch-cleanup-error-dropped | a scratch directory of `Install` that cannot be removed gives no warning | `service.go`, `openedPackage.close` | `TestInstall_AScratchThatStaysIsAWarning` |
+| root-namesake-is-plain-ambiguity | `--skill X` beside a root skill `X` and a directory `X/` prints the ambiguity of §10.10 with the example `--skill X` | `install_select.go`, `errAmbiguous` | `TestSkillSelection_Pick` and `TestGlobalInstallSkill_DefaultsAndSelectionErrors` (`the root and its namesake directory`) |
 
 `scripts/mutants.py` writes each change as an overlay, from the worktree it is run in, so a row that no longer applies fails there and names the row:
 
@@ -159,7 +165,7 @@ python .claude/skills/verify-globalskill/scripts/mutants.py <out dir>
 go test -count=1 -overlay <out dir>/<name>/overlay.json -run TestOracles ./internal/globalskill/
 ```
 
-Each must fail with its expected line and the suite must pass again without the overlay. The row `batch-install-allows-name-with-multi-skill` changes the command layer, which the Oracles do not call: run it with `-run TestGlobalInstallSkill_UsageErrorsComeFirst ./cmd/apm-go/`. The seven rows from `save-trusts-status` to `unproven-main-partial` name a regression test rather than a line of the suite: run them with `-run TestRegression` in place of `-run TestOracles`, because the histories never change a record `Load` degraded before it is saved nor give a registry source a `version`.
+Each must fail with its expected line and the suite must pass again without the overlay. The rows `batch-install-allows-name-with-multi-skill`, `empty-name-is-no-name` and `empty-target-is-the-default` change the command layer, which the Oracles do not call: run them with `-run TestGlobalInstallSkill_UsageErrorsComeFirst ./cmd/apm-go/`. The four other rows from `batch-install-keeps-stored-objects` on name the tests in their last column, which the histories do not reach (a store that fails, a package changed while it is installed, a scratch directory that stays, a root skill beside a directory of its name): run each with `-run` and those tests, `root-namesake-is-plain-ambiguity` in both packages. The seven rows from `save-trusts-status` to `unproven-main-partial` name a regression test rather than a line of the suite: run them with `-run TestRegression` in place of `-run TestOracles`, because the histories never change a record `Load` degraded before it is saved nor give a registry source a `version`.
 
 ## Sync record
 
