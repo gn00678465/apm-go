@@ -310,6 +310,7 @@ func TestGlobalDeprecation_UsageErrorsPrintNoNotice(t *testing.T) {
 		{[]string{"update", "--group", "g", "-g", "demo"}, "Error: unknown flag: --group\n"},
 		{[]string{"update", "-g", "demo", "--group", "g"}, "Error: unknown flag: --group\n"},
 		{[]string{"update", "-g", "demo", "--group"}, "Error: unknown flag: --group\n"},
+		{[]string{"update", "--group", "g", "-g", "--dry-run", "demo"}, "Error: --dry-run cannot be used with --global; to check for updates without installing them, run 'apm-go global upgrade --check <id>' with an id 'apm-go global list' prints, or 'apm-go global upgrade --check --all'\n"},
 		{[]string{"uninstall", "--xyz", "-g", "demo"}, "Error: unknown flag: --xyz\n"},
 		{[]string{"uninstall", "-g", "demo", "--xyz"}, "Error: unknown flag: --xyz\n"},
 		{[]string{"uninstall", "--group", "-g", "demo"}, "Error: unknown flag: --group\n"},
