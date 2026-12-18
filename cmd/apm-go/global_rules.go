@@ -73,11 +73,13 @@ func upgradeCheckHint(args []string) string {
 		return "apm-go global upgrade --check --all"
 	case len(args) == 1:
 		if id, err := globalskill.ParseSkillID(args[0]); err == nil {
-			return "apm-go global upgrade --check " + string(id)
+			return orGeneric(pasteable(slices.Concat([]string{"global", "upgrade", "--check"}, afterDash([]string{string(id)}))), genericUpgradeCheckHint)
 		}
 	}
-	return "apm-go global upgrade --check <id>' with an id 'apm-go global list' prints, or 'apm-go global upgrade --check --all"
+	return genericUpgradeCheckHint
 }
+
+const genericUpgradeCheckHint = "apm-go global upgrade --check <id>' with an id 'apm-go global list' prints, or 'apm-go global upgrade --check --all"
 
 func bridgeRequested(cmd *cobra.Command) bool {
 	f := cmd.Flags().Lookup("global")
@@ -122,7 +124,7 @@ type rawFlagScan struct {
 	groupSet bool
 }
 
-func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
+func scanRawFlags(fs *pflag.FlagSet, raw []string, groupValue bool) rawFlagScan {
 	var r rawFlagScan
 	take := func(f *pflag.Flag, value string) {
 		r.names = append(r.names, f.Name)
@@ -139,9 +141,9 @@ func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
 		case strings.HasPrefix(a, "--"):
 			name, value, hasValue := strings.Cut(a[2:], "=")
 			f := fs.Lookup(name)
-			if f == nil && name == "group" {
+			if f == nil && name == "group" && groupValue {
 				r.groupSet = true
-				if !hasValue && i+1 < len(raw) {
+				if !hasValue && i+1 < len(raw) && !strings.HasPrefix(raw[i+1], "-") {
 					i++
 					value = raw[i]
 				}
@@ -192,7 +194,7 @@ func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
 func bridgeFlagErrors(cmd *cobra.Command) {
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		raw, _ := c.Context().Value(rawArgsKey{}).([]string)
-		r := scanRawFlags(c.Flags(), raw)
+		r := scanRawFlags(c.Flags(), raw, c.Name() == "install")
 		if !r.global {
 			return err
 		}

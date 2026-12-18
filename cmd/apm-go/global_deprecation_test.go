@@ -199,10 +199,11 @@ func TestGlobalDeprecation_InstallNotice(t *testing.T) {
 		{"no skill there", none, []string{"install", "-g", "./missing dir"}, 1, "apm-go global install './missing dir'"},
 		{"marketplace reference", none, []string{"install", "-g", "plugin@market"}, 1, "apm-go global install plugin@market"},
 		{"leading dash", none, []string{"install", "-g", "--", "-x"}, 1, "apm-go global install -- -x"},
+		{"leading dash and a colon", none, []string{"install", "-g", "--", "-a:b"}, 1, "apm-go global install -- '-a:b'"},
 		{"a quote cannot be pasted", none, []string{"install", "-g", `a"b`}, 1, "apm-go global install <pkg>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.hint == genericInstallHint {
+			if tc.hint == "apm-go global install <pkg>" {
 				assertGenericNotice(t, tc)
 				return
 			}
@@ -265,10 +266,10 @@ func TestGlobalDeprecation_UnresolvedArgsGetTheGenericNotice(t *testing.T) {
 		hint string
 		want string
 	}{
-		{[]string{"update", "-g", "nothing-like-this"}, genericUpgradeHint, " x nothing-like-this is not an installed global skill; run 'apm-go global list' to see them\n"},
-		{[]string{"update", "-g", "./demo"}, genericUpgradeHint, " x ./demo matches 2 global skills: demo, demo-copy; name one of them by its skill id\n"},
-		{[]string{"uninstall", "-g", "nothing-like-this"}, genericUninstallHint, " x nothing-like-this is not an installed global skill; run 'apm-go global list' to see them\n"},
-		{[]string{"uninstall", "-g", "./demo"}, genericUninstallHint, " x ./demo matches 2 global skills: demo, demo-copy; name one of them by its skill id\n"},
+		{[]string{"update", "-g", "nothing-like-this"}, "apm-go global upgrade <skill...>", " x nothing-like-this is not an installed global skill; run 'apm-go global list' to see them\n"},
+		{[]string{"update", "-g", "./demo"}, "apm-go global upgrade <skill...>", " x ./demo matches 2 global skills: demo, demo-copy; name one of them by its skill id\n"},
+		{[]string{"uninstall", "-g", "nothing-like-this"}, "apm-go global uninstall <skill>", " x nothing-like-this is not an installed global skill; run 'apm-go global list' to see them\n"},
+		{[]string{"uninstall", "-g", "./demo"}, "apm-go global uninstall <skill>", " x ./demo matches 2 global skills: demo, demo-copy; name one of them by its skill id\n"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			e := newGlobalEnv(t)
@@ -300,10 +301,25 @@ func TestGlobalDeprecation_UsageErrorsPrintNoNotice(t *testing.T) {
 		{[]string{"install", "-g", "./demo", "--dev"}, "Error: --dev cannot be used with --global\n"},
 		{[]string{"install", "-g", "./demo", "--target", "bogus"}, "Error: --target: unknown target \"bogus\": want one of claude, codex, antigravity\n"},
 		{[]string{"install", "-g", "  "}, "Error: name a source\n"},
-		{[]string{"install", "-g", "--mcp", "srv"}, "Error: --mcp cannot be used with --global: " + phase2Hint + "; nothing was changed\n"},
+		{[]string{"install", "-g", "--mcp", "srv"}, "Error: --mcp cannot be used with --global: global installs take skills only in Phase 1; agents, rules, prompts, hooks and MCP servers are planned for Phase 2; nothing was changed\n"},
 		{[]string{"update", "-g", "demo", "demo"}, "Error: update --global takes at most one skill or source, got 2\n"},
 		{[]string{"update", "-g", "--dry-run"}, "Error: --dry-run cannot be used with --global; to check for updates without installing them, run 'apm-go global upgrade --check --all'\n"},
 		{[]string{"update", "--global", "--xyz"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"update", "--xyz", "-g", "demo"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"update", "--group", "-g", "demo"}, "Error: unknown flag: --group\n"},
+		{[]string{"update", "--group", "g", "-g", "demo"}, "Error: unknown flag: --group\n"},
+		{[]string{"update", "-g", "demo", "--group", "g"}, "Error: unknown flag: --group\n"},
+		{[]string{"update", "-g", "demo", "--group"}, "Error: unknown flag: --group\n"},
+		{[]string{"uninstall", "--xyz", "-g", "demo"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"uninstall", "-g", "demo", "--xyz"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"uninstall", "--group", "-g", "demo"}, "Error: unknown flag: --group\n"},
+		{[]string{"uninstall", "--group", "g", "-g", "demo"}, "Error: unknown flag: --group\n"},
+		{[]string{"uninstall", "-g", "demo", "--group", "g"}, "Error: unknown flag: --group\n"},
+		{[]string{"install", "--xyz", "-g", "./demo"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"install", "-g", "./demo", "--xyz"}, "Error: unknown flag: --xyz\n"},
+		{[]string{"install", "--group", "-g", "./demo"}, "Error: --group cannot be used with --global; use 'apm-go global install <pkg> --group <g>' instead\n"},
+		{[]string{"install", "--group", "g", "-g", "./demo"}, "Error: --group cannot be used with --global; use 'apm-go global install ./demo --group g' instead\n"},
+		{[]string{"install", "-g", "./demo", "--group", "g"}, "Error: --group cannot be used with --global; use 'apm-go global install ./demo --group g' instead\n"},
 		{[]string{"uninstall", "-g"}, "Error: uninstall --global takes exactly one skill or source, got 0\n"},
 		{[]string{"uninstall", "-g", "demo", "--dry-run"}, "Error: --dry-run cannot be used with --global\n"},
 		{[]string{"uninstall", "-g", "demo", "demo"}, "Error: uninstall --global takes exactly one skill or source, got 2\n"},
@@ -338,9 +354,10 @@ func TestGlobalDeprecation_InstallGroupNamesTheGlobalCommand(t *testing.T) {
 		{[]string{"install", "-g", "./my pkgs/demo", "--group", "g"}, "apm-go global install './my pkgs/demo' --group g"},
 		{[]string{"install", "--group=g", "--global", "./my pkgs/demo"}, "apm-go global install './my pkgs/demo' --group g"},
 		{[]string{"install", "-g", "--group", "g", "--", "-x"}, "apm-go global install --group g -- -x"},
-		{[]string{"install", "-g", "./a", "./b", "--group", "g"}, genericGroupHint},
-		{[]string{"install", "-g", "./my pkgs/demo", "--group"}, genericGroupHint},
-		{[]string{"install", "-g", `a"b`, "--group", "g"}, genericGroupHint},
+		{[]string{"install", "-g", "--group", "g", "--", "-a:b"}, "apm-go global install --group g -- '-a:b'"},
+		{[]string{"install", "-g", "./a", "./b", "--group", "g"}, "apm-go global install <pkg> --group <g>"},
+		{[]string{"install", "-g", "./my pkgs/demo", "--group"}, "apm-go global install <pkg> --group <g>"},
+		{[]string{"install", "-g", `a"b`, "--group", "g"}, "apm-go global install <pkg> --group <g>"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			base := t.TempDir()
@@ -359,7 +376,13 @@ func TestGlobalDeprecation_InstallGroupNamesTheGlobalCommand(t *testing.T) {
 				t.Errorf("stderr =\n%s\nwant\n%s", errOut, want)
 			}
 			sameTree(t, strings.Join(tc.args, " "), homeTree(e), before)
-			if tc.hint == genericGroupHint || strings.Contains(tc.hint, "-x") {
+			if tc.hint == "apm-go global install <pkg> --group <g>" {
+				return
+			}
+			if strings.Contains(tc.hint, " -- ") {
+				if out, errOut, code := e.run(splitHint(t, tc.hint)...); code != 1 {
+					t.Errorf("the hint %q exits %d, want 1: it names a source that is not one\nstdout:\n%s\nstderr:\n%s", tc.hint, code, out, errOut)
+				}
 				return
 			}
 			e.mustRun(splitHint(t, tc.hint)...)
@@ -378,18 +401,21 @@ func TestGlobalDeprecation_HintsQuoteOrFallBack(t *testing.T) {
 		{installHint("./my pkgs/demo"), "apm-go global install './my pkgs/demo'"},
 		{installHint("-x"), "apm-go global install -- -x"},
 		{installHint("-x.y"), "apm-go global install -- '-x.y'"},
-		{installHint(`a"b`), genericInstallHint},
-		{installHint("--%"), genericInstallHint},
-		{upgradeHint(nil), genericUpgradeHint},
+		{installHint("-a:b"), "apm-go global install -- '-a:b'"},
+		{installHint(`a"b`), "apm-go global install <pkg>"},
+		{installHint("--%"), "apm-go global install <pkg>"},
+		{upgradeHint(nil), "apm-go global upgrade <skill...>"},
 		{upgradeHint([]globalskill.SkillID{"b", "a"}), "apm-go global upgrade b a"},
 		{upgradeHint([]globalskill.SkillID{"a", "-b"}), "apm-go global upgrade -- a -b"},
 		{uninstallHint([]globalskill.SkillID{"demo"}), "apm-go global uninstall demo"},
 		{uninstallHint([]globalskill.SkillID{"-d.x"}), "apm-go global uninstall -- '-d.x'"},
-		{uninstallHint([]globalskill.SkillID{"a", "b"}), genericUninstallHint},
-		{uninstallHint(nil), genericUninstallHint},
+		{uninstallHint([]globalskill.SkillID{"a", "b"}), "apm-go global uninstall <skill>"},
+		{uninstallHint(nil), "apm-go global uninstall <skill>"},
 		{groupHint([]string{"./a b"}, "my g"), "apm-go global install './a b' --group 'my g'"},
-		{groupHint([]string{"x"}, ""), genericGroupHint},
-		{groupHint(nil, "g"), genericGroupHint},
+		{groupHint([]string{"-a:b"}, "g"), "apm-go global install --group g -- '-a:b'"},
+		{groupHint([]string{"./x"}, "-g.x"), "apm-go global install ./x --group '-g.x'"},
+		{groupHint([]string{"x"}, ""), "apm-go global install <pkg> --group <g>"},
+		{groupHint(nil, "g"), "apm-go global install <pkg> --group <g>"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("hint = %q, want %q", tc.got, tc.want)
@@ -409,6 +435,39 @@ func TestGlobalDeprecation_HelpMarksTheFlag(t *testing.T) {
 			line := regexp.MustCompile(`(?m)^  -g, --global +` + regexp.QuoteMeta(usage) + `$`)
 			if !line.MatchString(out) {
 				t.Errorf("%s --help has no line for -g ending in the deprecation\n%s", cmd, out)
+			}
+		})
+	}
+}
+
+func TestGlobalDeprecation_DryRunHintRunsAsPrinted(t *testing.T) {
+	const prefix = "Error: --dry-run cannot be used with --global; to check for updates without installing them, run '"
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"update", "-g", "--dry-run", "--", "-dash"}, "apm-go global upgrade --check -- -dash"},
+		{[]string{"update", "--xyz", "-g", "--dry-run", "--", "-dash"}, "apm-go global upgrade --check -- -dash"},
+		{[]string{"update", "-g", "--dry-run", "demo"}, "apm-go global upgrade --check demo"},
+		{[]string{"update", "--xyz", "-g", "--dry-run", "demo"}, "apm-go global upgrade --check demo"},
+		{[]string{"update", "--xyz", "-g", "--dry-run"}, "apm-go global upgrade --check --all"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			base := t.TempDir()
+			t.Chdir(base)
+			e := newGlobalEnv(t)
+			installed("-dash=dash", "demo=demo")(e, base)
+			before := homeTree(e)
+			out, errOut, code := e.run(tc.args...)
+			if code != 2 || out != "" {
+				t.Fatalf("exit %d, want 2\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+			}
+			if want := prefix + tc.hint + "'\n"; !strings.HasSuffix(errOut, want) {
+				t.Fatalf("stderr =\n%s\nwant it to end with\n%s", errOut, want)
+			}
+			sameTree(t, strings.Join(tc.args, " "), homeTree(e), before)
+			if hout, herr, hcode := e.run(splitHint(t, tc.hint)...); hcode != 0 {
+				t.Errorf("the hint %q exits %d, want 0\nstdout:\n%s\nstderr:\n%s", tc.hint, hcode, hout, herr)
 			}
 		})
 	}
