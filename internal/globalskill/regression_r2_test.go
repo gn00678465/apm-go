@@ -445,7 +445,7 @@ func TestRegression_A2R1_ARegistryVersionPicksTheHighestMatch(t *testing.T) {
 			e := newSvcEnv(t, true)
 			src := Source{Type: SourceRegistry, Ref: reg.ref(), Version: tt.version}
 			res := e.install(t, src, "demo", projector.TargetClaude)
-			if got := readTree(t, e.svc.Paths.ObjectDir("demo", res.Rev))["SKILL.md"]; got != "v"+tt.want+"\n" {
+			if got := readTree(t, e.svc.Paths.ObjectDir("demo", res.Skills[0].Rev))["SKILL.md"]; got != "v"+tt.want+"\n" {
 				t.Errorf("install fetched %q, want v%s", got, tt.want)
 			}
 			if got := e.config(t).Skills["demo"].Source.Version; got != tt.version {

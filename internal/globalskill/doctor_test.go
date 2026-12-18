@@ -150,7 +150,7 @@ func TestDoctor_FixRelinksADanglingRecordedLink(t *testing.T) {
 		t.Skip("needs symlinks")
 	}
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	env.fail[projector.TargetClaude] = errors.New("injected")
 	upgradeTo(t, env, src, "v2")
 	delete(env.fail, projector.TargetClaude)

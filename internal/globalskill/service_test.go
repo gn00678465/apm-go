@@ -18,15 +18,15 @@ func TestInstall_LocalCopyStoresAnObjectAndRecordsTheDriverSource(t *testing.T) 
 	files := map[string]string{"SKILL.md": "demo\n", "ref/a.md": "a"}
 	src := env.skillDir(t, "demo", files)
 	res := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetAntigravity)
-	if res.ID != "demo" || !res.Fetched {
+	if res.Skills[0].ID != "demo" || !res.Skills[0].Fetched {
 		t.Fatalf("Install = %+v", res)
 	}
-	obj := env.svc.Paths.ObjectDir("demo", res.Rev)
+	obj := env.svc.Paths.ObjectDir("demo", res.Skills[0].Rev)
 	if got := readTree(t, obj); !reflect.DeepEqual(got, map[string]string{"SKILL.md": "demo\n", "ref/": "", "ref/a.md": "a"}) {
 		t.Errorf("object holds %v", got)
 	}
 	st := env.state(t)
-	if st.Skills["demo"].ActiveRev != res.Rev || !slices.ContainsFunc(st.Skills["demo"].Revisions, func(r SkillRevision) bool { return r.Rev == res.Rev }) {
+	if st.Skills["demo"].ActiveRev != res.Skills[0].Rev || !slices.ContainsFunc(st.Skills["demo"].Revisions, func(r SkillRevision) bool { return r.Rev == res.Skills[0].Rev }) {
 		t.Errorf("skill state = %+v", st.Skills["demo"])
 	}
 	sources := map[projector.TargetKey]string{}
@@ -71,10 +71,10 @@ func TestInstall_GitRemovesDotGitAndRecordsTheCommit(t *testing.T) {
 	repo := filepath.Join(env.src, "repo")
 	commit := gitRepo(t, repo, map[string]string{"skills/demo/SKILL.md": "git demo\n", "README.md": "r"})
 	res := env.install(t, Source{Type: SourceGit, Ref: repo, Subpath: "skills/demo"}, "", projector.TargetCodex)
-	if res.ID != "demo" {
-		t.Fatalf("name = %s", res.ID)
+	if res.Skills[0].ID != "demo" {
+		t.Fatalf("name = %s", res.Skills[0].ID)
 	}
-	got := readTree(t, env.svc.Paths.ObjectDir("demo", res.Rev))
+	got := readTree(t, env.svc.Paths.ObjectDir("demo", res.Skills[0].Rev))
 	if !reflect.DeepEqual(got, map[string]string{"SKILL.md": "git demo\n"}) {
 		t.Errorf("object holds %v", got)
 	}
@@ -93,7 +93,7 @@ func TestInstall_RegistryVerifiesAndExtractsTheNewestVersion(t *testing.T) {
 	reg.publish(t, "1.2.0", map[string]string{"SKILL.md": "old\n"})
 	reg.publish(t, "1.10.0", map[string]string{"SKILL.md": "new\n", "docs/x.md": "x"})
 	res := env.install(t, Source{Type: SourceRegistry, Ref: reg.ref()}, "demo", projector.TargetClaude)
-	if got := readTree(t, env.svc.Paths.ObjectDir("demo", res.Rev)); got["SKILL.md"] != "new\n" || got["docs/x.md"] != "x" {
+	if got := readTree(t, env.svc.Paths.ObjectDir("demo", res.Skills[0].Rev)); got["SKILL.md"] != "new\n" || got["docs/x.md"] != "x" {
 		t.Errorf("object holds %v", got)
 	}
 	sk := env.state(t).Skills["demo"]
@@ -130,8 +130,8 @@ func TestInstall_DefaultTargetsAreTheInstalledOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(res.Targets, []projector.TargetKey{projector.TargetCodex}) {
-		t.Errorf("targets = %v, want codex", res.Targets)
+	if !reflect.DeepEqual(res.Skills[0].Targets, []projector.TargetKey{projector.TargetCodex}) {
+		t.Errorf("targets = %v, want codex", res.Skills[0].Targets)
 	}
 }
 
@@ -184,8 +184,8 @@ func TestUpgrade_WritesANewObjectAndLeavesTheOldOneAsItWas(t *testing.T) {
 	env := newSvcEnv(t, true)
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "a1\n"})
 	b := env.skillDir(t, "b", map[string]string{"SKILL.md": "b1\n"})
-	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "", projector.TargetClaude, projector.TargetCodex).Rev
-	rb := env.install(t, Source{Type: SourceLocalCopy, Ref: b}, "", projector.TargetClaude).Rev
+	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "", projector.TargetClaude, projector.TargetCodex).Skills[0].Rev
+	rb := env.install(t, Source{Type: SourceLocalCopy, Ref: b}, "", projector.TargetClaude).Skills[0].Rev
 	oldA := homeSnapshot(env.svc.Paths.ObjectDir("a", ra))
 	writeTree(t, a, map[string]string{"SKILL.md": "a2\n"})
 	writeTree(t, b, map[string]string{"SKILL.md": "b2\n"})
@@ -214,7 +214,7 @@ func TestUpgrade_FailedFetchRecordsTheErrorAndKeepsTheSkill(t *testing.T) {
 	env := newSvcEnv(t, true)
 	repo := filepath.Join(env.src, "demo")
 	gitRepo(t, repo, map[string]string{"SKILL.md": "v1\n"})
-	rev := env.install(t, Source{Type: SourceGit, Ref: repo}, "", projector.TargetClaude).Rev
+	rev := env.install(t, Source{Type: SourceGit, Ref: repo}, "", projector.TargetClaude).Skills[0].Rev
 	if err := os.RemoveAll(repo); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestUpgrade_FailedFetchRecordsTheErrorAndKeepsTheSkill(t *testing.T) {
 func TestRollback_SwitchesEveryTargetBackWithoutFetching(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity).Skills[0].Rev
 	writeTree(t, src, map[string]string{"SKILL.md": "v2\n"})
 	up, err := env.svc.Upgrade(UpgradeRequest{Skills: []SkillID{"demo"}})
 	if err != nil {
@@ -269,7 +269,7 @@ func TestRollback_SwitchesEveryTargetBackWithoutFetching(t *testing.T) {
 func TestRollback_SkipsARevisionNoLongerInTheStore(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	var revs []projector.Digest
 	for _, body := range []string{"v2\n", "v3\n"} {
 		writeTree(t, src, map[string]string{"SKILL.md": body})
@@ -355,7 +355,7 @@ func TestUninstall_RemovesEveryProjectionThenCollects(t *testing.T) {
 func TestUninstall_FailedCollectionIsOnlyAWarning(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "x"})
-	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	locked := errors.New("The process cannot access the file because it is being used by another process.")
 	env.svc.rename = func(from, to string) error { return locked }
 	res, err := env.svc.Uninstall("demo", false)

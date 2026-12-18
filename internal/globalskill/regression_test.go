@@ -58,8 +58,8 @@ func TestRegression_R1_ReinstallFromAnotherSourceAfterAFailedUninstall(t *testin
 		t.Fatal(err)
 	}
 	r := env.install(t, Source{Type: SourceLocalCopy, Ref: b}, "demo", projector.TargetClaude)
-	if got := readSkill(t, env.target(projector.TargetClaude, "demo")); got != "B" || !r.Fetched {
-		t.Errorf("the reinstall from b deployed %q (fetched %v), want B", got, r.Fetched)
+	if got := readSkill(t, env.target(projector.TargetClaude, "demo")); got != "B" || !r.Skills[0].Fetched {
+		t.Errorf("the reinstall from b deployed %q (fetched %v), want B", got, r.Skills[0].Fetched)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestRegression_R2_AnAliasOfTheSkillsDirectoryIsNoMove(t *testing.T) {
 func TestRegression_R2_ANewPlaceBelowTheOldLinkIsRefused(t *testing.T) {
 	env := newSvcEnv(t, true)
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
-	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Rev
+	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 	old := env.target(projector.TargetClaude, "demo")
 	setOverride(t, env, projector.TargetClaude, filepath.Join(old, "sub"))
 	rep, err := env.svc.Reconcile(Scope{}, false)
@@ -151,7 +151,7 @@ func TestRegression_R2_InstallOfTheConfiguredSourceFetchesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := env.install(t, sk.Source, "demo", projector.TargetClaude)
-	if !r.Fetched {
+	if !r.Skills[0].Fetched {
 		t.Error("install of the configured source b reused the object of a")
 	}
 	if got := readSkill(t, env.target(projector.TargetClaude, "demo")); got != "B" {
@@ -390,8 +390,8 @@ func TestRegression_R3_ALedgerWithoutItsSourceIsFetchedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range []bool{true, false} {
-		if r := env.install(t, src, "demo", projector.TargetClaude); r.Fetched != want {
-			t.Errorf("install %d fetched %v, want %v", i, r.Fetched, want)
+		if r := env.install(t, src, "demo", projector.TargetClaude); r.Skills[0].Fetched != want {
+			t.Errorf("install %d fetched %v, want %v", i, r.Skills[0].Fetched, want)
 		}
 	}
 }
@@ -562,7 +562,7 @@ func TestRegression_R4_ADestinationIntoTheStoreIsRefused(t *testing.T) {
 		t.Run(c, func(t *testing.T) {
 			env := newSvcEnv(t, true)
 			a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
-			rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Rev
+			rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 			root := env.svc.Paths.Root()
 			obj := env.svc.Paths.ObjectDir("demo", rev)
 			alias := filepath.Join(env.home, "alias")

@@ -25,6 +25,7 @@ type Service struct {
 	removeAll    func(path string) error
 	stateSaves   *int
 	commitFault  func() error
+	configFault  func() error
 }
 
 func NewService(home string) (Service, error) {
@@ -97,7 +98,14 @@ func (s Service) commit(st State) error {
 
 func (ss *session) saveState() error { return ss.svc.saveState(ss.st) }
 
-func (ss *session) saveConfig() error { return NewConfigStore(ss.svc.Paths).Save(ss.cfg) }
+func (ss *session) saveConfig() error {
+	if ss.svc.configFault != nil {
+		if err := ss.svc.configFault(); err != nil {
+			return err
+		}
+	}
+	return NewConfigStore(ss.svc.Paths).Save(ss.cfg)
+}
 
 func (ss *session) checkConfig() error {
 	if err := ss.cfg.Validate(); err != nil {
@@ -169,13 +177,15 @@ type HeldEntry struct {
 	SkillDisabled  bool
 }
 
-func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, force bool) (rep ReconcileReport, held []HeldEntry, err error) {
+func (ss *session) reconcileNamed(targets []projector.TargetKey, ids []SkillID, force bool, skip ...ProjectionKey) (rep ReconcileReport, held []HeldEntry, err error) {
 	desired := ss.policy().Desired(ss.cfg)
 	var deployed, outside []ProjectionKey
 	for _, k := range keysOf(targets, ids) {
-		if desired[k] {
+		switch {
+		case slices.Contains(skip, k):
+		case desired[k]:
 			deployed = append(deployed, k)
-		} else {
+		default:
 			outside = append(outside, k)
 		}
 	}
@@ -239,18 +249,26 @@ func (s Service) Reconcile(scope Scope, force bool) (rep ReconcileReport, err er
 
 type InstallRequest struct {
 	Source  Source
+	Skills  SkillSelection
 	Name    string
 	Targets []projector.TargetKey
 	Group   GroupID
 	Tags    []string
 	Force   bool
+	Notes   func(root string) []string
 }
 
-type InstallResult struct {
+type InstalledSkill struct {
 	ID      SkillID
+	Source  Source
 	Rev     projector.Digest
 	Fetched bool
 	Targets []projector.TargetKey
+}
+
+type InstallResult struct {
+	Skills []InstalledSkill
+	Notes  []string
 	Handover
 	Restored  []KeySource
 	Reconcile ReconcileReport
@@ -271,6 +289,12 @@ func SkillNameFromSource(src Source) (string, error) {
 	return name, nil
 }
 
+type installItem struct {
+	id   SkillID
+	src  Source
+	tree *FetchResult
+}
+
 func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	if req.Group != "" && len(req.Targets) > 0 {
 		return res, fmt.Errorf("name a group or targets, not both")
@@ -282,72 +306,201 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	if err := checkSourceVersion(req.Source); err != nil {
 		return res, fmt.Errorf("source version: %w", err)
 	}
-	name := req.Name
-	if name == "" {
-		if name, err = SkillNameFromSource(req.Source); err != nil {
-			return res, err
-		}
-	}
-	id, err := ParseSkillID(name)
+	pkg, err := s.openPackage(req.Source)
 	if err != nil {
 		return res, err
 	}
-	res.ID = id
+	defer pkg.close()
+	picked, notes, err := req.Skills.pick(DiscoverPackageSkills(pkg.res.Dir, req.Source))
+	if err != nil {
+		return res, err
+	}
+	res.Notes = notes
+	if req.Notes != nil {
+		res.Notes = append(res.Notes, req.Notes(pkg.res.Dir)...)
+	}
+	items, err := pkg.items(req, picked)
+	if err != nil {
+		return res, err
+	}
 	err = s.locked(func(ss *session) error {
-		var err error
-		if req.Group != "" {
-			if _, err := ss.group(req.Group); err != nil {
-				return err
-			}
-			res.Targets = Subscribers(ss.cfg, req.Group)
-		} else if res.Targets, res.Skipped, err = ss.installTargets(req.Targets, id); err != nil {
-			return err
-		}
-		existing, known := ss.cfg.Skills[id]
-		if known && existing.Source != req.Source {
-			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", id, existing.Source.Type, existing.Source.Ref)
-		}
-		if !known {
-			ss.cfg.Skills[id] = SkillConfig{Kind: KindSkill, Name: name, Enabled: true, Tags: slices.Clone(req.Tags), Source: req.Source}
-		}
-		if req.Group != "" {
-			res.Handover = ss.addMembers(req.Group, []SkillID{id})
-		} else {
-			res.Restored = ss.enableOn(id, res.Targets)
-		}
-		if err := ss.checkConfig(); err != nil {
-			return err
-		}
-		fresh := !known || !ss.ledgerFrom(id, req.Source)
-		need := fresh
-		if !fresh {
-			if need, err = ss.needsObject(id, req.Source); err != nil {
-				return err
-			}
-		}
-		if need {
-			rev, warnings, err := ss.materialize(id, req.Source, fresh)
-			res.Warnings = append(res.Warnings, warnings...)
-			if err != nil {
-				return err
-			}
-			res.Rev, res.Fetched = rev, req.Source.Type != SourceLocalLink
-			if err := ss.saveState(); err != nil {
-				return err
-			}
-		} else {
-			res.Rev = ss.st.Skills[id].ActiveRev
-		}
-		if err := ss.saveConfig(); err != nil {
-			return err
-		}
-		res.Reconcile, res.Held, err = ss.reconcileNamed(res.Targets, []SkillID{id}, req.Force)
-		return err
+		return ss.install(req, items, &res)
 	})
 	return res, err
 }
 
-func (ss *session) installTargets(asked []projector.TargetKey, id SkillID) (targets []projector.TargetKey, skipped []ProjectionKey, err error) {
+type openedPackage struct {
+	res     FetchResult
+	scratch string
+}
+
+func (s Service) openPackage(src Source) (openedPackage, error) {
+	if src.Type == SourceLocalCopy || src.Type == SourceLocalLink {
+		root, err := expandHome(s.Home, src.Ref)
+		if err != nil {
+			return openedPackage{}, err
+		}
+		info, err := os.Stat(root)
+		if err != nil {
+			return openedPackage{}, fmt.Errorf("local source %s: %w", src.Ref, err)
+		}
+		if !info.IsDir() {
+			return openedPackage{}, fmt.Errorf("local source %s is not a directory", src.Ref)
+		}
+		if src.Type == SourceLocalLink {
+			dir, err := subtree(root, src.Subpath)
+			return openedPackage{res: FetchResult{Dir: dir}}, err
+		}
+	}
+	f, ok := s.Fetchers[src.Type]
+	if !ok || f == nil {
+		return openedPackage{}, fmt.Errorf("no fetcher for source type %s", src.Type)
+	}
+	var pkg openedPackage
+	if src.Type != SourceLocalCopy {
+		scratch, err := os.MkdirTemp("", "apm-go-global-fetch-")
+		if err != nil {
+			return openedPackage{}, err
+		}
+		pkg.scratch = scratch
+	}
+	res, err := f.Fetch(src, pkg.scratch)
+	if err != nil {
+		pkg.close()
+		return openedPackage{}, fmt.Errorf("fetch %s: %w", src.Ref, err)
+	}
+	pkg.res = res
+	return pkg, nil
+}
+
+func (p openedPackage) close() {
+	if p.scratch != "" {
+		os.RemoveAll(p.scratch)
+	}
+}
+
+func (p openedPackage) items(req InstallRequest, picked []pickedSkill) ([]installItem, error) {
+	var items []installItem
+	by := map[SkillID]string{}
+	for _, c := range picked {
+		src := req.Source
+		src.Subpath = path.Join(req.Source.Subpath, c.Subpath)
+		name := req.Name
+		if name == "" {
+			var err error
+			if name, err = SkillNameFromSource(src); err != nil {
+				return nil, err
+			}
+		}
+		id, err := ParseSkillID(name)
+		if err != nil {
+			return nil, err
+		}
+		if first, ok := by[id]; ok {
+			return nil, fmt.Errorf("--skill %s and --skill %s resolve to the same skill id %q; install one at a time with --name to give them different ids; nothing was changed", first, c.value, id)
+		}
+		by[id] = c.value
+		it := installItem{id: id, src: src}
+		if src.Type != SourceLocalLink {
+			dir, err := subtree(p.res.Dir, c.Subpath)
+			if err != nil {
+				return nil, err
+			}
+			tree := p.res
+			tree.Dir = dir
+			if src.Type == SourceLocalCopy {
+				tree.ResolvedSource = dir
+			}
+			it.tree = &tree
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func (ss *session) install(req InstallRequest, items []installItem, res *InstallResult) error {
+	ids := make([]SkillID, len(items))
+	res.Skills = make([]InstalledSkill, len(items))
+	for i, it := range items {
+		ids[i] = it.id
+		res.Skills[i] = InstalledSkill{ID: it.id, Source: it.src}
+	}
+	var targets []projector.TargetKey
+	var skip []ProjectionKey
+	if req.Group != "" {
+		if _, err := ss.group(req.Group); err != nil {
+			return err
+		}
+		targets = Subscribers(ss.cfg, req.Group)
+	} else {
+		var err error
+		if targets, skip, err = ss.installTargets(req.Targets, ids); err != nil {
+			return err
+		}
+		res.Skipped = skip
+	}
+	known := make([]bool, len(items))
+	for i, it := range items {
+		existing, ok := ss.cfg.Skills[it.id]
+		if ok && existing.Source != it.src {
+			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", it.id, existing.Source.Type, existing.Source.Ref)
+		}
+		known[i] = ok
+	}
+	for i, it := range items {
+		if !known[i] {
+			ss.cfg.Skills[it.id] = SkillConfig{Kind: KindSkill, Name: string(it.id), Enabled: true, Tags: slices.Clone(req.Tags), Source: it.src}
+		}
+		res.Skills[i].Targets = slices.DeleteFunc(slices.Clone(targets), func(t projector.TargetKey) bool {
+			return slices.Contains(skip, ProjectionKey{Target: t, Skill: it.id})
+		})
+	}
+	if req.Group != "" {
+		res.Handover = ss.addMembers(req.Group, ids)
+	} else {
+		for i, it := range items {
+			res.Restored = append(res.Restored, ss.enableOn(it.id, res.Skills[i].Targets)...)
+		}
+	}
+	if err := ss.checkConfig(); err != nil {
+		return err
+	}
+	stored := false
+	for i, it := range items {
+		fresh := !known[i] || !ss.ledgerFrom(it.id, it.src)
+		need := fresh
+		if !fresh {
+			var err error
+			if need, err = ss.needsObject(it.id, it.src); err != nil {
+				return err
+			}
+		}
+		if !need {
+			res.Skills[i].Rev = ss.st.Skills[it.id].ActiveRev
+			continue
+		}
+		rev, warnings, err := ss.materialize(it.id, it.src, fresh, it.tree)
+		res.Warnings = append(res.Warnings, warnings...)
+		if err != nil {
+			return err
+		}
+		res.Skills[i].Rev, res.Skills[i].Fetched = rev, it.src.Type != SourceLocalLink
+		stored = true
+	}
+	if stored {
+		if err := ss.saveState(); err != nil {
+			return err
+		}
+	}
+	if err := ss.saveConfig(); err != nil {
+		return err
+	}
+	var err error
+	res.Reconcile, res.Held, err = ss.reconcileNamed(targets, ids, req.Force, skip...)
+	return err
+}
+
+func (ss *session) installTargets(asked []projector.TargetKey, ids []SkillID) (targets []projector.TargetKey, skipped []ProjectionKey, err error) {
 	if len(asked) > 0 {
 		targets, err = checkTargets(asked)
 		return targets, nil, err
@@ -356,14 +509,14 @@ func (ss *session) installTargets(asked []projector.TargetKey, id SkillID) (targ
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, t := range found {
-		if SkillSources(ss.cfg, t, id).Excluded {
-			skipped = append(skipped, ProjectionKey{Target: t, Skill: id})
-		} else {
-			targets = append(targets, t)
+	for _, id := range ids {
+		for _, t := range found {
+			if SkillSources(ss.cfg, t, id).Excluded {
+				skipped = append(skipped, ProjectionKey{Target: t, Skill: id})
+			}
 		}
 	}
-	return targets, skipped, nil
+	return found, skipped, nil
 }
 
 func (ss *session) defaultTargets() ([]projector.TargetKey, error) {
@@ -483,7 +636,7 @@ func (e *VersionMismatchError) Error() string {
 	return fmt.Sprintf("revision %s of skill %s does not match its source.version %q; run upgrade or install to fetch a version that matches", v, e.Skill, e.Constraint)
 }
 
-func (ss *session) materialize(id SkillID, src Source, fresh bool) (projector.Digest, []error, error) {
+func (ss *session) materialize(id SkillID, src Source, fresh bool, tree *FetchResult) (projector.Digest, []error, error) {
 	if src.Type == SourceLocalLink {
 		p, err := NewObjectStore(ss.svc.Paths).ResolveLink(ss.svc.Home, linkRef(src))
 		if err != nil {
@@ -494,14 +647,14 @@ func (ss *session) materialize(id SkillID, src Source, fresh bool) (projector.Di
 		ss.st.Skills[id] = sk
 		return "", nil, nil
 	}
-	rev, revision, res, warnings, err := ss.fetch(id, src)
+	rev, revision, warnings, err := ss.ingest(id, *tree)
 	if err != nil {
 		return "", warnings, err
 	}
 	if fresh {
 		delete(ss.st.Skills, id)
 	}
-	ss.activate(id, src, rev, revision, res)
+	ss.activate(id, src, rev, revision, *tree)
 	return rev.Rev, warnings, nil
 }
 
@@ -517,8 +670,7 @@ func (ss *session) fetch(id SkillID, src Source) (rev SkillRevision, revision st
 	if !ok || f == nil {
 		return rev, "", res, nil, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
-	store := NewObjectStore(ss.svc.Paths)
-	scratch, err := store.CreateStaging()
+	scratch, err := NewObjectStore(ss.svc.Paths).CreateStaging()
 	if err != nil {
 		return rev, "", res, nil, err
 	}
@@ -531,11 +683,16 @@ func (ss *session) fetch(id SkillID, src Source) (rev SkillRevision, revision st
 	if err != nil {
 		return rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)
 	}
-	digest, err := store.Ingest(id, res.Dir)
+	rev, revision, warnings, err = ss.ingest(id, res)
+	return rev, revision, res, warnings, err
+}
+
+func (ss *session) ingest(id SkillID, res FetchResult) (rev SkillRevision, revision string, warnings []error, err error) {
+	digest, err := NewObjectStore(ss.svc.Paths).Ingest(id, res.Dir)
 	if err != nil {
 		var cleanup *StagingCleanupError
 		if digest == "" || !errors.As(err, &cleanup) {
-			return rev, "", res, nil, fmt.Errorf("store skill %s: %w", id, err)
+			return rev, "", nil, fmt.Errorf("store skill %s: %w", id, err)
 		}
 		warnings = append(warnings, err)
 	}
@@ -544,7 +701,7 @@ func (ss *session) fetch(id SkillID, src Source) (rev SkillRevision, revision st
 		revision = string(digest)
 	}
 	rev = SkillRevision{Rev: digest, ResolvedRef: res.ResolvedRef, Commit: res.Commit, ObjectPath: ObjectPath(id, digest), InstalledAt: ss.svc.now()}
-	return rev, revision, res, warnings, nil
+	return rev, revision, warnings, nil
 }
 
 func (sk *SkillState) recordSource(src Source) {

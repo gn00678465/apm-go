@@ -431,8 +431,8 @@ func TestEmptyScope_SkipsTheReconcile(t *testing.T) {
 		"install, every default target excludes it": func(t *testing.T, e svcEnv) (ReconcileReport, error) {
 			res, err := e.svc.Install(InstallRequest{Source: e.copySource(t, "x"), Name: "x", Force: true})
 			wantKeys(t, "Skipped", res.Skipped, pk(tClaude, "x"), pk(tCodex, "x"))
-			if len(res.Targets) != 0 {
-				t.Errorf("Targets = %v", res.Targets)
+			if len(res.Skills[0].Targets) != 0 {
+				t.Errorf("Targets = %v", res.Skills[0].Targets)
 			}
 			return res.Reconcile, err
 		},
@@ -518,8 +518,8 @@ func TestInstall_DefaultTargetsRespectExclude(t *testing.T) {
 	res, err := e.svc.Install(InstallRequest{Source: e.copySource(t, "x"), Name: "x"})
 	clean(t, "Install", res.Reconcile, err)
 	wantKeys(t, "Skipped", res.Skipped, pk(tClaude, "x"))
-	if !slices.Equal(res.Targets, on(tCodex, tAntigravity)) {
-		t.Errorf("Targets = %v", res.Targets)
+	if !slices.Equal(res.Skills[0].Targets, on(tCodex, tAntigravity)) {
+		t.Errorf("Targets = %v", res.Skills[0].Targets)
 	}
 	for _, r := range *e.requests {
 		if r.Target == tClaude {
@@ -561,14 +561,14 @@ func TestInstall_IntoAGroup(t *testing.T) {
 	wantTarget(t, e, tClaude, TargetConfig{Enabled: true, Groups: []GroupID{"g"}, Skills: ids("y")})
 	wantKeys(t, "HandedOver", res.HandedOver, pk(tClaude, "x"))
 	wantKeys(t, "Skipped", res.Skipped, pk(tCodex, "x"))
-	if !slices.Equal(res.Targets, on(tClaude, tCodex, tAntigravity)) || !slices.Equal(res.Inactive, on(tAntigravity)) {
-		t.Errorf("Targets = %v, Inactive = %v", res.Targets, res.Inactive)
+	if !slices.Equal(res.Skills[0].Targets, on(tClaude, tCodex, tAntigravity)) || !slices.Equal(res.Inactive, on(tAntigravity)) {
+		t.Errorf("Targets = %v, Inactive = %v", res.Skills[0].Targets, res.Inactive)
 	}
 	assertAbsent(t, e.target(tCodex, "x"))
 	assertAbsent(t, e.target(tAntigravity, "x"))
 }
 
-func TestInstall_ARefusalComesBeforeAnyFetch(t *testing.T) {
+func TestInstall_ARefusalChangesNothing(t *testing.T) {
 	t.Parallel()
 	e := newSvcEnv(t, true)
 	e.register(t, "x")
@@ -576,22 +576,28 @@ func TestInstall_ARefusalComesBeforeAnyFetch(t *testing.T) {
 		c.Groups["g"] = GroupConfig{Skills: ids("x")}
 		c.Targets[tClaude] = TargetConfig{Enabled: true, Groups: []GroupID{"g"}}
 	})
-	for _, st := range []SourceType{SourceLocalCopy, SourceGit, SourceRegistry} {
-		e.svc.Fetchers[st] = forbiddenFetcher{t}
-	}
+	fetches := 0
+	e.svc.Fetchers[SourceLocalCopy] = countFetches{e.svc.Fetchers[SourceLocalCopy], &fetches}
 	fresh, other := e.copySource(t, "new"), e.copySource(t, "other")
-	for name, req := range map[string]InstallRequest{
-		"a group that is not there":                    {Source: fresh, Name: "new", Group: "nope"},
-		"a group and targets":                          {Source: fresh, Name: "new", Group: "g", Targets: on(tClaude)},
-		"another source":                               {Source: other, Name: "x", Group: "g"},
-		"a name taken in another case, into a group":   {Source: fresh, Name: "X", Group: "g"},
-		"a name taken in another case, onto a target":  {Source: fresh, Name: "X", Targets: on(tClaude)},
-		"a name taken in another case, with --force":   {Source: fresh, Name: "X", Targets: on(tClaude), Force: true},
-		"a group that is not there, the skill is here": {Source: e.config(t).Skills["x"].Source, Name: "x", Group: "nope"},
+	for name, tc := range map[string]struct {
+		req     InstallRequest
+		fetches int
+	}{
+		"a group that is not there":                    {InstallRequest{Source: fresh, Name: "new", Group: "nope"}, 1},
+		"a group and targets":                          {InstallRequest{Source: fresh, Name: "new", Group: "g", Targets: on(tClaude)}, 0},
+		"another source":                               {InstallRequest{Source: other, Name: "x", Group: "g"}, 1},
+		"a name taken in another case, into a group":   {InstallRequest{Source: fresh, Name: "X", Group: "g"}, 1},
+		"a name taken in another case, onto a target":  {InstallRequest{Source: fresh, Name: "X", Targets: on(tClaude)}, 1},
+		"a name taken in another case, with --force":   {InstallRequest{Source: fresh, Name: "X", Targets: on(tClaude), Force: true}, 1},
+		"a group that is not there, the skill is here": {InstallRequest{Source: e.config(t).Skills["x"].Source, Name: "x", Group: "nope"}, 1},
 	} {
 		before, home := files(t, e), homeSnapshot(e.home)
-		if _, err := e.svc.Install(req); err == nil {
+		fetches = 0
+		if _, err := e.svc.Install(tc.req); err == nil {
 			t.Errorf("%s: Install succeeded", name)
+		}
+		if fetches != tc.fetches {
+			t.Errorf("%s: fetched %d times, want %d", name, fetches, tc.fetches)
 		}
 		if files(t, e) != before {
 			t.Errorf("%s: the refused install changed config.yaml or state.json", name)
@@ -602,18 +608,17 @@ func TestInstall_ARefusalComesBeforeAnyFetch(t *testing.T) {
 	}
 }
 
-type hookFetcher struct {
+type countFetches struct {
 	inner Fetcher
-	after func()
+	n     *int
 }
 
-func (h hookFetcher) Fetch(src Source, scratch string) (FetchResult, error) {
-	res, err := h.inner.Fetch(src, scratch)
-	h.after()
-	return res, err
+func (c countFetches) Fetch(src Source, scratch string) (FetchResult, error) {
+	*c.n++
+	return c.inner.Fetch(src, scratch)
 }
 
-func (h hookFetcher) Check(src Source) (string, error) { return h.inner.Check(src) }
+func (c countFetches) Check(src Source) (string, error) { return c.inner.Check(src) }
 
 func TestInstall_AFailedConfigWriteConvergesOnARerun(t *testing.T) {
 	t.Parallel()
@@ -624,8 +629,10 @@ func TestInstall_AFailedConfigWriteConvergesOnARerun(t *testing.T) {
 		c.Targets[tClaude] = TargetConfig{Enabled: true, Groups: []GroupID{"g"}}
 	})
 	good := fileBytes(t, e.svc.Paths.ConfigFile())
-	inner := e.svc.Fetchers[SourceLocalCopy]
-	e.svc.Fetchers[SourceLocalCopy] = hookFetcher{inner, func() { writeConfig(t, e.svc.Paths, "schema_version: 9\n") }}
+	e.svc.configFault = func() error {
+		writeConfig(t, e.svc.Paths, "schema_version: 9\n")
+		return nil
+	}
 	req := InstallRequest{Source: e.copySource(t, "x"), Name: "x", Group: "g"}
 	if _, err := e.svc.Install(req); err == nil {
 		t.Fatal("Install succeeded although config.yaml could not be written")
@@ -636,7 +643,7 @@ func TestInstall_AFailedConfigWriteConvergesOnARerun(t *testing.T) {
 	}
 	assertAbsent(t, e.target(tClaude, "x"))
 	writeConfig(t, e.svc.Paths, good)
-	e.svc.Fetchers[SourceLocalCopy] = inner
+	e.svc.configFault = nil
 	res, err := e.svc.Install(req)
 	clean(t, "the rerun", res.Reconcile, err)
 	if got := readSkill(t, e.target(tClaude, "x")); got != "x one" {
@@ -660,8 +667,8 @@ func TestInstall_IntoAGroupUpdatesTheProjection(t *testing.T) {
 	}
 	res, err := e.svc.Install(InstallRequest{Source: src, Name: "demo", Group: "g"})
 	clean(t, "Install", res.Reconcile, err)
-	if got := readSkill(t, e.target(tClaude, "demo")); !res.Fetched || got != "two" {
-		t.Errorf("Fetched = %v, claude holds %q; want the new revision deployed", res.Fetched, got)
+	if got := readSkill(t, e.target(tClaude, "demo")); !res.Skills[0].Fetched || got != "two" {
+		t.Errorf("Fetched = %v, claude holds %q; want the new revision deployed", res.Skills[0].Fetched, got)
 	}
 	wantTarget(t, e, tClaude, TargetConfig{Enabled: true, Groups: []GroupID{"g"}})
 }

@@ -44,7 +44,7 @@ func sortedDigests(ds ...projector.Digest) []projector.Digest {
 func TestGC_KeepsActiveProjectedAndTheNewestRevisions(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex).Skills[0].Rev
 	env.fail[projector.TargetCodex] = errors.New("injected")
 	r2 := upgradeTo(t, env, src, "v2\n")
 	r3 := upgradeTo(t, env, src, "v3\n")
@@ -97,7 +97,7 @@ func TestGC_KeepsActiveProjectedAndTheNewestRevisions(t *testing.T) {
 func TestGC_AFailedDeleteIsReportedAndTheRestGoOn(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	r2 := upgradeTo(t, env, src, "v2\n")
 	r3 := upgradeTo(t, env, src, "v3\n")
 	locked := errors.New("locked")

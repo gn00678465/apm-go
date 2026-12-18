@@ -13,7 +13,7 @@ import (
 func TestReconcile_ACopyHeldOpenKeepsTheOldRecordAndARerunConverges(t *testing.T) {
 	env := newSvcEnv(t, false)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetAntigravity).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetAntigravity).Skills[0].Rev
 	if rec := env.state(t).Projections[ProjectionKey{Target: projector.TargetAntigravity, Skill: "demo"}]; rec.Mode != projector.ModeCopy {
 		t.Fatalf("antigravity mode = %s, want a copy", rec.Mode)
 	}
@@ -65,7 +65,7 @@ func TestReconcile_ACopyHeldOpenKeepsTheOldRecordAndARerunConverges(t *testing.T
 func TestGC_AnObjectHeldOpenIsReportedNotFatal(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	upgradeTo(t, env, src, "v2\n")
 	reader, err := os.Open(filepath.Join(env.svc.Paths.ObjectDir("demo", r1), "SKILL.md"))
 	if err != nil {
