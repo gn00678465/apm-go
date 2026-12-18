@@ -115,9 +115,11 @@ func executeRoot(root *cobra.Command, args []string) (*cobra.Command, error) {
 }
 
 type rawFlagScan struct {
-	global bool
-	names  []string
-	args   []string
+	global   bool
+	names    []string
+	args     []string
+	group    string
+	groupSet bool
 }
 
 func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
@@ -132,10 +134,19 @@ func scanRawFlags(fs *pflag.FlagSet, raw []string) rawFlagScan {
 		a := raw[i]
 		switch {
 		case a == "--":
+			r.args = append(r.args, raw[i+1:]...)
 			return r
 		case strings.HasPrefix(a, "--"):
 			name, value, hasValue := strings.Cut(a[2:], "=")
 			f := fs.Lookup(name)
+			if f == nil && name == "group" {
+				r.groupSet = true
+				if !hasValue && i+1 < len(raw) {
+					i++
+					value = raw[i]
+				}
+				r.group = value
+			}
 			if f == nil {
 				continue
 			}
@@ -189,6 +200,9 @@ func bridgeFlagErrors(cmd *cobra.Command) {
 		args := r.args[min(depth, len(r.args)):]
 		if refusal := bridgeFlagRefusal(c.Name(), r.names, args); refusal != nil {
 			return bridgeUsageError(c, refusal)
+		}
+		if c.Name() == "install" && r.groupSet {
+			return bridgeUsageError(c, fmt.Errorf("--group cannot be used with --global; use '%s' instead", groupHint(args, r.group)))
 		}
 		return bridgeUsageError(c, err)
 	})
