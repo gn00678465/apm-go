@@ -229,9 +229,9 @@ func (p configParser) document(doc *yaml.Node) (Config, error) {
 			if err := p.targets(kv.value, cfg.Targets); err != nil {
 				return Config{}, err
 			}
-		case "scenarios":
-			if !isNull(kv.value) && kv.value.Kind != yaml.MappingNode {
-				return Config{}, p.fail(kv.value, "scenarios", "want a mapping")
+		case "groups":
+			if cfg.Groups, err = p.groups(kv.value); err != nil {
+				return Config{}, err
 			}
 		default:
 			return Config{}, p.fail(kv.key, "", "unknown key %q", kv.key.Value)
@@ -332,6 +332,64 @@ func (p configParser) source(n *yaml.Node, field string) (Source, error) {
 	return src, nil
 }
 
+func (p configParser) groups(n *yaml.Node) (map[GroupID]GroupConfig, error) {
+	entries, err := p.pairs(n, "groups")
+	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	out := make(map[GroupID]GroupConfig, len(entries))
+	for _, kv := range entries {
+		var g GroupID
+		if err := p.text(kv.key, "groups", &g); err != nil {
+			return nil, err
+		}
+		if out[g], err = p.group(g, kv.value); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (p configParser) group(g GroupID, n *yaml.Node) (GroupConfig, error) {
+	field := "groups." + string(g)
+	if n.Kind != yaml.MappingNode {
+		return GroupConfig{}, p.fail(n, field, "want a mapping")
+	}
+	entries, err := p.pairs(n, field)
+	if err != nil {
+		return GroupConfig{}, err
+	}
+	var gc GroupConfig
+	for _, kv := range entries {
+		if kv.key.Value != "skills" {
+			return GroupConfig{}, p.fail(kv.key, field, "unknown key %q", kv.key.Value)
+		}
+		if gc.Skills, err = parseIDs[SkillID](p, kv.value, field+".skills"); err != nil {
+			return GroupConfig{}, err
+		}
+	}
+	return gc, nil
+}
+
+func parseIDs[T any, P interface {
+	*T
+	UnmarshalText([]byte) error
+}](p configParser, n *yaml.Node, field string) ([]T, error) {
+	names, err := p.strings(n, field)
+	if err != nil {
+		return nil, err
+	}
+	var out []T
+	for i, name := range names {
+		var id T
+		if err := P(&id).UnmarshalText([]byte(name)); err != nil {
+			return nil, p.fail(n.Content[i], fmt.Sprintf("%s[%d]", field, i), "%v", err)
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
 func (p configParser) targets(n *yaml.Node, out map[projector.TargetKey]TargetConfig) error {
 	entries, err := p.pairs(n, "targets")
 	if err != nil {
@@ -366,17 +424,12 @@ func (p configParser) target(key projector.TargetKey, n *yaml.Node) (TargetConfi
 		switch kv.key.Value {
 		case "enabled":
 			tc.Enabled, err = p.boolean(kv.value, f)
+		case "groups":
+			tc.Groups, err = parseIDs[GroupID](p, kv.value, f)
 		case "skills":
-			var names []string
-			names, err = p.strings(kv.value, f)
-			for i, name := range names {
-				var id SkillID
-				if err = id.UnmarshalText([]byte(name)); err != nil {
-					err = p.fail(kv.value.Content[i], fmt.Sprintf("%s[%d]", f, i), "%v", err)
-					break
-				}
-				tc.Skills = append(tc.Skills, id)
-			}
+			tc.Skills, err = parseIDs[SkillID](p, kv.value, f)
+		case "exclude":
+			tc.Exclude, err = parseIDs[SkillID](p, kv.value, f)
 		case "override_skills_dir":
 			tc.OverrideSkillsDir, err = p.str(kv.value, f)
 		default:
@@ -427,26 +480,59 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s.source.version: %w", field, err)
 		}
 	}
+	byGroup := map[string]GroupID{}
+	for _, g := range sortedKeys(c.Groups) {
+		field := "groups." + string(g)
+		if _, err := ParseGroupID(string(g)); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+		if other, dup := byGroup[strings.ToLower(string(g))]; dup {
+			return fmt.Errorf("%s: group names %q and %q differ only in case", field, other, g)
+		}
+		byGroup[strings.ToLower(string(g))] = g
+		if err := checkRefs(field+".skills", c.Groups[g].Skills, c.Skills, "skill under skills"); err != nil {
+			return err
+		}
+	}
 	for _, key := range projector.TargetKeys() {
 		tc, ok := c.Targets[key]
 		if !ok {
 			continue
 		}
-		seen := map[SkillID]bool{}
-		for _, id := range tc.Skills {
-			if _, ok := c.Skills[id]; !ok {
-				return fmt.Errorf("targets.%s.skills: %q is not a skill under skills", key, id)
+		field := "targets." + string(key)
+		if err := checkRefs(field+".groups", tc.Groups, c.Groups, "group under groups"); err != nil {
+			return err
+		}
+		if err := checkRefs(field+".skills", tc.Skills, c.Skills, "skill under skills"); err != nil {
+			return err
+		}
+		if err := checkRefs(field+".exclude", tc.Exclude, c.Skills, "skill under skills"); err != nil {
+			return err
+		}
+		for _, id := range tc.Exclude {
+			if slices.Contains(tc.Skills, id) {
+				return fmt.Errorf("%s.exclude: %q is also in %s.skills; keep it in one of them", field, id, field)
 			}
-			if seen[id] {
-				return fmt.Errorf("targets.%s.skills: %q is listed twice", key, id)
-			}
-			seen[id] = true
 		}
 	}
 	for key := range c.Targets {
 		if !slices.Contains(projector.TargetKeys(), key) {
 			return fmt.Errorf("targets: unknown target %q", key)
 		}
+	}
+	return nil
+}
+
+func checkRefs[K ~string, V any](field string, refs []K, known map[K]V, what string) error {
+	seen := map[K]bool{}
+	for _, r := range refs {
+		if _, ok := known[r]; !ok {
+			return fmt.Errorf("%s: %q is not a %s", field, r, what)
+		}
+		if seen[r] {
+			return fmt.Errorf("%s: %q is listed twice", field, r)
+		}
+		seen[r] = true
 	}
 	return nil
 }
@@ -479,11 +565,16 @@ func sortedKeys[K ~string, V any](m map[K]V) []K {
 }
 
 func sameConfig(a, b Config) bool {
-	if len(a.Skills) != len(b.Skills) || len(a.Targets) != len(b.Targets) {
+	if len(a.Skills) != len(b.Skills) || len(a.Groups) != len(b.Groups) || len(a.Targets) != len(b.Targets) {
 		return false
 	}
 	for id, sk := range a.Skills {
 		if other, ok := b.Skills[id]; !ok || !sameSkill(sk, other) {
+			return false
+		}
+	}
+	for g, gc := range a.Groups {
+		if other, ok := b.Groups[g]; !ok || !sameGroup(gc, other) {
 			return false
 		}
 	}
@@ -500,8 +591,11 @@ func sameSkill(a, b SkillConfig) bool {
 		slices.Equal(a.Tags, b.Tags) && a.Source == b.Source
 }
 
+func sameGroup(a, b GroupConfig) bool { return slices.Equal(a.Skills, b.Skills) }
+
 func sameTarget(a, b TargetConfig) bool {
-	return a.Enabled == b.Enabled && slices.Equal(a.Skills, b.Skills) && a.OverrideSkillsDir == b.OverrideSkillsDir
+	return a.Enabled == b.Enabled && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Skills, b.Skills) &&
+		slices.Equal(a.Exclude, b.Exclude) && a.OverrideSkillsDir == b.OverrideSkillsDir
 }
 
 func mergeConfig(root *yaml.Node, cfg Config) {
@@ -512,6 +606,12 @@ func mergeConfig(root *yaml.Node, cfg Config) {
 		got, err := p.skill(id, n)
 		return err == nil && sameSkill(got, cfg.Skills[id])
 	}, func(id SkillID) *yaml.Node { return skillNode(cfg.Skills[id]) })
+	if len(cfg.Groups) > 0 || hasKey(root, "groups") {
+		mergeSection(lookupOrAppend(root, "groups"), sortedKeys(cfg.Groups), func(g GroupID, n *yaml.Node) bool {
+			got, err := p.group(g, n)
+			return err == nil && sameGroup(got, cfg.Groups[g])
+		}, func(g GroupID) *yaml.Node { return mappingNode(strNode("skills"), flowStrings(cfg.Groups[g].Skills)) })
+	}
 	var keys []projector.TargetKey
 	for _, k := range projector.TargetKeys() {
 		if _, ok := cfg.Targets[k]; ok {
@@ -522,6 +622,32 @@ func mergeConfig(root *yaml.Node, cfg Config) {
 		got, err := p.target(k, n)
 		return err == nil && sameTarget(got, cfg.Targets[k])
 	}, func(k projector.TargetKey) *yaml.Node { return targetNode(cfg.Targets[k]) })
+	settleLineComments(root, false)
+}
+
+func settleLineComments(m *yaml.Node, flow bool) {
+	flow = flow || m.Style&yaml.FlowStyle != 0
+	for i := 0; m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], m.Content[i+1]
+		if v.Kind == yaml.ScalarNode {
+			continue
+		}
+		comment := strings.TrimSpace(k.LineComment + " " + v.LineComment)
+		k.LineComment, v.LineComment = "", comment
+		if !flow && v.Style&yaml.FlowStyle == 0 && len(v.Content) > 0 {
+			k.LineComment, v.LineComment = comment, ""
+		}
+		settleLineComments(v, flow)
+	}
+}
+
+func hasKey(m *yaml.Node, key string) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return true
+		}
+	}
+	return false
 }
 
 func lookupOrAppend(m *yaml.Node, key string) *yaml.Node {
@@ -615,10 +741,14 @@ func skillNode(sk SkillConfig) *yaml.Node {
 }
 
 func targetNode(tc TargetConfig) *yaml.Node {
-	n := mappingNode(
-		strNode("enabled"), boolNode(tc.Enabled),
-		strNode("skills"), flowStrings(tc.Skills),
-	)
+	n := mappingNode(strNode("enabled"), boolNode(tc.Enabled))
+	if len(tc.Groups) > 0 {
+		n.Content = append(n.Content, strNode("groups"), flowStrings(tc.Groups))
+	}
+	n.Content = append(n.Content, strNode("skills"), flowStrings(tc.Skills))
+	if len(tc.Exclude) > 0 {
+		n.Content = append(n.Content, strNode("exclude"), flowStrings(tc.Exclude))
+	}
 	if tc.OverrideSkillsDir != "" {
 		n.Content = append(n.Content, strNode("override_skills_dir"), strNode(tc.OverrideSkillsDir))
 	}

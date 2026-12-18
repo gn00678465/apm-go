@@ -94,6 +94,11 @@ type model struct {
 	cfgSrc     map[string]int
 	enabled    map[string]map[string]bool
 	tEnabled   map[string]bool
+	groups     map[string][]string
+	tGroups    map[string][]string
+	exclude    map[string]map[string]bool
+	sOff       map[string]bool
+	tOff       map[string]bool
 	dir        map[string]int
 	st         map[string]*mSkill
 	objects    map[string]map[int]bool
@@ -111,9 +116,11 @@ func newModel(windows, canSym bool) *model {
 		st: map[string]*mSkill{}, objects: map[string]map[int]bool{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
 		discovered: []string{},
+		groups:     map[string][]string{}, tGroups: map[string][]string{}, exclude: map[string]map[string]bool{}, sOff: map[string]bool{}, tOff: map[string]bool{},
 	}
 	for _, t := range oTargets {
 		m.enabled[t] = map[string]bool{}
+		m.exclude[t] = map[string]bool{}
 	}
 	for _, s := range oSkills {
 		m.src[s] = make([]int, oSources)
@@ -144,7 +151,7 @@ func (m *model) here(k mKey) dKey {
 	return dKey{k.t, k.s, m.dir[k.t]}
 }
 
-func (m *model) desired(k mKey) bool { return m.cfg[k.s] && m.enabled[k.t][k.s] }
+func (m *model) desired(k mKey) bool { return m.assigned(k) && !m.sOff[k.s] && !m.tOff[k.t] }
 
 func (m *model) newMode(t string) string {
 	switch {
@@ -418,9 +425,21 @@ type mResult struct {
 	fetches int
 	scope   []mKey
 	force   bool
+	split   bool
+	forced  []mKey
 }
 
-func (m *model) install(op oOp) mResult {
+func (r mResult) forcedKeys() []mKey {
+	switch {
+	case !r.force:
+		return nil
+	case r.split:
+		return r.forced
+	}
+	return r.scope
+}
+
+func (m *model) register(op oOp) mResult {
 	var r mResult
 	if m.cfg[op.Skill] && m.cfgSrc[op.Skill] != op.Src {
 		r.err = true
@@ -436,11 +455,19 @@ func (m *model) install(op oOp) mResult {
 		}
 	}
 	m.cfg[op.Skill] = true
-	for _, t := range op.Targets {
-		m.enabled[t][op.Skill] = true
-		m.tEnabled[t] = true
+	return r
+}
+
+func (m *model) install(op oOp) mResult {
+	reg := m.register(op)
+	if reg.err {
+		return reg
 	}
-	r.scope, r.force = m.reconcile(inScope(op.Targets, op.Skill), op.Force), op.Force
+	for _, t := range op.Targets {
+		m.enableKey(t, op.Skill)
+	}
+	r := m.reconcileNamed(product(op.Targets, []string{op.Skill}), op.Force)
+	r.fetches = reg.fetches
 	return r
 }
 
@@ -451,8 +478,13 @@ func (m *model) uninstall(s string, force bool) mResult {
 		return r
 	}
 	delete(m.cfg, s)
+	delete(m.sOff, s)
 	for _, t := range oTargets {
 		delete(m.enabled[t], s)
+		delete(m.exclude[t], s)
+	}
+	for g, members := range m.groups {
+		m.groups[g] = without2(members, s)
 	}
 	r.scope, r.force = m.reconcile(inScope(nil, s), force), force
 	m.gc(2)
@@ -484,13 +516,13 @@ func (m *model) apply(op oOp) mResult {
 			return r
 		}
 		for _, t := range op.Targets {
-			m.enabled[t][op.Skill] = op.Kind == opEnable
 			if op.Kind == opEnable {
-				m.tEnabled[t] = true
+				m.enableKey(t, op.Skill)
+			} else {
+				m.disableKey(t, op.Skill)
 			}
 		}
-		force := op.Force && op.Kind == opEnable
-		r.scope, r.force = m.reconcile(inScope(op.Targets, op.Skill), force), force
+		return m.reconcileNamed(product(op.Targets, []string{op.Skill}), op.Force && op.Kind == opEnable)
 	case opUpgrade:
 		if !m.cfg[op.Skill] {
 			r.err = true
@@ -579,6 +611,8 @@ func (m *model) apply(op oOp) mResult {
 				}
 			}
 		}
+	default:
+		return m.applyGroup(op)
 	}
 	return r
 }
@@ -760,6 +794,14 @@ func (m *model) clone() *model {
 		c.enabled[t] = cloneMap(set)
 	}
 	c.tEnabled = cloneMap(m.tEnabled)
+	c.groups = cloneMap(m.groups)
+	c.tGroups = cloneMap(m.tGroups)
+	c.exclude = map[string]map[string]bool{}
+	for t, set := range m.exclude {
+		c.exclude[t] = cloneMap(set)
+	}
+	c.sOff = cloneMap(m.sOff)
+	c.tOff = cloneMap(m.tOff)
 	c.dir = cloneMap(m.dir)
 	c.st = map[string]*mSkill{}
 	for s, sk := range m.st {

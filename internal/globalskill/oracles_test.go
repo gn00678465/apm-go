@@ -53,6 +53,15 @@ const (
 	opSaveFail
 	opHashless
 	opEmptyPending
+	opGroupCreate
+	opGroupDelete
+	opGroupAdd
+	opGroupRemove
+	opGroupEnable
+	opGroupDisable
+	opInstallGroup
+	opInstallDefault
+	opEditConfig
 )
 
 var opNames = map[opKind]string{
@@ -63,6 +72,9 @@ var opNames = map[opKind]string{
 	opAlias: "skills-dir-through-link", opEditSource: "edit-source-then-install", opNest: "skills-dir-under-a-reserved-place",
 	opLoop: "unrelated-record-loops", opBusy: "content-unreadable", opSaveFail: "state-save-failure", opHashless: "drop-copy-source-hash",
 	opEmptyPending: "pending-place-emptied",
+	opGroupCreate:  "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
+	opGroupEnable: "enable-group", opGroupDisable: "disable-group", opInstallGroup: "install-into-group",
+	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config",
 }
 
 type oOp struct {
@@ -90,6 +102,10 @@ type oOp struct {
 	N        int
 	Rev      int
 	RevID    string
+	Group    string
+	Skills   []string
+	Edit     string
+	Detected []string
 }
 
 var oAnchors = []string{"entry", "entry", "pending", "object", "link-source", "store"}
@@ -147,19 +163,30 @@ func (o oOp) String() string {
 	case opEmptyPending:
 		s += fmt.Sprintf(": the new place of a pending move on %s (first from %s on) is emptied, then %s of that skill --target %s (source %d) while writes on %[1]s fail, then the fault is gone and a reconcile runs", o.Target, o.Skill, opNames[o.Then], strings.Join(o.Targets, ","), o.Src)
 	case opBusy, opSaveFail, opHashless:
-		what := map[opKind]string{opBusy: "the content of %s's copies apm-go recorded cannot be read", opSaveFail: "commit %[2]d of state.json fails on %[1]s", opHashless: "the source_hash of a copy record on %s is gone"}[o.Kind]
+		what := map[opKind]string{opBusy: "the content of %[1]s's copies apm-go recorded cannot be read", opSaveFail: "commit %[2]d of state.json fails on %[1]s", opHashless: "the source_hash of a copy record on %[1]s is gone"}[o.Kind]
 		s = opNames[o.Kind] + ": " + fmt.Sprintf(what, o.Target, o.N)
 		if o.Kind == opHashless && o.Fail {
 			s += " (a pending one when there is one)"
 		}
 		s += fmt.Sprintf(", then %s of a skill from %s on --target %s (source %d), then the fault is gone and a reconcile runs", opNames[o.Then], o.Skill, strings.Join(o.Targets, ","), o.Src)
+		if o.Group != "" {
+			s += fmt.Sprintf(" (group %s, skills %s)", o.Group, strings.Join(o.Skills, ","))
+		}
 	case opRollback:
 		s += " " + o.Skill
 		if o.Explicit {
 			s += fmt.Sprintf(" --rev <a revision that is not the previous one, pick %d>", o.Keep)
 		}
-	case opUpgrade, opUninstall:
+	case opUpgrade, opUninstall, opInstallDefault:
 		s += " " + o.Skill
+	case opGroupCreate, opGroupDelete, opGroupAdd, opGroupRemove:
+		s += " " + o.Group + " " + strings.Join(o.Skills, ",")
+	case opGroupEnable, opGroupDisable:
+		s += fmt.Sprintf(" %s --target %s", o.Group, strings.Join(o.Targets, ","))
+	case opInstallGroup:
+		s += fmt.Sprintf(" %s --group %s (source %d)", o.Skill, o.Group, o.Src)
+	case opEditConfig:
+		s += fmt.Sprintf(" %s (skill %s, target %s), then reconcile: %v", o.Edit, o.Skill, o.Target, o.Fix)
 	case opGC:
 		s += fmt.Sprintf(" --keep %d", o.Keep)
 	case opDoctor:
@@ -189,6 +216,7 @@ type oHistory struct {
 	gitS2   bool
 	preUser []dKey
 	ops     []oOp
+	groups  bool
 }
 
 func genHistory(seed uint64, index, steps int) oHistory {
@@ -368,6 +396,10 @@ type oWorld struct {
 	nestRan                       string
 	nestSeq                       int
 	loopRan                       bool
+	problems                      int
+	lastGroup                     string
+	lastConfig                    string
+	emptied                       []dKey
 }
 
 type countingFetcher struct {
@@ -872,7 +904,7 @@ func (w *oWorld) anchor(op oOp) (string, string, error) {
 			rec, has := led.Projections[op.Target+":"+s]
 			_, configured := cfg.skills[s]
 			switch {
-			case !has || !configured || !slices.Contains(cfg.targets[op.Target].skills, s):
+			case !has || !configured || !cfg.desired(op.Target, s):
 			case op.Anchor == "pending" && rec.Pending != nil:
 				return rec.Pending.TargetPath, s, nil
 			case op.Anchor == "entry":
@@ -1071,7 +1103,9 @@ func (w *oWorld) runSUT(op oOp) error {
 	case opRollback:
 		_, err = w.svc.Rollback(id, projector.Digest(op.RevID))
 	case opUninstall:
-		_, err = w.svc.Uninstall(id, op.Force)
+		var res UninstallResult
+		res, err = w.svc.Uninstall(id, op.Force)
+		w.problems = len(res.Reconcile.Problems())
 	case opGC:
 		var rep GCReport
 		rep, err = w.svc.GC(op.Keep, false)
@@ -1080,13 +1114,16 @@ func (w *oWorld) runSUT(op oOp) error {
 		}
 	case opDoctor:
 		_, err = w.svc.Doctor(op.Fix)
+	default:
+		err = w.runGroupSUT(op)
 	}
 	return err
 }
 
 func (op oOp) reconciles() bool {
 	switch op.Kind {
-	case opInstall, opEnable, opDisable, opUpgrade, opRollback, opUninstall, opReinstall, opMove, opAlias, opEditSource, opNest, opLoop:
+	case opInstall, opEnable, opDisable, opUpgrade, opRollback, opUninstall, opReinstall, opMove, opAlias, opEditSource, opNest, opLoop,
+		opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
 		return true
 	case opDoctor:
 		return op.Fix
@@ -1114,7 +1151,7 @@ func (op oOp) lawTwoScope(modelScope []mKey) []mKey {
 			out = append(out, mKey{op.Target, s})
 		}
 		return out
-	case opDoctor, opNest:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
 		return modelScope
 	}
 	return nil
@@ -1126,7 +1163,7 @@ func (op oOp) sutScope(modelScope []mKey) Scope {
 		return Scope{Targets: targetKeys(op.Targets), Skills: []SkillID{SkillID(op.Skill)}}
 	case opMove, opAlias:
 		return Scope{Targets: []projector.TargetKey{projector.TargetKey(op.Target)}}
-	case opDoctor, opNest:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
 		var keys []ProjectionKey
 		for _, k := range modelScope {
 			keys = append(keys, ProjectionKey{Target: projector.TargetKey(k.t), Skill: SkillID(k.s)})
@@ -1142,7 +1179,7 @@ func (op oOp) modelScope(modelScope []mKey) func(mKey) bool {
 		return inScope(op.Targets, op.Skill)
 	case opMove, opAlias:
 		return onTarget(op.Target)
-	case opDoctor, opNest:
+	case opDoctor, opNest, opGroupAdd, opGroupRemove, opGroupEnable, opGroupDisable, opInstallGroup, opInstallDefault, opEditConfig:
 		return func(k mKey) bool { return slices.Contains(modelScope, k) }
 	}
 	return inScope(nil, op.Skill)
@@ -1299,11 +1336,9 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 		bad("%s: %s fetched %d times, want %d", law, op, got, want.fetches)
 	}
 	forcedScope := map[string]bool{}
-	if want.force {
-		for _, k := range want.scope {
-			for d := range 2 {
-				forcedScope[w.pathAt(dKey{k.t, k.s, d})] = true
-			}
+	for _, k := range want.forcedKeys() {
+		for d := range 2 {
+			forcedScope[w.pathAt(dKey{k.t, k.s, d})] = true
 		}
 	}
 	for p, fp := range w.users {
@@ -1619,14 +1654,14 @@ func (w *oWorld) compareModel(led oLedger) []string {
 				bad("config.yaml has skill %s: %v, the model expects %v", s, ok, m.cfg[s])
 				continue
 			}
-			if ok && (!sk.enabled || sk.ref != w.srcDir(s, m.cfgSrc[s])) {
-				bad("config.yaml skill %s is enabled=%v from %s, the model expects enabled from %s", s, sk.enabled, sk.ref, w.srcDir(s, m.cfgSrc[s]))
+			if ok && (sk.enabled == m.sOff[s] || sk.ref != w.srcDir(s, m.cfgSrc[s])) {
+				bad("config.yaml skill %s is enabled=%v from %s, the model expects enabled=%v from %s", s, sk.enabled, sk.ref, !m.sOff[s], w.srcDir(s, m.cfgSrc[s]))
 			}
 		}
 		for _, t := range oTargets {
 			tc, ok := cfg.targets[t]
-			if ok != m.tEnabled[t] || ok && !tc.enabled {
-				bad("config.yaml target %s: present=%v enabled=%v, the model expects an enabled target: %v", t, ok, tc.enabled, m.tEnabled[t])
+			if ok != m.tEnabled[t] || ok && tc.enabled == m.tOff[t] {
+				bad("config.yaml target %s: present=%v enabled=%v, the model expects present=%v enabled=%v", t, ok, tc.enabled, m.tEnabled[t], !m.tOff[t])
 			}
 			wantDir := ""
 			switch {
@@ -1645,6 +1680,9 @@ func (w *oWorld) compareModel(led oLedger) []string {
 			}
 		}
 	}
+	for _, d := range w.groupConfigDiffs(cfg) {
+		bad("%s", d)
+	}
 	ids := []string{}
 	for _, d := range led.Discovered {
 		ids = append(ids, d.ID)
@@ -1662,12 +1700,15 @@ type oSkillConfig struct {
 
 type oTargetConfig struct {
 	enabled  bool
+	groups   []string
 	skills   []string
+	exclude  []string
 	override string
 }
 
 type oConfig struct {
 	skills  map[string]oSkillConfig
+	groups  map[string][]string
 	targets map[string]oTargetConfig
 }
 
@@ -1702,7 +1743,7 @@ func yamlText(n *yaml.Node) string {
 }
 
 func (w *oWorld) readConfig() (oConfig, error) {
-	c := oConfig{skills: map[string]oSkillConfig{}, targets: map[string]oTargetConfig{}}
+	c := oConfig{skills: map[string]oSkillConfig{}, groups: map[string][]string{}, targets: map[string]oTargetConfig{}}
 	data, err := os.ReadFile(filepath.Join(w.home, ".apm", "global", "config.yaml"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
@@ -1723,14 +1764,22 @@ func (w *oWorld) readConfig() (oConfig, error) {
 	}
 	for t, n := range yamlEntries(yamlField(root, "targets")) {
 		tc := oTargetConfig{enabled: yamlText(yamlField(n, "enabled")) == "true", override: yamlText(yamlField(n, "override_skills_dir"))}
-		if list := yamlField(n, "skills"); list != nil && list.Kind == yaml.SequenceNode {
-			for _, item := range list.Content {
-				tc.skills = append(tc.skills, yamlText(item))
-			}
-		}
+		tc.groups, tc.skills, tc.exclude = yamlTexts(yamlField(n, "groups")), yamlTexts(yamlField(n, "skills")), yamlTexts(yamlField(n, "exclude"))
 		c.targets[t] = tc
 	}
+	for g, n := range yamlEntries(yamlField(root, "groups")) {
+		c.groups[g] = yamlTexts(yamlField(n, "skills"))
+	}
 	return c, nil
+}
+
+func yamlTexts(list *yaml.Node) (out []string) {
+	if list != nil && list.Kind == yaml.SequenceNode {
+		for _, item := range list.Content {
+			out = append(out, yamlText(item))
+		}
+	}
+	return out
 }
 
 type oFailure struct {
@@ -1750,6 +1799,10 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 		fetches := w.fetches
 		var sutErr error
 		var want mResult
+		laws, err := w.beforeLaws(h.groups)
+		if err != nil {
+			return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
+		}
 		switch op.Kind {
 		case opUpstream, opTamperDelete, opTamperUser, opSymFail, opTargetFail, opRemoveFail:
 			if err := w.applyEnv(op); err != nil {
@@ -1761,9 +1814,18 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 					return &oFailure{step: i, msgs: msgs}, i + 1, nil
 				}
 				before, agentsBefore, fetches = w.targetSnapshot(), fingerprint(filepath.Join(w.home, ".agents", "skills")), w.fetches
+				if laws, err = w.beforeLaws(h.groups); err != nil {
+					return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
+				}
 			}
 			then, wantThen, msgs, err := w.runComposite(op, nests)
 			sutErr, want = err, wantThen
+			laws.emptied(w.emptied)
+			for _, at := range w.emptied {
+				delete(before, fmt.Sprintf("%s@%d/%s", at.t, at.d, at.s))
+			}
+			w.emptied = nil
+			msgs = append(msgs, w.checkGroupLaws(then, laws, sutErr, want, op.Kind, nests)...)
 			msgs = append(msgs, w.checkStep(then, sutErr, want, before, agentsBefore, fetches)...)
 			if sutErr != nil && want.err && op.Kind == opSaveFail && then.reconciles() && len(want.scope) > 0 {
 				msgs = append(msgs, w.checkSecondReconcile(then, want.scope)...)
@@ -1776,6 +1838,7 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 		default:
 			w.nestRan, w.loopRan = "", false
 			w.pickRollback(&op)
+			w.detect(&op)
 			if nests != nil && op.RevID != "" {
 				nests["rollback-explicit"]++
 			}
@@ -1789,7 +1852,8 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 				nests["unrelated-loop"]++
 			}
 		}
-		msgs := w.checkStep(op, sutErr, want, before, agentsBefore, fetches)
+		msgs := w.checkGroupLaws(op, laws, sutErr, want, noFault, nests)
+		msgs = append(msgs, w.checkStep(op, sutErr, want, before, agentsBefore, fetches)...)
 		w.pruneUnproven()
 		if len(msgs) > 0 {
 			return &oFailure{step: i, msgs: msgs}, i + 1, nil
@@ -1833,6 +1897,10 @@ type oRun struct {
 }
 
 func runHistories(parent string, seed uint64, histories, steps int) []oRun {
+	return runGenerated(parent, func(i int) oHistory { return genHistory(seed, i, steps) }, histories)
+}
+
+func runGenerated(parent string, gen func(i int) oHistory, histories int) []oRun {
 	runs := make([]oRun, histories)
 	next := make(chan int)
 	var wg sync.WaitGroup
@@ -1840,7 +1908,7 @@ func runHistories(parent string, seed uint64, histories, steps int) []oRun {
 		wg.Go(func() {
 			for i := range next {
 				r := oRun{nests: map[string]int{}}
-				r.fail, r.steps, r.err = runHistory(parent, genHistory(seed, i, steps), r.nests)
+				r.fail, r.steps, r.err = runHistory(parent, gen(i), r.nests)
 				runs[i] = r
 			}
 		})
@@ -1915,7 +1983,7 @@ func canHoldUnreadable(dir string) bool {
 var errCommitFault = errors.New("injected failure: state.json cannot be written")
 
 func (w *oWorld) thenOp(op oOp, s string) oOp {
-	t := oOp{Kind: op.Then, Skill: s, Targets: op.Targets, Src: op.Src, Target: op.Target}
+	t := oOp{Kind: op.Then, Skill: s, Targets: op.Targets, Src: op.Src, Target: op.Target, Group: op.Group, Skills: op.Skills}
 	if t.Kind == opDoctor {
 		t.Fix = true
 	}
@@ -2021,6 +2089,7 @@ func (w *oWorld) runComposite(op oOp, nests map[string]int) (oOp, mResult, []str
 			}
 			w.m.disk[at] = mEntry{}
 			delete(w.unproven, at)
+			w.emptied = append(w.emptied, at)
 			s = c
 			if nests != nil {
 				nests["empty-pending-fired"]++
@@ -2083,7 +2152,7 @@ func (w *oWorld) leavePending(op oOp, before map[string]string, agentsBefore str
 
 func (w *oWorld) recover(then oOp, want mResult, v *[]string) mResult {
 	scope := union(want.scope, nil)
-	if !then.reconciles() || len(scope) == 0 && then.Kind == opDoctor {
+	if !then.reconciles() || len(scope) == 0 && (then.Kind == opDoctor || then.Kind >= opGroupCreate) {
 		return want
 	}
 	if _, err := w.svc.Reconcile(then.sutScope(scope), false); err != nil {

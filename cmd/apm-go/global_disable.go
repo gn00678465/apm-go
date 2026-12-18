@@ -31,12 +31,12 @@ func globalDisableCmd(d globalDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rep, err := svc.Disable(id, targets)
+			res, err := svc.Disable(id, targets)
 			if err != nil {
 				return err
 			}
 			ux.Success(os.Stdout, "Disabled %s for %s", id, targetNames(targets))
-			if failed := printReconcile(rep); failed > 0 {
+			if failed := printReconcile(res.Reconcile); failed > 0 {
 				return targetsNotUpdated(failed)
 			}
 			return nil

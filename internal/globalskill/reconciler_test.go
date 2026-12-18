@@ -117,7 +117,8 @@ func TestReconcile_UserEntryOverARecordedLinkIsReleasedNotDeleted(t *testing.T) 
 		t.Fatal(err)
 	}
 	writeTree(t, p, map[string]string{"SKILL.md": "mine"})
-	rep, err := env.svc.Disable("demo", []projector.TargetKey{projector.TargetClaude})
+	res, err := env.svc.Disable("demo", []projector.TargetKey{projector.TargetClaude})
+	rep := res.Reconcile
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -129,7 +129,7 @@ func TestConfigStore_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestConfigStore_SaveKeepsCommentsOfUntouchedEntriesAndScenarios(t *testing.T) {
+func TestConfigStore_SaveKeepsCommentsOfUntouchedEntriesAndGroups(t *testing.T) {
 	p := testPaths(t)
 	writeConfig(t, p, `# my global skills
 schema_version: 1
@@ -150,9 +150,12 @@ skills:
 targets:
   claude:
     skills: [keep, change, drop] # all of them
-scenarios:
+groups:
+  # for the team
   go-dev:
-    name: Go Development # phase 2
+    skills: [keep] # stays
+  other:
+    skills: [drop] # goes with drop
 `)
 	s := NewConfigStore(p)
 	cfg, err := s.Load()
@@ -165,16 +168,17 @@ scenarios:
 	delete(cfg.Skills, "drop")
 	cfg.Skills["added"] = SkillConfig{Kind: KindSkill, Name: "added", Enabled: true, Source: Source{Type: SourceLocalLink, Ref: "/src/added"}}
 	cfg.Targets[projector.TargetClaude] = TargetConfig{Enabled: true, Skills: []SkillID{"keep", "change"}}
+	cfg.Groups["other"] = GroupConfig{Skills: []SkillID{"change"}}
 	if err := s.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	got := readConfigFile(t, p)
-	for _, want := range []string{"# my global skills", "# pinned for the team", "enabled: true # do not turn off", "name: Go Development # phase 2", "added:"} {
+	for _, want := range []string{"# my global skills", "# pinned for the team", "enabled: true # do not turn off", "# for the team", "skills: [keep] # stays", "added:"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("saved file lost %q:\n%s", want, got)
 		}
 	}
-	for _, gone := range []string{"drop", "# will be rewritten", "# all of them"} {
+	for _, gone := range []string{"drop", "# will be rewritten", "# all of them", "# goes with drop"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("saved file still has %q:\n%s", gone, got)
 		}
@@ -221,7 +225,23 @@ func TestConfigStore_RejectsBadFiles(t *testing.T) {
 		{"duplicate source field", "schema_version: 1\nskills:\n  a:\n    source: {type: git, ref: r, ref: s}\n", "appears twice", false},
 		{"duplicate target", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [a]}\n  claude: {skills: []}\n", "appears twice", false},
 		{"duplicate target field", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {enabled: true, enabled: false}\n", "appears twice", false},
-		{"scenarios not a mapping", "schema_version: 1\nscenarios: [x]\n", "scenarios", false},
+		{"scenarios", "schema_version: 1\nscenarios: {}\n", `unknown key "scenarios"`, false},
+		{"groups not a mapping", "schema_version: 1\ngroups: [x]\n", "groups: want a mapping", false},
+		{"group not a mapping", "schema_version: 1\ngroups:\n  g: [x]\n", "groups.g: want a mapping", false},
+		{"unknown group key", "schema_version: 1\ngroups:\n  g: {name: x}\n", `unknown key "name"`, false},
+		{"group key in another case", "schema_version: 1\ngroups:\n  g: {Skills: []}\n", `unknown key "Skills"`, false},
+		{"duplicate group", "schema_version: 1\ngroups:\n  g: {}\n  g: {}\n", "appears twice", false},
+		{"bad group name", "schema_version: 1\ngroups:\n  a/b: {}\n", "invalid group name", false},
+		{"device group name", "schema_version: 1\ngroups:\n  nul: {}\n", "invalid group name", false},
+		{"group names differ in case", "schema_version: 1\ngroups:\n  go: {}\n  Go: {}\n", "differ only in case", false},
+		{"unknown group skill", "schema_version: 1\ngroups:\n  g: {skills: [b]}\n", "groups.g.skills: \"b\" is not a skill", false},
+		{"repeated group skill", "schema_version: 1\nskills:\n" + skill + "groups:\n  g: {skills: [a, a]}\n", "groups.g.skills: \"a\" is listed twice", false},
+		{"unknown target group", "schema_version: 1\ntargets:\n  claude: {groups: [g]}\n", "targets.claude.groups: \"g\" is not a group", false},
+		{"target group in another case", "schema_version: 1\ngroups:\n  g: {}\ntargets:\n  claude: {groups: [G]}\n", "targets.claude.groups: \"G\" is not a group", false},
+		{"repeated target group", "schema_version: 1\ngroups:\n  g: {}\ntargets:\n  claude: {groups: [g, g]}\n", "targets.claude.groups: \"g\" is listed twice", false},
+		{"unknown excluded skill", "schema_version: 1\ntargets:\n  claude: {exclude: [b]}\n", "targets.claude.exclude: \"b\" is not a skill", false},
+		{"repeated excluded skill", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {exclude: [a, a]}\n", "targets.claude.exclude: \"a\" is listed twice", false},
+		{"skill enabled and excluded", "schema_version: 1\nskills:\n" + skill + "targets:\n  claude: {skills: [a], exclude: [a]}\n", "is also in targets.claude.skills", false},
 		{"top-level key in another case", "schema_version: 1\nSKILLS: {}\n", `unknown key "SKILLS"`, false},
 		{"schema_version in another case", "SCHEMA_VERSION: 1\n", `unknown key "SCHEMA_VERSION"`, false},
 		{"schema_version and a variant", "schema_version: 2\nSchema_Version: 1\n", `unknown key "Schema_Version"`, false},
