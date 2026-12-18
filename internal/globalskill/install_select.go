@@ -136,6 +136,12 @@ func candidateLabels(cands []SkillCandidate) []string {
 }
 
 func errAmbiguous(v string, found []SkillCandidate) error {
+	root := slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.IsRoot })
+	if root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {
+		labels := candidateLabels(found)
+		slices.Sort(labels)
+		return fmt.Errorf("--skill %s matches %d skills in the package: %s; omit --skill to install the package root, or name the subpath in <source> (for example <source>/%s); nothing was changed", v, len(found), strings.Join(labels, ", "), v)
+	}
 	paths := make([]string, len(found))
 	example := ""
 	for i, c := range found {

@@ -103,6 +103,7 @@ func TestSkillSelection_Pick(t *testing.T) {
 	root := SkillCandidate{Name: "r", IsRoot: true}
 	a1, a2 := SkillCandidate{Name: "a", Subpath: ".apm/skills/a"}, SkillCandidate{Name: "a", Subpath: "skills/a"}
 	b, r2 := SkillCandidate{Name: "b", Subpath: "b"}, SkillCandidate{Name: "r", Subpath: "skills/r"}
+	rd := SkillCandidate{Name: "r", Subpath: "r"}
 	for _, tc := range []struct {
 		name  string
 		sel   []string
@@ -115,7 +116,7 @@ func TestSkillSelection_Pick(t *testing.T) {
 		{"the root alone", nil, cands(root), cands(root), nil, ""},
 		{"the root and others", nil, cands(a1, b, root), cands(root), []string{"the package root is a skill; its other skills are not installed: .apm/skills/a, b; use --skill <name> to install them"}, ""},
 		{"several", nil, cands(a1, a2, b), nil, nil, "the package has 3 skills: .apm/skills/a, skills/a, b; pick one or more with --skill (for example --skill .apm/skills/a); nothing was changed"},
-		{"none", []string{"a"}, nil, nil, nil, "the package has no skill (no SKILL.md at its root, in .apm/skills/<name>/, in skills/<name>/, or in <name>/); " + Phase2Hint + "; nothing was changed"},
+		{"none", []string{"a"}, nil, nil, nil, "the package has no skill (no SKILL.md at its root, in .apm/skills/<name>/, in skills/<name>/, or in <name>/); global installs take skills only in Phase 1; agents, rules, prompts, hooks and MCP servers are planned for Phase 2; nothing was changed"},
 		{"by name, in flag order", []string{"b", "a"}, cands(a2, b), cands(b, a2), nil, ""},
 		{"by subpath", []string{"skills/a"}, cands(a1, a2), cands(a2), nil, ""},
 		{"one candidate twice", []string{"b", "b"}, cands(b), cands(b), nil, ""},
@@ -124,6 +125,10 @@ func TestSkillSelection_Pick(t *testing.T) {
 		{"unknown sorted", []string{"z", "b", "c"}, cands(a1, a2, b), nil, nil, "--skill: unknown skill(s): c, z; available in package: .apm/skills/a, b, skills/a; nothing was changed"},
 		{"unknown before ambiguous", []string{"a", "z"}, cands(a1, a2), nil, nil, "--skill: unknown skill(s): z; available in package: .apm/skills/a, skills/a; nothing was changed"},
 		{"first ambiguous", []string{"b", "r", "a"}, cands(a1, a2, b, root, r2), nil, nil, "--skill r matches 2 skills in the package: r (the package root), skills/r; name its subpath with --skill (for example --skill skills/r); nothing was changed"},
+		{"the root and its namesake directory", []string{"r"}, cands(root, rd), nil, nil, "--skill r matches 2 skills in the package: r, r (the package root); omit --skill to install the package root, or name the subpath in <source> (for example <source>/r); nothing was changed"},
+		{"the root, its namesake directory and skills/r", []string{"b", "r"}, cands(root, rd, b, r2), nil, nil, "--skill r matches 3 skills in the package: r, r (the package root), skills/r; omit --skill to install the package root, or name the subpath in <source> (for example <source>/r); nothing was changed"},
+		{"skills/r beside the root and its namesake", []string{"skills/r"}, cands(root, rd, r2), cands(r2), nil, ""},
+		{"no --skill beside a namesake directory", nil, cands(root, rd, r2), cands(root), []string{"the package root is a skill; its other skills are not installed: r, skills/r; use --skill <name> to install them"}, ""},
 		{"a subpath with a slash only", []string{"skills"}, cands(a2), nil, nil, "--skill: unknown skill(s): skills; available in package: a; nothing was changed"},
 	} {
 		sel, err := ParseSkillSelection(tc.sel)
