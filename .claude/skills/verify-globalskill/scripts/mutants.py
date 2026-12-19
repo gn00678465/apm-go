@@ -168,6 +168,7 @@ M.update({
  'batch-install-keeps-stored-objects': [(G+'service.go', '\t\tres.Warnings = append(res.Warnings, ss.undo(u)...)\n', '')],
  'local-copy-stores-from-the-live-tree': [(G+'service.go', '\t\t\t\ttree.Dir = filepath.Join(p.scratch, strconv.Itoa(i))\n\t\t\t\tif err := copyLocalSkill(p.home, src, tree.Dir); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n', '\t\t\t\t_, _ = strconv.Itoa(i), filepath.Join\n'), (G+'service.go', '\t\tres.Dir = filepath.Join(scratch, "skill")\n\t\tif err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {\n\t\t\treturn rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)\n\t\t}\n', '')],
  'empty-name-is-no-name': [(C+'global_install.go', '\tif in.named && sel.Len() > 1 {', '\tif in.name != "" && sel.Len() > 1 {'), (C+'global_install.go', '\tif in.named {\n', '\tif in.name != "" {\n')],
+ 'group-target-empty-is-no-target': [(C+'global_install.go', '\t\t\tif in.byGroup && cmd.Flags().Changed("target") {', '\t\t\tif in.byGroup && in.targets != "" {')],
  'scratch-cleanup-error-dropped': [(G+'service.go', '\t\treturn &StagingCleanupError{Dir: p.scratch, Err: err}\n', '\t\treturn nil\n')],
  'root-namesake-is-plain-ambiguity': [(G+'install_select.go', '\tif root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {', '\tif false && root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {')],
 })

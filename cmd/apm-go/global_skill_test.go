@@ -229,6 +229,7 @@ func TestGlobalInstallSkill_UsageErrorsComeFirst(t *testing.T) {
 		{[]string{"--skill", "a", "--name="}, `invalid skill id "": empty`, ""},
 		{[]string{"--skill", "a", "--group=", "--target=claude"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
 		{[]string{"--skill", "a", "--target=", "--group", "g"}, "--group and --target cannot be used together; the group's targets get the skill", ""},
+		{[]string{"--skill", "a", "--group", "g", "--target="}, "--group and --target cannot be used together; the group's targets get the skill", ""},
 	} {
 		for _, source := range []string{"acme/skills", missing} {
 			args := append([]string{"global", "install", source}, tc.args...)
