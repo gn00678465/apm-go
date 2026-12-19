@@ -415,3 +415,79 @@ func TestNtJoin(t *testing.T) {
 		}
 	}
 }
+
+func depsTableRows(out string) [][]string {
+	var rows [][]string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "│") {
+			continue
+		}
+		var cells []string
+		for _, c := range strings.Split(strings.Trim(line, "│"), "│") {
+			cells = append(cells, strings.TrimSpace(c))
+		}
+		rows = append(rows, cells)
+	}
+	return rows
+}
+
+func TestDepsList_DeclaredPackageWithoutManifest(t *testing.T) {
+	root := t.TempDir()
+	proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
+	depsWriteFiles(t, proj,
+		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n"+
+			"    - acme/plug\n    - acme/bundle\n    - acme/mono/skills/foo\n",
+		"apm.lock.yaml", "lockfile_version: '1'\ndependencies:\n"+
+			"- repo_url: acme/bundle\n  resolved_commit: 1111111111111111111111111111111111111111\n  version: unknown\n"+
+			"- repo_url: acme/mono\n  virtual_path: skills/foo\n  resolved_commit: 2222222222222222222222222222222222222222\n  version: unknown\n"+
+			"- repo_url: acme/plug\n  resolved_commit: 3333333333333333333333333333333333333333\n  version: 1.3.2\n",
+		"apm_modules/acme/plug/.claude-plugin/plugin.json", `{"name": "plug", "version": "1.3.2"}`+"\n",
+		"apm_modules/acme/plug/skills/a/SKILL.md", "x\n",
+		"apm_modules/acme/plug/skills/b/SKILL.md", "x\n",
+		"apm_modules/acme/bundle/skills/x/SKILL.md", "x\n",
+		"apm_modules/acme/bundle/skills/y/SKILL.md", "x\n",
+		"apm_modules/acme/mono/skills/foo/SKILL.md", "x\n",
+	)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDeps(t, proj, home, "deps", "list")
+	if err != nil {
+		t.Fatalf("deps list: %v", err)
+	}
+	got := depsTableRows(out)
+	slices.SortFunc(got, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
+	want := [][]string{
+		{"acme/bundle", "unknown", "github", "-", "-", "-", "-", "-"},
+		{"acme/mono/skills/foo", "unknown", "github", "-", "-", "-", "1", "-"},
+		{"acme/plug", "1.3.2", "github", "-", "-", "-", "-", "-"},
+	}
+	if !slices.EqualFunc(got, want, slices.Equal) || strings.Contains(out, "orphaned") {
+		t.Errorf("rows %q, stdout:\n%s", got, out)
+	}
+}
+
+func TestDepsListSkills_PluginIsOnePackage(t *testing.T) {
+	root := t.TempDir()
+	proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
+	depsWriteFiles(t, proj,
+		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/plug\n",
+		"apm.lock.yaml", "lockfile_version: '1'\ndependencies:\n"+
+			"- repo_url: acme/plug\n  resolved_commit: 3333333333333333333333333333333333333333\n  version: 1.3.2\n",
+		"apm_modules/acme/plug/.claude-plugin/plugin.json", `{"name": "plug", "version": "1.3.2"}`+"\n",
+		"apm_modules/acme/plug/skills/a/SKILL.md", "x\n",
+		"apm_modules/acme/plug/skills/b/SKILL.md", "x\n",
+	)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDeps(t, proj, home, "deps", "list", "--skills")
+	if err != nil {
+		t.Fatalf("deps list --skills: %v", err)
+	}
+	_, section, found := strings.Cut(out, " i Skills by package:\n")
+	lines := strings.Split(strings.TrimSuffix(section, "\n"), "\n")
+	if !found || len(lines) != 1 || !strings.HasPrefix(lines[0], "  - acme/plug: ") || strings.Contains(out, "orphaned") {
+		t.Errorf("deps list --skills: want one skills line for the plugin acme/plug and no orphaned package, got:\n%s", out)
+	}
+}
