@@ -365,6 +365,7 @@ func TestUninstallLocal_StdoutVerbatim(t *testing.T) {
 // testdata/issue50/README.md says how the expected text follows from the
 // Oracle's.
 func TestMarketplaceInit_StdoutVerbatim(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
 	want, err := os.ReadFile(filepath.Join("testdata", "issue50", "marketplace-init.stdout"))
 	if err != nil {
 		t.Fatal(err)
