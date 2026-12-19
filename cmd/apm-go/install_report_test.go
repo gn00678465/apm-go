@@ -65,48 +65,38 @@ func TestInstallAndUpdate_RuntimeErrorPrintedOnce(t *testing.T) {
 }
 
 func TestInstallUpdateFrozen_LocalSourceMissingIsTheOracleReason(t *testing.T) {
-	const manifest = "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./pkg\n"
+	const onlyMissing = "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./pkg\n"
+	const okFirst = "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./ok\n    - ./pkg\n"
 	const lock = "lockfile_version: '1'\ndependencies:\n  - repo_url: _local/pkg\n    source: local\n    local_path: ./pkg\n"
+	const okFirstLock = "lockfile_version: '1'\ndependencies:\n  - repo_url: _local/ok\n    source: local\n    local_path: ./ok\n  - repo_url: _local/pkg\n    source: local\n    local_path: ./pkg\n"
+	const installLine = " x resolve: loading package _local/pkg: Local package path does not exist: ./pkg"
+	const updateLine = " x update: loading package _local/pkg: Local package path does not exist: ./pkg"
+	const frozenLine = " x frozen install: copy local package ./pkg: Local package path does not exist: ./pkg"
 	tests := []struct {
-		name     string
-		lock     string
-		args     []string
-		other    bool
-		wantLast string
+		name        string
+		manifest    string
+		lock        string
+		args        []string
+		wantLast    string
+		wantModules []string
 	}{
-		{
-			name:     "install",
-			args:     []string{"install"},
-			wantLast: " x resolve: loading package _local/pkg: Local package path does not exist: ./pkg",
-		},
-		{
-			name:     "install of another package",
-			args:     []string{"install", "./other"},
-			other:    true,
-			wantLast: " x resolve: loading package _local/pkg: Local package path does not exist: ./pkg",
-		},
-		{
-			name:     "update",
-			args:     []string{"update"},
-			wantLast: " x update: loading package _local/pkg: Local package path does not exist: ./pkg",
-		},
-		{
-			name:     "frozen install with no copy in apm_modules",
-			lock:     lock,
-			args:     []string{"install", "--frozen"},
-			wantLast: " x frozen install: copy local package ./pkg: Local package path does not exist: ./pkg",
-		},
+		{name: "install", manifest: onlyMissing, args: []string{"install"}, wantLast: installLine},
+		{name: "install of another package", manifest: onlyMissing, args: []string{"install", "./other"}, wantLast: installLine},
+		{name: "update", manifest: onlyMissing, args: []string{"update"}, wantLast: updateLine},
+		{name: "frozen install with no copy in apm_modules", manifest: onlyMissing, lock: lock, args: []string{"install", "--frozen"}, wantLast: frozenLine},
+		{name: "install after a package that copies", manifest: okFirst, args: []string{"install"}, wantLast: installLine},
+		{name: "update after a package that copies", manifest: okFirst, args: []string{"update"}, wantLast: updateLine, wantModules: []string{"_local/ok/apm.yml"}},
+		{name: "frozen install after a package that copies", manifest: okFirst, lock: okFirstLock, args: []string{"install", "--frozen"}, wantLast: frozenLine, wantModules: []string{"_local/ok/apm.yml"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := chdirTemp(t)
-			writeCompileFile(t, dir, "apm.yml", manifest)
+			writeCompileFile(t, dir, "apm.yml", tt.manifest)
 			if tt.lock != "" {
 				writeCompileFile(t, dir, "apm.lock.yaml", tt.lock)
 			}
-			if tt.other {
-				writeCompileFile(t, dir, "other/apm.yml", "name: other\nversion: 1.0.0\n")
-			}
+			writeCompileFile(t, dir, "other/apm.yml", "name: other\nversion: 1.0.0\n")
+			writeCompileFile(t, dir, "ok/apm.yml", "name: ok\nversion: 1.0.0\n")
 
 			stdout, stderr, exitCode := runCompileCLI(t, tt.args...)
 
@@ -125,11 +115,26 @@ func TestInstallUpdateFrozen_LocalSourceMissingIsTheOracleReason(t *testing.T) {
 			if stderr != "" {
 				t.Errorf("stderr = %q, want empty", stderr)
 			}
-			if got, err := os.ReadFile(filepath.Join(dir, "apm.yml")); err != nil || string(got) != manifest {
+			if got, err := os.ReadFile(filepath.Join(dir, "apm.yml")); err != nil || string(got) != tt.manifest {
 				t.Errorf("apm.yml = %q, %v; want it unchanged", got, err)
 			}
-			if got, err := os.ReadFile(filepath.Join(dir, "apm.lock.yaml")); tt.lock != "" && (err != nil || string(got) != tt.lock) {
+			got, err := os.ReadFile(filepath.Join(dir, "apm.lock.yaml"))
+			if tt.lock == "" && !os.IsNotExist(err) {
+				t.Errorf("apm.lock.yaml = %q, %v; want none written", got, err)
+			}
+			if tt.lock != "" && (err != nil || string(got) != tt.lock) {
 				t.Errorf("apm.lock.yaml = %q, %v; want it unchanged", got, err)
+			}
+			var modules []string
+			_ = filepath.WalkDir(filepath.Join(dir, "apm_modules"), func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					rel, _ := filepath.Rel(filepath.Join(dir, "apm_modules"), path)
+					modules = append(modules, filepath.ToSlash(rel))
+				}
+				return nil
+			})
+			if strings.Join(modules, ",") != strings.Join(tt.wantModules, ",") {
+				t.Errorf("apm_modules holds %q, want %q, as before issue #202", modules, tt.wantModules)
 			}
 		})
 	}
