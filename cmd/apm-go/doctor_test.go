@@ -390,6 +390,9 @@ func TestDoctor_ExecGit_UsesSecureGitEnv(t *testing.T) {
 // ctx is done. Real git has no reason to do this; this only matters for a
 // fixture/mock git that hangs.
 func TestDoctor_ExecGit_TimesOutDespiteOrphanedGrandchildHoldingPipesOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not run the extensionless fake git script, so exec.LookPath finds the real git and the test cannot reach cmd.WaitDelay")
+	}
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("needs sh")
 	}
