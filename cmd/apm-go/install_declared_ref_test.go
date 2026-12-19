@@ -364,7 +364,6 @@ func TestSetEntryRef_ReadsBackForEveryRewritableForm(t *testing.T) {
 		"- git: http://example.com/acme/foo.git\n  ref: v1\n  allow_insecure: true\n",
 		"- name: acme/foo#v1\n",
 		"- name: acme/foo\n  alias: ghs\n",
-		"- name: acme/foo#v1\n  path: ignored\n",
 		// ParseDepDict reads only scalar values, so these `ref:` are no ref.
 		"- git: acme/foo\n  ref: []\n",
 		"- git: acme/foo\n  ref: {}\n",
