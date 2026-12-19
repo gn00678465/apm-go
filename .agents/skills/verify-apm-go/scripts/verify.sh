@@ -106,8 +106,10 @@ run)
   # Nothing is inherited but PATH: no token, proxy or CI variable of the
   # invoking shell reaches the binary, and HOME / APM_CONFIG_DIR point into
   # the sandbox so the user's ~/.apm is never read or written.
+  mkdir -p "$run/sandbox/tmp"
   set +e
-  ( cd "$wd" && exec env -i PATH="$PATH" HOME="$run/sandbox/home" APM_CONFIG_DIR="$run/sandbox/home/.apm" \
+  ( cd "$wd" && exec env -i PATH="$PATH" HOME="$run/sandbox/home" USERPROFILE="$run/sandbox/home" APM_CONFIG_DIR="$run/sandbox/home/.apm" \
+      TMP="$run/sandbox/tmp" TEMP="$run/sandbox/tmp" \
       GIT_CEILING_DIRECTORIES="$run/sandbox" NO_COLOR=1 TERM=dumb ${ci:+CI=1} "$BIN" "$@" ) < "$stdin" > "$ev.out" 2> "$ev.err"
   rc=$?
   set -e
@@ -123,9 +125,10 @@ tty)
   [ -d "$run/sandbox" ] || die "sandbox already cleaned: $run"
   command -v tmux >/dev/null || die "tmux not on PATH; the interactive path cannot be driven"
   sock=$(sock_of "$run")
+  mkdir -p "$run/sandbox/tmp"
   # tmux itself needs a real TERM; the shell inside gets the sandbox env.
   tmux -L "$sock" -f /dev/null new-session -d -s v -x 100 -y 40 -c "$run/sandbox/work" \
-    "env -i PATH='$PATH' HOME='$run/sandbox/home' APM_CONFIG_DIR='$run/sandbox/home/.apm' GIT_CEILING_DIRECTORIES='$run/sandbox' TERM=tmux-256color APMGO='$BIN' PS1='verify\$ ' sh"
+    "env -i PATH='$PATH' HOME='$run/sandbox/home' USERPROFILE='$run/sandbox/home' APM_CONFIG_DIR='$run/sandbox/home/.apm' TMP='$run/sandbox/tmp' TEMP='$run/sandbox/tmp' GIT_CEILING_DIRECTORIES='$run/sandbox' TERM=tmux-256color APMGO='$BIN' PS1='verify\$ ' sh"
   echo "$sock"
   ;;
 
