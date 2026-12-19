@@ -230,7 +230,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		}
 		if key != "" {
 			roots[physical] = true
-			lockVersion[key] = e.Version
+			lockVersion[physical] = e.Version
 			declare(key, depsSourceLabel(e.Host, false, e.Source))
 		}
 		if e.insecure {
@@ -245,13 +245,14 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		if d.Type()&fs.ModeSymlink != 0 || !d.IsDir() {
 			return false
 		}
-		if strings.HasPrefix(d.Name(), ".") && len(parts) > 1 {
+		rel := strings.Join(parts, "/")
+		if strings.HasPrefix(d.Name(), ".") && len(parts) > 1 && !roots[rel] {
 			return false
 		}
-		if !pathExists(filepath.Join(path, "apm.yml")) && !pathExists(filepath.Join(path, "SKILL.md")) && !roots[strings.Join(parts, "/")] {
+		if !pathExists(filepath.Join(path, "apm.yml")) && !pathExists(filepath.Join(path, "SKILL.md")) && !roots[rel] {
 			return false
 		}
-		if _, mapped := physicalToLogical[strings.Join(parts, "/")]; len(parts) < 2 && !mapped {
+		if _, mapped := physicalToLogical[rel]; len(parts) < 2 && !mapped {
 			return false
 		}
 		if slices.Contains(parts, ".apm") {
@@ -288,7 +289,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 				continue
 			}
 			version = m.Version
-		} else if v := lockVersion[logical]; v != "" && !pathExists(filepath.Join(c.dir, "SKILL.md")) {
+		} else if v := lockVersion[c.rel]; v != "" && !pathExists(filepath.Join(c.dir, "SKILL.md")) {
 			version = v
 		}
 		if orphaned {
