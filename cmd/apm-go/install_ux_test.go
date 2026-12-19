@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 // captureInstallStdout redirects os.Stdout for the duration of fn and
@@ -318,5 +321,62 @@ func TestUpdateGitignoreForApmModules_MatchesOracleAppend(t *testing.T) {
 	openErrorOut := captureInstallStdout(t, updateGitignoreForApmModules)
 	if !strings.Contains(openErrorOut, " ! Could not update .gitignore:") {
 		t.Errorf("open-error output = %q, want Oracle warning", openErrorOut)
+	}
+}
+
+type moduleDirLoader struct {
+	next resolver.PackageLoader
+}
+
+func (l *moduleDirLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if err := os.MkdirAll(filepath.Join("apm_modules", filepath.FromSlash(ref.ModuleDir())), 0o755); err != nil {
+		return nil, err
+	}
+	return l.next.LoadPackage(ref, resolvedRef)
+}
+
+func TestRunInstall_SubdirectoryHeaderFetchedThenCached(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, entry string
+		want        [2]string
+	}{
+		{
+			name:  "semver range names the resolved tag when fetched and the range when cached",
+			entry: "    - git: https://github.com/o/m.git\n      path: sub\n      ref: \"~1.0.0\"\n",
+			want: [2]string{
+				"   + github.com/o/m/sub#v1.0.1 #v1.0.1 @aaaaaaaa\n",
+				"   + github.com/o/m/sub#~1.0.0 #v1.0.1 @aaaaaaaa (cached)\n",
+			},
+		},
+		{
+			name:  "artifactory prefix follows the host on both runs",
+			entry: "    - art.corp/artifactory/github/owner/repo/sub#main\n",
+			want: [2]string{
+				"   + art.corp/artifactory/github/owner/repo/sub#main #main\n",
+				"   + art.corp/artifactory/github/owner/repo/sub#main #main (cached)\n",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile("apm.yml", []byte("name: test\nversion: \"1.0.0\"\ndependencies:\n  apm:\n"+tc.entry), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			deps := &installDeps{
+				tags:   &mockInstallTagLister{tags: map[string][]semver.TagInfo{"o/m": {{Name: "v1.0.1", Commit: commit}}}},
+				loader: &moduleDirLoader{next: &mockInstallLoader{}},
+			}
+			for i, want := range tc.want {
+				out := captureInstallStdout(t, func() {
+					if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
+						t.Fatalf("install %d: %v", i+1, err)
+					}
+				})
+				if !strings.Contains(out, want) {
+					t.Errorf("install %d: header %q missing in:\n%s", i+1, want, out)
+				}
+			}
+		})
 	}
 }
