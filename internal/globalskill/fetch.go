@@ -3,6 +3,7 @@ package globalskill
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -297,4 +298,79 @@ func (f LocalCopyFetcher) Check(src Source) (string, error) {
 	}
 	d, err := projector.HashTree(dir)
 	return string(d), err
+}
+
+func copyLocalSkill(home string, src Source, dest string) error {
+	pkg, err := expandHome(home, src.Ref)
+	if err != nil {
+		return err
+	}
+	if err := checkSubpath(src.Subpath); src.Subpath != "" && err != nil {
+		return fmt.Errorf("subpath: %w", err)
+	}
+	root, err := os.OpenRoot(pkg)
+	if err != nil {
+		return fmt.Errorf("local source %s: %w", src.Ref, err)
+	}
+	defer root.Close()
+	sub := "."
+	if src.Subpath != "" {
+		sub = filepath.FromSlash(src.Subpath)
+	}
+	skill, err := root.OpenRoot(sub)
+	if err != nil {
+		return fmt.Errorf("local source %s: skill %s: %w", src.Ref, src.Subpath, err)
+	}
+	defer skill.Close()
+	if err := copyRootTree(skill, ".", dest, nil); err != nil {
+		return fmt.Errorf("local source %s: copy %s: %w", src.Ref, src.Subpath, err)
+	}
+	return nil
+}
+
+func copyRootTree(root *os.Root, name, dest string, above []os.FileInfo) error {
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.IsDir():
+		if slices.ContainsFunc(above, func(a os.FileInfo) bool { return os.SameFile(a, info) }) {
+			return fmt.Errorf("symlink loop at %s", filepath.ToSlash(name))
+		}
+		entries, err := f.ReadDir(-1)
+		if err != nil {
+			return err
+		}
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			return err
+		}
+		slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+		for _, e := range entries {
+			if err := copyRootTree(root, filepath.Join(name, e.Name()), filepath.Join(dest, e.Name()), append(above, info)); err != nil {
+				return err
+			}
+		}
+		return nil
+	case info.Mode().IsRegular():
+		perm := os.FileMode(0o644)
+		if info.Mode()&0o111 != 0 {
+			perm = 0o755
+		}
+		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, f); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	}
+	return fmt.Errorf("%s is not a regular file or directory", filepath.ToSlash(name))
 }

@@ -164,7 +164,7 @@ func TestGlobalInstall_RefusedPackagesChangeNothing(t *testing.T) {
 		},
 		"several skills": {
 			files: map[string]string{".apm/skills/a/SKILL.md": skillDoc("a", "a"), "skills/b/SKILL.md": skillDoc("b", "b")},
-			want:  ".apm/skills/a, skills/b",
+			want:  "the package has 2 skills: a, b; pick one or more with --skill (for example --skill a)",
 		},
 		"marketplace reference": {
 			arg:  "plugin@market",

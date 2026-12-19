@@ -14,10 +14,12 @@ import (
 
 type globalInstallInput struct {
 	source  string
+	skills  []string
 	targets string
 	name    string
 	tags    string
 	byGroup bool
+	named   bool
 	group   string
 	force   bool
 	again   string
@@ -33,11 +35,16 @@ func globalInstallCmd(d globalDeps) *cobra.Command {
 
 <source> is owner/repo, owner/repo/<subpath>#<ref>, a git URL, a local
 directory, or with --registry https://<registry>[/<prefix>]/<owner>/<repo>.
-When the package root has no SKILL.md, the one skill in .apm/skills/<name>/
-or skills/<name>/ is installed; a package with several skills needs the
-subpath of one.
+The skills of the package are the SKILL.md at its root and the SKILL.md in
+.apm/skills/<name>/, skills/<name>/ and <name>/. The package is fetched once.
 
-With --group the skill joins that group, and goes to the targets that have the
+--skill <name> installs the named skill; repeat it to install several, each as
+a skill of its own. A name that more than one skill has is given by its
+subpath (--skill skills/<name>). Without --skill, the skill at the package
+root is installed, else the one skill of the package; a package with several
+skills and none at its root needs --skill.
+
+With --group the skills join that group, and go to the targets that have the
 group enabled in place of the default targets.`,
 		Args:         usageArgs(cobra.ExactArgs(1)),
 		SilenceUsage: true,
@@ -45,6 +52,7 @@ group enabled in place of the default targets.`,
 			in.source = args[0]
 			in.flags.versionSet = cmd.Flags().Changed("version")
 			in.byGroup = cmd.Flags().Changed("group")
+			in.named = cmd.Flags().Changed("name")
 			if in.byGroup && cmd.Flags().Changed("target") {
 				return withUsageError(errors.New("--group and --target cannot be used together; the group's targets get the skill"))
 			}
@@ -52,6 +60,7 @@ group enabled in place of the default targets.`,
 			return runGlobalInstall(d, in)
 		},
 	}
+	cmd.Flags().StringArrayVar(&in.skills, "skill", nil, "install only named skills from the package (repeatable)")
 	oneStringVar(cmd, &in.targets, "target", "t", "targets to project the skill into, comma-separated (claude, codex, antigravity); default: the targets enabled in config.yaml or found in the home directory")
 	oneStringVar(cmd, &in.name, "name", "", "skill id and directory name; default: the last part of the source")
 	cmd.Flags().BoolVar(&in.flags.link, "link", false, "link a local directory (local-link) instead of copying it into the store (local-copy)")
@@ -77,7 +86,14 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 			return err
 		}
 	}
-	if in.name != "" {
+	sel, err := globalskill.ParseSkillSelection(in.skills)
+	if err != nil {
+		return withUsageError(err)
+	}
+	if in.named && sel.Len() > 1 {
+		return withUsageError(errors.New("--name cannot be used when installing more than one --skill; omit --name to use each skill's own name"))
+	}
+	if in.named {
 		if _, err := parseGlobalSkillID(in.name); err != nil {
 			return err
 		}
@@ -103,31 +119,30 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 			return fmt.Errorf("group %s does not exist", group)
 		}
 	}
-	pkg, err := inspectGlobalPackage(svc, src)
-	if err != nil {
-		return err
-	}
-	src.Subpath = joinSubpath(src.Subpath, pkg.subpath)
-	for _, w := range pkg.warnings {
-		ux.Warn(os.Stdout, "%s", w)
-	}
 	res, err := svc.Install(globalskill.InstallRequest{
 		Source:  src,
+		Skills:  sel,
 		Name:    in.name,
 		Targets: targets,
 		Group:   group,
 		Tags:    splitCSV(in.tags),
 		Force:   in.force,
+		Notes:   nonSkillNotes,
 	})
+	for _, n := range res.Notes {
+		ux.Warn(os.Stdout, "%s", n)
+	}
 	printGlobalWarnings(res.Warnings)
 	if err != nil {
 		return err
 	}
-	rev := shortRev(res.Rev)
-	if src.Type == globalskill.SourceLocalLink {
-		rev = "local-link " + src.Ref
+	for _, sk := range res.Skills {
+		rev := shortRev(sk.Rev)
+		if sk.Source.Type == globalskill.SourceLocalLink {
+			rev = "local-link " + sk.Source.Ref
+		}
+		ux.Success(os.Stdout, "Installed %s (%s) %s", sk.ID, rev, installedFor(group, sk.Targets))
 	}
-	ux.Success(os.Stdout, "Installed %s (%s) %s", res.ID, rev, installedFor(group, res.Targets))
 	printRestored(res.Restored)
 	printHandover(group, res.Handover, res.Held)
 	return globalRun{svc: svc, deploy: true, force: in.force, again: in.again, rep: res.Reconcile, held: res.Held}.finish()

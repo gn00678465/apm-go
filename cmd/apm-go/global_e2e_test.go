@@ -254,7 +254,7 @@ func TestGlobalE2E_Binary(t *testing.T) {
 		}{
 			{[]string{"global", "install", pkgs["none"]}, 1, "has no skill"},
 			{[]string{"install", "-g", pkgs["none"]}, 1, "planned for Phase 2"},
-			{[]string{"global", "install", pkgs["several"]}, 1, "skills/a, skills/b"},
+			{[]string{"global", "install", pkgs["several"]}, 1, "the package has 2 skills: a, b; pick one or more with --skill (for example --skill a)"},
 			{[]string{"global", "install", "plugin@market"}, 1, "marketplace reference"},
 			{[]string{"install", "-g", "--mcp", "srv", "--", "npx", "srv"}, 2, "planned for Phase 2"},
 			{[]string{"global", "install", pkgs["one"], "--version", "1.0.0"}, 2, "--version needs --registry"},

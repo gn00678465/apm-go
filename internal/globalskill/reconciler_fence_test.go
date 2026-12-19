@@ -277,7 +277,7 @@ func TestDoctor_LeavesAStagingDirectoryInsideTheStore(t *testing.T) {
 		t.Skip("this account cannot make symbolic links")
 	}
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
-	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Rev
+	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 	old := env.target(projector.TargetClaude, "demo")
 	stage := filepath.Join(env.svc.Paths.ObjectDir("demo", rev), "sub", projector.StagePrefix+"x")
 	writeTree(t, stage, map[string]string{projector.StageMarker: ""})

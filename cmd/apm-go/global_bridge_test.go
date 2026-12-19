@@ -160,8 +160,8 @@ func TestGlobalE2E_GitInProcess(t *testing.T) {
 	})
 
 	out := e.runCode(1, "global", "install", "acme/skills")
-	if !strings.Contains(out, "skills/bar, skills/foo") {
-		t.Errorf("several skills = %q, want the subpaths listed", out)
+	if want := " x the package has 2 skills: bar, foo; pick one or more with --skill (for example --skill bar); nothing was changed\n"; out != want {
+		t.Errorf("several skills = %q, want %q", out, want)
 	}
 	e.assertNoGlobalStore()
 

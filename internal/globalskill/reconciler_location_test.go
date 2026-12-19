@@ -54,7 +54,7 @@ func TestReconcile_ANewPlaceBelowTheOldLinkIsStillRefused(t *testing.T) {
 		t.Skip("this account cannot make symbolic links")
 	}
 	a := env.skillDir(t, "demo", map[string]string{"SKILL.md": "A"})
-	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Rev
+	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 	old := env.target(projector.TargetClaude, "demo")
 	object := homeSnapshot(env.svc.Paths.ObjectDir("demo", rev))
 	moveClaude(t, env, filepath.Join(old, "sub"))
@@ -103,7 +103,7 @@ func TestGC_KeepsAnObjectAProjectionNamesThroughAnotherPath(t *testing.T) {
 		t.Skip("this account cannot make symbolic links")
 	}
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude).Skills[0].Rev
 	env.fail[projector.TargetClaude] = errInjected
 	upgradeTo(t, env, src, "v2\n")
 	upgradeTo(t, env, src, "v3\n")

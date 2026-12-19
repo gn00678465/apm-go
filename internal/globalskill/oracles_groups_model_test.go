@@ -134,7 +134,7 @@ func (m *model) applyGroup(op oOp) mResult {
 		return m.reconcileNamed(product(op.Targets, m.groups[op.Group]), false)
 	case opInstallGroup:
 		if !exists {
-			return refused
+			return mResult{err: true, fetches: fetchesOf(op.Skill)}
 		}
 		reg := m.register(op)
 		if reg.err {
@@ -155,7 +155,7 @@ func (m *model) applyGroup(op oOp) mResult {
 			}
 		}
 		if len(found) == 0 {
-			return refused
+			return mResult{err: true, fetches: fetchesOf(op.Skill)}
 		}
 		reg := m.register(op)
 		if reg.err {

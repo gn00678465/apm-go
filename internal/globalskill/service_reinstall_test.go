@@ -17,7 +17,7 @@ func TestInstall_AfterAnUninstallThatLeftAProjectionAnotherSourceIsDeployed(t *t
 	env := newSvcEnv(t, true)
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
 	b := env.skillDir(t, "b", map[string]string{"SKILL.md": "B"})
-	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Rev
+	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 	env.fail[projector.TargetClaude] = errors.New("busy")
 	u, err := env.svc.Uninstall("demo", false)
 	if err != nil || len(u.Reconcile.Problems()) != 1 {
@@ -45,8 +45,8 @@ func TestInstall_AfterAnUninstallThatLeftAProjectionAnotherSourceIsDeployed(t *t
 	}
 	r := env.install(t, Source{Type: SourceLocalCopy, Ref: b}, "demo", projector.TargetClaude)
 	data, err := os.ReadFile(filepath.Join(env.target(projector.TargetClaude, "demo"), "SKILL.md"))
-	if !r.Fetched || err != nil || string(data) != "B" {
-		t.Errorf("reinstall from another source: fetched=%v deployed=%q, %v; want B fetched", r.Fetched, data, err)
+	if !r.Skills[0].Fetched || err != nil || string(data) != "B" {
+		t.Errorf("reinstall from another source: fetched=%v deployed=%q, %v; want B fetched", r.Skills[0].Fetched, data, err)
 	}
 }
 
@@ -54,21 +54,21 @@ func TestInstall_AnOrphanOfAnotherSourceDoesNotStopAFreshFetch(t *testing.T) {
 	env := newSvcEnv(t, true)
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
 	b := env.skillDir(t, "b", map[string]string{"SKILL.md": "B"})
-	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude, projector.TargetCodex).Rev
+	ra := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude, projector.TargetCodex).Skills[0].Rev
 	env.fail[projector.TargetCodex] = errors.New("busy")
 	if _, err := env.svc.Uninstall("demo", false); err != nil {
 		t.Fatal(err)
 	}
 	delete(env.fail, projector.TargetCodex)
 	r := env.install(t, Source{Type: SourceLocalCopy, Ref: b}, "demo", projector.TargetClaude)
-	if !r.Fetched || r.Rev == ra {
+	if !r.Skills[0].Fetched || r.Skills[0].Rev == ra {
 		t.Fatalf("Install = %+v, want a new revision of the new source", r)
 	}
 	if data, _ := os.ReadFile(filepath.Join(env.target(projector.TargetClaude, "demo"), "SKILL.md")); string(data) != "B" {
 		t.Errorf("claude holds %q, want B", data)
 	}
 	sk := env.state(t).Skills["demo"]
-	if sk.ActiveRev != r.Rev || len(sk.Revisions) != 1 || sk.Revisions[0].Rev != r.Rev {
+	if sk.ActiveRev != r.Skills[0].Rev || len(sk.Revisions) != 1 || sk.Revisions[0].Rev != r.Skills[0].Rev {
 		t.Errorf("a fresh install keeps the revisions of the old source: %+v", sk)
 	}
 	if rec := env.state(t).Projections[ProjectionKey{Target: projector.TargetCodex, Skill: "demo"}]; rec.SourcePath != env.svc.Paths.ObjectDir("demo", ra) {
@@ -104,7 +104,7 @@ func TestInstall_StateWithoutConfigIsFetchedAgain(t *testing.T) {
 				src, want = a, "A"
 			}
 			r := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "demo", projector.TargetClaude)
-			if !r.Fetched {
+			if !r.Skills[0].Fetched {
 				t.Error("the install reused the object an unfinished install left")
 			}
 			if data, _ := os.ReadFile(filepath.Join(env.target(projector.TargetClaude, "demo"), "SKILL.md")); string(data) != want {
@@ -203,18 +203,18 @@ func TestInstall_FromTheConfiguredSourceFetchesWhenTheLedgerHoldsAnother(t *test
 		t.Fatal(err)
 	}
 	r := env.install(t, sc.Source, "demo", projector.TargetClaude)
-	if !r.Fetched {
+	if !r.Skills[0].Fetched {
 		t.Error("the install reused the object of the source the ledger records")
 	}
 	if data, err := os.ReadFile(filepath.Join(env.target(projector.TargetClaude, "demo"), "SKILL.md")); err != nil || string(data) != "B" {
 		t.Errorf("claude holds %q, %v, want B", data, err)
 	}
 	sk := env.state(t).Skills["demo"]
-	if sk.ActiveRev != r.Rev || len(sk.Revisions) != 1 || sk.SourceRef != b || sk.SourceType != SourceLocalCopy {
+	if sk.ActiveRev != r.Skills[0].Rev || len(sk.Revisions) != 1 || sk.SourceRef != b || sk.SourceType != SourceLocalCopy {
 		t.Errorf("ledger = %+v, want the new source with one revision", sk)
 	}
 	r = env.install(t, sc.Source, "demo", projector.TargetClaude)
-	if r.Fetched {
+	if r.Skills[0].Fetched {
 		t.Error("a second install of the same source fetched again")
 	}
 }

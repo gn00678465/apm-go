@@ -15,7 +15,7 @@ import (
 func TestReconcile_OneFailedTargetKeepsItsOldRecordAndARerunConverges(t *testing.T) {
 	env := newSvcEnv(t, true)
 	src := env.skillDir(t, "demo", map[string]string{"SKILL.md": "v1\n"})
-	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity).Rev
+	r1 := env.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetClaude, projector.TargetCodex, projector.TargetAntigravity).Skills[0].Rev
 	writeTree(t, src, map[string]string{"SKILL.md": "v2\n"})
 	env.fail[projector.TargetCodex] = errors.New("injected: codex skills directory is busy")
 	up, err := env.svc.Upgrade(UpgradeRequest{Skills: []SkillID{"demo"}})
