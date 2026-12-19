@@ -49,7 +49,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "preview what would be removed without changing anything")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "print detailed removal information")
-	cmd.Flags().BoolVarP(&opts.Global, "global", "g", false, "uninstall global skills, as apm-go global uninstall does")
+	cmd.Flags().BoolVarP(&opts.Global, "global", "g", false, "uninstall global skills, as apm-go global uninstall does (deprecated: use 'apm-go global ...')")
 	bridgeFlagErrors(cmd)
 	return cmd
 }

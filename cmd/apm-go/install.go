@@ -221,7 +221,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&allowInsecure, "allow-insecure", false, "Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.")
 	cmd.Flags().StringArrayVar(&allowInsecureHosts, "allow-insecure-host", nil, "Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.")
 	cmd.Flags().BoolVar(&dev, "dev", false, "install positional packages into devDependencies.apm instead of dependencies.apm")
-	cmd.Flags().BoolVarP(&globalFlag, "global", "g", false, "install one skill for every project, as apm-go global install does (takes only --target and --force)")
+	cmd.Flags().BoolVarP(&globalFlag, "global", "g", false, "install one skill for every project, as apm-go global install does (takes only --target and --force) (deprecated: use 'apm-go global ...')")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false,
 		"print extra diagnostics (currently: list every pinned dependency after a successful --frozen install)")
 	bridgeFlagErrors(cmd)

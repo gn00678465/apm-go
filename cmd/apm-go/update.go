@@ -70,7 +70,7 @@ the skill named, or every global skill when none is.`,
 	cmd.Flags().BoolVar(&frozen, "frozen", false, "refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI")
 	cmd.Flags().BoolVar(&noFrozen, "no-frozen", false, "override CI auto-frozen detection to allow a scoped update")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy")
-	cmd.Flags().BoolVarP(&global, "global", "g", false, "upgrade global skills, as apm-go global upgrade does (every one when no skill is named)")
+	cmd.Flags().BoolVarP(&global, "global", "g", false, "upgrade global skills, as apm-go global upgrade does (every one when no skill is named) (deprecated: use 'apm-go global ...')")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys")
 	cmd.MarkFlagsMutuallyExclusive("frozen", "no-frozen")
 	bridgeFlagErrors(cmd)
