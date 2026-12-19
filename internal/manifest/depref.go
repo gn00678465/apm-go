@@ -1347,6 +1347,13 @@ func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if keys["skills"] {
 			return nil, fmt.Errorf("dependency entry %d: 'skills' is only supported for git dependencies", idx)
 		}
+		if err := rejectUnknownFields(entry, nameDepFields, "name"); err != nil {
+			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
+		}
+		alias, err := ParseAliasField(aliasNode)
+		if err != nil {
+			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
+		}
 		// A bare {name: ...} entry is a git-literal shorthand ("owner/repo").
 		// Validate it as one: this branch previously stored the value
 		// VERBATIM with empty Owner/Repo, so a value like
@@ -1363,8 +1370,8 @@ func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if ref.IsLocal || ref.Source != "git" {
 			return nil, fmt.Errorf("dependency entry %d: name %q must be a git repository shorthand (owner/repo)", idx, name)
 		}
-		if kv["alias"] != "" {
-			ref.Alias = kv["alias"]
+		if alias != "" {
+			ref.Alias = alias
 		}
 		return ref, nil
 	}

@@ -17,6 +17,7 @@ var (
 	gitDepFields       = []string{"alias", "allow_insecure", "git", "path", "ref", "skills", "targets", "type"}
 	parentGitDepFields = []string{"alias", "git", "path", "ref"}
 	registryDepFields  = []string{"alias", "id", "path", "registry", "skills", "targets", "version"}
+	nameDepFields      = []string{"alias", "name"}
 )
 
 func unknownFields(entry *yaml.Node, allowed []string) []string {
@@ -47,7 +48,7 @@ func rejectUnknownFields(entry *yaml.Node, allowed []string, kind string) error 
 	if len(unknown) == 0 {
 		return nil
 	}
-	if kind != "path" && containsString(unknown, "version") {
+	if (kind == "git" || kind == "parent git") && containsString(unknown, "version") {
 		return errors.New("Git dependency field 'version' is unsupported; use 'ref' for a branch, tag, or commit")
 	}
 	return fmt.Errorf("Unsupported field(s) for %s dependency: %s", kind, reprJoin(unknown))

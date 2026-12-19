@@ -74,3 +74,52 @@ func TestParseDepDict_TakesWhatTheOracleTakes(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDepDict_NameFormTakesOnlyNameAndAlias(t *testing.T) {
+	refused := []struct{ name, entry, want string }{
+		{"ref", "name: github/gh-stack\nref: v0.2.0\n", "Unsupported field(s) for name dependency: 'ref'"},
+		{"reff", "name: github/gh-stack\nreff: v0.2.0\n", "Unsupported field(s) for name dependency: 'reff'"},
+		{"path", "name: github/gh-stack\npath: skills/gh-stack\n", "Unsupported field(s) for name dependency: 'path'"},
+		{"version", "name: github/gh-stack\nversion: 1.0.0\n", "Unsupported field(s) for name dependency: 'version'"},
+		{"version and ref", "name: github/gh-stack\nversion: 1.0.0\nref: v1\n", "Unsupported field(s) for name dependency: 'ref', 'version'"},
+		{"targets", "name: github/gh-stack\ntargets: [claude]\n", "Unsupported field(s) for name dependency: 'targets'"},
+		{"two sorted", "name: github/gh-stack\nzz: 1\nalias: ok\naa: 2\n", "Unsupported field(s) for name dependency: 'aa', 'zz'"},
+		{"skills first", "name: github/gh-stack\nskills: [a]\nref: v1\n", "'skills' is only supported for git dependencies"},
+		{"alias with slash", "name: github/gh-stack\nalias: other/pkg\n", "Invalid alias: other/pkg. Aliases can only contain letters, numbers, dots, underscores, and hyphens"},
+		{"alias dotdot", "name: github/gh-stack\nalias: \"..\"\n", "Invalid dependency alias '..': '.' and '..' are reserved directory names. Set alias to a name such as 'my-skill.v2' in apm.yml and rerun apm-go install."},
+		{"alias dot", "name: github/gh-stack\nalias: .\n", "Invalid dependency alias '.': '.' and '..' are reserved directory names. Set alias to a name such as 'my-skill.v2' in apm.yml and rerun apm-go install."},
+		{"alias blank", "name: github/gh-stack\nalias: '  '\n", "'alias' field must be a non-empty string"},
+		{"alias int", "name: github/gh-stack\nalias: 12\n", "'alias' field must be a non-empty string"},
+		{"parent git version", "git: parent\npath: x\nversion: 1.0.0\n", "Git dependency field 'version' is unsupported; use 'ref' for a branch, tag, or commit"},
+		{"path version", "path: ./dep\nversion: 1.0.0\n", "Unsupported field(s) for path dependency: 'version'"},
+		{"git alias with slash", "git: github/gh-stack\nalias: other/pkg\n", "Invalid alias: other/pkg. Aliases can only contain letters, numbers, dots, underscores, and hyphens"},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseEntry(t, tc.entry)
+			if want := "dependency entry 0: " + tc.want; err == nil || err.Error() != want {
+				t.Errorf("error %v\nwant      %s", err, want)
+			}
+		})
+	}
+
+	taken := []struct{ name, entry, repo, ref, alias string }{
+		{"name", "name: github/gh-stack\n", "github/gh-stack", "", ""},
+		{"name ref", "name: github/gh-stack#v0.2.0\n", "github/gh-stack", "v0.2.0", ""},
+		{"alias", "name: github/gh-stack\nalias: ghs\n", "github/gh-stack", "", "ghs"},
+		{"alias stripped", "name: github/gh-stack\nalias: ' ghs '\n", "github/gh-stack", "", "ghs"},
+		{"alias null", "name: github/gh-stack\nalias:\n", "github/gh-stack", "", ""},
+		{"alias and ref", "alias: my.pkg_v2-x\nname: github/gh-stack#v1\n", "github/gh-stack", "v1", "my.pkg_v2-x"},
+	}
+	for _, tc := range taken {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := parseEntry(t, tc.entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.RepoURL != tc.repo || d.Reference != tc.ref || d.Alias != tc.alias {
+				t.Errorf("repo %q ref %q alias %q, want %q %q %q", d.RepoURL, d.Reference, d.Alias, tc.repo, tc.ref, tc.alias)
+			}
+		})
+	}
+}
