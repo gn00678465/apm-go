@@ -164,7 +164,6 @@ func TestInstall_DeclaredRef_Rewrites(t *testing.T) {
 			wantLock: "v2",
 		},
 		{
-			// ParseDepDict reads {name: owner/repo} as a git shorthand and never reads ref:.
 			name:     "legacy name: entry changes the ref in its value",
 			before:   "    - name: acme/foo#v1\n",
 			pkg:      "acme/foo#v2",
