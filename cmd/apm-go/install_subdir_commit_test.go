@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -249,5 +250,38 @@ func TestInstall_TransitiveSubdirectoryPackage_LockPinsSourceCommit(t *testing.T
 	}
 	if got := readTestFile(t, filepath.Join(clone, "apm.lock.yaml")); got != lock {
 		t.Errorf("frozen install changed the lock:\n%s\nwant:\n%s", got, lock)
+	}
+}
+
+func TestInstall_AliasedSubdirectoryPackageParentAfterAMissingComponentCannotLeaveTheClone(t *testing.T) {
+	paths := []string{"missing/../../../outside"}
+	if runtime.GOOS == "windows" {
+		paths = append(paths, `'missing\..\..\..\outside'`)
+	}
+	for _, p := range paths {
+		t.Run(p, func(t *testing.T) {
+			summaryProject(t, map[string]string{"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude, copilot]\ndependencies:\n  apm:\n    - git: acme/tools\n      path: " + p + "\n      alias: sub\n"})
+			useLocalGitRemotes(t)
+			virtualFileRepo(t)
+			tmp := t.TempDir()
+			t.Setenv("TMP", tmp)
+			t.Setenv("TMPDIR", tmp)
+			writeTestFile(t, filepath.Join(tmp, "outside", "apm.yml"), "name: outside\nversion: 1.0.0\n")
+			writeTestFile(t, filepath.Join(tmp, "outside", ".apm", "instructions", "secret.instructions.md"), "# Secret\n")
+
+			out, err := virtualFileInstall(t, false)
+			if err == nil {
+				t.Fatalf("install succeeded:\n%s", out)
+			}
+			if want := "leaves the package"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to hold %q", err, want)
+			}
+			if got := projectFiles(t, "apm_modules", ".claude", ".github"); len(got) != 0 {
+				t.Errorf("install left %q", got)
+			}
+			if _, err := os.Stat("apm.lock.yaml"); !os.IsNotExist(err) {
+				t.Errorf("apm.lock.yaml: %v, want none", err)
+			}
+		})
 	}
 }

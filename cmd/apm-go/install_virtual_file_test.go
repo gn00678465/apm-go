@@ -479,3 +479,36 @@ func TestInstall_VirtualFilePackageTakesTheFileOfTheNewHost(t *testing.T) {
 		t.Errorf("lock records content_hash %q at host %q, want %q at gitlab.com", entry.ContentHash, entry.Host, want)
 	}
 }
+
+func TestInstall_VirtualFilePackageParentAfterAMissingComponentCannotLeaveTheClone(t *testing.T) {
+	paths := []string{"missing/../../../sample.prompt.md"}
+	if runtime.GOOS == "windows" {
+		paths = append(paths, `'missing\..\..\..\sample.prompt.md'`)
+	}
+	for _, p := range paths {
+		t.Run(p, func(t *testing.T) {
+			virtualFileProject(t, p, "")
+			virtualFileRepo(t)
+			tmp := t.TempDir()
+			t.Setenv("TMP", tmp)
+			t.Setenv("TMPDIR", tmp)
+			if err := os.WriteFile(filepath.Join(tmp, "sample.prompt.md"), []byte("sample\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			out, err := virtualFileInstall(t, false)
+			if err == nil {
+				t.Fatalf("install succeeded:\n%s", out)
+			}
+			if want := "leaves the package"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to hold %q", err, want)
+			}
+			if got := projectFiles(t, "apm_modules", ".claude", ".github"); len(got) != 0 {
+				t.Errorf("install left %q", got)
+			}
+			if _, err := os.Stat("apm.lock.yaml"); !os.IsNotExist(err) {
+				t.Errorf("apm.lock.yaml: %v, want none", err)
+			}
+		})
+	}
+}
