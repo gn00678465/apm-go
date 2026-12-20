@@ -25,6 +25,9 @@ func TestReusable_CheckoutWithNoRefNeedsTheLockedCommit(t *testing.T) {
 		if Reusable(dir, ref, "", Pin{}) {
 			t.Errorf("%+v: a checkout with no ref and no locked commit is reused", ref)
 		}
+		if Reusable(dir, ref, "", Pin{Commit: head, Refetch: true}) || Reusable(dir, ref, "v1", Pin{Refetch: true}) {
+			t.Errorf("%+v: a checkout the install fetches again is reused", ref)
+		}
 	}
 }
 
@@ -53,5 +56,8 @@ func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
 	}
 	if Reusable(filepath.Join(dir, "missing"), ref, "", Pin{Commit: commit, ContentHash: hash}) {
 		t.Error("a missing copy is reused")
+	}
+	if Reusable(dir, ref, "", Pin{Commit: commit, ContentHash: hash, Refetch: true}) {
+		t.Error("a copy the install fetches again is reused")
 	}
 }

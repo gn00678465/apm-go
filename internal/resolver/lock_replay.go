@@ -1,6 +1,8 @@
 package resolver
 
 import (
+	"strings"
+
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 )
@@ -31,8 +33,24 @@ func ReplayDecision(ref *manifest.DependencyReference, lock *lockfile.Lockfile) 
 	if locked == nil {
 		return NewDep
 	}
+	if !SameRemote(ref, locked) {
+		return ReResolve
+	}
 	if ShouldReplay(ref.Reference, locked.Constraint) {
 		return ReplayLocked
 	}
 	return ReResolve
+}
+
+func SameRemote(ref *manifest.DependencyReference, locked *lockfile.LockedDep) bool {
+	if ref.Source != "" && ref.Source != "git" {
+		return true
+	}
+	host := func(h string) string {
+		if h = strings.ToLower(strings.TrimSpace(h)); h == "" {
+			return "github.com"
+		}
+		return h
+	}
+	return host(ref.Host) == host(locked.Host) && ref.Port == locked.Port && ref.ArtifactoryPrefix == locked.RegistryPrefix
 }

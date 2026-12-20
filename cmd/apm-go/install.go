@@ -3746,7 +3746,7 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 }
 
 func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
-	var pin gitops.Pin
+	pin := gitops.Pin{Refetch: true}
 	reusable := false
 	if !shouldFetch(ref, l.lock) {
 		if ref.IsLocal || ref.Source == "registry" || ref.ArtifactoryPrefix != "" {
@@ -3780,7 +3780,22 @@ func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) boo
 	if lock != nil {
 		locked = lock.FindByKey(deploy.DepRefKey(ref))
 	}
-	return locked == nil || lockedRefChanged(ref, locked)
+	return locked == nil || !resolver.SameRemote(ref, locked) || lockedRefChanged(ref, locked)
+}
+
+type remoteChangeLoader struct {
+	next resolver.PackageLoader
+	lock *lockfile.Lockfile
+	pin  func(dir string, pin gitops.Pin)
+}
+
+func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if l.pin != nil && l.lock != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" {
+		if locked := l.lock.FindByKey(deploy.DepRefKey(ref)); locked != nil && !resolver.SameRemote(ref, locked) {
+			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
+		}
+	}
+	return l.next.LoadPackage(ref, resolvedRef)
 }
 
 // lockedRegistryResolution gives the registry loader the resolution the lock

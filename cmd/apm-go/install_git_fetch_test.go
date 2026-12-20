@@ -326,3 +326,149 @@ func TestUpdate_UnpinnedGitPackageTakesTheUpstreamHead(t *testing.T) {
 		t.Errorf("update: checkout HEAD = %s, want the upstream head %s", got, second)
 	}
 }
+
+func gitFetchMoveHost(t *testing.T, from, to string) {
+	t.Helper()
+	manifest := readTestFile(t, "apm.yml")
+	if !strings.Contains(manifest, from) {
+		t.Fatalf("apm.yml has no %q:\n%s", from, manifest)
+	}
+	writeCompileFile(t, ".", "apm.yml", strings.Replace(manifest, from, to, 1))
+}
+
+func gitFetchAssertRefetched(t *testing.T, out, resolving, header, key, host, commit string) {
+	t.Helper()
+	if !strings.Contains(out, " > Resolving "+resolving+"...\n") || !strings.Contains(out, header) || strings.Contains(out, "(cached)") {
+		t.Errorf("install after the host change, output:\n%s\nwant a Resolving line for %s and the header %q", out, resolving, header)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := subdirLockEntry(t, wd, key)
+	if entry.Host != host || entry.ResolvedCommit != commit {
+		t.Errorf("lock records %s at host %q commit %s, want host %q commit %s", key, entry.Host, entry.ResolvedCommit, host, commit)
+	}
+}
+
+func TestInstall_GitPackageRefetchedWhenHostChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, decl, moved string
+		ref               string
+	}{
+		{"no ref", "o/a", "https://gitlab.com/o/a", ""},
+		{"same ref", "o/a#main", "https://gitlab.com/o/a#main", " #main"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitFetchProject(t, "    - "+tc.decl+"\n")
+			gitFetchRepo(t, "o/a", "a")
+			if out, err := gitFetchInstall(t, false); err != nil {
+				t.Fatalf("first install: %v\n%s", err, out)
+			}
+			marker := gitFetchMarker(t, "o/a")
+			second := gitFetchAdvance(t, "o/a", "a", "second")
+			gitFetchMoveHost(t, tc.decl, tc.moved)
+
+			out, err := gitFetchInstall(t, false)
+			if err != nil {
+				t.Fatalf("install after the host change: %v\n%s", err, out)
+			}
+			header := "   + o/a"
+			if tc.ref != "" {
+				header += tc.ref
+			} else {
+				header += " #main"
+			}
+			gitFetchAssertRefetched(t, out, "o/a", header+" @"+second[:8]+"\n", "o/a", "gitlab.com", second)
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Errorf("install after the host change kept the checkout (marker: %v)", err)
+			}
+		})
+	}
+}
+
+func TestInstall_SemverGitPackageResolvedAgainWhenHostChanges(t *testing.T) {
+	for _, tc := range []struct{ name, decl, moved, host string }{
+		{"to gitlab.com", "o/t#^1.0.0", "https://gitlab.com/o/t#^1.0.0", "gitlab.com"},
+		{"to github.com", "https://gitlab.com/o/t#^1.0.0", "o/t#^1.0.0", "github.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitFetchProject(t, "    - "+tc.decl+"\n")
+			gitFetchRepo(t, "o/t", "t", "v1.0.0")
+			if out, err := gitFetchInstall(t, false); err != nil {
+				t.Fatalf("first install: %v\n%s", err, out)
+			}
+			second := gitFetchAdvance(t, "o/t", "t", "second")
+			gitCmd(t, "o/t", "tag", "v1.1.0")
+			gitFetchMoveHost(t, tc.decl, tc.moved)
+
+			out, err := gitFetchInstall(t, false)
+			if err != nil {
+				t.Fatalf("install after the host change: %v\n%s", err, out)
+			}
+			gitFetchAssertRefetched(t, out, "o/t", "   + o/t #v1.1.0 @"+second[:8]+"\n", "o/t", tc.host, second)
+		})
+	}
+}
+
+func TestInstall_VirtualFilePackageRefetchedWhenHostChanges(t *testing.T) {
+	gitFetchProject(t, "    - o/v/prompts/x.prompt.md\n")
+	summaryGitRepo(t, "o/v", map[string]string{"prompts/x.prompt.md": "---\ndescription: d\n---\nfirst\n"})
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("first install: %v\n%s", err, out)
+	}
+	writeCompileFile(t, "o/v", "prompts/x.prompt.md", "---\ndescription: d\n---\nsecond\n")
+	gitCmd(t, "o/v", "commit", "-am", "second")
+	second := gitCmd(t, "o/v", "rev-parse", "HEAD")
+	gitFetchMoveHost(t, "o/v/prompts/x.prompt.md", "gitlab.com/o/v/prompts/x.prompt.md")
+
+	out, err := gitFetchInstall(t, false)
+	if err != nil {
+		t.Fatalf("install after the host change: %v\n%s", err, out)
+	}
+	gitFetchAssertRefetched(t, out, "v-x", " @"+second[:8]+"\n", "o/v/prompts/x.prompt.md", "gitlab.com", second)
+}
+
+func TestInstall_SubdirectoryPackageRefetchedWhenHostChanges(t *testing.T) {
+	gitFetchProject(t, "    - git: o/m\n      path: pkg\n")
+	gitFetchMonoRepo(t, "o/m")
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("first install: %v\n%s", err, out)
+	}
+	second := gitFetchAdvance(t, "o/m/pkg", "p", "second")
+	gitFetchMoveHost(t, "git: o/m", "git: https://gitlab.com/o/m")
+
+	out, err := gitFetchInstall(t, false)
+	if err != nil {
+		t.Fatalf("install after the host change: %v\n%s", err, out)
+	}
+	gitFetchAssertRefetched(t, out, "m-pkg", " #default @"+second[:8]+"\n", "o/m/pkg", "gitlab.com", second)
+}
+
+func TestUpdate_GitPackageRefetchedWhenHostChanges(t *testing.T) {
+	gitFetchProject(t, "    - o/a#main\n")
+	gitFetchRepo(t, "o/a", "a")
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	marker := gitFetchMarker(t, "o/a")
+	second := gitFetchAdvance(t, "o/a", "a", "second")
+	gitFetchMoveHost(t, "o/a#main", "https://gitlab.com/o/a#main")
+
+	deps := &installDeps{tags: subdirPathTagLister{}, loader: subdirPathLoader{subdirRealLoader()}}
+	var err error
+	out := captureInstallStdout(t, func() { err = runUpdate(deps, false, false, "", false) })
+	if err != nil {
+		t.Fatalf("update after the host change: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("update after the host change kept the checkout (marker: %v)\n%s", err, out)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := subdirLockEntry(t, wd, "o/a"); entry.Host != "gitlab.com" || entry.ResolvedCommit != second {
+		t.Errorf("lock records o/a at host %q commit %s, want host gitlab.com commit %s", entry.Host, entry.ResolvedCommit, second)
+	}
+}

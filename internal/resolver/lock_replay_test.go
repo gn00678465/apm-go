@@ -76,3 +76,43 @@ func TestReplayDecision(t *testing.T) {
 		})
 	}
 }
+
+func TestSameRemote(t *testing.T) {
+	locked := lockfile.LockedDep{RepoURL: "o/a", Host: "github.com"}
+	for _, tc := range []struct {
+		name   string
+		ref    manifest.DependencyReference
+		locked lockfile.LockedDep
+		want   bool
+	}{
+		{"same host", manifest.DependencyReference{RepoURL: "o/a", Host: "github.com"}, locked, true},
+		{"default host", manifest.DependencyReference{RepoURL: "o/a"}, locked, true},
+		{"host case", manifest.DependencyReference{RepoURL: "o/a", Host: "GitHub.com"}, locked, true},
+		{"ssh scheme", manifest.DependencyReference{RepoURL: "o/a", Host: "github.com", Scheme: "ssh"}, locked, true},
+		{"other host", manifest.DependencyReference{RepoURL: "o/a", Host: "gitlab.com"}, locked, false},
+		{"other port", manifest.DependencyReference{RepoURL: "o/a", Host: "github.com", Port: 7999}, locked, false},
+		{"port dropped", manifest.DependencyReference{RepoURL: "o/a", Host: "git.example.com"}, lockfile.LockedDep{RepoURL: "o/a", Host: "git.example.com", Port: 7999}, false},
+		{"proxy added", manifest.DependencyReference{RepoURL: "o/a", Host: "art.corp", ArtifactoryPrefix: "artifactory/github"}, lockfile.LockedDep{RepoURL: "o/a", Host: "art.corp"}, false},
+		{"proxy dropped", manifest.DependencyReference{RepoURL: "o/a", Host: "github.com"}, lockfile.LockedDep{RepoURL: "o/a", Host: "art.corp", RegistryPrefix: "artifactory/github"}, false},
+		{"registry", manifest.DependencyReference{RepoURL: "o/a", Source: "registry", Host: "registry.example"}, locked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SameRemote(&tc.ref, &tc.locked); got != tc.want {
+				t.Errorf("SameRemote = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReplayDecision_HostChangedReResolves(t *testing.T) {
+	lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "o/t", Host: "gitlab.com", Constraint: "^1.0.0", ResolvedTag: "v1.0.0"}}}
+	lock.Reindex()
+	ref := &manifest.DependencyReference{RepoURL: "o/t", Host: "github.com", Reference: "^1.0.0"}
+	if got := ReplayDecision(ref, lock); got != ReResolve {
+		t.Errorf("ReplayDecision = %v, want ReResolve", got)
+	}
+	ref.Host = "gitlab.com"
+	if got := ReplayDecision(ref, lock); got != ReplayLocked {
+		t.Errorf("ReplayDecision on the same host = %v, want ReplayLocked", got)
+	}
+}
