@@ -13,8 +13,12 @@ var virtualFileDirs = map[string]string{
 	".agent.md":        "agents",
 }
 
+func virtualFileName(virtualPath string) string {
+	return path.Base(strings.ReplaceAll(virtualPath, `\`, "/"))
+}
+
 func VirtualFileAPMPath(virtualPath string) string {
-	name := path.Base(virtualPath)
+	name := virtualFileName(virtualPath)
 	for _, ext := range virtualFileExtensions {
 		if strings.HasSuffix(name, ext) {
 			return ".apm/" + virtualFileDirs[ext] + "/" + name
@@ -24,7 +28,7 @@ func VirtualFileAPMPath(virtualPath string) string {
 }
 
 func VirtualPackageName(repoURL, virtualPath string) string {
-	last := path.Base(virtualPath)
+	last := virtualFileName(virtualPath)
 	for _, ext := range virtualFileExtensions {
 		if strings.HasSuffix(last, ext) {
 			last = strings.TrimSuffix(last, ext)
@@ -55,7 +59,7 @@ func PackageModuleDir(repoURL, host, virtualPath, alias string) string {
 }
 
 func VirtualPackageManifest(repoURL, virtualPath string, content []byte) []byte {
-	file := path.Base(virtualPath)
+	file := virtualFileName(virtualPath)
 	description := "Virtual package containing " + file
 	if d, ok := frontmatterDescription(content); ok {
 		description = d

@@ -83,6 +83,9 @@ func TestPackageModuleDir(t *testing.T) {
 		{"acme/tools", "", ".github/agents/helper.agent.md", "mine", "mine"},
 		{"org/project/repo", "dev.azure.com", "x/a.instructions.md", "", "org/project/repo-a"},
 		{"group/sub/repo", "gitlab.com", "a.instructions.md", "", "group/repo-a"},
+		{"acme/tools", "", `.github\prompts\review.prompt.md`, "", "acme/tools-review"},
+		{"acme/tools", "", `.github/prompts/q\..\review.prompt.md`, "", "acme/tools-review"},
+		{"acme/tools", "", `.github/prompts/q\..\..\..\x.prompt.md`, "", "acme/tools-x"},
 	} {
 		if got := PackageModuleDir(tc.repo, tc.host, tc.vpath, tc.alias); got != tc.want {
 			t.Errorf("PackageModuleDir(%q, %q, %q, %q) = %q, want %q", tc.repo, tc.host, tc.vpath, tc.alias, got, tc.want)
@@ -96,6 +99,8 @@ func TestVirtualFileAPMPath(t *testing.T) {
 		".github/instructions/testing.instructions.md": ".apm/instructions/testing.instructions.md",
 		"agents/helper.agent.md":                       ".apm/agents/helper.agent.md",
 		"skills/x":                                     "",
+		`.github\prompts\review.prompt.md`:             ".apm/prompts/review.prompt.md",
+		`.github/prompts/q\..\..\..\review.prompt.md`:  ".apm/prompts/review.prompt.md",
 	} {
 		if got := VirtualFileAPMPath(vpath); got != want {
 			t.Errorf("VirtualFileAPMPath(%q) = %q, want %q", vpath, got, want)

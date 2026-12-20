@@ -3,9 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 const (
@@ -334,5 +337,46 @@ func TestUninstall_VirtualFilePackage(t *testing.T) {
 	}
 	if data, err := os.ReadFile("apm.lock.yaml"); err == nil && strings.Contains(string(data), c.path) {
 		t.Errorf("uninstall left the entry in the lock:\n%s", data)
+	}
+}
+
+func TestManifestDeclaredKey_VirtualFileIsNamedAfterItsLastPart(t *testing.T) {
+	for _, vpath := range []string{
+		".github/prompts/review.prompt.md",
+		`.github\prompts\review.prompt.md`,
+		`.github/prompts/q\..\review.prompt.md`,
+	} {
+		ref := &manifest.DependencyReference{RepoURL: "acme/tools", VirtualPath: vpath}
+		if got := manifestDeclaredKey(ref); got != "acme/tools-review" {
+			t.Errorf("manifestDeclaredKey(%q) = %q, want %q", vpath, got, "acme/tools-review")
+		}
+		if got := ref.ModuleDir(); got != "acme/tools-review" {
+			t.Errorf("ModuleDir(%q) = %q, want %q", vpath, got, "acme/tools-review")
+		}
+	}
+}
+
+func TestInstall_VirtualFilePackageBackslashPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash separates a path on Windows alone")
+	}
+	c := virtualFileCases[0]
+	virtualFileProject(t, `'.github\instructions\testing.instructions.md'`, "")
+	virtualFileRepo(t)
+
+	out, err := virtualFileInstall(t, false)
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	dir := filepath.Join("apm_modules", filepath.FromSlash(c.moduleDir))
+	wantModule := []string{filepath.ToSlash(filepath.Join(dir, filepath.FromSlash(c.file))), filepath.ToSlash(filepath.Join(dir, "apm.yml"))}
+	if got := projectFiles(t, "apm_modules"); !slices.Equal(got, wantModule) {
+		t.Errorf("apm_modules holds %q, want %q", got, wantModule)
+	}
+	if got := readTestFile(t, filepath.Join(dir, "apm.yml")); got != c.apmYML {
+		t.Errorf("apm.yml =\n%q\nwant the Oracle's\n%q", got, c.apmYML)
+	}
+	if got := projectFiles(t, ".claude", ".github"); !slices.Equal(got, c.deployed) {
+		t.Errorf("deployed files = %q, want %q", got, c.deployed)
 	}
 }

@@ -364,7 +364,7 @@ func manifestDeclaredKey(ref *manifest.DependencyReference) string {
 		return repo + "/" + ref.VirtualPath
 	}
 	// get_virtual_package_name (models/dependency/reference.py:302-324).
-	file := ref.VirtualPath[strings.LastIndex(ref.VirtualPath, "/")+1:]
+	file := ref.VirtualPath[strings.LastIndexAny(ref.VirtualPath, `/\`)+1:]
 	for _, ext := range []string{".prompt.md", ".instructions.md", ".agent.md"} {
 		if strings.HasSuffix(file, ext) {
 			file = strings.TrimSuffix(file, ext)
