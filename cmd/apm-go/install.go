@@ -1993,10 +1993,6 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			continue
 		}
 
-		// A subdirectory package's module directory has no .git: git run
-		// there answers for the repository that encloses the project. Its
-		// commit comes from the loader that cloned it, and it has no
-		// tree_sha256; the commit and deployed_file_hashes pin its content.
 		isGit := dep.Kind == resolver.KindGitSemver || dep.Kind == resolver.KindGitLiteral
 		isSubdir := isSubdirectoryPackage(dep.VirtualPath)
 		if isGit {
