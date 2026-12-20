@@ -6,7 +6,7 @@
 2. **特種挖蟲機（僅 T2 按需觸發：形式化驗證、單點演算法深挖）**
 3. **總控煞車器（本檔：風險分流、G0 契約、雙要件見證與 2 輪封頂）**
 
-改動合併前依風險等級（T0／T1／T2）通過對應關卡：**G0 契約 → G1 機器檢查 → G2 跨模型審查 → 人類審查**。前一關沒過，不進下一關。
+改動合併前依風險等級（T0／T1／T2）通過對應關卡：**G0 契約 → G1 機器檢查 → G2 跨模型審查 → 人類審查**。前一關沒過，不進下一關。任務完成時，實作者逐關對照本檔，確認每一關都照做；沒做的關卡和做法不同的地方，直接寫在 PR 描述。
 
 所有功能與修補分支的合併目標分支（`<base>`）皆為 `main`。
 
@@ -122,7 +122,7 @@
 
 ### 每個 PR 都跑
 
-本機與 CI 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）：
+本機與 CI 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）。修補 PR 和調查任務在本機跑什麼，見下面「修補 PR 的本機範圍」和「調查任務」兩節：
 
 ```sh
 sh tools/check.sh            # 本機快速完整 G1（離線加 --offline）
@@ -149,6 +149,20 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
   ```
   其餘步驟全 `ok` 且重跑通過時，G1 算通過，兩次結果一併貼進 PR 描述。
 - 接著核對 `triage.log` 列出之 diff 命中的「可靠性項目」（見本檔最後一節），實作者逐項驗證並附結果。
+
+### 修補 PR 的本機範圍（主人 2026-12-20 決定）
+
+修補 PR 不在本機跑完整 `tools/check.sh`。本機只跑：
+
+- 改到的套件：`go test -count=1 -race <改到的套件>`。
+- Windows 專屬測試（`*_windows_test.go`）：CI 的 `g1-gate` 只在 Linux 跑，跑不到它們。
+- 247 情境比較：筆記庫證據目錄（`D:\Projects\documents\apm-go-evidence\`）的 `root-cause/_tools/run_all.sh`，PR head 和 `main` 各跑一次再比對，差異寫進 PR 描述。
+
+完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。
+
+### 調查任務（主人 2026-12-19 同意）
+
+沒有程式 diff 的調查任務不跑完整 G1，以 `main` 最新 commit 的 CI `g1-gate` 結果當 G1 證據；CLI 的實機驗證用 `verify-apm-go` skill。調查找到要修的 bug 時，修補 PR 照本檔走完整的 G0 → G1 → G2，G1 照上一節。
 
 ### 性質測試的觸發條件與寫法
 
@@ -259,14 +273,15 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
    - **禁止**對未改動程式碼開新的 P2。
    - **禁止**重啟已附具體證據的 `refuted`、`accepted-design` 或 `design-decision`。
 4. **收斂或升級**：
-   - 無未決 P0／P1 → 結論為 `APPROVED`，重跑完整 G1 後交給人類。
+   - 無未決 P0／P1 → 結論為 `APPROVED`，重跑完整 G1（修補 PR 看最終 head 的 CI `g1-gate`）後交給人類。
    - 仍有未決 P0／P1、修正 diff 引入新 P0／P1、或仍有爭議／`design-decision` → **立即停止，結論為 `ESCALATE_TO_HUMAN`，絕不開第 3 輪**。
 
 ## 人類審查
 
 人類是最後一關。實作者交出：
 
-- 風險等級（T0／T1／T2）、G0 契約與 G1 證據路徑（`.verify-evidence/<run>/gates/`，含 T2 變異閘門或特種挖蟲結果）。
+- 風險等級（T0／T1／T2）、G0 契約與 G1 證據路徑（`.verify-evidence/<run>/gates/`，含 T2 變異閘門或特種挖蟲結果；修補 PR 附最終 head 的兩次 CI run）。
+- 逐關對照本檔的結果：沒做的關卡、和本檔不同的做法。
 - 命中的可靠性項目與逐項結果。
 - G2 各輪摘要（各嚴重度數量、評估帳本、是否觸發 `ESCALATE_TO_HUMAN`）。
 - 未解決的 P3、動到判定規則檔案或放寬測試的改動、本次未驗證的範圍（依 Promoted 1 附失敗命令）。
