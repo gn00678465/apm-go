@@ -22,16 +22,40 @@ type RealPackageLoader struct {
 	DefaultHost string
 	Lock        *lockfile.Lockfile
 
-	// subdirCommits maps the module key of each subdirectory package this
-	// loader cloned to the commit it was taken from.
 	subdirCommits map[string]string
+	pins          map[string]Pin
 }
 
-// SubdirCommit returns the commit of the repository that the subdirectory
-// package in directory dir below ModulesDir (its ModuleDir) was taken from,
-// or "" when this loader did not clone it. The package's module directory holds only the subdirectory's
-// content and no .git, so git run there answers for whatever repository
-// encloses the project; the clone is the one place the commit is known.
+type Pin struct {
+	Commit      string
+	ContentHash string
+}
+
+func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
+	if r.pins == nil {
+		r.pins = make(map[string]Pin)
+	}
+	r.pins[path.Clean(dir)] = pin
+}
+
+func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef string, pin Pin) bool {
+	if isSubdirectoryRef(ref) {
+		if pin.Commit == "" || pin.ContentHash == "" {
+			return false
+		}
+		hash, err := lockfile.ComputePackageHash(installDir)
+		return err == nil && hash == pin.ContentHash
+	}
+	if resolvedRef == "" {
+		resolvedRef = pin.Commit
+	}
+	return checkoutMatchesRef(installDir, resolvedRef)
+}
+
+func isSubdirectoryRef(ref *manifest.DependencyReference) bool {
+	return ref.VirtualPath != "" && ref.VirtualType == "subdirectory"
+}
+
 func (r *RealPackageLoader) SubdirCommit(dir string) string {
 	return r.subdirCommits[path.Clean(dir)]
 }
@@ -61,7 +85,12 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if info, statErr := os.Stat(installDir); statErr == nil && info.IsDir() {
-		if checkoutMatchesRef(installDir, resolvedRef) {
+		pin := r.pins[path.Clean(ref.ModuleDir())]
+		if Reusable(installDir, ref, resolvedRef, pin) {
+			if isSubdirectoryRef(ref) {
+				r.recordSubdirCommit(installDir, pin.Commit)
+				return r.parseSubManifest(installDir)
+			}
 			return parseModuleManifest(installDir)
 		}
 		// Stale/mismatched checkout (req-lk-007): skipping the clone here
@@ -78,7 +107,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	insecureHTTP := ref.IsInsecure() && ref.HTTPApproved
-	if ref.VirtualPath != "" && ref.VirtualType == "subdirectory" {
+	if isSubdirectoryRef(ref) {
 		return r.cloneAndExtractSubdir(cloneURL, installDir, resolvedRef, ref.RepoURL, ref.VirtualPath, insecureHTTP)
 	}
 
@@ -138,14 +167,17 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 		return nil, fmt.Errorf("extract subdirectory %q: %w", virtualPath, err)
 	}
 
+	r.recordSubdirCommit(installDir, commit)
+	return r.parseSubManifest(installDir)
+}
+
+func (r *RealPackageLoader) recordSubdirCommit(installDir, commit string) {
 	if key, err := filepath.Rel(r.ModulesDir, installDir); err == nil {
 		if r.subdirCommits == nil {
 			r.subdirCommits = make(map[string]string)
 		}
 		r.subdirCommits[filepath.ToSlash(key)] = commit
 	}
-
-	return r.parseSubManifest(installDir)
 }
 
 // copyDirContents copies src into dst, a symlink as what it points at: src
