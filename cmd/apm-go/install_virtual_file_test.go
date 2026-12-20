@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -524,5 +525,35 @@ func TestInstall_VirtualFilePackageWrapsAnEscapedDescription(t *testing.T) {
 	want := "name: tools-review\nversion: 1.0.0\ndescription: \"" + strings.Repeat("a", 75) + "\\t\\\n  b\"\nauthor: acme\n"
 	if got := readTestFile(t, filepath.Join("apm_modules", "acme", "tools-review", "apm.yml")); got != want {
 		t.Errorf("apm.yml =\n%q\nwant the Oracle's\n%q", got, want)
+	}
+}
+
+func TestDepsList_VirtualFilePackageOnlyTheLockDeclares(t *testing.T) {
+	summaryProject(t, map[string]string{"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude, copilot]\ndependencies:\n  apm:\n    - acme/parent\n"})
+	useLocalGitRemotes(t)
+	summaryGitRepo(t, "acme/parent", map[string]string{"apm.yml": "name: parent\nversion: 1.0.0\ndependencies:\n  apm:\n    - git: acme/tools\n      path: .github/prompts/review.prompt.md\n"})
+	virtualFileRepo(t)
+	if out, err := virtualFileInstall(t, false); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+
+	var list strings.Builder
+	if err := runDepsList(&list, false, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(list.String(), "orphaned") {
+		t.Errorf("deps list calls a package the lock declares orphaned:\n%s", list.String())
+	}
+	row := regexp.MustCompile(`│ acme/tools-review +│ 1\.0\.0 +│ github +│ +1 +│`)
+	if !row.MatchString(list.String()) {
+		t.Errorf("deps list has no github row for acme/tools-review:\n%s", list.String())
+	}
+
+	var tree strings.Builder
+	if err := runDepsTree(&tree, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tree.String(), "acme/tools/.github/prompts/review.prompt.md@1.0.0") || strings.Contains(tree.String(), "could not place") {
+		t.Errorf("deps tree does not hang the package under its parent:\n%s", tree.String())
 	}
 }

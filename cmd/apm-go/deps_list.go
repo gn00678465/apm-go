@@ -221,6 +221,10 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 	for _, e := range lock {
 		key := e.canonicalString()
 		physical := key
+		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
+			key = e.ModuleDir()
+			physical = key
+		}
 		if e.Source == "local" || e.alias != "" {
 			physical = materializedAt(e.alias, e.Source == "local", e.LocalPath, e.declaringParent, e.anchoredLocalPath, e.RepoURL)
 			if e.Source == "local" {
