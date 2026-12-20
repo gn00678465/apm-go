@@ -1,0 +1,5 @@
+name: tools-go-reviewer
+version: 1.0.0
+description: Review Go code for idiomatic error handling, context propagation, and
+  goroutine leaks across packages
+author: acme

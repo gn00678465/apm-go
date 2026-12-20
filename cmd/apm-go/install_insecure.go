@@ -238,7 +238,7 @@ func lockedDisplayName(d *lockfile.LockedDep) string {
 	case d.Alias != "":
 		return d.Alias
 	case d.VirtualPath != "":
-		return virtualPackageName(d.RepoURL, d.VirtualPath)
+		return manifest.VirtualPackageName(d.RepoURL, d.VirtualPath)
 	}
 	return d.RepoURL
 }

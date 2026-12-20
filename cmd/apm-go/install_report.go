@@ -44,8 +44,9 @@ type installRun struct {
 	// (fetchedDirsLoader); every other one is cached.
 	fetched map[string]bool
 	// diagnosed: a warning the Oracle collects as a diagnostic was printed.
-	diagnosed bool
-	force     bool
+	diagnosed     bool
+	force         bool
+	virtualBranch func(dir string) string
 }
 
 func (r *installRun) noteDiagnostic() {

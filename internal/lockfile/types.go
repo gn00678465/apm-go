@@ -1,6 +1,9 @@
 package lockfile
 
-import "go.yaml.in/yaml/v4"
+import (
+	"github.com/apm-go/apm/internal/manifest"
+	"go.yaml.in/yaml/v4"
+)
 
 // MCPOwners is one mcp_config_provenance value: a single owner, or a list
 // of them, which the Oracle also reads (deps/lockfile.py:138-149).
@@ -78,13 +81,8 @@ func (d *LockedDep) UniqueKey() string {
 	return d.RepoURL
 }
 
-// ModuleDir is the entry's directory below apm_modules, slash-separated: its
-// alias, else its key.
 func (d *LockedDep) ModuleDir() string {
-	if d.Alias != "" {
-		return d.Alias
-	}
-	return d.UniqueKey()
+	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }
 
 // Lockfile represents the parsed apm.lock.yaml.

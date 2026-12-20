@@ -22,8 +22,9 @@ type RealPackageLoader struct {
 	DefaultHost string
 	Lock        *lockfile.Lockfile
 
-	subdirCommits map[string]string
-	pins          map[string]Pin
+	subdirCommits   map[string]string
+	virtualBranches map[string]string
+	pins            map[string]Pin
 }
 
 type Pin struct {
@@ -39,7 +40,7 @@ func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
 }
 
 func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef string, pin Pin) bool {
-	if isSubdirectoryRef(ref) {
+	if isVirtualRef(ref) {
 		if pin.Commit == "" || pin.ContentHash == "" {
 			return false
 		}
@@ -52,12 +53,16 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 	return checkoutMatchesRef(installDir, resolvedRef)
 }
 
-func isSubdirectoryRef(ref *manifest.DependencyReference) bool {
-	return ref.VirtualPath != "" && ref.VirtualType == "subdirectory"
+func isVirtualRef(ref *manifest.DependencyReference) bool {
+	return ref.VirtualPath != "" && (ref.VirtualType == "subdirectory" || ref.VirtualType == "file")
 }
 
 func (r *RealPackageLoader) SubdirCommit(dir string) string {
 	return r.subdirCommits[path.Clean(dir)]
+}
+
+func (r *RealPackageLoader) VirtualBranch(dir string) string {
+	return r.virtualBranches[path.Clean(dir)]
 }
 
 func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
@@ -87,7 +92,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	if info, statErr := os.Stat(installDir); statErr == nil && info.IsDir() {
 		pin := r.pins[path.Clean(ref.ModuleDir())]
 		if Reusable(installDir, ref, resolvedRef, pin) {
-			if isSubdirectoryRef(ref) {
+			if isVirtualRef(ref) {
 				r.recordSubdirCommit(installDir, pin.Commit)
 				return r.parseSubManifest(installDir)
 			}
@@ -107,7 +112,10 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	insecureHTTP := ref.IsInsecure() && ref.HTTPApproved
-	if isSubdirectoryRef(ref) {
+	if ref.VirtualPath != "" && ref.VirtualType == "file" {
+		return r.cloneAndExtractFile(cloneURL, installDir, resolvedRef, ref, insecureHTTP)
+	}
+	if isVirtualRef(ref) {
 		return r.cloneAndExtractSubdir(cloneURL, installDir, resolvedRef, ref.RepoURL, ref.VirtualPath, insecureHTTP)
 	}
 
@@ -169,6 +177,69 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 
 	r.recordSubdirCommit(installDir, commit)
 	return r.parseSubManifest(installDir)
+}
+
+func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRef string, ref *manifest.DependencyReference, insecureHTTP bool) (*manifest.Manifest, error) {
+	tmpDir, err := os.MkdirTemp("", "apm-file-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir for virtual file clone: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	tmpClone := filepath.Join(tmpDir, "repo")
+	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
+		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+	}
+	commit, err := ResolveCommit(tmpClone)
+	if err != nil {
+		return nil, err
+	}
+
+	rel, err := archive.ResolveIn(tmpClone, ref.VirtualPath)
+	if err != nil {
+		return nil, fmt.Errorf("virtual file %q: %w", ref.VirtualPath, err)
+	}
+	info, err := os.Stat(filepath.Join(tmpClone, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, fmt.Errorf("virtual file %q not found in cloned repository", ref.VirtualPath)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("virtual file %q is not a regular file", ref.VirtualPath)
+	}
+	content, err := os.ReadFile(filepath.Join(tmpClone, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, fmt.Errorf("virtual file %q: %w", ref.VirtualPath, err)
+	}
+
+	created := absentDirs(installDir)
+	err = writeVirtualPackage(installDir, ref, content)
+	if err != nil {
+		err = errors.Join(err, os.RemoveAll(installDir))
+		for _, dir := range created {
+			_ = os.Remove(dir)
+		}
+		return nil, fmt.Errorf("write virtual file package %q: %w", ref.VirtualPath, err)
+	}
+
+	r.recordSubdirCommit(installDir, commit)
+	if key, err := filepath.Rel(r.ModulesDir, installDir); err == nil {
+		if r.virtualBranches == nil {
+			r.virtualBranches = make(map[string]string)
+		}
+		r.virtualBranches[filepath.ToSlash(key)] = CheckedOutBranch(tmpClone)
+	}
+	return r.parseSubManifest(installDir)
+}
+
+func writeVirtualPackage(installDir string, ref *manifest.DependencyReference, content []byte) error {
+	file := filepath.Join(installDir, filepath.FromSlash(manifest.VirtualFileAPMPath(ref.VirtualPath)))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, content, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(installDir, "apm.yml"), manifest.VirtualPackageManifest(ref.RepoURL, ref.VirtualPath, content), 0o644)
 }
 
 func (r *RealPackageLoader) recordSubdirCommit(installDir, commit string) {

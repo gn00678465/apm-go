@@ -1885,16 +1885,6 @@ func isDotSegment(s string) bool {
 	return s == "." || s == ".."
 }
 
-// ModuleDir is the package's directory below apm_modules, slash-separated:
-// the alias when the entry names one, else its key, as the Oracle's
-// build_materialization_path places it (models/dependency/materialization.py:
-// 106-130). The alias changes where the package is, not which it is.
 func (d *DependencyReference) ModuleDir() string {
-	if d.Alias != "" {
-		return d.Alias
-	}
-	if d.VirtualPath != "" {
-		return d.RepoURL + "/" + d.VirtualPath
-	}
-	return d.RepoURL
+	return PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }

@@ -930,7 +930,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				// An entry with no tree_sha256, a subdirectory package's
 				// (buildLockfile) or any of a lock the Oracle wrote, is
 				// pinned by resolved_commit and deployed_file_hashes alone.
-				if dep.ResolvedCommit != "" && dep.Source != "registry" && dep.TreeSHA256 != "" && !isSubdirectoryPackage(dep.VirtualPath) {
+				if dep.ResolvedCommit != "" && dep.Source != "registry" && dep.TreeSHA256 != "" && dep.VirtualPath == "" {
 					installDir := filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir()))
 					if err := lockfile.VerifyTreeSHA256(dep.TreeSHA256, installDir, dep.ResolvedCommit); err != nil {
 						return fmt.Errorf("frozen install: entry %s: %w", dep.UniqueKey(), err)
@@ -1142,7 +1142,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			manifestCreated: manifestCreated, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), force: deps.force})
+			fetched: fetchedKeys(fetched), force: deps.force, virtualBranch: virtualBranchOf(regLoader)})
 }
 
 // printFrozenVerifiedDeps lists every dependency a successful --frozen
@@ -1994,9 +1994,9 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		}
 
 		isGit := dep.Kind == resolver.KindGitSemver || dep.Kind == resolver.KindGitLiteral
-		isSubdir := isSubdirectoryPackage(dep.VirtualPath)
+		isVirtual := dep.VirtualPath != ""
 		if isGit {
-			if isSubdir {
+			if isVirtual {
 				if commit := clonedSubdirCommit(regLoader, dep.ModuleDir()); commit != "" {
 					ld.ResolvedCommit = commit
 				}
@@ -2012,7 +2012,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		}
 
 		// req-lk-015: compute tree_sha256 for git-sourced deps (required)
-		if isGit && !isSubdir {
+		if isGit && !isVirtual {
 			commit := ld.ResolvedCommit
 			if commit != "" {
 				treeHash, hashErr := lockfile.ComputeTreeSHA256(moduleDir, commit)
@@ -2022,7 +2022,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 				ld.TreeSHA256 = treeHash
 			}
 		}
-		hash, err := packageContentHash(moduleDir, dep.VirtualPath)
+		hash, err := packageContentHash(moduleDir)
 		if err != nil {
 			return nil, fmt.Errorf("content_hash for %s: %w", dep.Key, err)
 		}
@@ -3822,23 +3822,9 @@ func resolvingName(ref *manifest.DependencyReference) string {
 	case ref.LocalSourcePath != "":
 		return ref.LocalDeclaredPath
 	case ref.VirtualPath != "":
-		return virtualPackageName(ref.RepoURL, ref.VirtualPath)
+		return manifest.VirtualPackageName(ref.RepoURL, ref.VirtualPath)
 	}
 	return ref.RepoURL
-}
-
-// virtualPackageName is the Oracle's get_virtual_package_name
-// (reference.py:302-325): the repository's last segment and the virtual
-// path's last segment, its virtual file extension dropped.
-func virtualPackageName(repoURL, virtualPath string) string {
-	last := path.Base(virtualPath)
-	for _, ext := range []string{".prompt.md", ".instructions.md", ".agent.md"} {
-		if strings.HasSuffix(last, ext) {
-			last = strings.TrimSuffix(last, ext)
-			break
-		}
-	}
-	return path.Base(repoURL) + "-" + last
 }
 
 // newGitPackageLoader is the loader install and update fetch packages into
@@ -3939,6 +3925,15 @@ func localPackageIdentity(dir string) (name, pkgVersion, packageType string) {
 // or a single file.
 func isSubdirectoryPackage(virtualPath string) bool {
 	return manifest.VirtualTypeOf(virtualPath) == "subdirectory"
+}
+
+func virtualBranchOf(regLoader *registry.Loader) func(string) string {
+	if regLoader != nil {
+		if source, ok := regLoader.Next.(interface{ VirtualBranch(string) string }); ok {
+			return source.VirtualBranch
+		}
+	}
+	return func(string) string { return "" }
 }
 
 // clonedSubdirCommit returns the commit the git loader behind regLoader cloned

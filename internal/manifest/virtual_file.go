@@ -1,0 +1,93 @@
+package manifest
+
+import (
+	"path"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+var virtualFileDirs = map[string]string{
+	".prompt.md":       "prompts",
+	".instructions.md": "instructions",
+	".agent.md":        "agents",
+}
+
+func VirtualFileAPMPath(virtualPath string) string {
+	name := path.Base(virtualPath)
+	for _, ext := range virtualFileExtensions {
+		if strings.HasSuffix(name, ext) {
+			return ".apm/" + virtualFileDirs[ext] + "/" + name
+		}
+	}
+	return ""
+}
+
+func VirtualPackageName(repoURL, virtualPath string) string {
+	last := path.Base(virtualPath)
+	for _, ext := range virtualFileExtensions {
+		if strings.HasSuffix(last, ext) {
+			last = strings.TrimSuffix(last, ext)
+			break
+		}
+	}
+	return path.Base(repoURL) + "-" + last
+}
+
+func PackageModuleDir(repoURL, host, virtualPath, alias string) string {
+	switch {
+	case alias != "":
+		return alias
+	case virtualPath == "":
+		return repoURL
+	case VirtualTypeOf(virtualPath) != "file":
+		return repoURL + "/" + virtualPath
+	}
+	parts := strings.Split(repoURL, "/")
+	if len(parts) < 2 {
+		return repoURL + "/" + virtualPath
+	}
+	n := 1
+	if len(parts) >= 3 && isAzureDevOpsHost(host) {
+		n = 2
+	}
+	return strings.Join(parts[:n], "/") + "/" + VirtualPackageName(repoURL, virtualPath)
+}
+
+func VirtualPackageManifest(repoURL, virtualPath string, content []byte) []byte {
+	file := path.Base(virtualPath)
+	description := "Virtual package containing " + file
+	if d, ok := frontmatterDescription(content); ok {
+		description = d
+	}
+	return []byte(PyYAMLSafeDumpStrings([][2]string{
+		{"name", VirtualPackageName(repoURL, virtualPath)},
+		{"version", "1.0.0"},
+		{"description", description},
+		{"author", strings.Split(repoURL, "/")[0]},
+	}))
+}
+
+func frontmatterDescription(content []byte) (string, bool) {
+	if !utf8.Valid(content) {
+		return "", false
+	}
+	text := string(content)
+	if !strings.HasPrefix(text, "---\n") {
+		return "", false
+	}
+	end := strings.Index(text[4:], "\n---\n")
+	if end < 0 {
+		return "", false
+	}
+	for _, line := range strings.Split(text[4:4+end], "\n") {
+		if value, ok := strings.CutPrefix(line, "description:"); ok {
+			return strings.Trim(strings.TrimFunc(value, pyIsSpace), "\"'"), true
+		}
+	}
+	return "", false
+}
+
+func pyIsSpace(r rune) bool {
+	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
+}

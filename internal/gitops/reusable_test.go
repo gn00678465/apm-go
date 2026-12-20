@@ -14,7 +14,6 @@ func TestReusable_CheckoutWithNoRefNeedsTheLockedCommit(t *testing.T) {
 	head := initRepoWithTag(t, dir, "v1", "")
 	for _, ref := range []*manifest.DependencyReference{
 		{RepoURL: "o/r"},
-		{RepoURL: "o/r", VirtualPath: "a.prompt.md", VirtualType: "file"},
 	} {
 		if !Reusable(dir, ref, "", Pin{Commit: head}) {
 			t.Errorf("%+v: a clean checkout at the locked commit is not reused", ref)
@@ -29,6 +28,15 @@ func TestReusable_CheckoutWithNoRefNeedsTheLockedCommit(t *testing.T) {
 }
 
 func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
+	for _, ref := range []*manifest.DependencyReference{
+		{RepoURL: "o/r", VirtualPath: "skills/s", VirtualType: "subdirectory"},
+		{RepoURL: "o/r", VirtualPath: ".github/prompts/a.prompt.md", VirtualType: "file"},
+	} {
+		t.Run(ref.VirtualType, func(t *testing.T) { checkContentHashReuse(t, ref) })
+	}
+}
+
+func checkContentHashReuse(t *testing.T, ref *manifest.DependencyReference) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: s\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -37,7 +45,6 @@ func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := &manifest.DependencyReference{RepoURL: "o/r", VirtualPath: "skills/s", VirtualType: "subdirectory"}
 	commit := "1111111111111111111111111111111111111111"
 	if !Reusable(dir, ref, "", Pin{Commit: commit, ContentHash: hash}) {
 		t.Error("a copy that hashes to the lock's content_hash is not reused")

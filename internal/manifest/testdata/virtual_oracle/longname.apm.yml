@@ -1,0 +1,4 @@
+name: tools-golang-error-handling-and-context-propagation-guidelines
+version: 1.0.0
+description: Virtual package containing golang-error-handling-and-context-propagation-guidelines.instructions.md
+author: acme

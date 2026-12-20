@@ -1,0 +1,4 @@
+name: tools-testing
+version: 1.0.0
+description: Virtual package containing testing.instructions.md
+author: acme
