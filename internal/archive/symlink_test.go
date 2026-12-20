@@ -68,6 +68,11 @@ func TestResolveIn(t *testing.T) {
 		{name: "loop", links: map[string]string{"a/l.md": "m.md", "a/m.md": "l.md"}, rel: "a/l.md",
 			wantErr: "symlink a/l.md is a symlink loop"},
 		{name: "parent component", rel: "../outside/secret", wantErr: "path ../outside/secret leaves the package"},
+		{name: "parent component after a missing one", rel: "x/../../outside/secret", wantErr: "path x/../../outside/secret leaves the package"},
+		{name: "parent component after a missing one, back inside", rel: "x/../a/b.md", wantErr: "path x/../a/b.md leaves the package"},
+		{name: "parent component after a missing file", rel: "a/x.md/../../../outside/secret", wantErr: "path a/x.md/../../../outside/secret leaves the package"},
+		{name: "parent component after a directory symlink and a missing one", links: map[string]string{"d": "a"}, rel: "d/x/../../../outside/secret",
+			wantErr: "path d/x/../../../outside/secret leaves the package"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, outside := symlinkFixture(t, map[string]string{"a/b.md": "b"}, tt.links)
@@ -142,6 +147,14 @@ func TestCheckTree(t *testing.T) {
 				t.Fatalf("CheckTree: %v\nwant %s", err, want)
 			}
 		})
+	}
+}
+
+func TestCheckTree_ParentAfterAMissingComponent(t *testing.T) {
+	root, _ := symlinkFixture(t, map[string]string{"s/SKILL.md": "s"}, nil)
+	want := "path x/../../outside/dir leaves the package"
+	if err := CheckTree(root, "x/../../outside/dir"); err == nil || err.Error() != want {
+		t.Fatalf("CheckTree = %v; want %s", err, want)
 	}
 }
 

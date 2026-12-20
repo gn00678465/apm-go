@@ -117,3 +117,49 @@ func TestResolveIn_Junction(t *testing.T) {
 		t.Errorf("CheckTree = %v; want %q", err, want)
 	}
 }
+
+func TestResolveIn_BackslashSeparatesOnWindows(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, outside := filepath.Join(base, "pkg"), filepath.Join(base, "outside")
+	for _, d := range []string{filepath.Join(root, "a"), filepath.Join(outside, "dir")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(root, "a", "b.md"), filepath.Join(outside, "secret.md"), filepath.Join(outside, "dir", "b.md")} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	junction(t, filepath.Join(root, "in"), filepath.Join(root, "a"))
+	junction(t, filepath.Join(root, "out"), filepath.Join(outside, "dir"))
+
+	for rel, want := range map[string]string{`a\b.md`: "a/b.md", `in\b.md`: "a/b.md", `a\.\b.md`: "a/b.md"} {
+		if got, err := ResolveIn(root, rel); err != nil || got != want {
+			t.Errorf("ResolveIn(%q) = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	for rel, want := range map[string]string{
+		`..\outside\secret.md`:            `path ..\outside\secret.md leaves the package`,
+		`a\..\..\outside\secret.md`:       `path a\..\..\outside\secret.md leaves the package`,
+		`x\..\..\outside\secret.md`:       `path x\..\..\outside\secret.md leaves the package`,
+		`x\..\a\b.md`:                     `path x\..\a\b.md leaves the package`,
+		`in\x\..\..\..\outside\secret.md`: `path in\x\..\..\..\outside\secret.md leaves the package`,
+		`out\b.md`:                        "symlink out resolves to " + filepath.Join(outside, "dir") + ", outside the package",
+	} {
+		if got, err := ResolveIn(root, rel); err == nil || err.Error() != want {
+			t.Errorf("ResolveIn(%q) = %q, %v; want error %q", rel, got, err, want)
+		}
+	}
+
+	if err := os.Symlink(filepath.Join(outside, "dir"), filepath.Join(root, "sym")); err != nil {
+		t.Skipf("symlink unsupported here: %v", err)
+	}
+	want := "symlink sym resolves to " + filepath.Join(outside, "dir") + ", outside the package"
+	if got, err := ResolveIn(root, `sym\b.md`); err == nil || err.Error() != want {
+		t.Errorf(`ResolveIn("sym\\b.md") = %q, %v; want error %q`, got, err, want)
+	}
+}

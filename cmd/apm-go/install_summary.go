@@ -373,6 +373,8 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 			// The Oracle's subdirectory download names no branch
 			// (deps/github_downloader.py:1746-1747).
 			ref = "default"
+		case dep.VirtualPath != "" && r.virtualBranch != nil:
+			ref = r.virtualBranch(dep.ModuleDir())
 		default:
 			ref = gitops.CheckedOutBranch(filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir())))
 		}

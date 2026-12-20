@@ -325,9 +325,10 @@ func TestUpdateGitignoreForApmModules_MatchesOracleAppend(t *testing.T) {
 }
 
 type moduleDirLoader struct {
-	t      *testing.T
-	origin string
-	next   resolver.PackageLoader
+	t       *testing.T
+	origin  string
+	next    resolver.PackageLoader
+	commits map[string]string
 }
 
 func (l *moduleDirLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
@@ -337,8 +338,18 @@ func (l *moduleDirLoader) LoadPackage(ref *manifest.DependencyReference, resolve
 			return nil, err
 		}
 		gitCmd(l.t, ".", "clone", "-q", "-c", "core.autocrlf=false", l.origin, dir)
+		if ref.VirtualType == "file" {
+			if l.commits == nil {
+				l.commits = map[string]string{}
+			}
+			l.commits[ref.ModuleDir()] = gitCmd(l.t, dir, "rev-parse", "HEAD")
+		}
 	}
 	return l.next.LoadPackage(ref, resolvedRef)
+}
+
+func (l *moduleDirLoader) SubdirCommit(dir string) string {
+	return l.commits[dir]
 }
 
 func TestRunInstall_VirtualPackageHeaderFetchedThenCached(t *testing.T) {

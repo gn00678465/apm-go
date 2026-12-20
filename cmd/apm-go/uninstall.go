@@ -200,6 +200,9 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		id, _ := uninstallIdentity(d)
 		key := moduleKeyByIdentity[id]
 		dir := cmp.Or(d.Alias, key)
+		if !d.IsLocal {
+			dir = d.ModuleDir()
+		}
 		survivors := localSurvivorsAt(dir, m, removedIdentities, lock)
 		if len(survivors) > 0 {
 			refresh[dir] = survivors

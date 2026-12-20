@@ -221,6 +221,10 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 	for _, e := range lock {
 		key := e.canonicalString()
 		physical := key
+		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
+			key = e.ModuleDir()
+			physical = key
+		}
 		if e.Source == "local" || e.alias != "" {
 			physical = materializedAt(e.alias, e.Source == "local", e.LocalPath, e.declaringParent, e.anchoredLocalPath, e.RepoURL)
 			if e.Source == "local" {
@@ -364,7 +368,7 @@ func manifestDeclaredKey(ref *manifest.DependencyReference) string {
 		return repo + "/" + ref.VirtualPath
 	}
 	// get_virtual_package_name (models/dependency/reference.py:302-324).
-	file := ref.VirtualPath[strings.LastIndex(ref.VirtualPath, "/")+1:]
+	file := ref.VirtualPath[strings.LastIndexAny(ref.VirtualPath, `/\`)+1:]
 	for _, ext := range []string{".prompt.md", ".instructions.md", ".agent.md"} {
 		if strings.HasSuffix(file, ext) {
 			file = strings.TrimSuffix(file, ext)

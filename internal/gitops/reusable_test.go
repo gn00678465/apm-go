@@ -14,7 +14,6 @@ func TestReusable_CheckoutWithNoRefNeedsTheLockedCommit(t *testing.T) {
 	head := initRepoWithTag(t, dir, "v1", "")
 	for _, ref := range []*manifest.DependencyReference{
 		{RepoURL: "o/r"},
-		{RepoURL: "o/r", VirtualPath: "a.prompt.md", VirtualType: "file"},
 	} {
 		if !Reusable(dir, ref, "", Pin{Commit: head}) {
 			t.Errorf("%+v: a clean checkout at the locked commit is not reused", ref)
@@ -32,6 +31,15 @@ func TestReusable_CheckoutWithNoRefNeedsTheLockedCommit(t *testing.T) {
 }
 
 func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
+	for _, ref := range []*manifest.DependencyReference{
+		{RepoURL: "o/r", VirtualPath: "skills/s", VirtualType: "subdirectory"},
+		{RepoURL: "o/r", VirtualPath: ".github/prompts/a.prompt.md", VirtualType: "file"},
+	} {
+		t.Run(ref.VirtualType, func(t *testing.T) { checkContentHashReuse(t, ref) })
+	}
+}
+
+func checkContentHashReuse(t *testing.T, ref *manifest.DependencyReference) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: s\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -40,7 +48,6 @@ func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := &manifest.DependencyReference{RepoURL: "o/r", VirtualPath: "skills/s", VirtualType: "subdirectory"}
 	commit := "1111111111111111111111111111111111111111"
 	if !Reusable(dir, ref, "", Pin{Commit: commit, ContentHash: hash}) {
 		t.Error("a copy that hashes to the lock's content_hash is not reused")
@@ -59,5 +66,60 @@ func TestReusable_SubdirectoryCopyNeedsTheLockedContentHash(t *testing.T) {
 	}
 	if Reusable(dir, ref, "", Pin{Commit: commit, ContentHash: hash, Refetch: true}) {
 		t.Error("a copy the install fetches again is reused")
+	}
+}
+
+func TestReusable_PathWithoutVirtualTypeIsJudgedAsACheckout(t *testing.T) {
+	dir := t.TempDir()
+	head := initRepoWithTag(t, dir, "v1", "")
+	ref := &manifest.DependencyReference{RepoURL: "o/r", VirtualPath: "a.prompt.md"}
+	if !Reusable(dir, ref, "", Pin{Commit: head}) {
+		t.Error("a clean checkout at the locked commit is not reused")
+	}
+}
+
+func TestLoadPackage_VirtualFileTakesOnlyThatFile(t *testing.T) {
+	_, remoteDir := chdirToFakeRemote(t)
+	files := map[string]string{
+		"apm.yml":        "name: remote\nversion: 2.0.0\n",
+		"other.agent.md": "other\n",
+		"x.prompt.md":    "---\ndescription: Say hi\n---\nHi.\n",
+	}
+	for rel, content := range files {
+		if err := os.WriteFile(filepath.Join(remoteDir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := initRepoWithTag(t, remoteDir, "v1", "")
+	branch := gitCmd(t, remoteDir, "rev-parse", "--abbrev-ref", "HEAD")
+	ref := &manifest.DependencyReference{RepoURL: "remote", VirtualPath: "x.prompt.md", VirtualType: "file"}
+	r := &RealPackageLoader{ModulesDir: t.TempDir()}
+	m, err := r.LoadPackage(ref, "")
+	if err != nil {
+		t.Fatalf("LoadPackage: %v", err)
+	}
+	if m.Name != "remote-x" || m.Version != "1.0.0" {
+		t.Errorf("manifest = %s %s, want remote-x 1.0.0", m.Name, m.Version)
+	}
+	dir := filepath.Join(r.ModulesDir, filepath.FromSlash(ref.ModuleDir()))
+	var got []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(dir, p)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if want := []string{".apm/prompts/x.prompt.md", "apm.yml"}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("package directory holds %q, want %q", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".apm", "prompts", "x.prompt.md")); string(b) != files["x.prompt.md"] {
+		t.Errorf("x.prompt.md = %q, want the source", b)
+	}
+	if c := r.SubdirCommit(ref.ModuleDir()); c != head {
+		t.Errorf("recorded commit = %q, want %q", c, head)
+	}
+	if b := r.VirtualBranch(ref.ModuleDir()); b != branch {
+		t.Errorf("recorded branch = %q, want %q", b, branch)
 	}
 }

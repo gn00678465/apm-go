@@ -99,13 +99,8 @@ type ResolvedDep struct {
 	AllowInsecure bool
 }
 
-// ModuleDir is the dependency's directory below apm_modules, slash-separated:
-// its alias, else its key.
 func (d ResolvedDep) ModuleDir() string {
-	if d.Alias != "" {
-		return d.Alias
-	}
-	return d.Key
+	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }
 
 // ConstraintEntry records one constraint path to a package identity.

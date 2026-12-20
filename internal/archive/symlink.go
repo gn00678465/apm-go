@@ -68,7 +68,7 @@ func ResolveIn(root, rel string) (string, error) {
 
 func resolveIn(root, rel string) (string, error) {
 	cur, named := root, ""
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(filepath.ToSlash(rel), "/")
 	for i, part := range parts {
 		if part == "" || part == "." {
 			continue
@@ -80,6 +80,9 @@ func resolveIn(root, rel string) (string, error) {
 		next := filepath.Join(cur, part)
 		info, err := os.Lstat(next)
 		if err != nil {
+			if slices.Contains(parts[i+1:], "..") {
+				return "", fmt.Errorf("path %s leaves the package", rel)
+			}
 			cur = filepath.Join(next, filepath.FromSlash(strings.Join(parts[i+1:], "/")))
 			break
 		}
