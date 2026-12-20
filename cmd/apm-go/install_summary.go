@@ -327,15 +327,23 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 	if declared, ok := r.localDeclared[dep.Key]; ok {
 		return declared + " (local)"
 	}
+	fetched := r.fetched[dep.Key]
 	name := dep.RepoURL
 	if dep.VirtualPath != "" {
 		host := dep.Host
 		if dep.Port != 0 {
 			host = fmt.Sprintf("%s:%d", host, dep.Port)
 		}
+		if dep.ArtifactoryPrefix != "" {
+			host += "/" + dep.ArtifactoryPrefix
+		}
 		name = host + "/" + dep.RepoURL + "/" + dep.VirtualPath
-		if dep.Constraint != "" {
-			name += "#" + dep.Constraint
+		declared := dep.Constraint
+		if fetched && dep.ResolvedTag != "" {
+			declared = dep.ResolvedTag
+		}
+		if declared != "" {
+			name += "#" + declared
 		}
 		if dep.Alias != "" {
 			name += "@" + dep.Alias
@@ -348,7 +356,6 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 	if oldLock != nil {
 		old = oldLock.FindByKey(dep.Key)
 	}
-	fetched := r.fetched[dep.Key]
 	var ref, sha string
 	switch {
 	case dep.Kind == resolver.KindRegistry:

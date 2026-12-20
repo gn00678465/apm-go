@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 // captureInstallStdout redirects os.Stdout for the duration of fn and
@@ -318,5 +321,105 @@ func TestUpdateGitignoreForApmModules_MatchesOracleAppend(t *testing.T) {
 	openErrorOut := captureInstallStdout(t, updateGitignoreForApmModules)
 	if !strings.Contains(openErrorOut, " ! Could not update .gitignore:") {
 		t.Errorf("open-error output = %q, want Oracle warning", openErrorOut)
+	}
+}
+
+type moduleDirLoader struct {
+	t      *testing.T
+	origin string
+	next   resolver.PackageLoader
+}
+
+func (l *moduleDirLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	dir := filepath.Join("apm_modules", filepath.FromSlash(ref.ModuleDir()))
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return nil, err
+		}
+		gitCmd(l.t, ".", "clone", "-q", l.origin, dir)
+	}
+	return l.next.LoadPackage(ref, resolvedRef)
+}
+
+func TestRunInstall_VirtualPackageHeaderFetchedThenCached(t *testing.T) {
+	origin := t.TempDir()
+	gitCmd(t, origin, "init", "-q", "-b", "main")
+	for _, f := range []string{"sub/SKILL.md", "sub.prompt.md"} {
+		if err := os.MkdirAll(filepath.Join(origin, filepath.Dir(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(origin, f), []byte("---\nname: sub\ndescription: d\n---\nbody\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitCmd(t, origin, "add", "-A")
+	gitCmd(t, origin, "commit", "-q", "-m", "init")
+	commit := gitCmd(t, origin, "rev-parse", "HEAD")
+	short := commit[:8]
+	for _, tc := range []struct {
+		name, entry string
+		want        [2]string
+	}{
+		{
+			name:  "semver range of a subdirectory package names the resolved tag when fetched and the range when cached",
+			entry: "    - git: https://github.com/o/m.git\n      path: sub\n      ref: \"~1.0.0\"\n",
+			want: [2]string{
+				"   + github.com/o/m/sub#v1.0.1 #v1.0.1 @" + short + "\n",
+				"   + github.com/o/m/sub#~1.0.0 #v1.0.1 @" + short + " (cached)\n",
+			},
+		},
+		{
+			name:  "semver range of a virtual file package names the resolved tag when fetched and the range when cached",
+			entry: "    - git: https://github.com/o/m.git\n      path: sub.prompt.md\n      ref: \"~1.0.0\"\n",
+			want: [2]string{
+				"   + github.com/o/m/sub.prompt.md#v1.0.1 #v1.0.1 @" + short + "\n",
+				"   + github.com/o/m/sub.prompt.md#~1.0.0 #v1.0.1 @" + short + " (cached)\n",
+			},
+		},
+		{
+			name:  "artifactory prefix of a subdirectory package follows the host on both runs",
+			entry: "    - art.corp/artifactory/github/owner/repo/sub#main\n",
+			want: [2]string{
+				"   + art.corp/artifactory/github/owner/repo/sub#main #main\n",
+				"   + art.corp/artifactory/github/owner/repo/sub#main #main (cached)\n",
+			},
+		},
+		{
+			name:  "artifactory prefix of a virtual file package follows the host on both runs",
+			entry: "    - art.corp/artifactory/github/owner/repo/sub.prompt.md#main\n",
+			want: [2]string{
+				"   + art.corp/artifactory/github/owner/repo/sub.prompt.md#main #main @" + short + "\n",
+				"   + art.corp/artifactory/github/owner/repo/sub.prompt.md#main #main @" + short + " (cached)\n",
+			},
+		},
+		{
+			name:  "a plain git package keeps its repository path",
+			entry: "    - o/m#~1.0.0\n",
+			want: [2]string{
+				"   + o/m #v1.0.1 @" + short + "\n",
+				"   + o/m #v1.0.1 @" + short + " (cached)\n",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile("apm.yml", []byte("name: test\nversion: \"1.0.0\"\ndependencies:\n  apm:\n"+tc.entry), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			deps := &installDeps{
+				tags:   &mockInstallTagLister{tags: map[string][]semver.TagInfo{"o/m": {{Name: "v1.0.1", Commit: commit}}}},
+				loader: &moduleDirLoader{t: t, origin: origin, next: &mockInstallLoader{}},
+			}
+			for i, want := range tc.want {
+				out := captureInstallStdout(t, func() {
+					if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
+						t.Fatalf("install %d: %v", i+1, err)
+					}
+				})
+				if !strings.Contains(out, want) {
+					t.Errorf("install %d: header %q missing in:\n%s", i+1, want, out)
+				}
+			}
+		})
 	}
 }
