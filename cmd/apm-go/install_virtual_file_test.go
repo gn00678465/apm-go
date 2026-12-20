@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 )
 
@@ -441,5 +442,40 @@ func TestInstall_VirtualFilePackageRefusesADirectorySymlinkOutOfTheRepository(t 
 				t.Errorf("the failed install wrote %q", got)
 			}
 		})
+	}
+}
+
+func TestInstall_VirtualFilePackageTakesTheFileOfTheNewHost(t *testing.T) {
+	gitFetchProject(t, "    - o/v/prompts/x.prompt.md\n")
+	summaryGitRepo(t, "o/v", map[string]string{"prompts/x.prompt.md": "first\n", "prompts/y.prompt.md": "other\n"})
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("first install: %v\n%s", err, out)
+	}
+	writeCompileFile(t, "o/v", "prompts/x.prompt.md", "second\n")
+	gitCmd(t, "o/v", "commit", "-am", "second")
+	gitFetchMoveHost(t, "o/v/prompts/x.prompt.md", "gitlab.com/o/v/prompts/x.prompt.md")
+
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("install after the host change: %v\n%s", err, out)
+	}
+	if got := projectFiles(t, "apm_modules"); !slices.Equal(got, []string{"apm_modules/o/v-x/.apm/prompts/x.prompt.md", "apm_modules/o/v-x/apm.yml"}) {
+		t.Errorf("apm_modules = %q", got)
+	}
+	if got := readTestFile(t, "apm_modules/o/v-x/.apm/prompts/x.prompt.md"); got != "second\n" {
+		t.Errorf("the package holds %q, want the file of the new host's commit", got)
+	}
+	if got := readTestFile(t, ".claude/commands/x.md"); !strings.HasSuffix(got, "\nsecond") {
+		t.Errorf("deployed command = %q, want the file of the new host's commit", got)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := lockfile.ComputePackageHash(filepath.Join("apm_modules", "o", "v-x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := subdirLockEntry(t, wd, "o/v/prompts/x.prompt.md"); entry.ContentHash != want || entry.Host != "gitlab.com" {
+		t.Errorf("lock records content_hash %q at host %q, want %q at gitlab.com", entry.ContentHash, entry.Host, want)
 	}
 }
