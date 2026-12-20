@@ -3769,9 +3769,6 @@ func fetchedKeys(l *fetchedDirsLoader) map[string]bool {
 	return l.fetched
 }
 
-// shouldFetch is the Oracle's should_force_ref_recheck for a remote package
-// whose directory is there (drift.py:95-218): it is fetched again when the
-// lock has no entry for it or its reference changed since.
 func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) bool {
 	if ref.ArtifactoryPrefix != "" {
 		return false
