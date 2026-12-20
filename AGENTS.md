@@ -93,7 +93,7 @@ internal/
 
 **Commits and PRs.** Make every commit by calling the `commit` skill with the Skill tool, and open every PR by calling the `pull-request` skill with the Skill tool; do not run `git commit` or `gh pr create` by hand in their place.
 
-**Problems found while fixing a batch of issues.** While a batch of issues is being fixed, open no new issue. A problem the batch caused is fixed in the batch; one with the same root cause as the batch is folded into it; any other goes into the PR's known issues and its G0 Limits (REVIEW.md "G0"), for the owner to decide. When behaviour and a document differ, name the source: an authoritative document that contradicts itself or leaves the case out is a design error, and code that does not do what the document says is a code problem.
+**Problems found while fixing a batch of issues.** While a batch of issues is being fixed, open no new issue other than the release-notes issue Promoted rule 2 asks for. A problem the batch caused is fixed in the batch; one with the same root cause as the batch is folded into it; any other goes into the PR's known issues for the owner to decide, and into its G0 Limits where REVIEW.md "G0" lets a Limit exclude it (a P0 defect or a behaviour an authoritative document already states cannot be one). When behaviour and a document differ, name the source: an authoritative document that contradicts itself or leaves the case out is a design error, and code that does not do what the document says is a code problem.
 
 **Merging a PR.** Merge with `gh pr merge <N> --merge --match-head-commit <reviewed head> --delete-branch`, so the head branch is deleted on GitHub in the same step; then remove the local branch and its worktree. A branch whose PR has not merged is not deleted.
 

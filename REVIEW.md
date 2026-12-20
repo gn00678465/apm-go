@@ -158,7 +158,7 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 - Windows 專屬測試（`*_windows_test.go`）：CI 的 `g1-gate` 只在 Linux 跑，跑不到它們。
 - 247 情境比較：筆記庫證據目錄（`D:\Projects\documents\apm-go-evidence\`）的 `root-cause/_tools/run_all.sh`，PR head 和 `main` 各跑一次再比對，差異寫進 PR 描述。
 
-完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。
+完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。上一節的逾時重跑例外不適用於這兩次 run：一次失敗時，重跑那次 run 到 SUCCESS 為止。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。
 
 ### 調查任務（主人 2026-12-19 同意）
 
