@@ -68,11 +68,6 @@ func setEntryRef(apmSeq *yamllib.Node, idx int, ref string) {
 	}
 }
 
-// setObjectEntryRef is setEntryRef for an object entry. The source is its
-// `git:` value, or the `name:` value of the legacy `{name: owner/repo}` form,
-// which manifest.ParseDepDict reads as a git shorthand and for which it never
-// reads `ref:` (a `path:` beside `name:` is ignored too). A `path:` object,
-// `id:` and marketplace entry has no ref to move here.
 func setObjectEntryRef(entry *yamllib.Node, ref string) {
 	srcIdx, refIdx := -1, -1
 	hasOther := false
