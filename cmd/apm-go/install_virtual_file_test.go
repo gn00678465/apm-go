@@ -407,3 +407,39 @@ func TestInstall_VirtualFilePackageBackslashCannotLeaveTheClone(t *testing.T) {
 		t.Errorf("apm.lock.yaml: %v, want none", err)
 	}
 }
+
+func TestInstall_VirtualFilePackageRefusesADirectorySymlinkOutOfTheRepository(t *testing.T) {
+	paths := []string{".github/linked/x.prompt.md"}
+	if runtime.GOOS == "windows" {
+		paths = append(paths, `'.github\linked\x.prompt.md'`)
+	}
+	for _, p := range paths {
+		t.Run(p, func(t *testing.T) {
+			virtualFileProject(t, p, "")
+			writeCompileFile(t, "..", "gitconfig", "[core]\n\tsymlinks = true\n")
+			outside, err := filepath.Abs(filepath.Join("..", "outside"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeCompileFile(t, outside, "x.prompt.md", "outside\n")
+			if err := os.MkdirAll(filepath.Join("acme", "tools", ".github"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join("acme", "tools", ".github", "linked")); err != nil {
+				t.Skipf("cannot make a symlink: %v", err)
+			}
+			virtualFileRepo(t)
+
+			out, err := virtualFileInstall(t, false)
+			if err == nil || !strings.Contains(err.Error(), "outside the package") {
+				t.Fatalf("install error = %v, want the directory symlink refused\n%s", err, out)
+			}
+			if _, err := os.Stat("apm.lock.yaml"); !os.IsNotExist(err) {
+				t.Errorf("the failed install wrote a lock (%v)", err)
+			}
+			if got := projectFiles(t, ".claude", ".github", "apm_modules"); len(got) != 0 {
+				t.Errorf("the failed install wrote %q", got)
+			}
+		})
+	}
+}
