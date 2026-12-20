@@ -35,7 +35,7 @@ func (r *RealTagLister) listTags(cloneURL string, insecureHTTP bool) ([]semver.T
 	if err := ValidateURLRewriteSafety(cloneURL); err != nil {
 		return nil, err
 	}
-	cmd := cloneCommandFor(cloneURL, insecureHTTP, "ls-remote", "--tags", "--refs", "--", cloneURL)
+	cmd := cloneCommandFor(cloneURL, insecureHTTP, "ls-remote", "--tags", "--", cloneURL)
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -63,17 +63,23 @@ func (r *RealTagLister) resolveCloneURL(repoURL string) string {
 
 func parseTagsOutput(output string) []semver.TagInfo {
 	var tags []semver.TagInfo
+	index := map[string]int{}
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if line == "" {
-			continue
-		}
 		parts := strings.Fields(line)
 		if len(parts) < 2 {
 			continue
 		}
 		sha := parts[0]
-		ref := parts[1]
-		tag := strings.TrimPrefix(ref, "refs/tags/")
+		tag := strings.TrimPrefix(parts[1], "refs/tags/")
+		peeled := strings.HasSuffix(tag, "^{}")
+		tag = strings.TrimSuffix(tag, "^{}")
+		if i, seen := index[tag]; seen {
+			if peeled {
+				tags[i].Commit = sha
+			}
+			continue
+		}
+		index[tag] = len(tags)
 		tags = append(tags, semver.TagInfo{Name: tag, Commit: sha})
 	}
 	return tags

@@ -1056,6 +1056,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			announce: func(name string) {
 				heldLines = append(heldLines, heldLine{print: func() { ux.Progress(os.Stdout, "Resolving %s...", name) }})
 			}}
+		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
+			fetched.pin = pinner.PinCheckout
+		}
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
 			MarketplaceResolve: newMarketplaceResolveFunc(),
 		})
@@ -1985,21 +1988,18 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			ld.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
 		}
 
-		// Resolve commit SHA for git deps that don't have it yet
 		if isLocal {
 			newLock.Dependencies = append(newLock.Dependencies, ld)
 			continue
 		}
 
-		// A subdirectory package's module directory has no .git: git run
-		// there answers for the repository that encloses the project. Its
-		// commit comes from the loader that cloned it, and it has no
-		// tree_sha256; the commit and deployed_file_hashes pin its content.
 		isGit := dep.Kind == resolver.KindGitSemver || dep.Kind == resolver.KindGitLiteral
 		isSubdir := isSubdirectoryPackage(dep.VirtualPath)
-		if isGit && dep.Commit == "" {
+		if isGit {
 			if isSubdir {
-				ld.ResolvedCommit = clonedSubdirCommit(regLoader, dep.ModuleDir())
+				if commit := clonedSubdirCommit(regLoader, dep.ModuleDir()); commit != "" {
+					ld.ResolvedCommit = commit
+				}
 			} else if commit, err := gitops.ResolveCommit(moduleDir); err == nil {
 				ld.ResolvedCommit = commit
 			}
@@ -3703,15 +3703,6 @@ func removeNewLocalCopies(dirs []string) {
 	}
 }
 
-// fetchedDirsLoader records the apm_modules directory of each package the
-// resolve loads, direct or transitive, that did not exist before its load.
-// An install the deploy refuses removes them, as the Oracle's install leaves
-// no package it fetched (measured for a local, a git and a registry package,
-// and for a registry package's dependency). It also decides which packages
-// this run fetches, as the Oracle's download callback does
-// (install/phases/resolve.py:455-481): one is fetched, and announced with
-// its Resolving line, when its directory is absent or its remote reference
-// left the lock (shouldFetch); every other one is cached.
 type fetchedDirsLoader struct {
 	next resolver.PackageLoader
 	keys []string
@@ -3719,6 +3710,7 @@ type fetchedDirsLoader struct {
 	lock     *lockfile.Lockfile
 	fetched  map[string]bool
 	announce func(name string)
+	pin      func(dir string, pin gitops.Pin)
 }
 
 func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
@@ -3739,7 +3731,11 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 				return nil, err
 			}
 		}
-		if l.fetched != nil && !l.fetched[key] && (absent || (ref.LocalSourcePath == "" && shouldFetch(ref, l.lock))) {
+		fetch := absent
+		if !absent && ref.LocalSourcePath == "" {
+			fetch = l.fetches(ref, resolvedRef, rel, dir)
+		}
+		if l.fetched != nil && !l.fetched[key] && fetch {
 			l.fetched[key] = true
 			if l.announce != nil {
 				l.announce(resolvingName(ref))
@@ -3749,6 +3745,23 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	return l.next.LoadPackage(ref, resolvedRef)
 }
 
+func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
+	pin := gitops.Pin{Refetch: true}
+	reusable := false
+	if !shouldFetch(ref, l.lock) {
+		if ref.IsLocal || ref.Source == "registry" || ref.ArtifactoryPrefix != "" {
+			return false
+		}
+		locked := l.lock.FindByKey(deploy.DepRefKey(ref))
+		pin = gitops.Pin{Commit: locked.ResolvedCommit, ContentHash: locked.ContentHash}
+		reusable = gitops.Reusable(dir, ref, resolvedRef, pin)
+	}
+	if l.pin != nil {
+		l.pin(rel, pin)
+	}
+	return !reusable
+}
+
 func fetchedKeys(l *fetchedDirsLoader) map[string]bool {
 	if l == nil {
 		return nil
@@ -3756,9 +3769,6 @@ func fetchedKeys(l *fetchedDirsLoader) map[string]bool {
 	return l.fetched
 }
 
-// shouldFetch is the Oracle's should_force_ref_recheck for a remote package
-// whose directory is there (drift.py:95-218): it is fetched again when the
-// lock has no entry for it or its reference changed since.
 func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) bool {
 	if ref.ArtifactoryPrefix != "" {
 		return false
@@ -3767,7 +3777,22 @@ func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) boo
 	if lock != nil {
 		locked = lock.FindByKey(deploy.DepRefKey(ref))
 	}
-	return locked == nil || lockedRefChanged(ref, locked)
+	return locked == nil || !resolver.SameRemote(ref, locked) || lockedRefChanged(ref, locked)
+}
+
+type remoteChangeLoader struct {
+	next resolver.PackageLoader
+	lock *lockfile.Lockfile
+	pin  func(dir string, pin gitops.Pin)
+}
+
+func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if l.pin != nil && l.lock != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" {
+		if locked := l.lock.FindByKey(deploy.DepRefKey(ref)); locked != nil && !resolver.SameRemote(ref, locked) {
+			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
+		}
+	}
+	return l.next.LoadPackage(ref, resolvedRef)
 }
 
 // lockedRegistryResolution gives the registry loader the resolution the lock
