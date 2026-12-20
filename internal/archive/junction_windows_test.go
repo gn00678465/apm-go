@@ -143,11 +143,12 @@ func TestResolveIn_BackslashSeparatesOnWindows(t *testing.T) {
 		}
 	}
 	for rel, want := range map[string]string{
-		`..\outside\secret.md`:      `path ..\outside\secret.md leaves the package`,
-		`a\..\..\outside\secret.md`: `path a\..\..\outside\secret.md leaves the package`,
-		`x\..\..\outside\secret.md`: `path x\..\..\outside\secret.md leaves the package`,
-		`x\..\a\b.md`:               `path x\..\a\b.md leaves the package`,
-		`out\b.md`:                  "symlink out resolves to " + filepath.Join(outside, "dir") + ", outside the package",
+		`..\outside\secret.md`:            `path ..\outside\secret.md leaves the package`,
+		`a\..\..\outside\secret.md`:       `path a\..\..\outside\secret.md leaves the package`,
+		`x\..\..\outside\secret.md`:       `path x\..\..\outside\secret.md leaves the package`,
+		`x\..\a\b.md`:                     `path x\..\a\b.md leaves the package`,
+		`in\x\..\..\..\outside\secret.md`: `path in\x\..\..\..\outside\secret.md leaves the package`,
+		`out\b.md`:                        "symlink out resolves to " + filepath.Join(outside, "dir") + ", outside the package",
 	} {
 		if got, err := ResolveIn(root, rel); err == nil || err.Error() != want {
 			t.Errorf("ResolveIn(%q) = %q, %v; want error %q", rel, got, err, want)

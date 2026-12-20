@@ -71,6 +71,8 @@ func TestResolveIn(t *testing.T) {
 		{name: "parent component after a missing one", rel: "x/../../outside/secret", wantErr: "path x/../../outside/secret leaves the package"},
 		{name: "parent component after a missing one, back inside", rel: "x/../a/b.md", wantErr: "path x/../a/b.md leaves the package"},
 		{name: "parent component after a missing file", rel: "a/x.md/../../../outside/secret", wantErr: "path a/x.md/../../../outside/secret leaves the package"},
+		{name: "parent component after a directory symlink and a missing one", links: map[string]string{"d": "a"}, rel: "d/x/../../../outside/secret",
+			wantErr: "path d/x/../../../outside/secret leaves the package"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, outside := symlinkFixture(t, map[string]string{"a/b.md": "b"}, tt.links)
