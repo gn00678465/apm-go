@@ -336,7 +336,7 @@ func (l *moduleDirLoader) LoadPackage(ref *manifest.DependencyReference, resolve
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return nil, err
 		}
-		gitCmd(l.t, ".", "clone", "-q", l.origin, dir)
+		gitCmd(l.t, ".", "clone", "-q", "-c", "core.autocrlf=false", l.origin, dir)
 	}
 	return l.next.LoadPackage(ref, resolvedRef)
 }
@@ -354,6 +354,7 @@ func TestRunInstall_VirtualPackageHeaderFetchedThenCached(t *testing.T) {
 	}
 	gitCmd(t, origin, "add", "-A")
 	gitCmd(t, origin, "commit", "-q", "-m", "init")
+	gitCmd(t, origin, "tag", "v1.0.1")
 	commit := gitCmd(t, origin, "rev-parse", "HEAD")
 	short := commit[:8]
 	for _, tc := range []struct {
