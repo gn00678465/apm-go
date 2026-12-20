@@ -392,7 +392,10 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 		default:
 			ref = dep.Constraint
 		}
-		if old != nil {
+		switch {
+		case now != nil && now.ResolvedCommit != "":
+			sha = now.ResolvedCommit
+		case old != nil:
 			sha = old.ResolvedCommit
 		}
 	}

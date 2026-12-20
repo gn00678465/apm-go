@@ -30,6 +30,7 @@ type RealPackageLoader struct {
 type Pin struct {
 	Commit      string
 	ContentHash string
+	Refetch     bool
 }
 
 func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
@@ -40,6 +41,9 @@ func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
 }
 
 func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef string, pin Pin) bool {
+	if pin.Refetch {
+		return false
+	}
 	if isVirtualRef(ref) {
 		if pin.Commit == "" || pin.ContentHash == "" {
 			return false

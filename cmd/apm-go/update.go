@@ -262,11 +262,15 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	}
 
 	insecure := updateInsecureLoader(m, regLoader)
+	loader := remoteChangeLoader{next: insecure, lock: existingLock}
+	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
+		loader.pin = pinner.PinCheckout
+	}
 	var result *resolver.ResolutionResult
 	if pkg == "" {
-		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, insecure, resolverCfg)
+		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, loader, resolverCfg)
 	} else {
-		result, err = resolver.PlanScopedUpdate(m, oldLock, deps.tags, insecure, resolverCfg, pkg, frozen)
+		result, err = resolver.PlanScopedUpdate(m, oldLock, deps.tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
