@@ -68,7 +68,7 @@ func ResolveIn(root, rel string) (string, error) {
 
 func resolveIn(root, rel string) (string, error) {
 	cur, named := root, ""
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(filepath.ToSlash(rel), "/")
 	for i, part := range parts {
 		if part == "" || part == "." {
 			continue

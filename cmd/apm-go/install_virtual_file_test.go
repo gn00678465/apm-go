@@ -380,3 +380,30 @@ func TestInstall_VirtualFilePackageBackslashPathOnWindows(t *testing.T) {
 		t.Errorf("deployed files = %q, want %q", got, c.deployed)
 	}
 }
+
+func TestInstall_VirtualFilePackageBackslashCannotLeaveTheClone(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash separates a path on Windows alone")
+	}
+	virtualFileProject(t, `'..\..\secret.prompt.md'`, "")
+	virtualFileRepo(t)
+	tmp := t.TempDir()
+	t.Setenv("TMP", tmp)
+	if err := os.WriteFile(filepath.Join(tmp, "secret.prompt.md"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := virtualFileInstall(t, false)
+	if err == nil {
+		t.Fatalf("install succeeded:\n%s", out)
+	}
+	if want := `path ..\..\secret.prompt.md leaves the package`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want it to hold %q", err, want)
+	}
+	if got := projectFiles(t, "apm_modules", ".claude", ".github"); len(got) != 0 {
+		t.Errorf("install left %q", got)
+	}
+	if _, err := os.Stat("apm.lock.yaml"); !os.IsNotExist(err) {
+		t.Errorf("apm.lock.yaml: %v, want none", err)
+	}
+}
