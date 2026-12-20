@@ -305,3 +305,24 @@ func TestInstall_SubdirectoryPackageAnnotatedTag(t *testing.T) {
 		t.Errorf("resolved_commit = %s after update over the old lock, want the commit %s (tag object %s)", got, commit, tagObject)
 	}
 }
+
+func TestUpdate_UnpinnedGitPackageTakesTheUpstreamHead(t *testing.T) {
+	gitFetchProject(t, "    - o/a\n")
+	gitFetchRepo(t, "o/a", "a")
+	if out, err := gitFetchInstall(t, false); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	second := gitFetchAdvance(t, "o/a", "a", "second")
+	deps := &installDeps{tags: subdirPathTagLister{}, loader: subdirPathLoader{subdirRealLoader()}}
+	out := captureInstallStdout(t, func() {
+		if err := runUpdate(deps, false, false, "", false); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	})
+	if got := gitFetchLockedCommit(t, "o/a"); got != second {
+		t.Errorf("update: resolved_commit = %s, want the upstream head %s\n%s", got, second, out)
+	}
+	if got := gitCmd(t, filepath.Join("apm_modules", "o", "a"), "rev-parse", "HEAD"); got != second {
+		t.Errorf("update: checkout HEAD = %s, want the upstream head %s", got, second)
+	}
+}
