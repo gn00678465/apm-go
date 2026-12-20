@@ -37,7 +37,7 @@ RUN=$($V new NAME)  # creates .scratch/verify/runs/<timestamp>-NAME/{sandbox,evi
 
 Ready means `$V doctor` exits 0. `RUN` is an absolute path; shell variables do not survive between tool calls, so keep the printed path and pass it literally.
 
-The sandbox has two directories: `sandbox/work` (the working directory of every drive) and `sandbox/home` (`HOME`; `APM_CONFIG_DIR` is `sandbox/home/.apm`). Put fixtures in `sandbox/work` with ordinary file tools before driving.
+The sandbox has three directories: `sandbox/work` (the working directory of every drive), `sandbox/home` (`HOME` and `USERPROFILE`; `APM_CONFIG_DIR` is `sandbox/home/.apm`) and `sandbox/tmp` (`TMP` and `TEMP`; `run` and `tty` make it before they start, so the tree of every step lists it). Put fixtures in `sandbox/work` with ordinary file tools before driving.
 
 Teardown is `$V clean RUN` (see Cleanup).
 
@@ -61,7 +61,7 @@ $V run RUN STEP [--ci] [--cd DIR] [--stdin FILE] -- ARGS...
 
 - Runs `apm-go ARGS...` with working directory `sandbox/work` (or `sandbox/work/DIR`).
 - `STEP` names the evidence files and must be unique within the run.
-- The environment is built from nothing: only `PATH` is inherited. No token, proxy, or CI variable of your shell reaches the binary. `NO_COLOR=1`, `TERM=dumb`, and `GIT_CEILING_DIRECTORIES` (so git inside the sandbox does not discover the apm-go repository that surrounds it) are set.
+- The environment is built from nothing: only `PATH` is inherited. No token, proxy, or CI variable of your shell reaches the binary. `NO_COLOR=1`, `TERM=dumb`, and `GIT_CEILING_DIRECTORIES` (so git inside the sandbox does not discover the apm-go repository that surrounds it) are set. `USERPROFILE`, `TMP` and `TEMP` point into the sandbox, because on Windows Go takes the home directory from `USERPROFILE` and its temporary directory from `TMP` or `TEMP`, and without them `global`, `deps -g` and every command that makes a temporary directory (the clone of a subdirectory package among them) fail.
 - `--ci` adds `CI=1`. Without it the binary sees no CI variable. `install` behaves differently under CI (frozen by default), so choose deliberately.
 - stdin is `/dev/null` unless `--stdin FILE` is given; no prompt can block a drive.
 - Prints the exit code, stdout, and stderr. A non-zero exit code of apm-go is a result, not a helper failure: the helper itself exits 0.
