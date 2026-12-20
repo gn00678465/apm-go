@@ -428,6 +428,9 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 		return nil, err
 	}
 	info, err := os.Stat(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("Local package path does not exist: %s", ref.LocalDeclaredPath)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("local dependency source %s: %w", ref.LocalSourcePath, err)
 	}
