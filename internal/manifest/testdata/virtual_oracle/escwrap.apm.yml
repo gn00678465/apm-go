@@ -1,0 +1,5 @@
+name: tools-esc
+version: 1.0.0
+description: "Check the \\ and \"quoted\" café text\twith a \x01 control zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\t\
+  \tend of it"
+author: acme

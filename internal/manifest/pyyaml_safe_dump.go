@@ -262,10 +262,12 @@ func (e *pyEmitter) writeDoubleQuoted(text string) {
 			}
 		}
 		if 0 < end && end < len(runes)-1 && (ch == ' ' || start >= end) && e.column+(end-start) > pyBestWidth {
-			e.write(string(runes[start:end]) + "\\")
+			data := "\\"
 			if start < end {
+				data = string(runes[start:end]) + data
 				start = end
 			}
+			e.write(data)
 			e.writeIndent()
 			e.whitespace, e.indention = false, false
 			if runes[start] == ' ' {

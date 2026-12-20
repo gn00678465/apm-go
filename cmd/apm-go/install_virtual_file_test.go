@@ -512,3 +512,17 @@ func TestInstall_VirtualFilePackageParentAfterAMissingComponentCannotLeaveTheClo
 		})
 	}
 }
+
+func TestInstall_VirtualFilePackageWrapsAnEscapedDescription(t *testing.T) {
+	virtualFileProject(t, "review.prompt.md", "")
+	summaryGitRepo(t, "acme/tools", map[string]string{"review.prompt.md": "---\ndescription: " + strings.Repeat("a", 75) + "\tb\n---\nReview.\n"})
+
+	out, err := virtualFileInstall(t, false)
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	want := "name: tools-review\nversion: 1.0.0\ndescription: \"" + strings.Repeat("a", 75) + "\\t\\\n  b\"\nauthor: acme\n"
+	if got := readTestFile(t, filepath.Join("apm_modules", "acme", "tools-review", "apm.yml")); got != want {
+		t.Errorf("apm.yml =\n%q\nwant the Oracle's\n%q", got, want)
+	}
+}
