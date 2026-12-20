@@ -196,18 +196,23 @@ func TestInstall_SemverAnnotatedTagRewritesTagObjectLock(t *testing.T) {
 		t.Errorf("frozen install wrote the lock:\n%s", got)
 	}
 
-	if out, err := gitFetchInstall(t, false); err != nil {
+	cached := "   + o/t #v1.0.0 @" + commit[:8] + " (cached)\n"
+	out, err := gitFetchInstall(t, false)
+	if err != nil {
 		t.Fatalf("install over the old lock: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, cached) {
+		t.Errorf("install over the old lock, output:\n%s\nwant the header %q (tag object %s)", out, cached, tagObject[:8])
 	}
 	if got := gitFetchLockedCommit(t, "o/t"); got != commit {
 		t.Errorf("resolved_commit = %s after install over the old lock, want the commit %s (tag object %s)", got, commit, tagObject)
 	}
-	out, err := gitFetchInstall(t, false)
+	out, err = gitFetchInstall(t, false)
 	if err != nil {
 		t.Fatalf("install after the rewrite: %v\n%s", err, out)
 	}
-	if want := "   + o/t #v1.0.0 @" + commit[:8] + " (cached)\n"; !strings.Contains(out, want) {
-		t.Errorf("install after the rewrite, output:\n%s\nwant the header %q", out, want)
+	if !strings.Contains(out, cached) {
+		t.Errorf("install after the rewrite, output:\n%s\nwant the header %q", out, cached)
 	}
 }
 
