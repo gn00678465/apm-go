@@ -10,7 +10,7 @@
 
 ## 用語
 
-- **Oracle**：依 `AGENTS.md` 開頭的定義，專指上游 `microsoft/apm`。Oracle 是參考，不是合約。apm-go 和 Oracle 不同，本身不算缺陷。`tools/parity/` 的結果只供判斷參考，不是閘門。
+- **Oracle**：依 `AGENTS.md` 開頭的定義，專指上游 `microsoft/apm`。Oracle 是參考，不是合約。apm-go 和 Oracle 不同，本身不算缺陷。和 Oracle 的差異比對用 `tools/parity/` 執行，結果只供判斷參考，不是閘門。
 - **性質測試（property test）**：用大量產生的輸入檢查一條必須成立的行為。檔名用 `*_property_test.go`，Go fuzz target 用 `Fuzz*`，放在 `*_fuzz_test.go`。寫法見「性質測試的觸發條件與寫法」。
 - **Law**：這個 PR 承諾成立的一條可觀察行為，附上它在權威文件裡的出處。
 - **Limit**：這個 PR 刻意不處理的輸入、平台或延後項目。
@@ -136,6 +136,7 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 | `govulncheck` | `govulncheck ./...`（只回報不讓檢查失敗；離線時加 `--offline` 跳過） |
 | `triage` | 比對 diff 自動標定風險等級（T0／T1／T2）、判定規則檔案異動與命中的可靠性項目（`R-01`–`R-03`） |
 
+- G1 有紅燈時 PR 退回實作者。
 - `tools/check.sh` 的 `test` 步驟若僅因單一套件超過預設 10 分鐘逾時而失敗，用同一個 shuffle seed 單獨重跑該套件：
   ```sh
   go test -count=1 -shuffle=<seed> -timeout 60m ./cmd/apm-go
@@ -183,7 +184,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 針對 T2 高危套件驗證「測試真的會抓到錯誤邏輯」，不放進日常快速 G1，改於 T2 合併前按需或夜間排程執行：
 
-- 工具：`gremlins unleash --diff`（安裝在 `go.mod` 之外），由 `.github/workflows/mutation.yml` 夜間或手動執行，只對 T2 高危路徑套用變異分數門檻。
+- 工具：`gremlins unleash --diff` 或 `gooze --diff`（安裝在 `go.mod` 之外）。`.github/workflows/mutation.yml` 用 gremlins，夜間或手動執行，只對 T2 高危路徑套用變異分數門檻。
 
 ## 特種挖蟲機（僅 T2 按需觸發，不進日常 CI）
 
