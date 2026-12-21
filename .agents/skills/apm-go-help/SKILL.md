@@ -39,9 +39,8 @@ disable-model-invocation: true
 | 要做的事 | 指令或檔案 |
 |---|---|
 | 建置與單元測試 | `go build -o bin/apm-go ./cmd/apm-go`、`go test ./...` |
-| 宣稱改動就緒前的全套檢查 | `sh .claude/skills/verify-apm-go/scripts/verify.sh check`（build、亂序測試、vet、gofmt、staticcheck、govulncheck、`tools/realexec.sh`） |
+| 開 PR 前本機要跑的檢查 | `REVIEW.md`「G1」：完整 G1 是 `sh .claude/skills/verify-apm-go/scripts/verify.sh check`（轉呼叫 `tools/check.sh`）；修補 PR 本機只跑那節列的範圍，完整 G1 看 CI 的 `g1-gate` |
 | 用使用者的角度驅動真的執行檔、留證據 | [`verify-apm-go`](../../../.apm/skills/verify-apm-go/SKILL.md)，各指令的做法在它的 `features/` |
-| 改函式前看影響範圍 | 追蹤呼叫者、受影響流程與測試覆蓋率 |
 | 跟 Oracle 0.33.0 比一個行為 | 手動跑 `tools/parity`，或在兩個新目錄各跑一次再比；步驟在 `ARCHITECTURE.md` §5 |
 | 程式該放哪一層、能不能加這條 import | `ARCHITECTURE.md` §1、§2 |
 
@@ -55,7 +54,7 @@ disable-model-invocation: true
 | 讓看板上的 issue 自動經過調查、實作、審查、開 PR | `/board`（使用者全域的 skill；`board card start <N>`） |
 | 跟 Oracle 逐案比對 | `tools/parity`（手動，不在 CI） |
 | 合併後整理經驗 | `AGENTS.md`「Lessons review」，結果進 `LESSONS.md` |
-| 開或改 PR | `git-assistant:pull-request` |
+| 開或改 PR | `pull-request`（`AGENTS.md`「Commits and PRs」） |
 | 寫 commit | `commit` |
 | 在 herdr 裡叫另一個 agent 審查 | `herdr`，例如 codex 跑 `$ponytail-review` |
 | 找專案說明的入口 | `/apm-go-help` |
@@ -63,7 +62,7 @@ disable-model-invocation: true
 相近的選擇：
 
 - `verify-apm-go` 證明 apm-go 自己的行為；`tools/parity` 拿它跟 Oracle 比。兩者互不取代。
-- `go test` 驗證程式；`verify.sh check` 是開 PR 前的整套檢查，也是 board 的 `gate`。
+- `go test` 驗證程式；`verify.sh check` 是完整 G1，也是 board 的 `gate`。
 - `/board` 跑完整流程，適合一張 issue 一張卡；直接請 agent 修，適合幾個小項目一起做、一次開 PR。
 
 ## 修一次跑壞的工作
@@ -82,7 +81,7 @@ disable-model-invocation: true
 
 ## 開 PR、合併、發版
 
-- PR：用 `git-assistant:pull-request` 開。PR 說明要逐條交代 `AGENTS.md` 的強制規則，以及每條適用的 lesson 你怎麼處理。
+- PR：用 `pull-request` skill 開。PR 說明要逐條交代 `AGENTS.md` 的強制規則，以及每條適用的 lesson 你怎麼處理。
 - 升級後使用者看得到的改動，開 PR 的同一步就要在下一版的 `Release notes: vX.Y.Z` issue 加一行（強制規則 2）。
 - 合併：`gh pr merge <N> --merge --match-head-commit <審過的 head> --delete-branch -R gn00678465/apm-go`，再刪本機 branch 與 worktree。每個 `gh` 指令都加 `-R gn00678465/apm-go`。
 - 發版：在 main 上打 tag 並 push，不需要改版號的 commit。順序是 `vX.Y.Z-beta.N` → `vX.Y.Z-rc.N` → `vX.Y.Z`，見 `AGENTS.md`「Release」。

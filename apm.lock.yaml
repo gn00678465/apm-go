@@ -316,7 +316,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:034209fb2dcc73d4f2af9f8b539c5fbbffa58fda094f2dfc799024cf1956faf9
+  content_hash: sha256:ca03979bdcb1250a6e26937193189b14a7f4c9fe11d75a496f5a6a7d5852d7fd
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-go-help/references/recipes.md
@@ -325,7 +325,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4d5e896c6f83b4f84820b84c647933c5e6288c4075c80123b5906ef9575aa2db
+  content_hash: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
 - kind: project-relative
   target: claude
   value: .claude/skills/golang-cli
@@ -1009,7 +1009,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:72462e60cb03886960a47d01500ba8aa4b74d921dee0e1221d7501abb0747236
+  content_hash: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/README.md
@@ -1090,7 +1090,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:034209fb2dcc73d4f2af9f8b539c5fbbffa58fda094f2dfc799024cf1956faf9
+  content_hash: sha256:ca03979bdcb1250a6e26937193189b14a7f4c9fe11d75a496f5a6a7d5852d7fd
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-go-help/references/recipes.md
@@ -1099,7 +1099,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4d5e896c6f83b4f84820b84c647933c5e6288c4075c80123b5906ef9575aa2db
+  content_hash: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
 - kind: project-relative
   target: codex
   value: .agents/skills/golang-cli
@@ -1783,7 +1783,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:72462e60cb03886960a47d01500ba8aa4b74d921dee0e1221d7501abb0747236
+  content_hash: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/README.md
@@ -1873,9 +1873,9 @@ local_deployed_files:
 - .claude/skills/verify-apm-go/features/pack.md
 - .claude/skills/verify-apm-go/scripts/verify.sh
 local_deployed_file_hashes:
-  .agents/skills/apm-go-help/SKILL.md: sha256:034209fb2dcc73d4f2af9f8b539c5fbbffa58fda094f2dfc799024cf1956faf9
-  .agents/skills/apm-go-help/references/recipes.md: sha256:4d5e896c6f83b4f84820b84c647933c5e6288c4075c80123b5906ef9575aa2db
-  .agents/skills/verify-apm-go/SKILL.md: sha256:72462e60cb03886960a47d01500ba8aa4b74d921dee0e1221d7501abb0747236
+  .agents/skills/apm-go-help/SKILL.md: sha256:ca03979bdcb1250a6e26937193189b14a7f4c9fe11d75a496f5a6a7d5852d7fd
+  .agents/skills/apm-go-help/references/recipes.md: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
+  .agents/skills/verify-apm-go/SKILL.md: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
   .agents/skills/verify-apm-go/features/README.md: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
   .agents/skills/verify-apm-go/features/compile.md: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
   .agents/skills/verify-apm-go/features/init.md: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
@@ -1883,9 +1883,9 @@ local_deployed_file_hashes:
   .agents/skills/verify-apm-go/features/marketplace.md: sha256:9949a78b0c357a0a3bc326173c81d1d405704cc1da23bd78b6b98a29b9b68be0
   .agents/skills/verify-apm-go/features/pack.md: sha256:b3598fe5a74891b88a629d219e21426e263dfebc2bb30050ef4d4000b37a6e24
   .agents/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
-  .claude/skills/apm-go-help/SKILL.md: sha256:034209fb2dcc73d4f2af9f8b539c5fbbffa58fda094f2dfc799024cf1956faf9
-  .claude/skills/apm-go-help/references/recipes.md: sha256:4d5e896c6f83b4f84820b84c647933c5e6288c4075c80123b5906ef9575aa2db
-  .claude/skills/verify-apm-go/SKILL.md: sha256:72462e60cb03886960a47d01500ba8aa4b74d921dee0e1221d7501abb0747236
+  .claude/skills/apm-go-help/SKILL.md: sha256:ca03979bdcb1250a6e26937193189b14a7f4c9fe11d75a496f5a6a7d5852d7fd
+  .claude/skills/apm-go-help/references/recipes.md: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
+  .claude/skills/verify-apm-go/SKILL.md: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
   .claude/skills/verify-apm-go/features/README.md: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
   .claude/skills/verify-apm-go/features/compile.md: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
   .claude/skills/verify-apm-go/features/init.md: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
