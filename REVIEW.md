@@ -1,10 +1,6 @@
 # apm-go 審查流程
 
-本檔定義一個 PR 從開出到合併的三層驗證架構與停損規則：
-
-1. **常駐鎖（G1，每個 PR 必跑）**＋ **變異閘門（T2／夜間按需）**
-2. **特種挖蟲機（僅 T2 按需觸發：形式化驗證、單點演算法深挖）**
-3. **總控煞車器（本檔：風險分流、G0 契約、雙要件見證與 2 輪封頂）**
+本檔定義一個 PR 從開出到合併的驗證關卡與停損規則。
 
 改動合併前依風險等級（T0／T1／T2）通過對應關卡：**G0 契約 → G1 機器檢查 → G2 跨模型審查 → 人類審查**。前一關沒過，不進下一關。任務完成時，實作者逐關對照本檔，確認每一關都照做；沒做的關卡和做法不同的地方，直接寫在 PR 描述。
 
@@ -14,8 +10,8 @@
 
 ## 用語
 
-- **Oracle**：依 `AGENTS.md` 開頭的定義，專指上游 `microsoft/apm`。Oracle 是參考，不是合約。apm-go 和 Oracle 不同，本身不算缺陷。`tools/parity/` 的結果只供判斷參考，不是閘門。
-- **性質測試（property test）**：用大量產生的輸入檢查一條必須成立的行為。期望值來自獨立模型，不照 production 程式碼重算。檔名用 `*_property_test.go`，Go fuzz target 用 `Fuzz*`，放在 `*_fuzz_test.go`。倉庫裡寫在本規範之前的測試若有程式碼註解或 `testing/quick`，新測試不照它們的寫法。
+- **Oracle**：依 `AGENTS.md` 開頭的定義，專指上游 `microsoft/apm`。Oracle 是參考，不是合約。apm-go 和 Oracle 不同，本身不算缺陷。和 Oracle 的差異比對用 `tools/parity/` 執行，結果只供判斷參考，不是閘門。
+- **性質測試（property test）**：用大量產生的輸入檢查一條必須成立的行為。檔名用 `*_property_test.go`，Go fuzz target 用 `Fuzz*`，放在 `*_fuzz_test.go`。寫法見「性質測試的觸發條件與寫法」。
 - **Law**：這個 PR 承諾成立的一條可觀察行為，附上它在權威文件裡的出處。
 - **Limit**：這個 PR 刻意不處理的輸入、平台或延後項目。
 - **見證（witness）**：能在 PR head 上證明缺陷的最小證據（定義見「嚴重度與阻擋要件」）。
@@ -27,10 +23,8 @@
 | 等級 | 適用範圍 | 必經關卡 |
 |---|---|---|
 | **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules 與 `LESSONS.md`）。 |
-| **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`），以及敏感檔案與判定規則檔案（`install.sh`、`staticcheck.conf`、`spec/conformance/**`、各份 `verify.sh` 含 `.apm` 來源、`tools/*`、`.github/workflows/*`）。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
+| **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`）、`install.sh`、`tools/*`、`.github/workflows/*`，以及「原則」列出的判定規則檔案。這些檔案的改動不得列為 T0、不能跳過 G2。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
 | **T2** | 安全邊界、憑證／機密、狀態機、併發／去重／鎖定、解析器、檔案系統封限、依賴解析與鎖檔、遠端 Git 操作。 | G0 → G1 ＋ 變異閘門（按需／夜間）＋ 特種挖蟲機（按需）→ G2（必附呼叫端上下文，最多 2 輪）→ 人類審查。 |
-
-改動 `PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`、`install.sh` 或任一判定規則檔案（`staticcheck.conf`、`spec/conformance/**`、各份 `verify.sh` 含 `.apm` 來源、`tools/check.sh`、`tools/realexec.sh`、`.github/workflows/ci.yml`、`.github/workflows/mutation.yml`）的 PR 不得列為 T0、不能跳過 G2。
 
 **本專案 T2 高危路徑清單**（diff 命中任一路徑即認定為 T2）：
 
@@ -118,7 +112,7 @@
 - 不得排除 P0 類缺陷（安全漏洞、資料損毀、panic、寫到 `rootfs` 限制目錄之外、放行 YAML 安全子集禁止的語法）。
 - 不得排除權威文件已經寫明的行為。要改那條行為，先改那份文件。
 
-## G1：機器檢查（第一層常駐鎖）
+## G1：機器檢查
 
 ### 每個 PR 都跑
 
@@ -142,7 +136,7 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 | `govulncheck` | `govulncheck ./...`（只回報不讓檢查失敗；離線時加 `--offline` 跳過） |
 | `triage` | 比對 diff 自動標定風險等級（T0／T1／T2）、判定規則檔案異動與命中的可靠性項目（`R-01`–`R-03`） |
 
-- 全部通過才進 G2；G1 有紅燈時 PR 退回實作者。
+- G1 有紅燈時 PR 退回實作者。
 - `tools/check.sh` 的 `test` 步驟若僅因單一套件超過預設 10 分鐘逾時而失敗，用同一個 shuffle seed 單獨重跑該套件：
   ```sh
   go test -count=1 -shuffle=<seed> -timeout 60m ./cmd/apm-go
@@ -181,24 +175,24 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 寫法規範：
 
-1. 期望值來自獨立模型，遵守 `AGENTS.md`「Testing patterns」：不照 production 程式碼的算法重算。
-2. 遵守 `AGENTS.md`「No code comments」。Law 寫進測試名稱或 `t.Errorf` 訊息，Authority 與 Limits 寫進 PR 描述。
+1. 期望值來自獨立模型，不照 production 程式碼的算法重算（`AGENTS.md`「Testing patterns」）。
+2. Law 寫進測試名稱或 `t.Errorf` 訊息，Authority 與 Limits 寫進 PR 描述，不寫成程式碼註解（`AGENTS.md`「No code comments」）。
 3. **零外部測試依賴**：只用 Go 標準工具（`testing.F` 與固定種子亂數產生的表格測試）。不用 `testing/quick`，不引入 Go 標準庫以外的測試套件。
 4. fuzz 找到失敗輸入時，Go 會將縮小後的輸入寫進 `testdata/fuzz/<FuzzName>/`，必須連同該檔一起 commit 作為回歸測試。
 
-### 變異閘門（第一層延伸：僅 T2 或夜間排程，不塞入秒級 PR）
+### 變異閘門（僅 T2 或夜間排程，不塞入秒級 PR）
 
 針對 T2 高危套件驗證「測試真的會抓到錯誤邏輯」，不放進日常快速 G1，改於 T2 合併前按需或夜間排程執行：
 
-- 工具：獨立 CLI **`gremlins unleash --diff`**（支援內容定址快取，不污染 `go.mod`）或 **`gooze --diff`**，夜間／手動排程於 `.github/workflows/mutation.yml` 只針對 T2 高危路徑套用變異分數門檻。
+- 工具：`gremlins unleash --diff` 或 `gooze --diff`（安裝在 `go.mod` 之外）。`.github/workflows/mutation.yml` 用 gremlins，夜間或手動執行，只對 T2 高危路徑套用變異分數門檻。
 
-## 特種挖蟲機（第二層：僅 T2 按需觸發，不進日常 CI）
+## 特種挖蟲機（僅 T2 按需觸發，不進日常 CI）
 
 當 T2 改動涉及「併發／多步驟狀態轉移」或「極複雜純演算法／安全邊界」，才按需啟用，不把重型證明綁進日常 PR：
 
 1. **狀態機與原子部署（`pstack`）**：針對 `internal/deploy`、`internal/gitops`、`internal/lockfile` 的多步驟寫入與回滾，按需用 `/create-formal-verification-skill` 建 TLA+ 模型並透過 `sync commit` 追蹤漂移；不為單純無狀態的純輸入函式手寫模型。
 2. **單點演算法／安全邊界深挖（`code-proof` `breeze`）**：輸出留於 `.code-proof/breeze/<name>/`（已加入 `.git/info/exclude`，不進版控），並以 `repro_original.sh`（範本見 `tools/repro_original.sh.example`，跑 `go test -run <TestRepro>`，命中缺陷回傳 `exit 42`）完成真實程式碼重播，才算確認缺陷。
-3. **反例升級鐵律**：特種挖蟲機確認的每一個缺陷，修補時**不能只補一筆單一輸入的單元測試**，必須把被打破的不變量升級進 **G1 的 `*_property_test.go` 常駐鎖**，防止日後重構出現變體回歸。
+3. **反例升級鐵律**：特種挖蟲機確認的每一個缺陷，修補時**不能只補一筆單一輸入的單元測試**，必須把被打破的不變量升級進 **G1 的 `*_property_test.go`**，防止日後重構出現變體回歸。
 
 ## G2：跨模型審查
 
@@ -229,8 +223,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 **差異測試與契約對照**
 
-- 契約測試以 `spec/conformance/` 為準（在 `PRODUCT.md` 與 `ARCHITECTURE.md` 引用範圍內）。
-- 與上游 Oracle（`microsoft/apm`）的差異比對以 `tools/parity/` 執行並僅供判斷參考，**不是閘門**；與 Oracle 不同的行為只要符合 `PRODUCT.md` 或 G0 Limits，不構成缺陷。
+- 契約測試以 `spec/conformance/` 為準（在 `PRODUCT.md` 與 `ARCHITECTURE.md` 引用範圍內）。和 Oracle 的差異見「用語」。
 
 ### 安全審查
 
@@ -262,7 +255,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 | 處置 | 意思和動作 |
 |---|---|
-| `fixed-now` | 確認是缺陷。先寫一個修正前會失敗的測試（無對應程式碼行為時改附修改位置與檢查命令）；依 Promoted 4 列出共用同一前提的所有路徑並同一輪全部修完。 |
+| `fixed-now` | 確認是缺陷。照「嚴重度與阻擋要件」先補回歸測試；依 Promoted 4 列出共用同一前提的所有路徑並同一輪全部修完。 |
 | `refuted` | 審查者讀錯程式碼，或見證在 PR head 上重現不出來。附上實跑命令或 `file:line`，不改程式碼。 |
 | `accepted-design` | 落在 G0 Limits，或權威文件已寫明的刻意取捨。引用原文結案，不改程式碼。 |
 | `design-decision` | 沒有現成 Authority，是產品或架構選擇。交給人決定，不進修正迴圈。 |

@@ -11,7 +11,7 @@
 
 - Bug：`<症狀>。先用 verify-apm-go 重現，再修，修完附上前後兩次的 stdout、stderr、exit code 與檔案樹。`
 - 跟 Oracle 對齊：`把 <行為> 改成跟 Oracle 0.33.0 一樣。先在兩個新目錄各跑一次記下差異，引用 Oracle 的 file:line，測試的 expected 值用量到的 Oracle 輸出。`
-- 一批小項目：`修 <項目清單>，每項都要有測試，跑過 verify.sh check，全部做完再一起開一個 PR。`
+- 一批小項目：`修 <項目清單>，每項都要有測試，照 REVIEW.md 的 G1 跑檢查，全部做完再一起開一個 PR。`
 - 改到 lock 或清理：`改完後用前一版 apm-go 和 Oracle 0.33.0 各寫一份 lock，跑 install、update、install --frozen、uninstall，貼出結果。`
 
 ## 審查與交付

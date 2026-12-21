@@ -1,9 +1,7 @@
 <!-- reviewed-through: 8b832c0 (2026-10-20 20:58 +0800) -->
 # Lessons
 
-Candidate rules from reviews of merged apm-go work. Breaking a lesson does not block a PR, but read them before changing code, follow each one that applies, and say in the PR description what you did. How a review adds to this file is in AGENTS.md "Lessons review".
-
-Each entry is a rule, one sentence of why, one checkable reference for each day it was seen (UTC+8), and `Seen N×`. A lesson seen on 3 separate days moves into AGENTS.md "Promoted rules" and leaves this file. Each review's summary is in the description of its `lessons:` PR.
+Candidate rules from reviews of merged apm-go work. How to use them is in AGENTS.md "Canonical documents"; how a review adds to this file, and when a lesson is promoted, is in AGENTS.md "Lessons review".
 
 ## Lessons
 
@@ -37,11 +35,6 @@ Seen 1×
 **When a fix round changes what a PR's Behavior section says, update the PR's line in the release-notes issue in the same step.**
 - That issue is the tag's record of upgrade-visible changes, so a case added only to the PR body is missing from that record.
 - 2026-10-17: PR #138 body edit at 06:31:25Z, after the last edit of its issue #133 line at 05:20:29Z (edit histories).
-Seen 1×
-
-**When a change alters what a deploy writes or records, run `install -g` as a projection and then `install -g --frozen` as a copy deploy (the copy fallback of the restricted token in the Windows sandbox), and the reverse, before handing over.**
-- One lock has to restore under both ways of a `--global` deploy, and only a frozen install in the other mode shows a difference.
-- 2026-10-17: board 119 event 3691 (a bare CR in an agent fails the frozen install in both directions).
 Seen 1×
 
 **When you port a mechanism from the Oracle, port the form its cited lines use, not only the setting; where apm-go's form differs, test the case the Oracle's form handles.**
