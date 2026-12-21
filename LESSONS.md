@@ -25,7 +25,7 @@ Seen 2×
 Seen 1×
 
 **When you open or fill a release-notes issue, list every PR merged since the previous tag (`git log --first-parent <tag>..origin/main`) and check each one's Behavior and Risks for an upgrade-visible change.**
-- Release notes are written from that issue, so a change missing there is missing from them.
+- That issue is the tag's record of upgrade-visible changes (the Release body is the generated list, AGENTS.md "Release"), so a change missing there is recorded nowhere.
 - 2026-10-17: issue #133 (opened without PR #85, #91, #92, #93 and #94).
 Seen 1×
 
@@ -35,7 +35,7 @@ Seen 1×
 Seen 1×
 
 **When a fix round changes what a PR's Behavior section says, update the PR's line in the release-notes issue in the same step.**
-- Release notes are written from that issue, so a case added only to the PR body is missing from them.
+- That issue is the tag's record of upgrade-visible changes, so a case added only to the PR body is missing from that record.
 - 2026-10-17: PR #138 body edit at 06:31:25Z, after the last edit of its issue #133 line at 05:20:29Z (edit histories).
 Seen 1×
 

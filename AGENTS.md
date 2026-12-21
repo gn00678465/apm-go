@@ -32,7 +32,7 @@ Release-size build (same flags CI uses):
 go build -trimpath -ldflags "-s -w" -o bin/apm-go ./cmd/apm-go
 ```
 
-No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository G1 gate is one command, `sh tools/check.sh` (pass `--race` for the race detector, `--offline` to skip `govulncheck`; `verify.sh check` delegates to it): `gofmt`, `go vet`, `staticcheck` (the list in `staticcheck.conf`), `go build`, the suite in a shuffled order, `tools/realexec.sh`, `govulncheck` (report-only), and risk-tier / reliability-item triage. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.verify-evidence/<run>/gates/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it.
+No Makefile or task runner — `go build` and `go test` are the only build/test entry points. The repository G1 gate is one command, `sh tools/check.sh` (pass `--race` for the race detector, `--offline` to skip `govulncheck`; `verify.sh check` delegates to it): `gofmt`, `go vet`, `staticcheck` (the list in `staticcheck.conf`), `go build`, the suite in a shuffled order, `tools/realexec.sh`, `govulncheck` (report-only), and risk-tier / reliability-item triage. It runs on the working tree as it is, on the Go version of `go.mod`'s `go` directive (it exports `GOTOOLCHAIN`), pins the two tool versions in the script, and writes its logs under `.verify-evidence/<run>/gates/`. The `verify-apm-go` skill (`.claude/skills/verify-apm-go/`) also drives the built binary in a sandbox to prove a change the way a user would see it. What a fix PR or an investigation runs on this machine, and what counts as its G1 evidence, is in REVIEW.md "G1".
 
 ## Release
 
@@ -41,6 +41,8 @@ The version is injected at release build time: `release.yml` passes the pushed t
 `release.yml` gates on ancestry (fail-closed): the tagged commit must be an ancestor of `origin/main`; a tag on a feature branch is rejected. Release flow: feature PRs merge to main and never touch `internal/version/`; tag `vX.Y.Z-beta.N` from main at any point during integration; tag `vX.Y.Z-rc.N` when the feature set is frozen (only fixes and docs land after); tag `vX.Y.Z` on the same commit as the last verified rc.
 
 Pre-release tags (containing `-`, e.g. `v0.3.0-beta.1`) are marked as GitHub prereleases so `install.sh` defaults to the latest stable; testers install one with `APM_GO_VERSION=X.Y.Z-rc.N`.
+
+The body of a GitHub Release is the list `release.yml` generates (`gh release create --generate-notes`), as for `v0.4.4-rc.1`. Do not write it by hand, and do not turn the release-notes issue of Promoted rule 2 into prose for it.
 
 ## Package layout
 
@@ -88,6 +90,10 @@ internal/
 **Deploy adapters.** Each target platform (claude, codex, copilot, antigravity, opencode, agent-skills) is a `TargetAdapter` in `internal/deploy/`. Adding a target means adding an adapter file — the dispatch in `deploy.go` picks it up.
 
 **Exit codes.** Commands needing a specific exit code wrap errors with `withExitCode()` in `cmd/apm-go/exitcode.go`; the root error handler unwraps it. Usage errors (the oracle's `click.UsageError`) are 2.
+
+**Commits and PRs.** Make every commit by calling the `commit` skill with the Skill tool, and open every PR by calling the `pull-request` skill with the Skill tool; do not run `git commit` or `gh pr create` by hand in their place.
+
+**Problems found while fixing a batch of issues.** While a batch of issues is being fixed, open no new issue other than the release-notes issue Promoted rule 2 asks for. A problem the batch caused is fixed in the batch; one with the same root cause as the batch is folded into it; any other goes into the PR's known issues for the owner to decide, and into its G0 Limits where REVIEW.md "G0" lets a Limit exclude it (a P0 defect or a behaviour an authoritative document already states cannot be one). When behaviour and a document differ, name the source: an authoritative document that contradicts itself or leaves the case out is a design error, and code that does not do what the document says is a code problem.
 
 **Merging a PR.** Merge with `gh pr merge <N> --merge --match-head-commit <reviewed head> --delete-branch`, so the head branch is deleted on GitHub in the same step; then remove the local branch and its worktree. A branch whose PR has not merged is not deleted.
 
