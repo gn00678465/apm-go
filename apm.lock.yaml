@@ -1009,7 +1009,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
+  content_hash: sha256:47e1b9fc28c595cc1378701443d4055fbee3257dcb95b56cd607785664a81d2e
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/README.md
@@ -1018,7 +1018,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
+  content_hash: sha256:0d89e05c52ebf2935211feb5193d9b4e12ee2cbca4a2b2f06589e451fc05d35e
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/compile.md
@@ -1027,7 +1027,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
+  content_hash: sha256:ab334130e5214d792d87a1938a64848a0bcae32af53e134b4fa813a4766b9121
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-apm-go/features/global.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:2e7e5672c5a6d829e61c0ee64b944fced9c79faea05139358889506c964c81d4
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/init.md
@@ -1036,7 +1045,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
+  content_hash: sha256:a2233ce9f73c5d84a0f7577a07e0182bc5adbb49c3a52f5e704ef50750995805
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-apm-go/features/install-mcp.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e07c3647e99424e01b56b2cec5bdd03e69fd5dc1c4f9d9b14005a45789b4dafa
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/install.md
@@ -1045,7 +1063,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:fe8ca63c100aaa49045c264c6f1a684db3549c355b5f05d0706aab0ee63c8482
+  content_hash: sha256:41bfcaad7ee744999d3889503ed288046d7ed4e5e578882c51c24af0e2fdc0e6
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/marketplace.md
@@ -1054,7 +1072,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:9949a78b0c357a0a3bc326173c81d1d405704cc1da23bd78b6b98a29b9b68be0
+  content_hash: sha256:8f98218cbe60716405e5d3a2ebd8ae3013813451cde98b5420a1fa1d0983d52b
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/features/pack.md
@@ -1063,7 +1081,25 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b3598fe5a74891b88a629d219e21426e263dfebc2bb30050ef4d4000b37a6e24
+  content_hash: sha256:68aeb282e038e379d20c7732bf87bc04a47ae695dd9f2c6ec42a41cb9e4d296e
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-apm-go/features/update.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-apm-go/features/utilities.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-apm-go/scripts/verify.sh
@@ -1073,6 +1109,33 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-globalskill
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-globalskill/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-globalskill/scripts/mutants.py
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-go-help
@@ -1783,7 +1846,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
+  content_hash: sha256:47e1b9fc28c595cc1378701443d4055fbee3257dcb95b56cd607785664a81d2e
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/README.md
@@ -1792,7 +1855,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
+  content_hash: sha256:0d89e05c52ebf2935211feb5193d9b4e12ee2cbca4a2b2f06589e451fc05d35e
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/compile.md
@@ -1801,7 +1864,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
+  content_hash: sha256:ab334130e5214d792d87a1938a64848a0bcae32af53e134b4fa813a4766b9121
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-apm-go/features/global.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:2e7e5672c5a6d829e61c0ee64b944fced9c79faea05139358889506c964c81d4
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/init.md
@@ -1810,7 +1882,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
+  content_hash: sha256:a2233ce9f73c5d84a0f7577a07e0182bc5adbb49c3a52f5e704ef50750995805
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-apm-go/features/install-mcp.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e07c3647e99424e01b56b2cec5bdd03e69fd5dc1c4f9d9b14005a45789b4dafa
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/install.md
@@ -1819,7 +1900,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:fe8ca63c100aaa49045c264c6f1a684db3549c355b5f05d0706aab0ee63c8482
+  content_hash: sha256:41bfcaad7ee744999d3889503ed288046d7ed4e5e578882c51c24af0e2fdc0e6
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/marketplace.md
@@ -1828,7 +1909,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:9949a78b0c357a0a3bc326173c81d1d405704cc1da23bd78b6b98a29b9b68be0
+  content_hash: sha256:8f98218cbe60716405e5d3a2ebd8ae3013813451cde98b5420a1fa1d0983d52b
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/features/pack.md
@@ -1837,7 +1918,25 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b3598fe5a74891b88a629d219e21426e263dfebc2bb30050ef4d4000b37a6e24
+  content_hash: sha256:68aeb282e038e379d20c7732bf87bc04a47ae695dd9f2c6ec42a41cb9e4d296e
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-apm-go/features/update.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-apm-go/features/utilities.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-apm-go/scripts/verify.sh
@@ -1847,6 +1946,33 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-globalskill
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-globalskill/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-globalskill/scripts/mutants.py
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
 local_deployed_files:
 - .agents/skills/apm-go-help
 - .agents/skills/apm-go-help/SKILL.md
@@ -1855,11 +1981,18 @@ local_deployed_files:
 - .agents/skills/verify-apm-go/SKILL.md
 - .agents/skills/verify-apm-go/features/README.md
 - .agents/skills/verify-apm-go/features/compile.md
+- .agents/skills/verify-apm-go/features/global.md
 - .agents/skills/verify-apm-go/features/init.md
+- .agents/skills/verify-apm-go/features/install-mcp.md
 - .agents/skills/verify-apm-go/features/install.md
 - .agents/skills/verify-apm-go/features/marketplace.md
 - .agents/skills/verify-apm-go/features/pack.md
+- .agents/skills/verify-apm-go/features/update.md
+- .agents/skills/verify-apm-go/features/utilities.md
 - .agents/skills/verify-apm-go/scripts/verify.sh
+- .agents/skills/verify-globalskill
+- .agents/skills/verify-globalskill/SKILL.md
+- .agents/skills/verify-globalskill/scripts/mutants.py
 - .claude/skills/apm-go-help
 - .claude/skills/apm-go-help/SKILL.md
 - .claude/skills/apm-go-help/references/recipes.md
@@ -1867,29 +2000,48 @@ local_deployed_files:
 - .claude/skills/verify-apm-go/SKILL.md
 - .claude/skills/verify-apm-go/features/README.md
 - .claude/skills/verify-apm-go/features/compile.md
+- .claude/skills/verify-apm-go/features/global.md
 - .claude/skills/verify-apm-go/features/init.md
+- .claude/skills/verify-apm-go/features/install-mcp.md
 - .claude/skills/verify-apm-go/features/install.md
 - .claude/skills/verify-apm-go/features/marketplace.md
 - .claude/skills/verify-apm-go/features/pack.md
+- .claude/skills/verify-apm-go/features/update.md
+- .claude/skills/verify-apm-go/features/utilities.md
 - .claude/skills/verify-apm-go/scripts/verify.sh
+- .claude/skills/verify-globalskill
+- .claude/skills/verify-globalskill/SKILL.md
+- .claude/skills/verify-globalskill/scripts/mutants.py
 local_deployed_file_hashes:
   .agents/skills/apm-go-help/SKILL.md: sha256:84f58707036a3886806dc491010f19ca3fabad1bdd8345d7df6866c6aee56e2b
   .agents/skills/apm-go-help/references/recipes.md: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
-  .agents/skills/verify-apm-go/SKILL.md: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
-  .agents/skills/verify-apm-go/features/README.md: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
-  .agents/skills/verify-apm-go/features/compile.md: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
-  .agents/skills/verify-apm-go/features/init.md: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
-  .agents/skills/verify-apm-go/features/install.md: sha256:fe8ca63c100aaa49045c264c6f1a684db3549c355b5f05d0706aab0ee63c8482
-  .agents/skills/verify-apm-go/features/marketplace.md: sha256:9949a78b0c357a0a3bc326173c81d1d405704cc1da23bd78b6b98a29b9b68be0
-  .agents/skills/verify-apm-go/features/pack.md: sha256:b3598fe5a74891b88a629d219e21426e263dfebc2bb30050ef4d4000b37a6e24
+  .agents/skills/verify-apm-go/SKILL.md: sha256:47e1b9fc28c595cc1378701443d4055fbee3257dcb95b56cd607785664a81d2e
+  .agents/skills/verify-apm-go/features/README.md: sha256:0d89e05c52ebf2935211feb5193d9b4e12ee2cbca4a2b2f06589e451fc05d35e
+  .agents/skills/verify-apm-go/features/compile.md: sha256:ab334130e5214d792d87a1938a64848a0bcae32af53e134b4fa813a4766b9121
+  .agents/skills/verify-apm-go/features/global.md: sha256:2e7e5672c5a6d829e61c0ee64b944fced9c79faea05139358889506c964c81d4
+  .agents/skills/verify-apm-go/features/init.md: sha256:a2233ce9f73c5d84a0f7577a07e0182bc5adbb49c3a52f5e704ef50750995805
+  .agents/skills/verify-apm-go/features/install-mcp.md: sha256:e07c3647e99424e01b56b2cec5bdd03e69fd5dc1c4f9d9b14005a45789b4dafa
+  .agents/skills/verify-apm-go/features/install.md: sha256:41bfcaad7ee744999d3889503ed288046d7ed4e5e578882c51c24af0e2fdc0e6
+  .agents/skills/verify-apm-go/features/marketplace.md: sha256:8f98218cbe60716405e5d3a2ebd8ae3013813451cde98b5420a1fa1d0983d52b
+  .agents/skills/verify-apm-go/features/pack.md: sha256:68aeb282e038e379d20c7732bf87bc04a47ae695dd9f2c6ec42a41cb9e4d296e
+  .agents/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
+  .agents/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .agents/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
+  .agents/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+  .agents/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
   .claude/skills/apm-go-help/SKILL.md: sha256:84f58707036a3886806dc491010f19ca3fabad1bdd8345d7df6866c6aee56e2b
   .claude/skills/apm-go-help/references/recipes.md: sha256:cd1dff3a45b3056662c4714a15e4bd0754dab405f9720d19866714712de853f7
-  .claude/skills/verify-apm-go/SKILL.md: sha256:8f4bc1eb8f4833949a4feeba71a7836366b71b1c399801b03b2a8bf59b6ce079
-  .claude/skills/verify-apm-go/features/README.md: sha256:b66163c9677344d00f117724d7a83e4ee43089019b3260cd0872c176545223bc
-  .claude/skills/verify-apm-go/features/compile.md: sha256:f5953e6a3de124d0131b9f4439224c6581936c1ecbdb4ebe40692e7c0f0f9b3e
-  .claude/skills/verify-apm-go/features/init.md: sha256:1145bd6b162647043288de4c30b848cb3996f20369c35f2447bee991446187f0
-  .claude/skills/verify-apm-go/features/install.md: sha256:fe8ca63c100aaa49045c264c6f1a684db3549c355b5f05d0706aab0ee63c8482
-  .claude/skills/verify-apm-go/features/marketplace.md: sha256:9949a78b0c357a0a3bc326173c81d1d405704cc1da23bd78b6b98a29b9b68be0
-  .claude/skills/verify-apm-go/features/pack.md: sha256:b3598fe5a74891b88a629d219e21426e263dfebc2bb30050ef4d4000b37a6e24
+  .claude/skills/verify-apm-go/SKILL.md: sha256:47e1b9fc28c595cc1378701443d4055fbee3257dcb95b56cd607785664a81d2e
+  .claude/skills/verify-apm-go/features/README.md: sha256:0d89e05c52ebf2935211feb5193d9b4e12ee2cbca4a2b2f06589e451fc05d35e
+  .claude/skills/verify-apm-go/features/compile.md: sha256:ab334130e5214d792d87a1938a64848a0bcae32af53e134b4fa813a4766b9121
+  .claude/skills/verify-apm-go/features/global.md: sha256:2e7e5672c5a6d829e61c0ee64b944fced9c79faea05139358889506c964c81d4
+  .claude/skills/verify-apm-go/features/init.md: sha256:a2233ce9f73c5d84a0f7577a07e0182bc5adbb49c3a52f5e704ef50750995805
+  .claude/skills/verify-apm-go/features/install-mcp.md: sha256:e07c3647e99424e01b56b2cec5bdd03e69fd5dc1c4f9d9b14005a45789b4dafa
+  .claude/skills/verify-apm-go/features/install.md: sha256:41bfcaad7ee744999d3889503ed288046d7ed4e5e578882c51c24af0e2fdc0e6
+  .claude/skills/verify-apm-go/features/marketplace.md: sha256:8f98218cbe60716405e5d3a2ebd8ae3013813451cde98b5420a1fa1d0983d52b
+  .claude/skills/verify-apm-go/features/pack.md: sha256:68aeb282e038e379d20c7732bf87bc04a47ae695dd9f2c6ec42a41cb9e4d296e
+  .claude/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
+  .claude/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .claude/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
+  .claude/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+  .claude/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095

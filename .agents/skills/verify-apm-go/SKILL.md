@@ -1,11 +1,11 @@
 ---
 name: verify-apm-go
-description: Drive the real apm-go binary (CLI and its interactive init TUI) in a throwaway sandbox and capture evidence — stdout, stderr, exit code, resulting file tree. Use to prove a change to a command works the way a user would see it, to reproduce a reported behaviour, or to check a command before and after a fix. Also holds `verify.sh check`, the one command for the repository checks (build, shuffled suite, vet, gofmt, staticcheck, govulncheck, tools/realexec.sh); REVIEW.md "G1" says when a PR runs it on this machine. Not a comparison with the Oracle (that is `tools/parity`, run by hand).
+description: Drive the real apm-go binary (CLI and its interactive prompts) in a throwaway sandbox and capture evidence — stdout, stderr, exit code, resulting file tree. Use to prove a change to a command works the way a user would see it, to reproduce a reported behaviour, or to check a command before and after a fix. Also holds `verify.sh check`, the one command for the repository checks (build, shuffled suite, vet, gofmt, staticcheck, govulncheck, tools/realexec.sh); REVIEW.md "G1" says when a PR runs it on this machine. Not a comparison with the Oracle (that is `tools/parity`, run by hand).
 ---
 
 # Verify apm-go
 
-apm-go is a short-lived CLI: there is no server to keep alive. You build the binary once, then every drive runs it in its own sandbox. One interactive surface exists (`init` / `plugin init` on a TTY); it is driven through tmux.
+apm-go is a short-lived CLI: there is no server to keep alive. You build the binary once, then every drive runs it in its own sandbox. A few commands ask questions on a TTY (`init` and `plugin init`; `marketplace remove` and `marketplace package remove` without `--yes`; `install --mcp` over an existing server); those are driven through tmux.
 
 All commands below go through one helper. Run it from anywhere inside the repo:
 
@@ -66,7 +66,7 @@ $V run RUN STEP [--ci] [--cd DIR] [--stdin FILE] -- ARGS...
 - stdin is `/dev/null` unless `--stdin FILE` is given; no prompt can block a drive.
 - Prints the exit code, stdout, and stderr. A non-zero exit code of apm-go is a result, not a helper failure: the helper itself exits 0.
 
-Interactive (`init` / `plugin init` prompts only):
+Interactive (the prompts of `init`, `plugin init`, `marketplace remove`, `marketplace package remove` and `install --mcp`):
 
 ```sh
 $V tty RUN                       # tmux shell in sandbox/work; $APMGO is the binary
@@ -76,7 +76,18 @@ $V keys RUN Enter                # tmux send-keys syntax: Enter, Space, Down, C-
 $V expect RUN 'Done!' final      # third argument saves evidence/final.screen
 ```
 
-Always `expect` the next prompt before sending keys to it; keys sent early are typed into the previous field. Before a second command in the same shell, send `$V keys RUN C-u` to clear stray terminal replies from the prompt. The recipe with the real prompt strings is in [features/init.md](features/init.md).
+Always `expect` the next prompt before sending keys to it; keys sent early are typed into the previous field. The recipe with the real prompt strings is in [features/init.md](features/init.md).
+
+`tty` needs tmux, which native Windows does not have. Run the interactive recipe in a throwaway Linux container instead: write the `$V` lines into `recipe.sh` and mount its directory at `/s`; the repository is mounted read-only. The container clones the committed `HEAD`, so commit first, and it needs the network for tmux and the Go modules.
+
+```sh
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(git rev-parse --show-toplevel):/repo:ro" -v "DIR_OF_SCRIPT:/s" golang:1.26.12 sh -c '
+  apt-get update -qq && apt-get install -y -qq tmux >/dev/null
+  git config --global --add safe.directory "*" && git clone -q /repo /w && cd /w
+  sh .apm/skills/verify-apm-go/scripts/verify.sh build && sh /s/recipe.sh'
+```
+
+The run directory is inside the container and goes away with it: end the script with `cp -r "$RUN/evidence/." /s/`. The image tag is the Go version of `go.mod`.
 
 Feature recipes live in [features/](features/README.md). Read the index, then the file for the feature you are proving. A proof that drives one entry point is incomplete when the feature file lists others.
 
@@ -90,7 +101,7 @@ Every `run` step writes five files to `RUN/evidence/`:
 | `STEP.out` | stdout, complete |
 | `STEP.err` | stderr, complete |
 | `STEP.rc` | exit code |
-| `STEP.tree` | the whole sandbox after the step: `sha256  path` per file, `-> target  path` per symlink, `dir  path` per empty directory |
+| `STEP.tree` | the whole sandbox after the step: `sha256  path` per file (`sha256 *path` on Windows), `-> target  path` per symlink, `dir  path` per empty directory |
 
 Interactive steps write `NAME.screen` when `expect` is given a third argument.
 
@@ -99,9 +110,9 @@ Proof standards:
 - Drive the command a user would type. Do not call internal functions or test hooks.
 - Capture the action and the resulting state. For a command that writes, compare the `.tree` of the step before with the step after (`diff A.tree B.tree`); for a command that must not write (`audit`, `plugin validate`, `--dry-run`), show that the two trees are identical.
 - Verify side effects by reading the file from the sandbox (`apm.yml`, `apm.lock.yaml`, the deployed file), not only the status line that claims it.
-- A status line on stdout is not proof of the stream: `ux.Error` and `ux.Warn` go to stdout by design, and `pack --json` moves status lines to stderr. Check `.out` and `.err` separately.
+- A status line on stdout is not proof of the stream: `ux.Error` and `ux.Warn` go to stdout by design, a usage error that reads `Error: …` goes to stderr, and `pack --json` moves status lines to stderr. Check `.out` and `.err` separately.
 - `--dry-run` is verified by the tree, not by its name.
-- Network: recipes in the feature map use local fixtures only. A drive that needs a remote (a GitHub dependency, a remote marketplace, `self-update`, `doctor`'s network checks) is outside what this skill proves; report it as unreachable with the command you would have run.
+- Network: recipes in the feature map use local fixtures only. A drive that needs a remote (a GitHub dependency, a remote marketplace, a `self-update` that installs a release, a `doctor` network row that passes) is outside what this skill proves; report it as unreachable with the command you would have run.
 
 ## Cleanup
 
