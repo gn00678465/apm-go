@@ -1,0 +1,17 @@
+---------------------------- MODULE Conformance ----------------------------
+EXTENDS DeployOwnership, Sequences
+
+Row(k, op, named, force, p, q) ==
+  PrintT("ROW|" \o k \o "|" \o op \o "|" \o ToString(named) \o "|" \o ToString(force)
+         \o "|" \o p.manifest \o "|" \o p.package \o "|" \o p.disk \o "|" \o p.lock
+         \o "|" \o q.manifest \o "|" \o q.disk \o "|" \o q.lock)
+
+Projects == [manifest : Manifests, package : Packages, disk : Disks, lock : Locks,
+             owner : {"apm-go"}]
+
+ASSUME \A k \in Kinds, p \in Projects :
+  /\ \A named, force \in BOOLEAN :
+       Row(k, "install", named, force, p, WholeInstall(k, p, named, force).project)
+  /\ Row(k, "uninstall", TRUE, FALSE, p, WholeUninstall(p).project)
+
+=============================================================================
