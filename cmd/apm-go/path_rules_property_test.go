@@ -268,7 +268,7 @@ func TestPathRules_RepositoryNamesNoOtherDirectoryProperty(t *testing.T) {
 	}
 	want := map[string]string{"two names": taken, "a .. part": refused, "a . part": refused, "an empty part": refused, "one name": refused}
 	inManifest.check(t, law+": apm.yml", want, nil)
-	unchecked := &knownIssue{id: "H2B-5", got: taken}
+	unchecked := &knownIssue{id: "unchecked repo_url in a lock", got: taken}
 	inLock.check(t, law+": apm.lock.yaml", want, map[string]*knownIssue{"a . part": unchecked, "an empty part": unchecked, "one name": unchecked})
 }
 
@@ -344,12 +344,12 @@ func TestPathRules_LocalPathIsReadAlikeInManifestAndLockProperty(t *testing.T) {
 		t.Fatalf("the generated paths are one-sided: %v", seen)
 	}
 	if runtime.GOOS == "windows" {
-		driveRoot.check(t, law+": apm.yml", map[string]string{"the root of a drive": refused}, map[string]*knownIssue{"the root of a drive": {id: "H2B-6", got: taken}})
+		driveRoot.check(t, law+": apm.yml", map[string]string{"the root of a drive": refused}, map[string]*knownIssue{"the root of a drive": {id: "root of a drive taken as a local package", got: taken}})
 	}
 	inLock.check(t, law+": apm.lock.yaml", map[string]string{
 		"a path apm.yml has taken":   taken,
 		"a path apm.yml has refused": refused,
-	}, map[string]*knownIssue{"a path apm.yml has refused": {id: "H2B-4", got: taken}})
+	}, map[string]*knownIssue{"a path apm.yml has refused": {id: "unchecked local_path in a lock", got: taken}})
 }
 
 func writePathRuleProject(t *testing.T, repo, deps string) (string, string) {
@@ -451,7 +451,7 @@ func TestPathRules_ChangedLockRemovesNoOtherPackage(t *testing.T) {
 				}
 			}
 			got := fmt.Sprintf("exit %d, apm_modules keeps %q", res.code, left)
-			checkKnown(t, "undecided: uninstall acme/x with repo_url "+repoURL+" in the lock", got, `exit 1, apm_modules keeps ["acme/x" "acme/y"]`, &knownIssue{id: "H2B-5", got: `exit 0, apm_modules keeps []`})
+			checkKnown(t, "undecided: uninstall acme/x with repo_url "+repoURL+" in the lock", got, `exit 1, apm_modules keeps ["acme/x" "acme/y"]`, &knownIssue{id: "unchecked repo_url in a lock", got: `exit 0, apm_modules keeps []`})
 			if t.Failed() {
 				t.Log(res.text())
 			}

@@ -23,9 +23,9 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 	t.Parallel()
 	if !caseInsensitiveDir(t, t.TempDir()) {
 		if runtime.GOOS == "windows" {
-			t.Fatal("the temporary directory of a Windows machine is case-sensitive, so INV-7 is not checked")
+			t.Fatal("the temporary directory of a Windows machine is case-sensitive, so names that differ in case are not checked")
 		}
-		t.Skip("INV-7 needs a case-insensitive file system")
+		t.Skip("names that differ in case need a case-insensitive file system")
 	}
 	for _, upper := range []bool{false, true} {
 		for _, action := range []string{"undo", "uninstall"} {
@@ -77,7 +77,7 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 				if upper && action == "undo" && slices.Equal(after, []string{"./", "a/"}) {
 					return
 				}
-				t.Errorf("INV-7: objects after %s:\n%q\nwant those of before:\n%q", action, after, before)
+				t.Errorf("objects after %s:\n%q\nwant those of before:\n%q", action, after, before)
 			})
 		}
 	}

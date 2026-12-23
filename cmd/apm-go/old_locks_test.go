@@ -55,8 +55,8 @@ var oldLockFrozenOnCleanClone = map[string]string{
 }
 
 var (
-	movedLegacyLocal = knownIssue{id: "H2B-1", got: "left behind: .agents/skills/greet/SKILL.md\nleft behind: .claude/agents/host.md\nleft behind: .claude/skills/greet/SKILL.md\nleft behind: .github/agents/host.agent.md\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
-	clonedLegacy     = knownIssue{id: "H2B-1", got: "\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
+	movedLegacyLocal = knownIssue{id: "v0.3.0 lock of a moved project", got: "left behind: .agents/skills/greet/SKILL.md\nleft behind: .claude/agents/host.md\nleft behind: .claude/skills/greet/SKILL.md\nleft behind: .github/agents/host.agent.md\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
+	clonedLegacy     = knownIssue{id: "v0.3.0 lock of a cloned project", got: "\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
 )
 
 type oldLockState struct {

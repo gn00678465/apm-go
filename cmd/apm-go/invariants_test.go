@@ -91,10 +91,10 @@ func TestInvariant_CachedPackageIsNotFetchedAgain(t *testing.T) {
 		t.Fatalf("second install: %v\n%s", err, out)
 	}
 	if got := fetches(); len(got) != 0 {
-		t.Errorf("INV-1: the second install fetched again:\n%s", strings.Join(got, "\n"))
+		t.Errorf("the second install fetched again:\n%s", strings.Join(got, "\n"))
 	}
 	if got := strings.Count(out, " (cached)\n"); got != len(commits) || strings.Contains(out, "Resolving") {
-		t.Errorf("INV-1: the second install names %d cached packages, want %d and no Resolving line:\n%s", got, len(commits), out)
+		t.Errorf("the second install names %d cached packages, want %d and no Resolving line:\n%s", got, len(commits), out)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestInvariant_LockedCommitIsACommit(t *testing.T) {
 			got := gitFetchLockedCommit(t, key)
 			repo := strings.Join(strings.Split(key, "/")[:2], "/")
 			if kind := gitCmd(t, repo, "cat-file", "-t", got); kind != "commit" || got != commit {
-				t.Errorf("INV-2: %s records %s for %s, a %s; want the commit %s", name, got, key, kind, commit)
+				t.Errorf("%s records %s for %s, a %s; want the commit %s", name, got, key, kind, commit)
 			}
 		}
 	}
@@ -165,10 +165,10 @@ func TestInvariant_VirtualFilePackageHoldsAndDeploysOnlyItsFile(t *testing.T) {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		if got := projectFiles(t, "apm_modules"); !slices.Equal(got, wantModules) {
-			t.Errorf("INV-4: after %s apm_modules holds\n%q\nwant\n%q", step.name, got, wantModules)
+			t.Errorf("after %s apm_modules holds\n%q\nwant\n%q", step.name, got, wantModules)
 		}
 		if got := projectFiles(t, ".claude", ".github"); !slices.Equal(got, wantDeployed) {
-			t.Errorf("INV-4: after %s the deployed files are\n%q\nwant\n%q", step.name, got, wantDeployed)
+			t.Errorf("after %s the deployed files are\n%q\nwant\n%q", step.name, got, wantDeployed)
 		}
 	}
 }
@@ -227,7 +227,7 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 				}
 				res := mustRunChild(t, project, home, nil, args...)
 				got := fmt.Sprintf("exit %d, _local: %s", res.code, localCopies(project))
-				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1, _local: old", nil)
+				checkKnown(t, command+" when "+failure, got, "exit 1, _local: old", nil)
 			})
 		}
 	}
@@ -258,7 +258,7 @@ func TestInvariant_FrozenMismatchKeepsFetchedSources(t *testing.T) {
 	writeTestFile(t, filepath.Join(project, "ok", ".apm", "agents", "ok.agent.md"), summaryAgentFile("ok", "two"))
 	res := mustRunChild(t, project, home, nil, "install", "--frozen")
 	if got := fmt.Sprintf("exit %d, _local: %s", res.code, localCopies(project)); got != "exit 1, _local: ok" {
-		t.Errorf("INV-3: a frozen install whose trial does not match the lock: %s, want exit 1 and the fetched source kept\n%s", got, res.text())
+		t.Errorf("a frozen install whose trial does not match the lock: %s, want exit 1 and the fetched source kept\n%s", got, res.text())
 	}
 }
 
@@ -316,9 +316,9 @@ func TestInvariant_DepsListNamesEveryDeclaredPackage(t *testing.T) {
 				if declaredBy == "apm.lock.yaml" {
 					writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), lockText)
 				}
-				checkKnown(t, "INV-5: deps list", depsListPackages(t, project), strings.Join(declared, " "), nil)
+				checkKnown(t, "deps list", depsListPackages(t, project), strings.Join(declared, " "), nil)
 				if declaredBy == "apm.yml" && tc.content == "apm.yml" {
-					checkKnown(t, "INV-5: deps tree", depsTreePackages(project), strings.ReplaceAll(strings.Join(declared, "@1.0.0 ")+"@1.0.0", "acme/", ""), nil)
+					checkKnown(t, "deps tree", depsTreePackages(project), strings.ReplaceAll(strings.Join(declared, "@1.0.0 ")+"@1.0.0", "acme/", ""), nil)
 				}
 			})
 		}
@@ -336,7 +336,7 @@ func TestInvariant_DepsListLeavesOutWhatIsNoPackage(t *testing.T) {
 		writeTestFile(t, filepath.Join(project, filepath.FromSlash(rel)), content)
 	}
 	if got := depsListPackages(t, project); got != "acme/x" {
-		t.Errorf("INV-5: deps list names %q, want acme/x alone: a package with no version and one inside another package are not listed", got)
+		t.Errorf("deps list names %q, want acme/x alone: a package with no version and one inside another package are not listed", got)
 	}
 }
 
@@ -379,10 +379,10 @@ func TestInvariant_DepsJudgesNestingByPackagesAlone(t *testing.T) {
 				writeTestFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(rel)), content)
 			}
 			if got := depsListPackages(t, project); got != tc.list {
-				t.Errorf("INV-5: deps list names %q, want %q", got, tc.list)
+				t.Errorf("deps list names %q, want %q", got, tc.list)
 			}
 			if got := depsTreePackages(project); got != tc.tree {
-				t.Errorf("INV-5: deps tree names %q, want %q", got, tc.tree)
+				t.Errorf("deps tree names %q, want %q", got, tc.tree)
 			}
 		})
 	}
@@ -408,8 +408,8 @@ func TestInvariant_NoTargetErrorListsTheDetectionTable(t *testing.T) {
 		".github/mcp.json", ".github/prompts/", ".opencode/", "CLAUDE.md",
 	}
 	if !slices.Equal(detected, want) {
-		t.Errorf("INV-8: the signals of targets apm-go deploys to are\n%q\nwant\n%q", detected, want)
+		t.Errorf("the signals of targets apm-go deploys to are\n%q\nwant\n%q", detected, want)
 	}
-	checkKnown(t, "INV-8: the signals the no-target error lists", strings.Join(listed, " "), strings.Join(want, " "),
+	checkKnown(t, "the signals the no-target error lists", strings.Join(listed, " "), strings.Join(want, " "),
 		nil)
 }
