@@ -166,11 +166,33 @@ M.update({
 })
 M.update({
  'batch-install-keeps-stored-objects': [(G+'service.go', '\t\tres.Warnings = append(res.Warnings, ss.undo(u)...)\n', '')],
- 'local-copy-stores-from-the-live-tree': [(G+'service.go', '\t\t\t\ttree.Dir = filepath.Join(p.scratch, strconv.Itoa(i))\n\t\t\t\tif err := copyLocalSkill(p.home, src, tree.Dir); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n', '\t\t\t\t_, _ = strconv.Itoa(i), filepath.Join\n'), (G+'service.go', '\t\tres.Dir = filepath.Join(scratch, "skill")\n\t\tif err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {\n\t\t\treturn rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)\n\t\t}\n', '')],
+ 'local-copy-stores-from-the-live-tree': [(G+'service.go', '\t\t\t\ttree.Dir = filepath.Join(p.scratch, strconv.Itoa(i))\n\t\t\t\tif err := copyLocalSkill(p.home, src, tree.Dir); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n', '\t\t\t\t_, _ = strconv.Itoa(i), filepath.Join\n'), (G+'service.go', '\t\tres.Dir = filepath.Join(scratch, "skill")\n\t\tif err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {\n\t\t\treturn got, res, fmt.Errorf("fetch skill %s: %w", id, err)\n\t\t}\n', '')],
  'empty-name-is-no-name': [(C+'global_install.go', '\tif in.named && sel.Len() > 1 {', '\tif in.name != "" && sel.Len() > 1 {'), (C+'global_install.go', '\tif in.named {\n', '\tif in.name != "" {\n')],
  'group-target-empty-is-no-target': [(C+'global_install.go', '\t\t\tif in.byGroup && cmd.Flags().Changed("target") {', '\t\t\tif in.byGroup && in.targets != "" {')],
  'scratch-cleanup-error-dropped': [(G+'service.go', '\t\treturn &StagingCleanupError{Dir: p.scratch, Err: err}\n', '\t\treturn nil\n')],
  'root-namesake-is-plain-ambiguity': [(G+'install_select.go', '\tif root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {', '\tif false && root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {')],
+})
+CHECK = '	whole, err := projector.HashTree(dir)\n	if err == nil && whole == rev {\n		return nil\n	}\n'
+M.update({
+ 'object-check-trusts-the-name': [(G+'object_check.go', CHECK, '	whole, err := projector.HashTree(dir)\n	if err == nil && whole != "" {\n		return nil\n	}\n')],
+ 'any-added-file-is-left-by-use': [(G+'object_check.go', CHECK, CHECK + '''	entries, _ := projector.ListTree(dir)
+	for _, e := range entries {
+		if h, herr := projector.HashTreeWithout(dir, func(p string) bool { return p == e.Abs }); herr == nil && h == rev {
+			return nil
+		}
+	}
+''')],
+ 'left-by-use-ignores-the-type': [(G+'object_check.go', '		return info.Mode().Type() == fs.ModeDir\n', '		return info != nil\n'), (G+'object_check.go', '		return info.Mode().IsRegular()\n', '		return info != nil\n')],
+ 'unreadable-object-is-modified': [(G+'object_check.go', '		return fault(ObjectUnreadable, err)\n', '		return fault(ObjectModified, err)\n')],
+ 'ingest-keeps-a-damaged-object': [(G+'object_store.go', '	case ObjectModified:\n', '	case ObjectModified:\n		if true {\n			return did, nil\n		}\n')],
+ 'replace-deletes-before-it-has-the-new': [(G+'object_store.go', '	if err := s.rename(dest, old); err != nil {\n', '	if err := s.removeAll(dest); err != nil {\n')],
+ 'install-reuses-a-damaged-object': [(G+'service.go', '	case ObjectMissing, ObjectModified:\n', '	case ObjectMissing:\n		return true, nil\n	case ObjectModified:\n		return false, nil\n	case "never":\n')],
+ 'reconcile-deploys-a-damaged-object': [(G+'reconciler.go', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil {\n', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil && objectFault(err) != ObjectModified {\n')],
+ 'rollback-takes-a-damaged-object': [(G+'service.go', '		if err := store.Check(id, r.Rev); objectFault(err) != ObjectMissing {\n			return r, err\n', '		if err := store.Check(id, r.Rev); objectFault(err) != ObjectMissing {\n			return r, nil\n')],
+ 'doctor-hides-a-damaged-object': [(G+'doctor.go', 'errors.As(err, &oe) && oe.Fault == ObjectMissing && rev != active', 'errors.As(err, &oe) && (oe.Fault == ObjectModified || rev != active)')],
+ 'doctor-checks-only-the-active-object': [(G+'doctor.go', '		if rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, p); ok {\n', '		if rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, p); ok && false {\n')],
+ 'undo-takes-back-an-object-that-was-there': [(G+'install_undo.go', '	if did.New {\n', '	if true {\n')],
+ 'whole-trusts-a-damaged-object': [(G+'reconciler.go', '			if objectFault(store.Check(rec.SkillID, rev)) == ObjectModified {\n', '			if false && objectFault(store.Check(rec.SkillID, rev)) == ObjectModified {\n')],
 })
 for name, edits in M.items():
     d = os.path.join(out, name)

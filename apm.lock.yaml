@@ -1171,7 +1171,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+  content_hash: sha256:acaf64c435abecb87b0095ca0de3ad6a1006c70b9736278afdc4d338c8d1aa4d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verify-globalskill/references/mutants.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b95607ab57bba1777f0c89386ab1092ed6be1e0d7140d245bd72860c033018b8
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-globalskill/scripts/mutants.py
@@ -1180,7 +1189,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
+  content_hash: sha256:4030142b9f7ea69a27af7ab488ce8ee6ef2a886a3713da0ee35450769b291892
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-go-help
@@ -2053,7 +2062,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
+  content_hash: sha256:acaf64c435abecb87b0095ca0de3ad6a1006c70b9736278afdc4d338c8d1aa4d
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verify-globalskill/references/mutants.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b95607ab57bba1777f0c89386ab1092ed6be1e0d7140d245bd72860c033018b8
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-globalskill/scripts/mutants.py
@@ -2062,7 +2080,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
+  content_hash: sha256:4030142b9f7ea69a27af7ab488ce8ee6ef2a886a3713da0ee35450769b291892
 local_deployed_files:
 - .agents/skills/apm-go-help
 - .agents/skills/apm-go-help/SKILL.md
@@ -2087,6 +2105,7 @@ local_deployed_files:
 - .agents/skills/verify-deploy-ownership/scripts/check.py
 - .agents/skills/verify-globalskill
 - .agents/skills/verify-globalskill/SKILL.md
+- .agents/skills/verify-globalskill/references/mutants.md
 - .agents/skills/verify-globalskill/scripts/mutants.py
 - .claude/skills/apm-go-help
 - .claude/skills/apm-go-help/SKILL.md
@@ -2111,6 +2130,7 @@ local_deployed_files:
 - .claude/skills/verify-deploy-ownership/scripts/check.py
 - .claude/skills/verify-globalskill
 - .claude/skills/verify-globalskill/SKILL.md
+- .claude/skills/verify-globalskill/references/mutants.md
 - .claude/skills/verify-globalskill/scripts/mutants.py
 local_deployed_file_hashes:
   .agents/skills/apm-go-help/SKILL.md: sha256:fbbec25c0294fb1189aa87368a10389de7d815672ecfebc35523471231286927
@@ -2131,8 +2151,9 @@ local_deployed_file_hashes:
   .agents/skills/verify-deploy-ownership/model/Conformance.tla: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
   .agents/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
   .agents/skills/verify-deploy-ownership/scripts/check.py: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
-  .agents/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
-  .agents/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
+  .agents/skills/verify-globalskill/SKILL.md: sha256:acaf64c435abecb87b0095ca0de3ad6a1006c70b9736278afdc4d338c8d1aa4d
+  .agents/skills/verify-globalskill/references/mutants.md: sha256:b95607ab57bba1777f0c89386ab1092ed6be1e0d7140d245bd72860c033018b8
+  .agents/skills/verify-globalskill/scripts/mutants.py: sha256:4030142b9f7ea69a27af7ab488ce8ee6ef2a886a3713da0ee35450769b291892
   .claude/skills/apm-go-help/SKILL.md: sha256:fbbec25c0294fb1189aa87368a10389de7d815672ecfebc35523471231286927
   .claude/skills/apm-go-help/references/recipes.md: sha256:1faf3abc311f304d926ee31dea585e31cee045e134911c3c50b32ec0e7c2a2b5
   .claude/skills/verify-apm-go/SKILL.md: sha256:47e1b9fc28c595cc1378701443d4055fbee3257dcb95b56cd607785664a81d2e
@@ -2151,5 +2172,6 @@ local_deployed_file_hashes:
   .claude/skills/verify-deploy-ownership/model/Conformance.tla: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
   .claude/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
   .claude/skills/verify-deploy-ownership/scripts/check.py: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
-  .claude/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
-  .claude/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
+  .claude/skills/verify-globalskill/SKILL.md: sha256:acaf64c435abecb87b0095ca0de3ad6a1006c70b9736278afdc4d338c8d1aa4d
+  .claude/skills/verify-globalskill/references/mutants.md: sha256:b95607ab57bba1777f0c89386ab1092ed6be1e0d7140d245bd72860c033018b8
+  .claude/skills/verify-globalskill/scripts/mutants.py: sha256:4030142b9f7ea69a27af7ab488ce8ee6ef2a886a3713da0ee35450769b291892
