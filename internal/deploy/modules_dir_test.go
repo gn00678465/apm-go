@@ -47,6 +47,9 @@ func TestRun_WithModulesDirReadsPackagesThereAndNamesTheProjects(t *testing.T) {
 	write(filepath.Join(scratch, "modules"), "new")
 	mkFile(t, project, "apm_modules/acme/pkg/docs/gone.md", "only in the project\n")
 	mkFile(t, project, ".apm/agents/own.agent.md", "---\nname: own\n---\n[guide](../../apm_modules/acme/pkg/docs/guide.md) [mine](../../mine.context.md)\n")
+	mkFile(t, filepath.Join(scratch, "modules"), "acme/pkg/docs/new.md", "only in the scratch modules\n")
+	mkFile(t, project, "root.agent.md", "---\nname: root\n---\n[new](apm_modules/acme/pkg/docs/new.md) [note](.apm/notes/n.md) [dir](.apm/notes) [none](.apm/none.md)\n")
+	mkFile(t, project, ".apm/notes/n.md", "note\n")
 	mkFile(t, project, "mine.context.md", "---\ndescription: d\n---\nmine\n")
 	before := deployedTree(t, project)
 
@@ -60,6 +63,7 @@ func TestRun_WithModulesDirReadsPackagesThereAndNamesTheProjects(t *testing.T) {
 	want := map[string]string{
 		".claude/agents/a.md":       "---\nname: a\n---\nnew [guide](../../apm_modules/acme/pkg/docs/guide.md) [style](../../apm_modules/acme/pkg/.apm/context/style.context.md) [gone](../../docs/gone.md)\n",
 		".claude/agents/own.md":     "---\nname: own\n---\n[guide](../../apm_modules/acme/pkg/docs/guide.md) [mine](../../mine.context.md)\n",
+		".claude/agents/root.md":    "---\nname: root\n---\n[new](../../apm_modules/acme/pkg/docs/new.md) [note](../../.apm/notes/n.md) [dir](.apm/notes) [none](.apm/none.md)\n",
 		".claude/skills/s/SKILL.md": "---\nname: s\n---\n[guide](../../../apm_modules/acme/pkg/docs/guide.md) [in](ref.md)\n",
 		".claude/skills/s/ref.md":   "ref\n",
 	}
