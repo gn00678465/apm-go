@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -326,24 +327,11 @@ func TestMarketplaceAdd_LocalPathPointingDirectlyToManifestFile(t *testing.T) {
 	}
 }
 
-// TestMarketplaceAdd_NonexistentLocalPathUsesFetchDiagnostic mirrors the
-// Oracle's distinction between a missing source directory and an existing
-// directory with no marketplace manifest (marketplace/client.py:835-841).
-func TestMarketplaceAdd_NonexistentLocalPathUsesFetchDiagnostic(t *testing.T) {
-	// Arrange
-	chdirTemp(t)
+func TestMarketplaceAdd_NonexistentLocalPath(t *testing.T) {
+	isolatedMarketplaceRegistry(t)
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
 
-	// Act
-	_, err := runMarketplaceCmd(t, "add", "./does-not-exist", "--name", "x")
-
-	// Assert
-	if err == nil {
-		t.Fatal("marketplace add returned no error for a nonexistent local path")
-	}
-	want := "Failed to register marketplace: Failed to fetch marketplace 'x': local marketplace path does not exist:"
-	if !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Run 'apm-go marketplace update x' to retry.") {
-		t.Errorf("error = %q, want the Oracle's actionable missing-path diagnostic", err)
-	}
+	assertAddFails(t, "Failed to register marketplace 'x': cannot reach "+missing+": local marketplace path does not exist"+addAgain, missing, "--name", "x")
 }
 
 func TestMarketplaceAdd_ExplicitNameWinsOverManifestName(t *testing.T) {
@@ -1289,33 +1277,49 @@ func TestMarketplaceUpdate_RegisteredAliasStillWorks(t *testing.T) {
 	}
 }
 
-// TestMarketplaceUpdate_AllContinuesPastOneFailure covers design.md's "任何
-// 一個失敗記診斷、不中斷其餘": refreshing every registered marketplace must
-// not abort just because one entry's source has since gone missing.
 func TestMarketplaceUpdate_AllContinuesPastOneFailure(t *testing.T) {
-	// Arrange
 	isolatedMarketplaceRegistry(t)
 	goodDir := writeLocalManifestDir(t, `{"name": "good", "plugins": [{"name": "p", "source": "./p"}]}`)
+	for _, name := range []string{"good", "last"} {
+		if err := marketplace.AddSource(marketplace.MarketplaceSource{Name: name, URL: goodDir, Path: "marketplace.json"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	brokenDir := filepath.Join(t.TempDir(), "does-not-exist")
 	if err := marketplace.AddSource(marketplace.MarketplaceSource{Name: "broken", URL: brokenDir, Path: "marketplace.json"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := marketplace.AddSource(marketplace.MarketplaceSource{Name: "good", URL: goodDir, Path: "marketplace.json"}); err != nil {
+
+	out, err := runMarketplaceCmd(t, "update")
+
+	if err == nil || exitCodeOf(err) != 1 || err.Error() != "1 of 3 marketplaces failed to refresh" {
+		t.Fatalf("err = %v (exit %d), want \"1 of 3 marketplaces failed to refresh\" and exit 1", err, exitCodeOf(err))
+	}
+	for _, want := range []string{" > Refreshing 3 marketplace(s)...", "  good (1 plugins)", "  last (1 plugins)", ` x failed to refresh marketplace "broken"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want it to contain %q", out, want)
+		}
+	}
+	if strings.Contains(out, "Marketplace cache refreshed") {
+		t.Errorf("output = %q, want no refreshed line after a failure", out)
+	}
+}
+
+func TestMarketplaceUpdate_OneFailureIsNamedOnce(t *testing.T) {
+	isolatedMarketplaceRegistry(t)
+	gitThatFails(t, "Cloning into '{dir}'...\nfatal: unable to access 'https://example.invalid/team/mk.git/': Could not resolve host: example.invalid\n")
+	if err := marketplace.AddSource(marketplace.MarketplaceSource{Name: "zz", URL: "https://example.invalid/team/mk.git", Ref: "main", Path: "marketplace.json"}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Act
-	out, err := runMarketplaceCmd(t, "update")
+	out, err := runMarketplaceCmd(t, "update", "zz")
 
-	// Assert
-	if err != nil {
-		t.Fatalf("marketplace update (all) returned error: %v, want it to continue past the broken entry", err)
+	want := `refresh marketplace "zz": clone marketplace source: unable to access 'https://example.invalid/team/mk.git/': Could not resolve host: example.invalid`
+	if err == nil || err.Error() != want {
+		t.Errorf("error\n got %v\nwant %s", err, want)
 	}
-	if !strings.Contains(out, `  good (1 plugins)`) {
-		t.Errorf("output = %q, want the good marketplace refreshed despite the broken one", out)
-	}
-	if !strings.Contains(out, `failed to refresh marketplace "broken"`) {
-		t.Errorf("output = %q, want a diagnostic for the broken marketplace", out)
+	if !strings.Contains(out, " > Refreshing marketplace 'zz'...") {
+		t.Errorf("output = %q, want the progress line", out)
 	}
 }
 
@@ -1465,14 +1469,7 @@ func TestMarketplaceValidate_HappyPathPrintsSummaryAndSucceeds(t *testing.T) {
 	}
 }
 
-// TestMarketplaceValidate_HeaderAndPassRows_ExactOracleBytes is ticket 22
-// AC7's byte-exact regression: the header line uses the Oracle's "[*]" glyph
-// (validate.py:29's logger.start(..., symbol="gear"), NOT "[i]") and single
-// quotes (NOT the %q double-quote apm-go used to render), and each passing
-// check row uses the Oracle's "[+]" glyph (validate.py:66's
-// logger.success(..., symbol="check")), preserving the exact three-space gap
-// before the check name -- not ux.Success's centered " + " convention.
-func TestMarketplaceValidate_HeaderAndPassRows_ExactOracleBytes(t *testing.T) {
+func TestMarketplaceValidate_HeaderAndPassRows(t *testing.T) {
 	// Arrange
 	isolatedMarketplaceRegistry(t)
 	dir := writeLocalManifestDir(t, `{"name": "acme", "plugins": [{"name": "p", "source": "./p"}]}`)
@@ -1488,7 +1485,7 @@ func TestMarketplaceValidate_HeaderAndPassRows_ExactOracleBytes(t *testing.T) {
 		t.Fatalf("marketplace validate returned error for a valid manifest: %v (output: %s)", err, out)
 	}
 	for _, line := range []string{
-		` + Validating marketplace 'acme'...`,
+		` > Validating marketplace 'acme'...`,
 		" +   Structure: passed",
 		" +   Schema: passed",
 		" +   Names: passed",
@@ -1998,6 +1995,55 @@ func TestMarketplaceUpdate_AllPrintsStartAndClosingLines(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output = %q, want it to contain %q", out, want)
 		}
+	}
+}
+
+func TestMarketplaceList_LocalSourceHasNoRefOrHost(t *testing.T) {
+	isolatedMarketplaceRegistry(t)
+	for _, src := range []marketplace.MarketplaceSource{
+		{Name: "here", URL: "/abs/path", Path: "marketplace.json"},
+		{Name: "far", URL: "https://github.com/o/r", Ref: "v1", Host: "github.com", Path: "marketplace.json"},
+	} {
+		if err := marketplace.AddSource(src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry, err := marketplace.RegistryPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		args      []string
+		here, far []string
+	}{
+		{[]string{"list"}, []string{"here", "/abs/path", "-", "marketplace.json"}, []string{"far", "https://github.com/o/r", "v1", "marketplace.json"}},
+		{[]string{"list", "-v"}, []string{"here", "/abs/path", "-", "-", "marketplace.json"}, []string{"far", "https://github.com/o/r", "v1", "github.com", "marketplace.json"}},
+	} {
+		out, err := runMarketplaceCmd(t, tt.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range [][]string{tt.here, tt.far} {
+			found := false
+			for _, line := range strings.Split(out, "\n") {
+				cells := strings.Split(strings.Trim(line, "│"), "│")
+				for i := range cells {
+					cells[i] = strings.TrimSpace(cells[i])
+				}
+				found = found || slices.Equal(cells, want)
+			}
+			if !found {
+				t.Errorf("%v: no row %v in\n%s", tt.args, want, out)
+			}
+		}
+	}
+	if after, err := os.ReadFile(registry); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("marketplaces.json changed (%v)\n%s\n%s", err, before, after)
 	}
 }
 

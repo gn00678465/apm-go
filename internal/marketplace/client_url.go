@@ -38,12 +38,13 @@ func fetchURL(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, 
 		// (mirrors internal/mcpregistry.getJSON) -- Go's http.Client wraps a
 		// failed request in a *url.Error whose Error() embeds the full
 		// request URL, which could carry a path-embedded token.
-		return nil, fmt.Errorf("could not reach the marketplace manifest URL (network error)")
+		return nil, &UnreachableError{Reason: "network error", text: "could not reach the marketplace manifest URL (network error)"}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("marketplace manifest URL returned HTTP %d", resp.StatusCode)
+		reason := fmt.Sprintf("marketplace manifest URL returned HTTP %d", resp.StatusCode)
+		return nil, &UnreachableError{Reason: reason, text: reason}
 	}
 
 	limited := io.LimitReader(resp.Body, urlFetchMaxBytes+1)

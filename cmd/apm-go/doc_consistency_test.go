@@ -288,6 +288,7 @@ var hintKindsNotRun = map[string]string{
 	"apm-go marketplace audit --strict --verbose": "printed only when a plugin of a remote source was skipped",
 	"apm-go marketplace migrate --force":          "printed by doctor, which connects to github.com",
 	"apm-go marketplace package set --ref":        "printed only for a HEAD ref of a remote package",
+	"apm-go marketplace update":                   "printed only when a git rule rewrites the URL of a registered marketplace unsafely",
 	"apm-go pack --marketplace":                   "a comment of the marketplace template",
 	"apm-go uninstall":                            "printed only for a remote marketplace plugin",
 }

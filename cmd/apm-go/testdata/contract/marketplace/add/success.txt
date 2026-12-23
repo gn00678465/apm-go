@@ -1,5 +1,4 @@
 basis: P47 第 8 節：抓取前改印 ` > Registering marketplace ...`
-known: P47
 -- exit --
 0
 -- stdout --
@@ -13,6 +12,3 @@ work/mk/.claude-plugin/marketplace.json 3a0b18d73fdad905
 work/mk/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
 work/mk/packages/demo/apm.yml 979447fc3228df17
 work/mk/packages/demo/plugin.json 417f62a186e016c5
--- got-stdout --
- + Registering marketplace 'mk'...
- + Marketplace 'mk' registered (1 plugins)
