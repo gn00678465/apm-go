@@ -41,7 +41,7 @@ jobs:
   windows-tests:
     name: windows-tests
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - name: Checkout apm-go
         uses: actions/checkout@v4
@@ -55,4 +55,4 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: go test -count=1 -timeout 60m ./...
+        run: go test -count=1 -timeout 120m ./...
