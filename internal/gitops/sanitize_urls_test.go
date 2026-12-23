@@ -333,6 +333,25 @@ func TestSanitizeMessage_PasswordWithAnEqualsSign(t *testing.T) {
 	}
 }
 
+func TestSanitizeMessage_ArgumentCutAtTheEqualsSignOfAPassword(t *testing.T) {
+	for _, tc := range []struct{ arg, text, want string }{
+		{"--bob:p'w=x@h/x", "unknown flag: --bob:p'w", "unknown flag: "},
+		{"--m=bob:p\"w=x@h/x", `unknown format "bob:p\"w" in --m`, `unknown format "" in --m`},
+		{"--m=https://u:pw=x@h/x", `unknown format "https://u:pw" in --m`, `unknown format "https://" in --m`},
+		{"--bob:/w=x@h/x", "unknown flag: --bob:/w", "unknown flag: "},
+		{"--m=bob:/=x@h/x", `unknown format "bob:/" in --m`, `unknown format "" in --m`},
+		{"--m=bob:pw =x@h/x", `unknown format "bob:pw" in --m`, `unknown format "" in --m`},
+		{"--https://u=v:pw@h/x", "unknown flag: --https://u", "unknown flag: --https://u"},
+		{"--bob:=x@h/x", "unknown flag: --bob:", "unknown flag: --bob:"},
+		{"--m=bob:pw@h/x=y", "unknown flag: --m", "unknown flag: --m"},
+	} {
+		rememberOnly(t, tc.arg)
+		if got := SanitizeMessage(tc.text); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.arg, got, tc.want)
+		}
+	}
+}
+
 func TestRememberArguments_WhereTheSourceStarts(t *testing.T) {
 	for arg, want := range map[string][]string{
 		"bob:p'w@h/x":                {"bob:p'w@"},

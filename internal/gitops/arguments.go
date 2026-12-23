@@ -11,6 +11,7 @@ import (
 var (
 	argumentCredentials []string
 	shorthandRe         = regexp.MustCompile(`^-[A-Za-z]{2}`)
+	passwordStartRe     = regexp.MustCompile(`:(?:/?[^/]|/$)`)
 )
 
 func RememberArguments(args ...string) (restore func()) {
@@ -25,6 +26,9 @@ func RememberArguments(args ...string) (restore func()) {
 		for _, one := range candidates {
 			if credentials := credentialsOf(one); credentials != "" {
 				all = append(all, credentials)
+				if cut, _, found := strings.Cut(credentials, "="); found && passwordStartRe.MatchString(cut) {
+					all = append(all, strings.TrimSpace(cut))
+				}
 			}
 		}
 	}

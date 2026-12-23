@@ -272,7 +272,7 @@ func TestNoArgumentPrintsAPasswordWithoutAScheme(t *testing.T) {
 	walk(buildRootCmd())
 	random := randomPrintable()
 	for name, between := range map[string]string{
-		"single quote and space": "'2 ", "double quote and line break": "\"2\n", "backtick, comma, hash and slash": "`,2#/",
+		"single quote and space": "'2 ", "double quote and line break": "\"2\n", "backtick, comma, hash and slash": "`,2#/", "equals": "=",
 		fmt.Sprintf("random %q", random): random,
 	} {
 		t.Run(name, func(t *testing.T) {
