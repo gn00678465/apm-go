@@ -390,14 +390,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	}
 	indexDeclaredSection(m.ParsedDeps, false)
 	indexDeclaredSection(m.ParsedDevDeps, true)
-	// persistPackages mirrors packages 1:1 for the persistPackagesToManifest
-	// call in deployAndFinalize below, substituting each marketplace
-	// reference's RESOLVED canonical for the raw CLI string (mkt-030): the
-	// raw "PLUGIN@MARKETPLACE[#REF]" string isn't even re-parseable by
-	// manifest.ParseDepString (it has no "/", so it can't fall through as a
-	// git shorthand either) -- persisting it verbatim would leave apm.yml
-	// broken for the very next `apm install`. Non-marketplace packages are
-	// carried through unchanged, preserving today's exact persisted form.
 	persistPackages := make([]string, 0, len(packages))
 	// appendedThisCall tracks a dep key ALREADY appended to m.ParsedDeps
 	// during THIS loop -- kept separate from `existing` (which must keep
@@ -930,9 +922,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	} else {
 		// No target ends the install before any package is fetched or copied:
 		// Oracle 0.33.0 prints no Resolving line, leaves no apm_modules/ and
-		// refuses before a package that cannot be fetched fails. It has
-		// written apm.yml by then and puts it back, so it says so
-		// (install/transaction.py:61-70; measured, issue #125 item c47-3).
+		// refuses before a package that cannot be fetched fails.
 		if len(targets) == 0 {
 			printHeldLines(heldLines)
 			for _, d := range targetDiags {
@@ -1919,9 +1909,6 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 	return newLock, nil
 }
 
-// deployAndFinalize runs deploy.Run, prints the deploy summary, checks for a
-// no-op (steps 6-7), then writes apm.lock.yaml and (for positional package
-// installs) apm.yml (steps 8-9). Shared by runInstall and runUpdate.
 // requestedKeys and existing (both dep keys, deploy.DepRefKey identity) are
 // only meaningful for a real `install` call: requestedKeys is nil for
 // `update` (which has no per-call "was this positionally requested"
@@ -2223,9 +2210,6 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			}
 		}
 
-		// The lock below no longer records a server that is no longer
-		// declared, so its entry has to leave the config files first. A
-		// frozen install writes no lock and does not come here.
 		if mcpFailure == nil && unfinished == nil {
 			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
 				keepMCPState(newLock, existingLock)

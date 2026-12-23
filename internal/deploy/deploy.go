@@ -77,11 +77,7 @@ type DeployResult struct {
 	// dependency. A server whose lookup, resolution or write fails is still
 	// here, so the old lock's record of it is not stale.
 	DeclaredMCPServers []string
-	// FailedBuckets holds the PerDep key of each bucket with a source that
-	// could not be read or a primitive that failed to deploy. Such a bucket's
-	// file list is incomplete, so a path missing from it is not evidence that
-	// the source is gone.
-	FailedBuckets map[string]bool
+	FailedBuckets      map[string]bool
 	// RejectedPaths holds, by the PerDep key of the bucket that was refused,
 	// the deploy-root-relative destination of each agent, command or prompt
 	// not deployed because a symlink there leads out of its directory. The

@@ -115,6 +115,18 @@ func TestStaleMCPCleanupFailure_CreatedManifestIsRemovedAndTheFilesStayRecorded(
 	p.lockRecordsTheAgentsOnDisk()
 }
 
+func linkCodexConfig(t *testing.T, p *dryRunProject) {
+	t.Helper()
+	config := filepath.Join(p.dir, ".codex", "config.toml")
+	mine := filepath.Join(p.home, "mine.toml")
+	if err := os.Rename(config, mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mine, config); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+}
+
 func TestUpdateDryRun_StaleMCPCleanupFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name, says string
@@ -123,15 +135,10 @@ func TestUpdateDryRun_StaleMCPCleanupFailure(t *testing.T) {
 		{"invalid file", " x MCP cleanup failed for Codex CLI config: ", func(t *testing.T, p *dryRunProject) {
 			p.write(map[string]string{".codex/config.toml": brokenCodexConfig})
 		}},
-		{"symlink", " x Refusing to clean symlinked MCP config: Codex CLI config (", func(t *testing.T, p *dryRunProject) {
-			config := filepath.Join(p.dir, ".codex", "config.toml")
-			mine := filepath.Join(p.home, "mine.toml")
-			if err := os.Rename(config, mine); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(mine, config); err != nil {
-				t.Skipf("symlinks are not available: %v", err)
-			}
+		{"symlink", " x Refusing to clean symlinked MCP config: Codex CLI config (", linkCodexConfig},
+		{"invalid file, and a symlink after it", " x MCP cleanup failed for .mcp.json: ", func(t *testing.T, p *dryRunProject) {
+			p.write(map[string]string{".mcp.json": "{ broken"})
+			linkCodexConfig(t, p)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

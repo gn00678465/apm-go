@@ -367,6 +367,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	if err != nil {
 		return err
 	}
+	// The Oracle replaces the shared directories before it writes apm.yml
+	// (commands/uninstall/cli.py:436-505), so a refresh that fails leaves
+	// apm.yml, the lock and apm_modules as they were. The hand-over below
+	// deploys the declaration that stays from its refreshed copy.
 	if err := refreshes.activate(); err != nil {
 		if verbose {
 			ux.Warn(os.Stderr, "%v", err)

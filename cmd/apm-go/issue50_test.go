@@ -246,11 +246,6 @@ func installParityFixture(t *testing.T, caseID string) {
 	}
 }
 
-// Ruling R10: the install transcript is the Oracle's. Each expected text is
-// what Oracle v0.33.0 printed for the parity case of the same name, with
-// apm-go's status symbols and without the Oracle's two "Skipped inactive
-// experimental resolver" lines, which the ruling leaves out (the waiver of
-// those cases covers exactly that).
 func TestInstall_LocalPackageTranscripts(t *testing.T) {
 	tests := []struct {
 		caseID string

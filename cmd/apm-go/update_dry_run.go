@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -180,11 +179,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			kept = cleanup.orphans.kept
 		}
 		if out.mcpFailure == nil {
-			err := removeStaleMCPServers(r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {})
-			for _, stale := range staleMCPRemovals(targets, deployed.DeclaredMCPServers, r.existingLock) {
-				err = cmp.Or(deploy.RefuseSymlinkedMCPConfig(".", stale.target), err)
-			}
-			if err != nil {
+			if err := removeStaleMCPServers(".", r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
 				out.mcpFailure = err
 				keepMCPState(newLock, r.existingLock)
 			}

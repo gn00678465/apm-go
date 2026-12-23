@@ -172,10 +172,6 @@ func recordMCPState(lock *lockfile.Lockfile, declared map[string]*manifest.MCPDe
 	}
 }
 
-// keepMCPState gives lock the MCP state of old: the registry failed before
-// any MCP config was written, and the Oracle writes the lock's MCP fields
-// only after its MCP integration succeeds (install/mcp/integration.py:281,
-// 333).
 func keepMCPState(lock, old *lockfile.Lockfile) {
 	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
 	if old == nil {

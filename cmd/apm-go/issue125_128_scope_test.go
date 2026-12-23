@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// c47-3: with no target, install ends before any package is fetched or
-// copied, as Oracle 0.33.0 ends it: no Resolving line, no apm_modules/, and
-// for install <pkg> the line that apm.yml was put back (measured with Oracle
-// 0.33.0, apm-go-oracle-ref/d/c47-3/before1 A-D and before2 E, H).
 func TestIssue125_NoTargetEndsBeforeFetch(t *testing.T) {
 	declared := func(s i125Scope) { s.manifest(t, "", s.dep) }
 	empty := func(s i125Scope) {
