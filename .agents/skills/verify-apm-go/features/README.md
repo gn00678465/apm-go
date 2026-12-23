@@ -14,8 +14,8 @@ This directory is the maintained source for verifying the user-facing behaviour 
 - Start every recipe from an empty `sandbox/work` unless its preconditions say otherwise.
 - Treat every command as literal. Keep names and flags unchanged.
 - Non-interactive drives go through `$V run RUN STEP ... -- ARGS`. Interactive drives go through `$V tty` / `keys` / `expect`.
-- Paths in output are absolute sandbox paths. Compare against the path shape, not a recorded string.
-- Recorded output in these files was observed at commit `858a21f`. It tells you what to look for; it is not an expected-value table. The parity corpus and `tools/realexec.sh` own exact bytes.
+- Paths in output are absolute sandbox paths. Compare against the path shape, not a recorded string. A path that apm-go builds uses the separator of the system: `build/plug-0.1.0` here is `build\plug-0.1.0` on Windows.
+- Recorded output in these files was observed at commit `0324b32`, the non-interactive steps on Windows and the interactive ones on Linux. It tells you what to look for; it is not an expected-value table. The parity corpus and `tools/realexec.sh` own exact bytes.
 
 ## Proof and skip reporting
 
@@ -40,11 +40,21 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Initialize a project](./init.md) covers `init` and `plugin init`, non-interactive and on a TTY.
-- [Install, audit, uninstall](./install.md) covers a local-path dependency through install, frozen install, audit, and uninstall.
+- [Install, audit, uninstall](./install.md) covers a local-path dependency through install, frozen install, audit, and uninstall, and a file of the user's in the way.
+- [Update and list dependencies](./update.md) covers `update`, `update --dry-run`, `deps list` and `deps tree` on a local-path dependency.
+- [Install an MCP server](./install-mcp.md) covers `install --mcp` with a stdio command, its conflict, and removing the server.
+- [Global skills](./global.md) covers `global` with a local directory, and the deprecated `-g` form of `install`, `update` and `uninstall`.
 - [Compile instructions](./compile.md) covers `compile` writing `AGENTS.md` and leaving it untouched on a repeat.
-- [Pack a plugin](./pack.md) covers `pack` in bundle, archive, dry-run and JSON forms, and `plugin validate`.
-- [Marketplace](./marketplace.md) covers authoring a marketplace, registering it, browsing and searching it.
+- [Pack a plugin](./pack.md) covers `pack` in bundle, archive, dry-run and JSON forms, its release gates, and `plugin validate`.
+- [Marketplace](./marketplace.md) covers authoring a marketplace, registering it, browsing, searching and checking it, and installing from it.
+- [Small commands](./utilities.md) covers `doctor`, `experimental`, `self-update --check`, `validate`, `normalize` and `completion`.
 
 ## Not mapped yet
 
-Commands with no feature file: `update`, `install --mcp`, `install --global`, `doctor`, `experimental`, `normalize`, `validate`, `self-update`, `completion`, and the remote paths of `install` and `marketplace` (`check`, `outdated`, `package update`). Add a file before claiming one of them verified.
+Every command has a feature file. These paths of them need a remote and have no recipe; do not claim one of them verified:
+
+- `install` and `update` of a git or registry dependency, and an `update` that moves a version.
+- `install --mcp NAME` with no command, which asks an MCP registry, and its prompt for credentials.
+- `marketplace` with a URL or `owner/repo` source, and `check`, `outdated` and `package update` on a pinned remote package.
+- `global install` from git or a registry.
+- `doctor` with a network row that passes, and `self-update` on a release build.

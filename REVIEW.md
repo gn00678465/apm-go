@@ -42,6 +42,8 @@
 
 - **依證據判斷。** gate 日誌、測試、重播指令與實機輸出才算證據。「看起來沒問題」不算。
 - **改動不能改寫判定它的規則。** 審查者一律讀目標分支上的本檔：`git show origin/<base>:REVIEW.md`。PR 分支改了本檔時，改動要等合併後才生效（目標分支尚無本檔時例外）。
+  - PR 疊在未合併的分支上時，仍讀 `origin/main` 的本檔。
+  - 子目錄的 `REVIEW.md` 只能加嚴，不能放寬本檔。
   - 改動下列**判定規則檔案**時，必須在 PR 描述顯眼列出並交給人類決定：
     - `REVIEW.md`
     - `staticcheck.conf`
@@ -77,10 +79,10 @@
 
 | 等級 | 意義 | 處理 |
 |---|---|---|
-| **P0** | 安全漏洞、資料遺失／靜默寫壞、機密外洩、權限繞過、寫到 `rootfs` 限制目錄之外、放行 YAML 安全子集禁止的語法、panic、主要功能完全無法使用。 | **必擋**；任何輪次立即修正，G0 Limits 不得豁免。 |
+| **P0** | 安全漏洞、資料遺失／靜默寫壞、機密外洩、權限繞過、寫到 `rootfs` 限制目錄之外、放行 YAML 安全子集禁止的語法、panic、主要功能完全無法使用、偽造驗收證據（例如沿用舊 commit 的輸出，寫成目前 head 的結果）、讓測試失去判定力（從 production 程式碼複製期望值、吞掉錯誤、濾掉會失敗的輸入）。 | **必擋**；任何輪次立即修正，G0 Limits 不得豁免。 |
 | **P1** | 違反權威文件或 G0 契約、功能錯誤、跨檔呼叫端破壞、違反 `AGENTS.md` 強制規則（Promoted rules、No code comments、Git、YAML、UX 規則）、安全審查 HIGH。 | **必擋**；立即修正。 |
-| **P2** | 有具體觸發路徑的邊界缺陷、高風險程式缺測試、安全審查 MEDIUM。 | **僅在第 1 輪擋**；第 2 輪不對未改動程式新開 P2。 |
-| **P3** | 命名、可讀性、風格偏好、缺見證或無具體路徑的防禦建議。 | **不擋合併**；記下即可，絕不為 P3 開新一輪。 |
+| **P2** | 有具體觸發路徑的邊界缺陷、高風險程式缺測試、沒有告訴使用者的失敗或略過、安全審查 MEDIUM。 | **僅在第 1 輪擋**；第 2 輪不對未改動程式新開 P2。 |
+| **P3** | 命名、可讀性、風格偏好、缺見證或無具體路徑的防禦建議。 | **不擋合併**；記下即可，絕不為 P3 開新一輪。命名、可讀性和風格類每輪最多列 2 條；改動前就存在的問題標 `Pre-existing`。 |
 
 每個 P0–P2 的修正都要有回歸測試（暫時拿掉修正時，測試必須失敗）；無對應程式碼行為的修正（只改文件、靜態規則或流程規則），改附修改位置和檢查命令。
 
@@ -190,7 +192,9 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 當 T2 改動涉及「併發／多步驟狀態轉移」或「極複雜純演算法／安全邊界」，才按需啟用，不把重型證明綁進日常 PR：
 
-1. **狀態機與原子部署（`pstack`）**：針對 `internal/deploy`、`internal/gitops`、`internal/lockfile` 的多步驟寫入與回滾，按需用 `/create-formal-verification-skill` 建 TLA+ 模型並透過 `sync commit` 追蹤漂移；不為單純無狀態的純輸入函式手寫模型。
+1. **狀態機與原子部署（`pstack`）**：針對 `internal/deploy`、`internal/gitops`、`internal/lockfile` 的多步驟寫入與回滾，按需用 `/create-formal-verification-skill` 建 TLA+ 模型並透過 `sync commit` 追蹤漂移；不為單純無狀態的純輸入函式手寫模型。已有模型的範圍直接跑該 skill：
+   - `verify-deploy-ownership`：專案的 `install`、`update`、`uninstall` 寫入部署檔案、`apm.lock.yaml`、`apm.yml` 的順序，以及檔案歸屬規則。改動碰到它「What the model covers」列出的函式時就跑，結果附進 PR 描述。
+   - `verify-globalskill`：`apm-go global` 的性質測試。
 2. **單點演算法／安全邊界深挖（`code-proof` `breeze`）**：輸出留於 `.code-proof/breeze/<name>/`（已加入 `.git/info/exclude`，不進版控），並以 `repro_original.sh`（範本見 `tools/repro_original.sh.example`，跑 `go test -run <TestRepro>`，命中缺陷回傳 `exit 42`）完成真實程式碼重播，才算確認缺陷。
 3. **反例升級鐵律**：特種挖蟲機確認的每一個缺陷，修補時**不能只補一筆單一輸入的單元測試**，必須把被打破的不變量升級進 **G1 的 `*_property_test.go`**，防止日後重構出現變體回歸。
 
@@ -221,13 +225,25 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 - 使用者看得到的 CLI 改動，透過 `tools/realexec.sh` 或 `verify-apm-go` 沙盒走過真實路徑，對照實際 stdout、stderr、exit code 與檔案樹。
 
+**互動規則**
+
+動到詢問、覆寫、刪除或狀態訊息時，在實機上逐條確認。違反時依「嚴重度與阻擋要件」定級，Authority 引用右欄。
+
+| 確認 | 依據 |
+|---|---|
+| 沒有終端機可以詢問時不等待輸入。需要使用者同意的覆寫或刪除，沒有旗標就以非零 exit code 結束，不改既有檔案。 | `PRODUCT.md` 該命令的條目（例如 `install --mcp`） |
+| 覆寫或刪除前的詢問，預設選項是 No。選 No 或中斷時不改既有檔案。 | `init`、`marketplace remove`、`install --mcp` 的現況。沒有權威條文，要改變時標 `design-decision` |
+| 略過使用者的檔案時，印出略過的數量和覆寫的方法。 | `PRODUCT.md`「Files the user put where a primitive deploys」 |
+| 印出的完成訊息和磁碟上的結果一致。 | `PRODUCT.md` 該訊息的條目（例如 `Updated apm.yml with <N> new package(s)`） |
+| `--yes`、沒有 TTY、CI 三種情況印出同樣的成功內容和符號。 | `PRODUCT.md`「Terminal UI design」 |
+
 **差異測試與契約對照**
 
 - 契約測試以 `spec/conformance/` 為準（在 `PRODUCT.md` 與 `ARCHITECTURE.md` 引用範圍內）。和 Oracle 的差異見「用語」。
 
 ### 安全審查
 
-只審這次改動新引入的問題；既有歷史問題記成 P3 交給人類。
+只審這次改動新引入的問題；改動前就存在的問題記成 P3、標 `Pre-existing`，交給人類。
 
 **本專案信任邊界與範圍**
 
@@ -265,6 +281,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 3. **第 2 輪（補丁限定複審）**：審查者依「範本 C」**僅審查 `<round1_head>..HEAD` 的修正 diff**，確認每一條 `fixed-now` 已解決且有回歸測試，且修正 diff 未引入新 P0／P1。
    - **禁止**對未改動程式碼開新的 P2。
    - **禁止**重啟已附具體證據的 `refuted`、`accepted-design` 或 `design-decision`。
+   - 實機驗證不受這個範圍限制：修正有新 commit 時，重新建置 binary，重跑這個 PR 附為證據的每一個實機步驟。
 4. **收斂或升級**：
    - 無未決 P0／P1 → 結論為 `APPROVED`，重跑完整 G1（修補 PR 看最終 head 的 CI `g1-gate`）後交給人類。
    - 仍有未決 P0／P1、修正 diff 引入新 P0／P1、或仍有爭議／`design-decision` → **立即停止，結論為 `ESCALATE_TO_HUMAN`，絕不開第 3 輪**。
@@ -278,6 +295,8 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 - 命中的可靠性項目與逐項結果。
 - G2 各輪摘要（各嚴重度數量、評估帳本、是否觸發 `ESCALATE_TO_HUMAN`）。
 - 未解決的 P3、動到判定規則檔案或放寬測試的改動、本次未驗證的範圍（依 Promoted 1 附失敗命令）。
+
+Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，要重新核准。
 
 人類核准後，照 `AGENTS.md`「Merging a PR」合併（`--match-head-commit` 用第 2 輪審過的 head）。
 
@@ -296,6 +315,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 - 落在 G0 Limits 裡的邊界不開 P0、P1、P2（P0 類缺陷不受 Limits 排除）。
 - 每條 P0–P2 必同時具備「Authority」（檔名與章節或條目）與「見證」（重播指令、失敗測試、或 file:line 契約違反路徑）；缺 Authority 而需人決定的標 design-decision，其餘缺要件者一律記 P3。
 - 安全審查只報信心 8 以上且有具體攻擊路徑的問題；罕見理論邊界記 P3。
+- 命名、可讀性和風格類的 P3 最多列 2 條；改動前就存在的問題標 `Pre-existing`。
 - 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4、Git 與 YAML 規則，以及 LESSONS.md。
 - 只輸出一張表（編號 | 嚴重度 | 類別 | 位置 | Authority | 見證 | 最小修正 | 信心分數）和結論（APPROVED / CHANGES_REQUESTED）。
 ```
