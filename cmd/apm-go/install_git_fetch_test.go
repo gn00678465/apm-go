@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 func gitFetchProject(t *testing.T, deps string) {
@@ -475,5 +478,26 @@ func TestUpdate_GitPackageRefetchedWhenHostChanges(t *testing.T) {
 	}
 	if entry := subdirLockEntry(t, wd, "o/a"); entry.Host != "gitlab.com" || entry.ResolvedCommit != second {
 		t.Errorf("lock records o/a at host %q commit %s, want host gitlab.com commit %s", entry.Host, entry.ResolvedCommit, second)
+	}
+}
+
+func TestRemoteChangeLoader_Changed(t *testing.T) {
+	locked := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "o/a", Host: "github.com"}}}
+	locked.Reindex()
+	for _, tt := range []struct {
+		name string
+		lock *lockfile.Lockfile
+		ref  manifest.DependencyReference
+		want bool
+	}{
+		{"no lock", nil, manifest.DependencyReference{RepoURL: "o/a", Host: "gitlab.com"}, false},
+		{"not in the lock", locked, manifest.DependencyReference{RepoURL: "o/b", Host: "gitlab.com"}, false},
+		{"the same remote", locked, manifest.DependencyReference{RepoURL: "o/a", Host: "github.com"}, false},
+		{"another host", locked, manifest.DependencyReference{RepoURL: "o/a", Host: "gitlab.com"}, true},
+		{"through a registry proxy", locked, manifest.DependencyReference{RepoURL: "o/a", Host: "art.example", ArtifactoryPrefix: "artifactory/github"}, false},
+	} {
+		if got := (remoteChangeLoader{lock: tt.lock}).changed(&tt.ref); got != tt.want {
+			t.Errorf("%s: changed = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }

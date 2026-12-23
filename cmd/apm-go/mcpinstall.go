@@ -69,13 +69,6 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return withUsageError(err)
 	}
-	// A registry the user chose, by --registry or MCP_REGISTRY_URL, that is
-	// this machine or a private network gets the Oracle's warning, whatever
-	// the server (install/mcp/registry.py:197-217, commands/install.py:751).
-	if host, local := mcpregistry.LocalHost(effectiveRegistryURL(opts)); local {
-		ux.Warn(os.Stdout, "--registry host '%s' is loopback/private/link-local; only registry-resolved installs will reach it. Confirm this is intentional (local dev / private mirror).", host)
-	}
-
 	data, err := os.ReadFile("apm.yml")
 	if err != nil {
 		switch {
@@ -89,17 +82,19 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return fmt.Errorf("parse apm.yml: %w", err)
 	}
-	m, _, err := manifest.ParseManifest(node)
+	m, manifestDiags, err := manifest.ParseManifestQuietly(node)
 	if err != nil {
 		return fmt.Errorf("validate apm.yml: %w", err)
 	}
 	chosen := resolveInstallTargets(opts.TargetFlag, m.Target)
 	if len(chosen.ambiguous) > 0 {
+		manifest.PrintWarnings(manifestDiags)
 		return errMultipleHarnesses(chosen.ambiguous, true)
 	}
 	// A project with no target refuses before apm.yml is written, as the
 	// Oracle's harness check does (issue #123 item c57-3).
 	if len(chosen.targets) == 0 {
+		manifest.PrintWarnings(manifestDiags)
 		for _, d := range chosen.diags {
 			ux.Error(os.Stderr, "%s", d)
 		}
@@ -121,6 +116,10 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	status, err := upsertMCPEntry(node, opts.section(), opts.Name, entryNode, opts.Force, confirm)
 	if err != nil {
 		return err
+	}
+	manifest.PrintWarnings(manifestDiags)
+	if host, local := mcpregistry.LocalHost(effectiveRegistryURL(opts)); local {
+		ux.Warn(os.Stdout, "--registry host '%s' is loopback/private/link-local; only registry-resolved installs will reach it. Confirm this is intentional (local dev / private mirror).", host)
 	}
 	if status == "skipped" {
 		// The user declined the replacement: the operation is cancelled

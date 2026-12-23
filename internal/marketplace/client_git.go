@@ -172,17 +172,17 @@ func shallowCloneGit(ctx context.Context, remote, ref, dir string) error {
 	cmd := newCloneCmd(ctx, remote, "clone", "--depth", "1", "--branch", ref, "--", remote, dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return cloneError(err, out, remote, dir)
+		return cloneError(err, out, dir)
 	}
 	return nil
 }
 
-func cloneError(err error, output []byte, remote, dir string) error {
+func cloneError(err error, output []byte, dir string) error {
 	text := string(output)
 	for _, path := range []string{dir, filepath.ToSlash(dir)} {
 		text = strings.ReplaceAll(text, path, "a temporary directory")
 	}
-	reason := gitops.GitFailureReason(strings.ReplaceAll(text, remote, SafeSourceURL(remote)))
+	reason := gitops.GitFailureReason(text)
 	if reason == "" {
 		reason = err.Error()
 	}
@@ -197,12 +197,12 @@ func cloneAndCheckoutSHA(ctx context.Context, remote, ref, dir string) error {
 	cloneCmd := newCloneCmd(ctx, remote, "clone", "--", remote, dir)
 	out, err := cloneCmd.CombinedOutput()
 	if err != nil {
-		return cloneError(err, out, remote, dir)
+		return cloneError(err, out, dir)
 	}
 	checkoutCmd := newGitCmd(ctx, "-C", dir, "checkout", ref)
 	out, err = checkoutCmd.CombinedOutput()
 	if err != nil {
-		return cloneError(err, out, remote, dir)
+		return cloneError(err, out, dir)
 	}
 	return nil
 }

@@ -69,14 +69,14 @@ func (GitFetcher) Fetch(src Source, scratch string) (FetchResult, error) {
 	}
 	args = append(args, "--", remote, dir)
 	if _, err := runRemoteGit(remote, args...); err != nil {
-		return FetchResult{}, fmt.Errorf("clone %s: %w", remote, err)
+		return FetchResult{}, fmt.Errorf("clone %s: %w", gitops.SafeURL(remote), err)
 	}
 	commit, err := runLocalGit(dir, "rev-parse", "HEAD")
 	if err != nil {
-		return FetchResult{}, fmt.Errorf("read the commit of %s: %w", remote, err)
+		return FetchResult{}, fmt.Errorf("read the commit of %s: %w", gitops.SafeURL(remote), err)
 	}
 	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
-		return FetchResult{}, fmt.Errorf("remove .git from the clone of %s: %w", remote, err)
+		return FetchResult{}, fmt.Errorf("remove .git from the clone of %s: %w", gitops.SafeURL(remote), err)
 	}
 	tree, err := subtree(dir, src.Subpath)
 	if err != nil {
@@ -100,7 +100,7 @@ func (GitFetcher) Check(src Source) (string, error) {
 	}
 	out, err := runRemoteGit(remote, append([]string{"ls-remote", "--", remote}, wanted...)...)
 	if err != nil {
-		return "", fmt.Errorf("ls-remote %s: %w", remote, err)
+		return "", fmt.Errorf("ls-remote %s: %w", gitops.SafeURL(remote), err)
 	}
 	commits := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -114,7 +114,7 @@ func (GitFetcher) Check(src Source) (string, error) {
 			return commit, nil
 		}
 	}
-	return "", fmt.Errorf("ls-remote %s: no ref %s", remote, wanted[0])
+	return "", fmt.Errorf("ls-remote %s: no ref %s", gitops.SafeURL(remote), wanted[0])
 }
 
 func runRemoteGit(remote string, args ...string) (string, error) {

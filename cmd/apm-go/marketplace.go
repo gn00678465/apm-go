@@ -208,6 +208,9 @@ func marketplaceAddCmd() *cobra.Command {
 			}
 
 			w := cmd.OutOrStdout()
+			if src.HostIgnored != "" {
+				ux.Warn(cmd.ErrOrStderr(), "--host %q ignored: %s", host, src.HostIgnored)
+			}
 
 			// Mirrors upstream __init__.py:630-635: surface progress before
 			// the slow probe + fetch (5-30s for generic-git) so the user
@@ -354,21 +357,11 @@ func aliasSourceLabel(explicitName, effectiveName, manifestName string) string {
 	}
 }
 
-// displaySource renders src's Source column/bullet value for a
-// user-facing message: a KindLocal source's on-disk "file://" URI (ticket
-// 24) is shown as the plain filesystem path it names, matching apm-go's own
-// pre-ticket-24 display (a bare path was, until now, also what was stored).
-// The Oracle does the equivalent stripping in its own display_source/
-// local_path properties (models.py:267-296) before ever printing a source
-// to the user, for the same reason: the "file://" scheme is a storage
-// detail, not something a user who typed a bare local path should see
-// echoed back. Every other Kind is unchanged from apm-go's existing
-// behaviour (the raw URL), which this ticket does not touch.
 func displaySource(src *marketplace.MarketplaceSource) string {
 	if src.Kind() == marketplace.KindLocal {
 		return marketplace.LocalFilesystemPath(src.URL)
 	}
-	return src.URL
+	return marketplace.SafeSourceURL(src.URL)
 }
 
 const marketplaceAddRetryHint = "Check the source, then run 'apm-go marketplace add' again."
@@ -379,7 +372,7 @@ func marketplaceAddFetchError(name string, src *marketplace.MarketplaceSource, e
 	var rejected *marketplace.RewriteRejectedError
 	switch {
 	case errors.As(err, &unreachable):
-		reason = fmt.Sprintf("cannot reach %s: %s", marketplace.SafeSourceURL(displaySource(src)), unreachable.Reason)
+		reason = fmt.Sprintf("cannot reach %s: %s", displaySource(src), unreachable.Reason)
 	case errors.As(err, &rejected):
 		reason, hint = rejected.Reason, "Correct the matching Git configuration, then run 'apm-go marketplace add' again."
 	case src.Kind() == marketplace.KindLocal && strings.Contains(reason, "no marketplace manifest found under"):

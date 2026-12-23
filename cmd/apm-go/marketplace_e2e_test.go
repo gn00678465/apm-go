@@ -581,11 +581,18 @@ func TestMarketplaceAdd_ValidHostStillSucceeds(t *testing.T) {
 	dir := writeLocalManifestDir(t, `{"name": "acme-tools"}`)
 
 	// Act
-	_, err := runMarketplaceCmd(t, "add", dir, "--host", "example.com")
+	out, err := runMarketplaceCmd(t, "add", dir, "--host", "example.com")
 
 	// Assert
 	if err != nil {
 		t.Fatalf("marketplace add with a valid --host returned error: %v", err)
+	}
+	if !strings.Contains(out, ` ! --host "example.com" ignored: `) {
+		t.Errorf("marketplace add of a local directory printed no warning about --host:\n%s", out)
+	}
+	other := writeLocalManifestDir(t, `{"name": "other-tools"}`)
+	if out, err := runMarketplaceCmd(t, "add", other); err != nil || strings.Contains(out, "--host") {
+		t.Errorf("marketplace add without --host: %v\n%s", err, out)
 	}
 	if src, _ := marketplace.FindByName("acme-tools"); src == nil {
 		t.Fatal("FindByName(acme-tools) = nil, want the source registered despite the (ignored) valid --host")

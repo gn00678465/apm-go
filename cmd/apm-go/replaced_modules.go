@@ -163,31 +163,72 @@ func (r *replacedModules) dropStore() {
 }
 
 func recoverStoppedUpdate(lock *lockfile.Lockfile) error {
-	entries, err := os.ReadDir("apm_modules")
-	if os.IsNotExist(err) {
-		return nil
-	}
+	stores, err := leftStores()
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if !e.IsDir() || !isModulesScratch(e.Name()) {
-			continue
-		}
-		left := &replacedModules{store: filepath.Join("apm_modules", e.Name())}
-		if strings.HasPrefix(e.Name(), updateBackupPrefix) && !strings.HasSuffix(e.Name(), updateBackupDone) {
-			for _, step := range slices.Backward(leftSteps(left.store)) {
-				if err := step.recover(lock); err != nil {
-					return fmt.Errorf("restore %s, which a stopped update replaced: %w", filepath.ToSlash(step.dir), err)
-				}
+	for _, store := range stores {
+		for _, step := range slices.Backward(leftSteps(store)) {
+			if err := step.recover(lock); err != nil {
+				return fmt.Errorf("restore %s, which a stopped update replaced: %w", filepath.ToSlash(step.dir), err)
 			}
 		}
-		left.dropStore()
+		(&replacedModules{store: store}).dropStore()
 	}
 	return nil
 }
 
+func leftStores() ([]string, error) {
+	entries, err := os.ReadDir("apm_modules")
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var stores []string
+	for _, e := range entries {
+		if e.IsDir() && isModulesScratch(e.Name()) {
+			stores = append(stores, filepath.Join("apm_modules", e.Name()))
+		}
+	}
+	return stores, nil
+}
+
+type leftModules struct {
+	stores []string
+	undone []moduleStep
+}
+
+func leftByStoppedUpdate(lock *lockfile.Lockfile) (left leftModules, err error) {
+	if left.stores, err = leftStores(); err != nil {
+		return leftModules{}, err
+	}
+	for _, store := range left.stores {
+		for _, step := range slices.Backward(leftSteps(store)) {
+			if step.undoes(left.at(step.dir), lock) {
+				left.undone = append(left.undone, step)
+			}
+		}
+	}
+	return left, nil
+}
+
+func (l leftModules) at(dir string) string {
+	for _, step := range slices.Backward(l.undone) {
+		rel, err := filepath.Rel(step.dir, dir)
+		switch {
+		case err != nil || !filepath.IsLocal(rel):
+		case step.replaced:
+			return filepath.Join(step.content(), rel)
+		default:
+			return ""
+		}
+	}
+	return dir
+}
+
 func leftSteps(store string) []moduleStep {
+	if name := filepath.Base(store); !strings.HasPrefix(name, updateBackupPrefix) || strings.HasSuffix(name, updateBackupDone) {
+		return nil
+	}
 	var steps []moduleStep
 	for n := 0; ; n++ {
 		entry := filepath.Join(store, strconv.Itoa(n))
@@ -208,19 +249,23 @@ func leftSteps(store string) []moduleStep {
 	}
 }
 
-func (s moduleStep) recover(lock *lockfile.Lockfile) error {
+func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) bool {
 	locked := lockedAt(lock, s.dir)
-	if locked != nil && (locked.Source == "local" || holdsLocked(s.dir, locked)) {
-		return nil
+	if locked != nil && (locked.Source == "local" || current != "" && holdsLocked(current, locked)) {
+		return false
 	}
-	if !s.replaced {
-		return s.undo()
-	}
-	if locked == nil || !backsUpLocked(s.content(), locked) {
+	return !s.replaced || locked != nil && backsUpLocked(s.content(), locked)
+}
+
+func (s moduleStep) recover(lock *lockfile.Lockfile) error {
+	if !s.undoes(s.dir, lock) {
 		return nil
 	}
 	if err := s.undo(); err != nil {
 		return err
+	}
+	if !s.replaced {
+		return nil
 	}
 	ux.Info(os.Stdout, "Restored %s, which a stopped update had replaced", filepath.ToSlash(s.dir))
 	return nil

@@ -59,7 +59,7 @@ func (gitRefLister) ListRefs(source string) ([]semver.TagInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	safeURL := gitops.SanitizeGitOutput(cloneURL)
+	safeURL := gitops.SafeURL(cloneURL)
 
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
 		return nil, err

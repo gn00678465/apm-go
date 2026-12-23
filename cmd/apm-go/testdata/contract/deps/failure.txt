@@ -4,7 +4,6 @@ basis: 決定 4A（2026-12-23）：群組指令沒帶子指令時結束碼 2，h
 -- stdout --
 -- stderr --
 Usage:
-  apm-go deps [flags]
   apm-go deps [command]
 
 Available Commands:

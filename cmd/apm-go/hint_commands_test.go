@@ -109,7 +109,11 @@ func TestDocs_HintedCommandsWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			res := mustRunChild(t, project, home, nil, r.command...)
-			checkKnown(t, "DOC-2b: apm-go "+strings.Join(r.command, " "), fmt.Sprintf("exit %d", res.code), r.want, r.known)
+			got := fmt.Sprintf("exit %d", res.code)
+			if res.code != 0 {
+				got += "\n" + res.text()
+			}
+			checkKnown(t, "DOC-2b: apm-go "+strings.Join(r.command, " "), got, r.want, r.known)
 			if r.known == nil && !strings.Contains(res.text(), r.shows) {
 				t.Errorf("DOC-2b: apm-go %s does not show %q", strings.Join(r.command, " "), r.shows)
 			}

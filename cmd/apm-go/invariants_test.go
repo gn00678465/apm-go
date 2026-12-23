@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -52,6 +51,15 @@ const invariantGitDeps = `    - o/branch
       ref: ^1.0.0
 `
 
+func mustFixtureGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := fixtureGit(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func invariantGitProject(t *testing.T) (commits map[string]string) {
 	t.Helper()
 	gitFetchProject(t, invariantGitDeps)
@@ -69,8 +77,8 @@ func invariantGitProject(t *testing.T) (commits map[string]string) {
 		}),
 	}
 	for _, repo := range []string{"o/annotated", "o/annotatedrange", "o/monotag", "o/file"} {
-		gitCmd(t, repo, "tag", "-a", "v1.0.0", "-m", "release")
-		if kind := gitCmd(t, repo, "cat-file", "-t", "v1.0.0"); kind != "tag" {
+		mustFixtureGit(t, repo, "tag", "-a", "v1.0.0", "-m", "release")
+		if kind := mustFixtureGit(t, repo, "cat-file", "-t", "v1.0.0"); kind != "tag" {
 			t.Fatalf("v1.0.0 of %s is a %s, want an annotated tag", repo, kind)
 		}
 	}
@@ -117,7 +125,7 @@ func TestInvariant_LockedCommitIsACommit(t *testing.T) {
 		for key, commit := range commits {
 			got := gitFetchLockedCommit(t, key)
 			repo := strings.Join(strings.Split(key, "/")[:2], "/")
-			if kind := gitCmd(t, repo, "cat-file", "-t", got); kind != "commit" || got != commit {
+			if kind := mustFixtureGit(t, repo, "cat-file", "-t", got); kind != "commit" || got != commit {
 				t.Errorf("%s records %s for %s, a %s; want the commit %s", name, got, key, kind, commit)
 			}
 		}
@@ -191,14 +199,12 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 		return map[string]string{name + "/apm.yml": "name: " + name + "\nversion: 1.0.0\n",
 			name + "/.apm/agents/" + name + ".agent.md": summaryAgentFile(name, name)}
 	}
-	failures := map[string]func(project string) error{
-		"the package is missing": func(project string) error { return os.RemoveAll(filepath.Join(project, "pkg")) },
-		"the package has no apm.yml": func(project string) error {
-			return os.Remove(filepath.Join(project, "pkg", "apm.yml"))
-		},
+	failures := map[string]struct{ removed, reason string }{
+		"the package is missing":     {"pkg", "Local package path does not exist: ./pkg"},
+		"the package has no apm.yml": {"pkg/apm.yml", "Local package is not a valid APM package (no apm.yml, SKILL.md, or plugin.json): ./pkg"},
 	}
 	commands := map[string][]string{"install": {"install"}, "update": {"update"}, "update dry run": {"update", "--dry-run"}, "frozen install": {"install", "--frozen"}}
-	for failure, breakPackage := range failures {
+	for failure, broken := range failures {
 		for command, args := range commands {
 			t.Run(command+"/"+failure, func(t *testing.T) {
 				t.Parallel()
@@ -222,12 +228,27 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if err := breakPackage(project); err != nil {
+				if err := os.RemoveAll(filepath.Join(project, filepath.FromSlash(broken.removed))); err != nil {
+					t.Fatal(err)
+				}
+				before, err := readTree(project, "apm_modules")
+				if err != nil {
 					t.Fatal(err)
 				}
 				res := mustRunChild(t, project, home, nil, args...)
-				got := fmt.Sprintf("exit %d, _local: %s", res.code, localCopies(project))
-				checkKnown(t, command+" when "+failure, got, "exit 1, _local: old", nil)
+				after, err := readTree(project, "apm_modules")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasSuffix(res.text(), ": "+broken.reason+"\n") {
+					t.Errorf("%s when %s does not end with the reason %q\n%s", command, failure, broken.reason, res.text())
+				}
+				copied := map[string]string{}
+				for rel, content := range files {
+					copied["apm_modules/_local/"+rel] = content
+				}
+				got := fmt.Sprintf("exit %d\n%s", res.code, diffTrees(after, before)+changedLeftovers(after, before, copied))
+				checkKnown(t, command+" when "+failure, got, "exit 1\n", nil)
 			})
 		}
 	}
@@ -264,7 +285,8 @@ func TestInvariant_FrozenMismatchKeepsFetchedSources(t *testing.T) {
 
 func depsListPackages(t *testing.T, project string) string {
 	t.Helper()
-	rows, orphans, _ := resolveScopeDeps(io.Discard, project, false)
+	var printed strings.Builder
+	rows, orphans, ok := resolveScopeDeps(&printed, project, false)
 	var names []string
 	for _, r := range rows {
 		names = append(names, r.name)
@@ -272,6 +294,12 @@ func depsListPackages(t *testing.T, project string) string {
 	slices.Sort(names)
 	if len(orphans) > 0 {
 		names = append(names, fmt.Sprintf("orphans %q", orphans))
+	}
+	if !ok {
+		names = append(names, "no packages directory")
+	}
+	if printed.Len() > 0 {
+		names = append(names, strings.TrimSpace(printed.String()))
 	}
 	return strings.Join(names, " ")
 }
@@ -335,8 +363,8 @@ func TestInvariant_DepsListLeavesOutWhatIsNoPackage(t *testing.T) {
 	} {
 		writeTestFile(t, filepath.Join(project, filepath.FromSlash(rel)), content)
 	}
-	if got := depsListPackages(t, project); got != "acme/x" {
-		t.Errorf("deps list names %q, want acme/x alone: a package with no version and one inside another package are not listed", got)
+	if got := depsListPackages(t, project); got != "acme/x ! Failed to inspect package acme/invalid. Check its package files and rerun." {
+		t.Errorf("deps list names %q, want acme/x alone and a warning for acme/invalid: a package with no version and one inside another package are not listed", got)
 	}
 }
 
@@ -370,7 +398,7 @@ func TestInvariant_DepsJudgesNestingByPackagesAlone(t *testing.T) {
 			list: "acme/.apm acme/foo", tree: "dot@1.0.0 foo@1.0.0"},
 		{name: "a declared package with no version", declared: "    - acme/.apm\n    - acme/foo\n",
 			modules: map[string]string{"acme/.apm/apm.yml": "name: dot\n", "acme/foo/apm.yml": valid("foo")},
-			list:    "acme/foo", tree: "dot@unknown foo@1.0.0"},
+			list:    "acme/foo ! Failed to inspect package acme/.apm. Check its package files and rerun.", tree: "dot@unknown foo@1.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			project := t.TempDir()

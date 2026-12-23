@@ -236,8 +236,8 @@ func ownRaces(log string) []string {
 
 func (b *contractBox) takeEvents(path string) []ux.OutputEvent {
 	b.t.Helper()
-	if data, err := os.ReadFile(filepath.Join(b.ctl, "network")); err == nil {
-		b.t.Fatalf("the command tried to reach the network: %s", data)
+	if data, err := os.ReadFile(filepath.Join(b.ctl, "network")); !errors.Is(err, fs.ErrNotExist) {
+		b.t.Fatalf("the command tried to reach the network: %s (%v)", data, err)
 	}
 	f, err := os.Open(path)
 	if err != nil {

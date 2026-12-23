@@ -41,7 +41,7 @@ func latestCommit(url, ref string, insecureHTTP bool) (string, error) {
 	if ref != "" {
 		wanted = []string{"refs/heads/" + ref, "refs/tags/" + ref + "^{}", "refs/tags/" + ref}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), latestCommitTimeout)
+	ctx, cancel := context.WithTimeout(gitContext(), latestCommitTimeout)
 	defer cancel()
 	hardened := cloneCommandFor(url, insecureHTTP, append([]string{"ls-remote", "--", url}, wanted...)...)
 	cmd := exec.CommandContext(ctx, hardened.Args[0], hardened.Args[1:]...)
@@ -52,12 +52,12 @@ func latestCommit(url, ref string, insecureHTTP bool) (string, error) {
 		reason := err.Error()
 		var exit *exec.ExitError
 		switch {
-		case ctx.Err() != nil:
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			reason = fmt.Sprintf("git ls-remote timed out after %s", latestCommitTimeout)
 		case errors.As(err, &exit) && GitFailureReason(string(exit.Stderr)) != "":
 			reason = GitFailureReason(string(exit.Stderr))
 		}
-		return "", fmt.Errorf("cannot check %s for a newer commit: %s", SanitizeGitOutput(url), reason)
+		return "", fmt.Errorf("cannot check %s for a newer commit: %s", SafeURL(url), reason)
 	}
 	commits := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -71,7 +71,7 @@ func latestCommit(url, ref string, insecureHTTP bool) (string, error) {
 		}
 	}
 	if ref == "" {
-		return "", fmt.Errorf("cannot check %s for a newer commit: the remote has no HEAD", SanitizeGitOutput(url))
+		return "", fmt.Errorf("cannot check %s for a newer commit: the remote has no HEAD", SafeURL(url))
 	}
-	return "", fmt.Errorf("cannot check %s for a newer commit: the remote has no branch or tag %q", SanitizeGitOutput(url), ref)
+	return "", fmt.Errorf("cannot check %s for a newer commit: the remote has no branch or tag %q", SafeURL(url), ref)
 }

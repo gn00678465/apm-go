@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,47 @@ func TestLatestPin_FailureKeepsTheCheckout(t *testing.T) {
 				t.Errorf("checkout at %s (%v), want it kept at %s", head, err, first)
 			}
 		})
+	}
+}
+
+func TestPin_AnotherCheckoutIsJudgedAndTaken(t *testing.T) {
+	loader, ref, remote, first := latestProject(t)
+	loadHead(t, loader, ref, "main")
+	installed, copied := filepath.Join("apm_modules", "r"), filepath.Join("scratch", "r")
+	load := func(pin Pin) (head string, taken int, err error) {
+		if err := os.RemoveAll("scratch"); err != nil {
+			t.Fatal(err)
+		}
+		scratch := &RealPackageLoader{ModulesDir: "scratch"}
+		pin.Commit, pin.Latest, pin.Checkout = first, true, installed
+		take := pin.Take
+		pin.Take = func() error {
+			taken++
+			if take != nil {
+				return take()
+			}
+			return os.CopyFS(copied, os.DirFS(installed))
+		}
+		scratch.PinCheckout("r", pin)
+		if _, err = scratch.LoadPackage(ref, "main"); err != nil {
+			return "", taken, err
+		}
+		head, err = ResolveCommit(copied)
+		return head, taken, err
+	}
+	if head, taken, err := load(Pin{}); head != first || taken != 1 || err != nil {
+		t.Errorf("a checkout at the remote's commit: at %s, taken %d times, %v; want %s taken once", head, taken, err, first)
+	}
+	refused := errors.New("no room")
+	if _, _, err := load(Pin{Take: func() error { return refused }}); !errors.Is(err, refused) {
+		t.Errorf("error = %v, want that of the copy", err)
+	}
+	second := commitTo(t, remote, "two")
+	if head, taken, err := load(Pin{}); head != second || taken != 0 || err != nil {
+		t.Errorf("a checkout behind the remote: at %s, taken %d times, %v; want a clone at %s", head, taken, err, second)
+	}
+	if head, err := ResolveCommit(installed); head != first || err != nil {
+		t.Errorf("the checkout that was judged is at %s (%v), want it left at %s", head, err, first)
 	}
 }
 

@@ -79,7 +79,7 @@ func TestMarketplaceAdd_GitFailureIsOneLine(t *testing.T) {
 			"cannot reach " + remote + ": unable to access '" + remote + "/': Could not resolve host: example.invalid"},
 		{"a query in the source", remote + "?token=s3cret",
 			"Cloning into '{dir}'...\nfatal: unable to access '" + remote + "?token=s3cret/': Could not resolve host: example.invalid\n",
-			"cannot reach " + remote + ": unable to access '" + remote + "/': Could not resolve host: example.invalid"},
+			"cannot reach " + remote + ": unable to access '" + remote + "': Could not resolve host: example.invalid"},
 		{"a ref the remote does not have", remote + "#nope",
 			"Cloning into '{dir}'...\nwarning: Could not find remote branch nope to clone.\nfatal: Remote branch nope not found in upstream origin\n",
 			"cannot reach " + remote + ": Remote branch nope not found in upstream origin"},

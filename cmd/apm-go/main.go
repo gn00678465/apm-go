@@ -4,9 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
@@ -52,6 +57,7 @@ func buildRootCmdWith(gd globalDeps) *cobra.Command {
 }
 
 func renderRootError(cmd *cobra.Command, err error) int {
+	reason := gitops.SanitizeMessage(err.Error())
 	switch {
 	case isSilentExit(err):
 	case isUsageError(err):
@@ -60,24 +66,40 @@ func renderRootError(cmd *cobra.Command, err error) int {
 			cmd = ec.cmd
 		}
 		cmd.InitDefaultHelpFlag()
-		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), err)
+		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), onOneLine(reason))
 	case jsonRequested(cmd):
 		ux.SetConsoleStderr(true)
 		defer ux.SetConsoleStderr(false)
-		if werr := emitJSONFailure(os.Stdout, cmd, err); werr != nil {
-			err = errors.Join(err, werr)
+		if werr := emitJSONFailure(os.Stdout, cmd, reason); werr != nil {
+			reason += "\n" + werr.Error()
 		}
-		ux.Error(os.Stderr, "%s", err)
+		ux.Error(os.Stderr, "%s", reason)
 	case isStderrError(err):
-		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %s\n", reason)
 	default:
-		ux.Error(os.Stderr, "%s", err)
+		ux.Error(os.Stderr, "%s", reason)
 	}
 	return exitCodeOf(err)
 }
 
+func onOneLine(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 || unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
+			quoted := strconv.Quote(s[:n])
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
+}
+
 func main() {
 	ux.Init()
+	ux.SetTextFilter(gitops.SanitizeMessage)
 	root := buildRootCmd()
 	cmd, err := executeRoot(root, os.Args[1:])
 	if err != nil {

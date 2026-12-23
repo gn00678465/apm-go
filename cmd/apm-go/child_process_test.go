@@ -22,6 +22,7 @@ const (
 	childLocalRemotes = "local-remotes"
 	childContract     = "contract"
 	childStopEnv      = "APM_GO_TEST_STOP_AT"
+	childAsShipped    = "as-shipped"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -45,8 +46,10 @@ func runAsAPM() {
 			}
 			return loader
 		}
+		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
 	case childContract:
 		setUpContractChild()
+	case childAsShipped:
 	default:
 		panic(childProcessEnv + "=" + mode)
 	}

@@ -119,6 +119,25 @@ func (p *dryRunProject) updateChangesNothing(args ...string) {
 	}
 }
 
+func (p *dryRunProject) agreesWithUpdate() {
+	p.t.Helper()
+	res := p.run("update", "--dry-run")
+	if res.code != 0 || res.stderr != "" {
+		p.t.Fatalf("update --dry-run exit = %d\n%s", res.code, res.text())
+	}
+	if res.stdout == dryRunUpToDate {
+		p.updateChangesNothing()
+		return
+	}
+	before := contentsOf(p.state())
+	if real := p.run("update"); real.code != 0 {
+		p.t.Fatalf("update exit = %d\n%s", real.code, real.text())
+	}
+	if maps.Equal(before, contentsOf(p.state())) {
+		p.t.Errorf("update changed nothing, but update --dry-run printed:\n%s", res.stdout)
+	}
+}
+
 func contentsOf(state map[string]string) map[string]string {
 	out := map[string]string{}
 	for path, entry := range state {

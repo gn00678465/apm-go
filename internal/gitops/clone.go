@@ -46,6 +46,8 @@ type Pin struct {
 	Refetch     bool
 	Head        string
 	Latest      bool
+	Checkout    string
+	Take        func() error
 }
 
 func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
@@ -115,11 +117,20 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return nil, err
 	}
 
-	if info, statErr := os.Stat(installDir); statErr == nil && info.IsDir() {
-		pin := r.pins[path.Clean(ref.ModuleDir())]
-		reusable := Reusable(installDir, ref, resolvedRef, pin)
+	pin := r.pins[path.Clean(ref.ModuleDir())]
+	checkout := installDir
+	if pin.Checkout != "" {
+		checkout = pin.Checkout
+	}
+	if info, statErr := os.Stat(checkout); statErr == nil && info.IsDir() {
+		reusable := Reusable(checkout, ref, resolvedRef, pin)
 		if reusable && pin.Latest && !IsCommitRef(resolvedRef) {
-			if reusable, err = r.atLatest(installDir, ref, resolvedRef); err != nil {
+			if reusable, err = r.atLatest(checkout, ref, resolvedRef); err != nil {
+				return nil, err
+			}
+		}
+		if reusable && pin.Take != nil {
+			if err := pin.Take(); err != nil {
 				return nil, err
 			}
 		}
@@ -152,7 +163,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	return parseModuleManifest(installDir)
@@ -171,7 +182,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, repo, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	commit, err := ResolveCommit(tmpClone)
@@ -220,7 +231,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRe
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 	commit, err := ResolveCommit(tmpClone)
 	if err != nil {
@@ -373,6 +384,7 @@ func resolveRefLocally(repoDir, ref string) (string, error) {
 func worktreeClean(repoDir string) bool {
 	cmd := gitCommand("status", "--porcelain", "--ignored")
 	cmd.Dir = repoDir
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
 		return false

@@ -39,11 +39,6 @@ func Sparkle(w io.Writer, format string, a ...any) {
 	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
-// Gear prints a success record for a preparation/configuration step.
-func Gear(w io.Writer, format string, a ...any) {
-	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
-}
-
 // Check prints a success record for a completed check.
 func Check(w io.Writer, format string, a ...any) {
 	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
@@ -88,7 +83,7 @@ func SetConsoleStderr(on bool) { consoleStderr = on }
 // already a complete table or message row. Routed through lipgloss.Fprintln
 // like every other printer so the per-writer colour/TTY policy still applies.
 func Plain(w io.Writer, format string, a ...any) {
-	emit(OutputPlain, w, fmt.Sprintf(format, a...))
+	emit(OutputPlain, w, clean(fmt.Sprintf(format, a...)))
 }
 
 // printLine renders "<symbol><message>" with the symbol centered in a
@@ -113,7 +108,7 @@ func printLine(kind OutputKind, w io.Writer, style lipgloss.Style, symbol, forma
 // rendering to a string keeps the styling, which a non-TTY buffer written
 // through lipgloss.Fprintln would strip.
 func symbolLine(style lipgloss.Style, symbol, format string, a ...any) string {
-	msg := fmt.Sprintf(format, a...)
+	msg := clean(fmt.Sprintf(format, a...))
 	symStyle := style.Bold(true).AlignHorizontal(lipgloss.Center).Width(3)
 	return symStyle.Render(symbol) + style.Render(msg)
 }
@@ -177,6 +172,21 @@ const (
 )
 
 var outputRecorder func(OutputEvent)
+
+var textFilter func(string) string
+
+func SetTextFilter(filter func(string) string) (restore func()) {
+	prev := textFilter
+	textFilter = filter
+	return func() { textFilter = prev }
+}
+
+func clean(text string) string {
+	if textFilter == nil {
+		return text
+	}
+	return textFilter(text)
+}
 
 func emit(kind OutputKind, w io.Writer, text string) {
 	lipgloss.Fprintln(w, text)

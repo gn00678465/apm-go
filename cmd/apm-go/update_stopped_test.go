@@ -298,3 +298,124 @@ func TestStoppedUninstall_CopyIsNoPackage(t *testing.T) {
 		t.Errorf("install left %q", left)
 	}
 }
+
+func (p *restoreProject) dryRunText() string {
+	p.t.Helper()
+	before := p.state()
+	res := p.run("update", "--dry-run")
+	p.sameState("update --dry-run", before)
+	return res.text()
+}
+
+func (p *restoreProject) removeRow() string {
+	p.t.Helper()
+	rel, err := filepath.Rel(p.dir, p.scratch()[0])
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return " - " + filepath.ToSlash(rel) + " (left by a command that was stopped)"
+}
+
+func TestStoppedUpdate_DryRunSaysWhatUpdateDoes(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"fetch", "apm.lock.yaml"} {
+		t.Run("the sources moved/"+at, func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newStoppedProject(t)
+			p.stopUpdate(at)
+			var rows []string
+			keys := []string{"acme/mono/prompts/p.prompt.md", "acme/mono/skills/x", "acme/other", "acme/remote"}
+			for _, repo := range keys {
+				name := strings.Join(strings.Split(repo, "/")[:2], "/")
+				shown := repo
+				if name != "acme/other" {
+					shown += "#main"
+				}
+				rows = append(rows, movedRow(shown, p.first[name], gitCmd(t, filepath.Join(p.dir, filepath.FromSlash(name)), "rev-parse", "HEAD")))
+			}
+			got := p.dryRunText()
+			for _, row := range rows {
+				if !strings.Contains(got, row+"\n") {
+					t.Errorf("update --dry-run has no row %q:\n%s", row, got)
+				}
+			}
+			out := p.succeeds("update")
+			for _, key := range keys {
+				repo := filepath.Join(p.dir, filepath.FromSlash(strings.Join(strings.Split(key, "/")[:2], "/")))
+				if got, want := subdirLockEntry(t, p.dir, key).ResolvedCommit, gitCmd(t, repo, "rev-parse", "HEAD"); got != want {
+					t.Errorf("update locks %s at %s, want %s\n%s", key, got, want, out)
+				}
+			}
+			for _, repo := range []string{"acme/other", "acme/remote"} {
+				if got, want := p.head(repo), gitCmd(t, filepath.Join(p.dir, filepath.FromSlash(repo)), "rev-parse", "HEAD"); got != want {
+					t.Errorf("update left %s at %s, want %s", repo, got, want)
+				}
+			}
+			if got := p.dryRunText(); got != dryRunUpToDate {
+				t.Errorf("update --dry-run after the update:\n%s", got)
+			}
+		})
+	}
+	back := func(p *restoreProject) {
+		for _, repo := range []string{"acme/remote", "acme/other", "acme/mono"} {
+			gitCmd(p.t, filepath.Join(p.dir, filepath.FromSlash(repo)), "reset", "--hard", p.first[repo])
+		}
+	}
+	rewritten := func(dir string) string { return " ~ apm_modules/" + dir + " (would be rewritten)" }
+	for _, tc := range []struct {
+		name  string
+		spoil func(p *restoreProject)
+		rows  []string
+	}{
+		{"the sources moved back", back,
+			[]string{rewritten("acme/mono/skills/x"), rewritten("acme/other"), rewritten("acme/remote")}},
+		{"a directory is gone", func(p *restoreProject) {
+			back(p)
+			p.remove(filepath.Join(p.dir, "apm_modules", "acme", "other"))
+		}, []string{rewritten("acme/mono/skills/x"), rewritten("acme/other"), rewritten("acme/remote")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newStoppedProject(t)
+			lock := p.file("apm.lock.yaml")
+			p.stopUpdate("fetch")
+			tc.spoil(p)
+			if got, want := p.dryRunText(), dryRunPlan(append([]string{p.removeRow()}, tc.rows...)...); got != want {
+				t.Errorf("update --dry-run:\n%s\nwant:\n%s", got, want)
+			}
+			p.succeeds("update")
+			if got := p.file("apm.lock.yaml"); got != lock || len(p.scratch()) > 0 {
+				t.Errorf("update left %q and the lock\n%s\nwant no backup and the lock\n%s", p.scratch(), got, lock)
+			}
+			if got := p.dryRunText(); got != dryRunUpToDate {
+				t.Errorf("update --dry-run after the update:\n%s", got)
+			}
+		})
+	}
+	t.Run("only a backup that was being removed", func(t *testing.T) {
+		t.Parallel()
+		p := newRestoreProject(t)
+		p.write(map[string]string{"apm_modules/" + updateBackupPrefix + "1" + updateBackupDone + "/0/replaced": "acme/other\n"})
+		if got, want := p.dryRunText(), dryRunPlan(p.removeRow()); got != want {
+			t.Errorf("update --dry-run:\n%s\nwant:\n%s", got, want)
+		}
+		p.succeeds("update")
+		if len(p.scratch()) > 0 {
+			t.Errorf("update left %q", p.scratch())
+		}
+	})
+	t.Run("the remote is gone", func(t *testing.T) {
+		t.Parallel()
+		p, _, _ := newStoppedProject(t)
+		p.stopUpdate("fetch")
+		p.remove(filepath.Join(p.dir, "apm_modules", "acme", "remote"))
+		p.hideRemote("acme/remote")
+		const reason = "loading package acme/remote: cannot check acme/remote for a newer commit: 'acme/remote' does not appear to be a git repository\n"
+		if got := p.dryRunText(); got != " x update --dry-run: "+reason {
+			t.Errorf("update --dry-run:\n%s", got)
+		}
+		if res := p.run("update"); res.code != 1 || !strings.HasSuffix(res.text(), " x update: "+reason) {
+			t.Errorf("update: exit %d\n%s", res.code, res.text())
+		}
+	})
+}

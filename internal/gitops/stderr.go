@@ -73,7 +73,7 @@ func TranslateGitStderr(stderr string, exitCode int, operation, remote string) T
 		Kind:    kind,
 		Summary: gitErrorSummary(kind, operation, exitCode),
 		Hint:    gitErrorHint(kind, operation, remote),
-		Raw:     truncateRaw(stderr),
+		Raw:     truncateRaw(SanitizeGitOutput(stderr)),
 	}
 }
 
@@ -134,7 +134,7 @@ func gitErrorHint(kind GitErrorKind, operation, remote string) string {
 	case GitErrorNotFound:
 		label := "the remote"
 		if remote != "" {
-			label = "'" + remote + "'"
+			label = "'" + SafeURL(remote) + "'"
 		}
 		return fmt.Sprintf("Verify the remote %s exists and the ref is spelled correctly.", label)
 	case GitErrorTimeout:
