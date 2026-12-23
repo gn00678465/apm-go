@@ -257,6 +257,7 @@ added added/global-list-json-failure
 added added/global-list-json-usage
 added added/init-target-usage
 added added/install-missing-package
+added added/normalize-stdout-flag
 added added/pack-json-failure
 added added/pack-json-refused-format
 added added/pack-json-usage

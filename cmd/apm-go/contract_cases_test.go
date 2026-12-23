@@ -293,6 +293,7 @@ var contractScenarios = map[string]contractScenario{
 	"added/global-doctor-json-failure":       {argv: args("global", "doctor", "--json"), setup: brokenGlobalState},
 	"added/global-group-list-json-failure":   {argv: args("global", "group", "list", "--json"), setup: brokenGlobalState},
 	"added/global-list-json-usage":           {argv: args("global", "list", "--bogus", "--json")},
+	"added/normalize-stdout-flag":            {argv: args("normalize", "a.yml", "--stdout"), setup: file("a.yml", "a: 1\n")},
 	"added/init-target-usage":                {argv: args("init", "x", "--yes", "--target", "nope")},
 	"added/update-many-harnesses":            {argv: args("update"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"), file("p/.apm/agents/a.agent.md", "a\n"), file("p/CLAUDE.md", "c\n"), file("p/.codex/x", "x\n")), cd: "p"},
 }

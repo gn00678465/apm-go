@@ -132,7 +132,7 @@ func validateCmd() *cobra.Command {
 }
 
 func normalizeCmd() *cobra.Command {
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:          "normalize <file>",
 		Short:        "Parse and re-emit a YAML file (round-trip)",
 		Args:         cobra.ExactArgs(1),
@@ -154,8 +154,6 @@ func normalizeCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().Bool("stdout", false, "Write to stdout (default behavior, kept for runner compatibility)")
-	return cmd
 }
 
 // initCmd is defined in init.go
