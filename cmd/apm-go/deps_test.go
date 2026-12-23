@@ -381,8 +381,8 @@ func TestDeps_NoSubcommandIsUsageError(t *testing.T) {
 		t.Fatalf("deps: err %v, exit %d; want exit 2", err, exitCodeOf(err))
 	}
 	_, err = runDeps(t, root, root, "deps", "nope")
-	if err == nil || exitCodeOf(err) != 2 || !strings.Contains(err.Error(), "No such command 'nope'.") {
-		t.Fatalf("deps nope: err %v; want the usage error No such command 'nope'.", err)
+	if err == nil || exitCodeOf(err) != 2 || err.Error() != `unknown command "nope" for "apm-go deps"` {
+		t.Fatalf("deps nope: err %v; want the usage error unknown command", err)
 	}
 }
 

@@ -4,6 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	yamllib "go.yaml.in/yaml/v4"
 
@@ -62,7 +66,7 @@ func renderRootError(cmd *cobra.Command, err error) int {
 			cmd = ec.cmd
 		}
 		cmd.InitDefaultHelpFlag()
-		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), reason)
+		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), onOneLine(reason))
 	case jsonRequested(cmd):
 		ux.SetConsoleStderr(true)
 		defer ux.SetConsoleStderr(false)
@@ -76,6 +80,21 @@ func renderRootError(cmd *cobra.Command, err error) int {
 		ux.Error(os.Stderr, "%s", reason)
 	}
 	return exitCodeOf(err)
+}
+
+func onOneLine(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 || unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
+			quoted := strconv.Quote(s[:n])
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
 }
 
 func main() {

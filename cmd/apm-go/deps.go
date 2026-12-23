@@ -27,12 +27,6 @@ func depsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deps",
 		Short: "Manage APM package dependencies",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return withUsageError(fmt.Errorf("No such command '%s'.", args[0]))
-			}
-			return runGroup(cmd, nil)
-		},
 	}
 	cmd.AddCommand(depsListCmd())
 	cmd.AddCommand(depsTreeCmd())
