@@ -159,6 +159,7 @@ func (b *contractBox) env(r contractRun) []string {
 		"GIT_CONFIG_NOSYSTEM=1",
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
 		contractChildEnv + "=1",
+		"GORACE=log_path='" + filepath.Join(b.ctl, "race") + "' exitcode=0",
 		contractNetworkEnv + "=" + filepath.Join(b.ctl, "network"),
 		contractStandinEnv + "=" + r.standin,
 		contractBinaryEnv + "=" + b.path("~/bin/apm-go"),
@@ -188,6 +189,7 @@ func (b *contractBox) pipe(r contractRun) contractResult {
 	if err != nil && !errors.As(err, &exit) {
 		b.t.Fatal(err)
 	}
+	b.checkRaces()
 	return contractResult{
 		exit: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String(),
 		events: b.takeEvents(events),
@@ -203,7 +205,41 @@ func (b *contractBox) terminal(r contractRun, script []termStep) contractResult 
 	if err != nil {
 		b.t.Fatalf("run in a terminal: %v\n%q", err, raw)
 	}
+	b.checkRaces()
 	return contractResult{exit: exit, screen: renderTerminal(raw, termCols, termRows), events: b.takeEvents(events)}
+}
+
+func (b *contractBox) checkRaces() {
+	b.t.Helper()
+	files, err := filepath.Glob(filepath.Join(b.ctl, "race.*"))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		if err := os.Remove(f); err != nil {
+			b.t.Fatal(err)
+		}
+		for _, report := range ownRaces(string(data)) {
+			b.t.Errorf("apm-go has a data race\n%s", report)
+		}
+	}
+}
+
+func ownRaces(log string) []string {
+	var own []string
+	for _, report := range strings.Split(log, "WARNING: DATA RACE\n")[1:] {
+		accesses, _, _ := strings.Cut(report, "\n\nGoroutine ")
+		first, second, _ := strings.Cut(accesses, "\n\n")
+		const reader = "github.com/charmbracelet/ultraviolet.(*TerminalReader)."
+		if !strings.Contains(first, reader) || !strings.Contains(second, reader) || strings.Contains(accesses, "github.com/apm-go/") {
+			own = append(own, report)
+		}
+	}
+	return own
 }
 
 func (b *contractBox) takeEvents(path string) []ux.OutputEvent {

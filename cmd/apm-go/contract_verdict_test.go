@@ -107,3 +107,29 @@ func TestContractRules(t *testing.T) {
 		})
 	}
 }
+
+func TestContractOwnRaces(t *testing.T) {
+	const reader = "  github.com/charmbracelet/ultraviolet.(*TerminalReader).streamData()\n      reader.go:90\n"
+	const apm = "  github.com/apm-go/apm/internal/ux.emit()\n      printer.go:184\n"
+	report := func(write, read string) string {
+		return "==================\nWARNING: DATA RACE\nWrite at 0x1 by goroutine 8:\n" + write + "\nPrevious read at 0x1 by goroutine 6:\n" + read +
+			"\nGoroutine 8 (running) created at:\n" + apm + "==================\n"
+	}
+	for _, tc := range []struct {
+		name, log string
+		want      int
+	}{
+		{"no race", "", 0},
+		{"both accesses in the terminal reader", report(reader, reader), 0},
+		{"one access in apm-go", report(reader, apm), 1},
+		{"both accesses in apm-go", report(apm, apm), 1},
+		{"apm-go above the terminal reader", report(reader, reader+apm), 1},
+		{"one of each", report(reader, reader) + report(apm, reader), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ownRaces(tc.log); len(got) != tc.want {
+				t.Errorf("ownRaces = %q, want %d", got, tc.want)
+			}
+		})
+	}
+}
