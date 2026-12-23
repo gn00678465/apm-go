@@ -209,18 +209,6 @@ func readDirInOrder(dir string) []fs.DirEntry {
 	return entries
 }
 
-func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {
-	for parent := filepath.Dir(dir); parent != modules && parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
-		if pathExists(filepath.Join(parent, "apm.yml")) || pathExists(filepath.Join(parent, ".apm")) || isFile(filepath.Join(parent, "SKILL.md")) {
-			return true
-		}
-		if rel, err := filepath.Rel(modules, parent); err == nil && roots[filepath.ToSlash(rel)] {
-			return true
-		}
-	}
-	return false
-}
-
 // loadStrictManifest reads an apm.yml as APMPackage.from_apm_yml does
 // (models/apm_package.py:646-668, :469-476): a YAML mapping whose name and
 // version are non-blank strings, then the rest of the manifest has to parse.
