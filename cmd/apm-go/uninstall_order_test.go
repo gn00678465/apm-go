@@ -229,3 +229,19 @@ func TestUninstall_SharedLocalSlot_FailureWithoutModulesLeavesNone(t *testing.T)
 		})
 	}
 }
+
+func TestUninstall_FailedTrialDeployIsAWarning(t *testing.T) {
+	uninstallOrderProject(t)
+	writeTestFile(t, "apm_modules/_local/other/plugin.json", `{"name": "other", "agents": ["./missing.md"]}`)
+	writeTestFile(t, "apm_modules/_local/other/apm.yml", "name: other\nversion: 1.0.0\n")
+	if err := os.RemoveAll("apm_modules/_local/other/.apm"); err != nil {
+		t.Fatal(err)
+	}
+	out := mustRunCLI(t, "uninstall", "./dep")
+	if !strings.Contains(out, "declares missing 'agents' component path './missing.md'") {
+		t.Errorf("uninstall does not say why no file was handed over:\n%s", out)
+	}
+	if strings.Contains(readTestFile(t, "apm.yml"), "./dep") || pathExists(".claude/agents/helper.md") {
+		t.Error("the package was not removed")
+	}
+}

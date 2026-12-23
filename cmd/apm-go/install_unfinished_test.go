@@ -286,3 +286,67 @@ func TestInstall_ServerWrittenBeforeTheFailureIsRecorded(t *testing.T) {
 		t.Errorf("both config files have the server, and the lock is to record it for both:\n%s", lock)
 	}
 }
+
+func TestInstallLocalBundle_LockThatCannotBeWrittenIsAnError(t *testing.T) {
+	summaryProject(t, map[string]string{
+		"apm.yml":                      "name: b\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm: []\n",
+		"bundle/plugin.json":           "{\"name\": \"b\"}\n",
+		"bundle/skills/hello/SKILL.md": "---\nname: hello\ndescription: d\n---\nhi\n",
+	})
+	_, heal := failProjectWriteAt(t, "apm.lock.yaml")
+	out, _, code := runCompileCLI(t, "install", "./bundle", "--target", "claude")
+	if code != 1 || !strings.Contains(out, "injected failure") || strings.Contains(out, "from local bundle") {
+		t.Errorf("install with a lock that cannot be written: exit %d\n%s", code, out)
+	}
+	heal()
+	if out := mustRunCLI(t, "install", "./bundle", "--target", "claude", "--force"); !strings.Contains(out, " + Installed 1 file(s) from local bundle ./bundle\n") {
+		t.Errorf("install does not say what it installed:\n%s", out)
+	}
+}
+
+func TestInstall_RegistryFailureKeepsStaleServers(t *testing.T) {
+	summaryProject(t, map[string]string{"apm.yml": staleMCPManifest("claude", "foo-mcp", "bar-mcp")})
+	mustRunCLI(t, "install")
+	before := readTestFile(t, ".mcp.json")
+	writeTestFile(t, "apm.yml", staleMCPManifest("claude", "foo-mcp")+"    - name: io.example/demo\n      registry: http://127.0.0.1:1\n")
+	out, _, code := runCompileCLI(t, "install")
+	if code != 1 || !strings.Contains(out, "Insecure MCP registry URL") {
+		t.Fatalf("exit %d, want the registry refused\n%s", code, out)
+	}
+	if got := readTestFile(t, ".mcp.json"); got != before || strings.Contains(out, "stale MCP") {
+		t.Errorf("the install changed .mcp.json to\n%s\noutput:\n%s", got, out)
+	}
+}
+
+type unreadableInProject struct {
+	unreadableConfigTarget
+	project string
+}
+
+func (a unreadableInProject) WriteMCP(prims []deploy.Primitive, root string) ([]string, []string, []string, error) {
+	if abs, err := filepath.Abs(root); err != nil || abs != a.project {
+		return a.MCPTarget.WriteMCP(prims, root)
+	}
+	return a.unreadableConfigTarget.WriteMCP(prims, root)
+}
+
+func TestInstallFrozen_FailureOnlyInTheProjectIsAnError(t *testing.T) {
+	uninstallOrderProject(t)
+	if err := os.Remove(".claude/agents/helper.md"); err != nil {
+		t.Fatal(err)
+	}
+	project, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := deploy.Adapters["claude"]
+	deploy.Adapters["claude"] = unreadableInProject{unreadableConfigTarget{claude, claude.(deploy.MCPTarget)}, project}
+	t.Cleanup(func() { deploy.Adapters["claude"] = claude })
+	out, _, code := runCompileCLI(t, "install", "--frozen")
+	if code != 1 || !strings.Contains(out, "frozen install: deploy: ") || !strings.Contains(out, "gone.json") {
+		t.Errorf("exit %d, want 1\n%s", code, out)
+	}
+	if !pathExists(".claude/agents/helper.md") {
+		t.Error("the install stopped before the deploy in the project")
+	}
+}

@@ -249,8 +249,8 @@ func TestInstall_DeclaredRef_NewPackageAndDeclaredPackage(t *testing.T) {
 		!strings.Contains(out, " + Updated apm.yml with 1 new package(s)\n") {
 		t.Errorf("missing lines:\n%s", out)
 	}
-	if strings.Contains(out, "dependency entries") {
-		t.Errorf("a call with a new package prints no dependency entries line:\n%s", out)
+	if strings.Contains(out, "dependency entries") || strings.Contains(out, "No new packages to add") {
+		t.Errorf("a call with a new package prints no line of a call without one:\n%s", out)
 	}
 	if got := readFileT(t, "apm.yml"); got != declaredRefHead+"dependencies:\n  apm:\n    - acme/foo#v2\n    - acme/new#v1\n" {
 		t.Errorf("apm.yml:\n%s", got)

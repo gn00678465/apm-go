@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 func TestTreesDiffer(t *testing.T) {
@@ -177,5 +181,80 @@ func TestOnOneLine(t *testing.T) {
 		if got := onOneLine(in); got != want {
 			t.Errorf("onOneLine(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestOfferCheckout(t *testing.T) {
+	chdirTemp(t)
+	installed := filepath.Join("apm_modules", "acme", "a")
+	backup := filepath.Join("apm_modules", updateBackupPrefix+"1", "0")
+	for _, tc := range []struct {
+		name            string
+		undone          []moduleStep
+		cloned, offered bool
+		copied          bool
+		from            string
+		reused          bool
+	}{
+		{name: "the installed checkout", offered: true, from: installed, reused: true},
+		{name: "the one a stopped update set aside", undone: []moduleStep{{dir: installed, entry: backup, replaced: true}}, offered: true, from: filepath.Join(backup, "content")},
+		{name: "one a stopped update made", undone: []moduleStep{{dir: installed, entry: backup}}},
+		{name: "already cloned by this run", cloned: true},
+		{name: "already copied by this run", cloned: true, copied: true, offered: true, from: installed, reused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modules := t.TempDir()
+			writeTestFile(t, filepath.Join(installed, "from"), installed)
+			writeTestFile(t, filepath.Join(backup, "content", "from"), filepath.Join(backup, "content"))
+			if tc.cloned {
+				writeTestFile(t, filepath.Join(modules, "acme", "a", "from"), installed)
+			}
+			run := &updateDryRun{modulesDir: modules, copied: map[string]bool{"acme/a": tc.copied}, reused: map[string]bool{}, left: leftModules{undone: tc.undone}}
+			var pins []gitops.Pin
+			l := checkoutCopyLoader{run: run, pins: map[string]gitops.Pin{"acme/a": {Commit: "c"}}, pin: func(dir string, pin gitops.Pin) { pins = append(pins, pin) }}
+			if err := l.offerCheckout("acme/a", ""); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.offered {
+				if len(pins) > 0 {
+					t.Errorf("offered %q", pins[0].Checkout)
+				}
+				return
+			}
+			if len(pins) != 1 || pins[0].Checkout != tc.from || pins[0].Commit != "c" {
+				t.Fatalf("pins = %+v, want one of %s", pins, tc.from)
+			}
+			if err := pins[0].Take(); err != nil {
+				t.Fatal(err)
+			}
+			if got := readTestFile(t, filepath.Join(modules, "acme", "a", "from")); got != tc.from || !run.copied["acme/a"] || run.reused["acme/a"] != tc.reused {
+				t.Errorf("took %s, copied %v, reused %v; want %s, reused %v", got, run.copied, run.reused, tc.from, tc.reused)
+			}
+		})
+	}
+}
+
+func TestProjectPathsError_NamesNoScratchPathThroughALink(t *testing.T) {
+	project := chdirTemp(t)
+	base := t.TempDir()
+	scratch := filepath.Join(base, "link")
+	if err := os.MkdirAll(filepath.Join(base, "real", "project"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "real"), scratch); err != nil {
+		t.Skipf("no symlink on this machine: %v", err)
+	}
+	realScratch, err := archive.RealPath(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realProject, err := archive.RealPath(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("open " + filepath.Join(realScratch, "project", "a.md") + ": outside '" + filepath.Join(realScratch, "project") + "'")
+	got := projectPathsError(cause, scratch)
+	if want := "open a.md: outside '" + realProject + "'"; got.Error() != want || !errors.Is(got, cause) {
+		t.Errorf("error = %q, want %q", got, want)
 	}
 }
