@@ -146,6 +146,12 @@ exit 0
 	writeTextFile(t, filepath.Join(repo, ".apm", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, ".agents", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, ".claude", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
+	for _, root := range []string{".apm", ".agents", ".claude"} {
+		skills := filepath.Join(repo, root, "skills")
+		writeTextFile(t, filepath.Join(skills, "verify-globalskill", "scripts", "mutants.py"), "pass\n", 0o644)
+		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "scripts", "check.py"), "pass\n", 0o644)
+		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "model", "DeployOwnership.tla"), "model\n", 0o644)
+	}
 	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "ci.yml"), "name: ci\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "mutation.yml"), "name: mut\n", 0o644)
 
@@ -258,6 +264,15 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		".apm/skills/verify-apm-go/scripts/verify.sh",
 		".agents/skills/verify-apm-go/scripts/verify.sh",
 		".claude/skills/verify-apm-go/scripts/verify.sh",
+		".apm/skills/verify-globalskill/scripts/mutants.py",
+		".agents/skills/verify-globalskill/scripts/mutants.py",
+		".claude/skills/verify-globalskill/scripts/mutants.py",
+		".apm/skills/verify-deploy-ownership/scripts/check.py",
+		".agents/skills/verify-deploy-ownership/scripts/check.py",
+		".claude/skills/verify-deploy-ownership/scripts/check.py",
+		".apm/skills/verify-deploy-ownership/model/DeployOwnership.tla",
+		".agents/skills/verify-deploy-ownership/model/DeployOwnership.tla",
+		".claude/skills/verify-deploy-ownership/model/DeployOwnership.tla",
 		"REVIEW.md",
 		"tools/check.sh",
 		"tools/realexec.sh",

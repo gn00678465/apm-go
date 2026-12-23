@@ -53,6 +53,8 @@
     - `tools/realexec.sh`
     - `spec/conformance/**`
     - `.apm/skills/verify-apm-go/scripts/verify.sh`（來源）及 `.agents/skills/verify-apm-go/scripts/verify.sh`、`.claude/skills/verify-apm-go/scripts/verify.sh`（部署副本）
+    - `.apm/skills/verify-globalskill/scripts/mutants.py`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
+    - `.apm/skills/verify-deploy-ownership/scripts/check.py`、`.apm/skills/verify-deploy-ownership/model/**`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
   - 刪除、跳過或放寬既有測試／不變量檢查時，也必須列給人類決定。
 - **G1 與 G2 嚴格互斥。** 編譯、格式、vet、staticcheck、單元／性質測試、競態檢查、實機輸出與漏洞掃描全歸 G1；G2 審查 prompt 不塞入 G1 警告，也不重複挑 G1 已覆蓋的純語法或風格問題。
 - **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試（需要實機驗證 CLI 行為時，搭配 `verify-apm-go` skill 在獨立沙盒中留下證據；此為代理操作手冊，不取代 G1 的 CI 測試）。

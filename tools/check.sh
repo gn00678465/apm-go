@@ -226,7 +226,13 @@ run_triage() {
         ;;
     esac
     case "$f" in
-      REVIEW.md|staticcheck.conf|.github/workflows/ci.yml|.github/workflows/mutation.yml|tools/check.sh|tools/realexec.sh|spec/conformance/*|.apm/skills/verify-apm-go/scripts/verify.sh|.agents/skills/verify-apm-go/scripts/verify.sh|.claude/skills/verify-apm-go/scripts/verify.sh)
+      REVIEW.md|staticcheck.conf|\
+      .github/workflows/ci.yml|.github/workflows/mutation.yml|\
+      tools/check.sh|tools/realexec.sh|spec/conformance/*|\
+      .apm/skills/verify-apm-go/scripts/verify.sh|.agents/skills/verify-apm-go/scripts/verify.sh|.claude/skills/verify-apm-go/scripts/verify.sh|\
+      .apm/skills/verify-globalskill/scripts/mutants.py|.agents/skills/verify-globalskill/scripts/mutants.py|.claude/skills/verify-globalskill/scripts/mutants.py|\
+      .apm/skills/verify-deploy-ownership/scripts/check.py|.agents/skills/verify-deploy-ownership/scripts/check.py|.claude/skills/verify-deploy-ownership/scripts/check.py|\
+      .apm/skills/verify-deploy-ownership/model/*|.agents/skills/verify-deploy-ownership/model/*|.claude/skills/verify-deploy-ownership/model/*)
         rule_hits="$rule_hits $f"
         [ "$tier" = "T0" ] && tier=T1
         ;;
