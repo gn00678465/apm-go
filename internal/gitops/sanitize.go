@@ -27,10 +27,9 @@ func SanitizeGitOutput(s string) string { return sanitizeLines(s, sanitizeText, 
 
 func SanitizeMessage(s string) string {
 	return sanitizeLines(s, dropNoSchemePassword, func(url string) string {
-		query, hash := strings.IndexByte(url, '?'), strings.IndexByte(url, '#')
 		safe := safeURLRest(url)
-		if safe != hiddenURL && hash >= 0 && (query < 0 || hash < query) {
-			safe += url[hash:]
+		if end := strings.IndexAny(url, "?#"); safe != hiddenURL && end >= 0 && url[end] == '#' {
+			safe += url[end:]
 		}
 		if strings.HasPrefix(url, "git@") && url[len("git@"):] == safe {
 			return url
@@ -82,7 +81,7 @@ func sanitizeLine(line string, cleanText, cleanURL func(string) string) string {
 		n := urlLength(line[:at[0]], rest)
 		url := rest[:n]
 		safe := cleanURL(url)
-		if safe != url && !strings.HasSuffix(url, safe) {
+		if !strings.HasSuffix(url, safe) {
 			safe += url[len(strings.TrimRight(url, "'\"`)>:.,;")):]
 		}
 		out.WriteString(safe)
@@ -131,18 +130,17 @@ func splitAuthority(url string) (authority, rest string) {
 
 func safeURLRest(url string) string {
 	authority, rest := splitAuthority(url)
-	query := strings.IndexAny(url, "?#")
 	at := strings.LastIndexByte(authority, '@')
 	hidden := strings.Contains(rest, "@")
-	if hidden && at < 0 && plainHostRe.MatchString(authority) {
+	if hidden && plainHostRe.MatchString(authority) {
 		path := rest
-		if query >= 0 {
-			path = url[len(authority):query]
+		if n := strings.IndexAny(rest, "?#"); n >= 0 {
+			path = rest[:n]
 		}
 		hidden = strings.Contains(authority, ":") && strings.Contains(path, "@")
 	}
 	switch {
-	case hidden && query >= 0:
+	case hidden && strings.ContainsAny(url, "?#"):
 		return hiddenURL
 	case hidden:
 		at = strings.LastIndexByte(url, '@')
@@ -155,18 +153,15 @@ func safeURLRest(url string) string {
 }
 
 func sanitizeText(text string) string {
-	for from := 0; ; {
-		at := quotedPathRe.FindStringSubmatchIndex(text[from:])
+	for {
+		at := quotedPathRe.FindStringIndex(text)
 		if at == nil {
 			break
 		}
-		start := from + at[0] + 1
+		start := at[0] + 1
 		path, _, _ := strings.Cut(text[start:], "?")
 		n := quotedLength(closingQuotes[text[start-1]], text[start:], func(first, _ string) bool { return strings.Contains(first, "?") })
-		if n > len(path) {
-			text = text[:start] + path + text[start+n:]
-		}
-		from = start + len(path)
+		text = text[:start] + path + text[start+n:]
 	}
 	return scpUserRe.ReplaceAllStringFunc(dropNoSchemePassword(text), func(found string) string {
 		m := scpUserRe.FindStringSubmatch(found)

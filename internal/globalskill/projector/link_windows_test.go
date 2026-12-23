@@ -59,3 +59,30 @@ func TestLinkMode_TellsASymlinkFromAJunction(t *testing.T) {
 		t.Error("linkMode of a plain directory = nil error")
 	}
 }
+
+func TestRecreateLink_KeepsTheKindOfTheLink(t *testing.T) {
+	home := testHome(t)
+	src := skillSource(t, home, "demo", map[string]string{"SKILL.md": "body"})
+	from := map[Mode]string{ModeJunction: filepath.Join(home, "j"), ModeSymlink: filepath.Join(home, "s")}
+	if err := createJunction(src, from[ModeJunction]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(src, from[ModeSymlink]); err != nil {
+		t.Skipf("no symlink on this machine: %v", err)
+	}
+	for mode, path := range from {
+		link := path + "-again"
+		if err := RecreateLink(path, link, src); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := linkMode(link); err != nil || got != mode {
+			t.Errorf("RecreateLink of a %s made %s, %v", mode, got, err)
+		}
+		if target, err := os.Readlink(link); err != nil || target != src {
+			t.Errorf("RecreateLink of a %s points at %q, %v; want %q", mode, target, err, src)
+		}
+	}
+	if err := RecreateLink(filepath.Join(home, "absent"), filepath.Join(home, "x"), src); err == nil {
+		t.Error("RecreateLink of a missing link = nil error")
+	}
+}
