@@ -308,7 +308,7 @@ func TestInstall_RegistryFailureKeepsStaleServers(t *testing.T) {
 	summaryProject(t, map[string]string{"apm.yml": staleMCPManifest("claude", "foo-mcp", "bar-mcp")})
 	mustRunCLI(t, "install")
 	before := readTestFile(t, ".mcp.json")
-	writeTestFile(t, "apm.yml", staleMCPManifest("claude", "foo-mcp")+"    - name: io.example/demo\n      registry: http://127.0.0.1:1\n")
+	writeTestFile(t, "apm.yml", staleMCPManifest("claude", "foo-mcp", "new-mcp")+"    - name: io.example/demo\n      registry: http://127.0.0.1:1\n")
 	out, _, code := runCompileCLI(t, "install")
 	if code != 1 || !strings.Contains(out, "Insecure MCP registry URL") {
 		t.Fatalf("exit %d, want the registry refused\n%s", code, out)
