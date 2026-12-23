@@ -1205,6 +1205,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	}
 
 	cleaned := cleanRetiredInstructions(lock, targets)
+	cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta)) || cleaned
 	if len(result.Files)+len(result.Staged) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle")
 		return nil
@@ -1223,12 +1224,14 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 }
 
 func persistLocalBundleDeployment(result *localbundle.IntegrateResult, lf *lockfile.Lockfile, existingNode *yamllib.Node) error {
-	lf.LocalDeployedFiles = mergedPaths(lf.LocalDeployedFiles, result.Files)
-	lf.LocalDeployedHashes = mergedHashes(lf.LocalDeployedHashes, result.Hashes)
+	recordBundleFiles(lf, result)
 	dropDeployedRecords(lf, result.Staged)
 	lf.LocalStagedFiles = mergedPaths(lf.LocalStagedFiles, result.Staged)
 	lf.LocalStagedHashes = mergedHashes(lf.LocalStagedHashes, result.StagedHashes)
 
+	if existingNode == nil && len(lf.LocalDeployedFiles)+len(lf.LocalStagedFiles) == 0 {
+		return nil
+	}
 	outBytes, err := lockfile.WriteLockfile(lf, existingNode)
 	if err != nil {
 		return fmt.Errorf("serialize lockfile: %w", err)
@@ -2126,6 +2129,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			newLock.LocalDeployedHashes = hashes
 			localProjectDeployed = len(dr.Files) > 0
 		}
+		carryBundleFiles(newLock, existingLock)
 
 		// A merged MCP config file (.mcp.json) is shared with the user's own
 		// servers, so the lock does not list it as a deployed file; the
@@ -2283,6 +2287,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
+	carryBundleFiles(newLock, existingLock)
 	if existingLock != nil {
 		effectiveDeployRoot := "."
 		claimed := claimedPaths(newLock)
@@ -2314,7 +2319,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			// A lock written before issue #50 lists the merged MCP config
 			// file here; it is not carried over.
 			var oldLocal []string
-			for _, f := range existingLock.LocalDeployedFiles {
+			for _, f := range existingLock.OwnDeployedFiles() {
 				if !deploy.IsMCPConfigPath(f) {
 					oldLocal = append(oldLocal, f)
 				}
@@ -2338,6 +2343,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// write would silently never happen, despite the "moved from ..."
 	// info message already printed above.
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
+	warnMissingBundleFiles(run, newLock)
 	if run != nil {
 		return run.finish(installOutcome{
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,

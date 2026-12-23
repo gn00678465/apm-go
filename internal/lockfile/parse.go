@@ -86,6 +86,7 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 	}
 
 	lf := &Lockfile{}
+	bundled := map[string]bool{}
 	for i := 0; i < len(root.Content)-1; i += 2 {
 		key := root.Content[i].Value
 		val := root.Content[i+1]
@@ -153,8 +154,6 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 				}
 			}
 		case "deployments":
-			// Only the target of a file row is read; every other value of
-			// the section is derived again when the lock is written.
 			if val.Kind == yaml.SequenceNode {
 				lf.PathTargets = make(map[string]string)
 				for _, row := range val.Content {
@@ -165,6 +164,9 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					kind, target, value := fields["kind"], fields["target"], fields["value"]
 					if kind.val != nil && kind.val.Value == "project-relative" && target.val != nil && value.val != nil {
 						lf.PathTargets[value.val.Value] = target.val.Value
+						if active := fields["active_owner"].val; active != nil && active.Value == bundleOwner {
+							bundled[value.val.Value] = true
+						}
 					}
 				}
 			}
@@ -207,6 +209,12 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					lf.MCPTargetServers[val.Content[j].Value] = servers
 				}
 			}
+		}
+	}
+
+	for _, f := range lf.LocalDeployedFiles {
+		if bundled[f] {
+			lf.addBundleFile(f)
 		}
 	}
 

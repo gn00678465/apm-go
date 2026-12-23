@@ -1,0 +1,22 @@
+basis: 決定 #470（2026-12-23）：bundle 的檔案不在時記錄保留；提示的文字待確認
+-- exit --
+0
+-- stdout --
+ > Installing dependencies from apm.yml...
+ i Targets: claude  (source: apm.yml)
+   + <project root> (local)
+  |-- 1 rule(s) integrated -> .claude/rules/
+ ! 2 files of a local bundle are not on disk; run 'apm-go install <bundle>' with that bundle to restore them
+ + Installed 1 APM dependency in {T}s.
+-- stderr --
+-- tree --
+home/
+tmp/
+work/b/agents/rev.agent.md 2451dd4d171eeaff
+work/b/plugin.json cae6d255e9811b92
+work/b/skills/a/SKILL.md 40d4e33241a5e8e8
+work/p/.apm/instructions/own.instructions.md f34465017213e2cd
+work/p/.claude/rules/own.md f34465017213e2cd
+work/p/.gitignore 17ee12b053fc529e
+work/p/apm.lock.yaml a5eeee00d5803775
+work/p/apm.yml 7c277f2f69edc7f7

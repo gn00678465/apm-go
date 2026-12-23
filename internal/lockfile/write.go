@@ -1,6 +1,7 @@
 package lockfile
 
 import (
+	"maps"
 	"sort"
 	"strconv"
 
@@ -274,7 +275,8 @@ func IsSemanticEqual(a, b *Lockfile) bool {
 	if !mapsEqual(a.LocalDeployedHashes, b.LocalDeployedHashes) {
 		return false
 	}
-	if !slicesEqual(a.LocalStagedFiles, b.LocalStagedFiles) || !mapsEqual(a.LocalStagedHashes, b.LocalStagedHashes) {
+	if !slicesEqual(a.LocalStagedFiles, b.LocalStagedFiles) || !mapsEqual(a.LocalStagedHashes, b.LocalStagedHashes) ||
+		!maps.Equal(a.LocalBundleFiles, b.LocalBundleFiles) {
 		return false
 	}
 	if !slicesEqual(a.MCPServers, b.MCPServers) {

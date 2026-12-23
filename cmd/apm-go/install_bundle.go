@@ -96,11 +96,7 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 	if n := len(removed); n > 0 {
 		sort.Strings(removed)
 		ux.Info(os.Stdout, "Cleaned %d stale instruction %s of an earlier bundle install", n, pluralWord(n, "file", "files"))
-		items := make([]ux.Item, 0, n)
-		for _, f := range removed {
-			items = append(items, ux.Item{Text: f})
-		}
-		ux.List(os.Stdout, items)
+		listPaths(removed)
 	}
 	return dropped
 }
@@ -109,7 +105,95 @@ func dropDeployedRecords(lf *lockfile.Lockfile, paths []string) {
 	lf.LocalDeployedFiles = slices.DeleteFunc(lf.LocalDeployedFiles, func(r string) bool { return slices.Contains(paths, r) })
 	for _, p := range paths {
 		delete(lf.LocalDeployedHashes, p)
+		delete(lf.LocalBundleFiles, p)
 	}
+}
+
+func recordBundleFiles(lf *lockfile.Lockfile, result *localbundle.IntegrateResult) {
+	files := slices.DeleteFunc(slices.Clone(result.Files), deploy.IsMCPConfigPath)
+	taken := func(f string) bool { return slices.Contains(files, f) }
+	for i := range lf.Dependencies {
+		dep := &lf.Dependencies[i]
+		dep.DeployedFiles = slices.DeleteFunc(slices.Clone(dep.DeployedFiles), taken)
+		maps.DeleteFunc(dep.DeployedHashes, func(f, _ string) bool { return taken(f) })
+		dep.DeployedFiles = withoutOrphanSkillDirs(dep.DeployedFiles, dep.DeployedHashes)
+	}
+	dropDeployedRecords(lf, files)
+	lf.LocalDeployedFiles = mergedPaths(withoutOrphanSkillDirs(lf.OwnDeployedFiles(), lf.LocalDeployedHashes), slices.Collect(maps.Keys(lf.LocalBundleFiles)))
+	for _, f := range files {
+		lf.RecordBundleFile(f, result.Hashes[f])
+	}
+}
+
+func carryBundleFiles(newLock, existingLock *lockfile.Lockfile) {
+	if existingLock == nil {
+		return
+	}
+	claimed := claimedPaths(newLock)
+	for f := range existingLock.LocalBundleFiles {
+		if !claimed[normalizeDeployPath(f)] {
+			newLock.RecordBundleFile(f, existingLock.LocalDeployedHashes[f])
+		}
+	}
+}
+
+func missingBundleFiles(lock *lockfile.Lockfile) []string {
+	files := slices.Concat(slices.Sorted(maps.Keys(lock.LocalBundleFiles)), lock.LocalStagedFiles)
+	return slices.DeleteFunc(files, func(f string) bool {
+		_, err := os.Lstat(f)
+		return !errors.Is(err, os.ErrNotExist)
+	})
+}
+
+func warnMissingBundleFiles(run *installRun, lock *lockfile.Lockfile) {
+	n := len(missingBundleFiles(lock))
+	if n == 0 {
+		return
+	}
+	run.noteDiagnostic()
+	ux.Warn(os.Stderr, "%d %s of a local bundle %s not on disk; run 'apm-go install <bundle>' with that bundle to restore %s",
+		n, pluralWord(n, "file", "files"), pluralWord(n, "is", "are"), pluralWord(n, "it", "them"))
+}
+
+func dropMissingBundleRecords(lf *lockfile.Lockfile, bundlePaths map[string]bool) bool {
+	gone := slices.DeleteFunc(missingBundleFiles(lf), func(f string) bool { return bundlePaths[f] })
+	dropDeployedRecords(lf, gone)
+	lf.LocalStagedFiles = slices.DeleteFunc(slices.Clone(lf.LocalStagedFiles), func(f string) bool { return slices.Contains(gone, f) })
+	maps.DeleteFunc(lf.LocalStagedHashes, func(f, _ string) bool { return slices.Contains(gone, f) })
+	if n := len(gone); n > 0 {
+		ux.Info(os.Stdout, "apm.lock.yaml no longer records %d %s that %s not on disk and not in this bundle", n, pluralWord(n, "file", "files"), pluralWord(n, "is", "are"))
+		listPaths(gone)
+	}
+	return len(gone) > 0
+}
+
+func listPaths(paths []string) {
+	items := make([]ux.Item, 0, len(paths))
+	for _, p := range paths {
+		items = append(items, ux.Item{Text: p})
+	}
+	ux.List(os.Stdout, items)
+}
+
+func errMissingBundleFiles(lock *lockfile.Lockfile, violations []lockfile.Violation) error {
+	var missing []string
+	for _, v := range violations {
+		if lock.LocalBundleFiles[v.Path] {
+			missing = append(missing, "  - "+v.Path)
+		}
+	}
+	n := len(missing)
+	if n == 0 {
+		return nil
+	}
+	reason := fmt.Sprintf("frozen install: apm.lock.yaml records %d %s of a local bundle that %s not on disk, and a frozen install cannot restore %s.",
+		n, pluralWord(n, "file", "files"), pluralWord(n, "is", "are"), pluralWord(n, "it", "them"))
+	ux.Error(os.Stdout, "%s", reason)
+	for _, line := range missing {
+		ux.Plain(os.Stdout, "%s", line)
+	}
+	ux.Info(os.Stdout, "Run 'apm-go install <bundle>' with that bundle, or commit the deployed files together with apm.lock.yaml.")
+	return withSilentExitCode(1, errors.New(reason))
 }
 
 func printStagedHint(result *localbundle.IntegrateResult, targets []string) {

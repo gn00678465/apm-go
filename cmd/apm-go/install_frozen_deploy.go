@@ -59,6 +59,9 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 			return nil, frozenViolationError(v.Path, v.Expected, v.Observed)
 		}
 	}
+	if err := errMissingBundleFiles(lock, viol); err != nil {
+		return nil, err
+	}
 	// Without apm.yml there are no direct dependencies and no target to
 	// deploy from.
 	if !haveManifest {

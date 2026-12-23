@@ -361,6 +361,10 @@ func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string) map
 	owners := map[string]string{}
 	assign := func(files []string, bucket deploy.DeployBucket) {
 		for _, f := range files {
+			if newLock.LocalBundleFiles[f] && existingLock.PathTargets[f] != "" {
+				owners[f] = existingLock.PathTargets[f]
+				continue
+			}
 			for _, t := range targets {
 				if deploy.TargetsGovernPath([]string{t}, bucket, f) {
 					owners[f] = t

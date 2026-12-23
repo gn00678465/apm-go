@@ -78,20 +78,31 @@ func randomLockfile(rng *rand.Rand) *Lockfile {
 	}
 	slices.Sort(staged)
 
+	deployed := []string{".github/instructions/local.instructions.md"}
+	deployedHashes := map[string]string{deployed[0]: "sha256:" + randomHex(rng, 64)}
+	bundled := map[string]bool{}
+	for _, n := range rng.Perm(6)[:rng.IntN(5)] {
+		p := fmt.Sprintf(".claude/skills/b%d/f%d.md", rng.IntN(3), n)
+		if n%2 == 0 {
+			p = fmt.Sprintf(".agents/skills/b%d/f%d.md", rng.IntN(3), n)
+		}
+		deployed = append(deployed, p)
+		deployedHashes[p] = "sha256:" + randomHex(rng, 64)
+		bundled[p] = true
+	}
+	slices.Sort(deployed)
+
 	return &Lockfile{
+		LocalBundleFiles:  bundled,
 		LocalStagedFiles:  staged,
 		LocalStagedHashes: stagedHashes,
 
-		Version:      "1",
-		APMVersion:   "0.4.0",
-		Dependencies: deps,
-		LocalDeployedFiles: []string{
-			".github/instructions/local.instructions.md",
-		},
-		LocalDeployedHashes: map[string]string{
-			".github/instructions/local.instructions.md": "sha256:" + randomHex(rng, 64),
-		},
-		MCPServers: []string{"srv-a", "srv-b"},
+		Version:             "1",
+		APMVersion:          "0.4.0",
+		Dependencies:        deps,
+		LocalDeployedFiles:  deployed,
+		LocalDeployedHashes: deployedHashes,
+		MCPServers:          []string{"srv-a", "srv-b"},
 		MCPTargetServers: map[string][]string{
 			"claude": {"srv-a", "srv-b"},
 		},
@@ -125,6 +136,20 @@ func TestWriteParseRoundTripSemanticEqualProperty(t *testing.T) {
 			rehashed.LocalStagedHashes[parsed.LocalStagedFiles[0]] = "sha256:" + randomHex(rng, 64)
 			if IsSemanticEqual(lf, &fewer) || IsSemanticEqual(lf, &rehashed) {
 				t.Fatalf("case %d: a change of the staged files is not a difference", i)
+			}
+		}
+
+		if !maps.Equal(lf.LocalBundleFiles, parsed.LocalBundleFiles) {
+			t.Fatalf("case %d: bundle files %v read back as %v", i, lf.LocalBundleFiles, parsed.LocalBundleFiles)
+		}
+		if own := parsed.OwnDeployedFiles(); !slices.Equal(own, []string{".github/instructions/local.instructions.md"}) {
+			t.Fatalf("case %d: own files %v", i, own)
+		}
+		if len(lf.LocalBundleFiles) > 0 {
+			unowned := *parsed
+			unowned.LocalBundleFiles = nil
+			if IsSemanticEqual(lf, &unowned) {
+				t.Fatalf("case %d: a change of the bundle's ownership is not a difference", i)
 			}
 		}
 

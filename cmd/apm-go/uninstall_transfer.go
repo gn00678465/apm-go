@@ -166,6 +166,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 		}
 	}
 	take := func(key, p string) {
+		if lock.LocalBundleFiles[p] {
+			return
+		}
 		h.owner[p] = key
 		if hash, ok := trial.PerDep[key].Hashes[p]; ok {
 			h.hashes[p] = hash
@@ -534,6 +537,9 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		if h.refreshed[key] {
 			*files, *hashes = nil, nil
 		}
+		if key == "" {
+			*files = lock.OwnDeployedFiles()
+		}
 		seen := make(map[string]bool, len(*files))
 		for _, f := range *files {
 			seen[f] = true
@@ -559,6 +565,9 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 			(*hashes)[p] = hash
 		}
 		*files = withoutOrphanSkillDirs(*files, *hashes)
+		if key == "" {
+			*files = mergedPaths(*files, slices.Collect(maps.Keys(lock.LocalBundleFiles)))
+		}
 	}
 	gone := map[string]bool{}
 	for _, p := range h.refreshedPaths {
@@ -642,7 +651,7 @@ func (h *uninstallHandover) printBlocks(lock *lockfile.Lockfile, root string) {
 		if !received[key] {
 			continue
 		}
-		files, hashes := lock.LocalDeployedFiles, lock.LocalDeployedHashes
+		files, hashes := lock.OwnDeployedFiles(), lock.LocalDeployedHashes
 		if key != "" {
 			dep := lock.FindByKey(key)
 			if dep == nil {

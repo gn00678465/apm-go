@@ -1,6 +1,7 @@
 package lockfile
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 // selfOwner is the owner key of the project's own content.
 const selfOwner = "."
+
+const bundleOwner = "local-bundle"
 
 // legacyTargetPrefixes maps the first directory of a deployed path to the
 // target that owns it (the Oracle's _LEGACY_TARGET_PREFIXES and
@@ -90,6 +93,7 @@ func deploymentRows(lf *Lockfile) *yaml.Node {
 		claim(dep.ownerKey(), dep.DeployedFiles, dep.DeployedHashes)
 	}
 	claim(selfOwner, lf.LocalDeployedFiles, lf.LocalDeployedHashes)
+	claim(bundleOwner, sortedKeys(lf.LocalBundleFiles), lf.LocalDeployedHashes)
 	for runtime, servers := range lf.MCPTargetServers {
 		for _, server := range servers {
 			rec := &deploymentRecord{
@@ -160,4 +164,29 @@ func withoutString(items []string, drop string) []string {
 		}
 	}
 	return out
+}
+
+func (l *Lockfile) OwnDeployedFiles() []string {
+	return slices.DeleteFunc(slices.Clone(l.LocalDeployedFiles), func(f string) bool { return l.LocalBundleFiles[f] })
+}
+
+func (l *Lockfile) RecordBundleFile(f, hash string) {
+	if !slices.Contains(l.LocalDeployedFiles, f) {
+		l.LocalDeployedFiles = append(l.LocalDeployedFiles, f)
+		slices.Sort(l.LocalDeployedFiles)
+	}
+	if hash != "" {
+		if l.LocalDeployedHashes == nil {
+			l.LocalDeployedHashes = map[string]string{}
+		}
+		l.LocalDeployedHashes[f] = hash
+	}
+	l.addBundleFile(f)
+}
+
+func (l *Lockfile) addBundleFile(f string) {
+	if l.LocalBundleFiles == nil {
+		l.LocalBundleFiles = map[string]bool{}
+	}
+	l.LocalBundleFiles[f] = true
 }

@@ -246,6 +246,9 @@ survey validate/noarg
 survey validate/success
 survey validate/warning
 added added/bundle-integrity-failure
+added added/bundle-then-frozen-clone
+added added/bundle-then-install
+added added/bundle-then-install-clone
 added added/compile-no-target
 added added/compile-own-agents-md
 added added/compile-own-claude-md

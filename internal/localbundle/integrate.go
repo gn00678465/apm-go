@@ -146,6 +146,30 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 	return result, nil
 }
 
+func DeployPaths(bundleDir string, meta *bundle.PackMetadata) map[string]bool {
+	paths := map[string]bool{}
+	slug := bundleSlug(bundleDir)
+	for _, rel := range bundleDeployFileRels(bundleDir, meta) {
+		for target, routing := range targetRoutingTable {
+			if dest, refusal := routing.dest(target, slug, rel); refusal == "" {
+				paths[path.Join(dest.root, dest.rel)] = true
+			}
+		}
+	}
+	return paths
+}
+
+func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal string) {
+	root := r.RootDir
+	if strings.HasPrefix(rel, "skills/") && r.SkillsRoot != "" {
+		root = r.SkillsRoot
+	}
+	if strings.HasPrefix(rel, bundleInstructionsDir) {
+		return instructionDest(target, root, slug, rel)
+	}
+	return bundleDest{root: root, rel: rel}, ""
+}
+
 type bundleFile struct {
 	record  string
 	written string
@@ -166,18 +190,11 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		return bundleFile{}, false, nil
 	}
 
-	root := routing.RootDir
-	if firstSeg == "skills" && routing.SkillsRoot != "" {
-		root = routing.SkillsRoot
-	}
-	dest := bundleDest{root: root, rel: rel}
 	instruction := firstSeg == "instructions"
-	if instruction {
-		var refusal string
-		if dest, refusal = instructionDest(target, root, slug, rel); refusal != "" {
-			result.Diags = append(result.Diags, refusal)
-			return bundleFile{}, false, nil
-		}
+	dest, refusal := routing.dest(target, slug, rel)
+	if refusal != "" {
+		result.Diags = append(result.Diags, refusal)
+		return bundleFile{}, false, nil
 	}
 	record := path.Join(dest.root, dest.rel)
 
