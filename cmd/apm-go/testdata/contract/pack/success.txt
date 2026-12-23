@@ -1,4 +1,4 @@
-basis: P48 第 8 節：pack 一律放入含 bundle_files 雜湊的 apm.lock.yaml（內容是現在的程式對空 lock 寫出的格式，雜湊和 Oracle 1.0.0 實跑相同，待主人驗證）
+basis: P48 第 8 節：pack 一律放入含 bundle_files 雜湊的 apm.lock.yaml（內容是現在的程式對空 lock 寫出的格式，雜湊和 Oracle 1.0.0 實跑相同，待確認）
 -- exit --
 0
 -- stdout --

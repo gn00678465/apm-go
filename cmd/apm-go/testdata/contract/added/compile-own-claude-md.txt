@@ -1,4 +1,4 @@
-basis: P35 第 8 節：compile 對 claude 和 copilot 也產生 AGENTS.md；使用者自己寫的 CLAUDE.md 不覆寫，沒有 import AGENTS.md 時印警告（警告的文字待主人驗證）
+basis: P35 第 8 節：compile 對 claude 和 copilot 也產生 AGENTS.md；使用者自己寫的 CLAUDE.md 不覆寫，沒有 import AGENTS.md 時印警告（警告的文字待確認）
 basis: AGENTS.md 的內容：Oracle 0.33.0 對同一種專案寫出的版面（logs 的 oracle-compile-033-100.txt）
 -- exit --
 0

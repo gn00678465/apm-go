@@ -1,4 +1,4 @@
-basis: P35 第 8 節：compile 支援 claude，產生 AGENTS.md 和只寫 @AGENTS.md 的 CLAUDE.md（輸出文字沿用 codex 的格式；Created CLAUDE.md 那一行是 Router 裁定 #458，待主人驗證）
+basis: P35 第 8 節：compile 支援 claude，產生 AGENTS.md 和只寫 @AGENTS.md 的 CLAUDE.md（輸出文字沿用 codex 的格式；Created CLAUDE.md 那一行依 2026-12-23 的決定，待確認）
 -- exit --
 0
 -- stdout --
