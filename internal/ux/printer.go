@@ -39,11 +39,6 @@ func Sparkle(w io.Writer, format string, a ...any) {
 	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
-// Gear prints a success record for a preparation/configuration step.
-func Gear(w io.Writer, format string, a ...any) {
-	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
-}
-
 // Check prints a success record for a completed check.
 func Check(w io.Writer, format string, a ...any) {
 	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
