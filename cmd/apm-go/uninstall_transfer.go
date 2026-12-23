@@ -66,16 +66,6 @@ type uninstallHandover struct {
 	recorded   map[string]bool
 }
 
-// planUninstallHandover deploys the packages that stay into a temporary
-// directory, with the apm.yml already written without the removed ones, and
-// keeps each removed lock path that one of them deploys; for a skill, the
-// whole directory that one of them deploys. For a package in refreshed, whose
-// directory below apm_modules the uninstall gave its own copy, the disk and
-// the lock become what the next install gives them: each path it recorded,
-// and each path its new copy deploys to the install's targets, goes to the
-// bucket the trial gives it, and a recorded path the trial gives to no bucket
-// is removed. It returns nil when the removed packages and the refreshed ones
-// recorded no path that a target governs.
 func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
@@ -175,9 +165,6 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 		}
 	}
 	handOver := func(p string) {
-		// A skill is a directory deployed as one unit, so it is handed over
-		// whole: the survivor's own files below it come too, and the removed
-		// package's own files there are not handed over.
 		if dir := deploy.SkillDirOf(p); dir != "" {
 			key, ok := deployedBy[dir]
 			if !ok {
@@ -525,6 +512,7 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		}
 		byOwner[key] = append(byOwner[key], p)
 	}
+	lock.LocalDeployedFiles = lock.OwnDeployedFiles()
 	for key, paths := range byOwner {
 		files, hashes := &lock.LocalDeployedFiles, &lock.LocalDeployedHashes
 		if key != "" {
@@ -536,9 +524,6 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		}
 		if h.refreshed[key] {
 			*files, *hashes = nil, nil
-		}
-		if key == "" {
-			*files = lock.OwnDeployedFiles()
 		}
 		seen := make(map[string]bool, len(*files))
 		for _, f := range *files {
@@ -565,9 +550,6 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 			(*hashes)[p] = hash
 		}
 		*files = withoutOrphanSkillDirs(*files, *hashes)
-		if key == "" {
-			*files = mergedPaths(*files, slices.Collect(maps.Keys(lock.LocalBundleFiles)))
-		}
 	}
 	gone := map[string]bool{}
 	for _, p := range h.refreshedPaths {
@@ -590,6 +572,7 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		drop(d.UniqueKey(), &d.DeployedFiles, d.DeployedHashes)
 	}
 	drop("", &lock.LocalDeployedFiles, lock.LocalDeployedHashes)
+	lock.LocalDeployedFiles = mergedPaths(lock.LocalDeployedFiles, slices.Collect(maps.Keys(lock.LocalBundleFiles)))
 }
 
 // wasRecorded reports whether the lock before the uninstall recorded the

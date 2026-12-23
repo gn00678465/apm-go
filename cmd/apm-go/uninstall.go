@@ -583,14 +583,9 @@ func collectUninstallDeployedProvenance(lock *lockfile.Lockfile, removalKeys map
 		if dep == nil {
 			continue
 		}
-		for _, f := range dep.DeployedFiles {
-			if lock.LocalBundleFiles[f] {
-				continue
-			}
-			files = append(files, f)
-			if h, ok := dep.DeployedHashes[f]; ok {
-				hashes[f] = h
-			}
+		files = append(files, dep.DeployedFiles...)
+		for f, h := range dep.DeployedHashes {
+			hashes[f] = h
 		}
 	}
 	sort.Strings(files)

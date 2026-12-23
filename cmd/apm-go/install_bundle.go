@@ -68,12 +68,19 @@ func readBundleLock() (*lockfile.Lockfile, *yamllib.Node, error) {
 }
 
 func bundleOptions(lf *lockfile.Lockfile, force bool) localbundle.Options {
-	recorded := maps.Clone(lf.LocalDeployedHashes)
-	if recorded == nil {
-		recorded = map[string]string{}
+	opts := localbundle.Options{Recorded: map[string]string{}, Deployed: map[string]string{}, Force: force}
+	for i := range lf.Dependencies {
+		maps.Copy(opts.Deployed, lf.Dependencies[i].DeployedHashes)
 	}
-	maps.Copy(recorded, lf.LocalStagedHashes)
-	return localbundle.Options{Recorded: recorded, Force: force}
+	for f, hash := range lf.LocalDeployedHashes {
+		if lf.LocalBundleFiles[f] {
+			opts.Recorded[f] = hash
+		} else {
+			opts.Deployed[f] = hash
+		}
+	}
+	maps.Copy(opts.Recorded, lf.LocalStagedHashes)
+	return opts
 }
 
 func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
@@ -101,22 +108,25 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 	return dropped
 }
 
-func dropDeployedRecords(lf *lockfile.Lockfile, paths []string) {
-	lf.LocalDeployedFiles = slices.DeleteFunc(lf.LocalDeployedFiles, func(r string) bool { return slices.Contains(paths, r) })
+func dropPaths(files []string, hashes map[string]string, paths []string) []string {
 	for _, p := range paths {
-		delete(lf.LocalDeployedHashes, p)
+		delete(hashes, p)
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return slices.Contains(paths, f) })
+}
+
+func dropDeployedRecords(lf *lockfile.Lockfile, paths []string) {
+	lf.LocalDeployedFiles = dropPaths(lf.LocalDeployedFiles, lf.LocalDeployedHashes, paths)
+	for _, p := range paths {
 		delete(lf.LocalBundleFiles, p)
 	}
 }
 
 func recordBundleFiles(lf *lockfile.Lockfile, result *localbundle.IntegrateResult) {
 	files := slices.DeleteFunc(slices.Clone(result.Files), deploy.IsMCPConfigPath)
-	taken := func(f string) bool { return slices.Contains(files, f) }
 	for i := range lf.Dependencies {
 		dep := &lf.Dependencies[i]
-		dep.DeployedFiles = slices.DeleteFunc(slices.Clone(dep.DeployedFiles), taken)
-		maps.DeleteFunc(dep.DeployedHashes, func(f, _ string) bool { return taken(f) })
-		dep.DeployedFiles = withoutOrphanSkillDirs(dep.DeployedFiles, dep.DeployedHashes)
+		dep.DeployedFiles = withoutOrphanSkillDirs(dropPaths(dep.DeployedFiles, dep.DeployedHashes, files), dep.DeployedHashes)
 	}
 	dropDeployedRecords(lf, files)
 	lf.LocalDeployedFiles = mergedPaths(withoutOrphanSkillDirs(lf.OwnDeployedFiles(), lf.LocalDeployedHashes), slices.Collect(maps.Keys(lf.LocalBundleFiles)))
@@ -158,8 +168,7 @@ func warnMissingBundleFiles(run *installRun, lock *lockfile.Lockfile) {
 func dropMissingBundleRecords(lf *lockfile.Lockfile, bundlePaths map[string]bool) bool {
 	gone := slices.DeleteFunc(missingBundleFiles(lf), func(f string) bool { return bundlePaths[f] })
 	dropDeployedRecords(lf, gone)
-	lf.LocalStagedFiles = slices.DeleteFunc(slices.Clone(lf.LocalStagedFiles), func(f string) bool { return slices.Contains(gone, f) })
-	maps.DeleteFunc(lf.LocalStagedHashes, func(f, _ string) bool { return slices.Contains(gone, f) })
+	lf.LocalStagedFiles = dropPaths(lf.LocalStagedFiles, lf.LocalStagedHashes, gone)
 	if n := len(gone); n > 0 {
 		ux.Info(os.Stdout, "apm.lock.yaml no longer records %d %s that %s not on disk and not in this bundle", n, pluralWord(n, "file", "files"), pluralWord(n, "is", "are"))
 		listPaths(gone)
@@ -218,4 +227,28 @@ func mergedHashes(old, added map[string]string) map[string]string {
 	}
 	maps.Copy(merged, added)
 	return merged
+}
+
+func recordUnfinishedBundle(result *localbundle.IntegrateResult, lock *lockfile.Lockfile, lockNode *yamllib.Node, cause error) error {
+	failed := fmt.Errorf("deploy local bundle: %w", cause)
+	if result == nil {
+		return failed
+	}
+	n := len(result.Files) + len(result.Staged)
+	if n == 0 {
+		return failed
+	}
+	if err := persistLocalBundleDeployment(result, lock, lockNode); err != nil {
+		return errors.Join(failed, err)
+	}
+	ux.Warn(os.Stderr, "the bundle is installed in part: %d %s recorded in apm.lock.yaml; fix the error below and run the same command again",
+		n, pluralWord(n, "file", "files"))
+	return failed
+}
+
+func skippedSuffix(kept []string) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d skipped)", len(kept))
 }

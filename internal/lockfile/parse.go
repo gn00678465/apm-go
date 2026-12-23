@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -215,6 +216,11 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 	for _, f := range lf.LocalDeployedFiles {
 		if bundled[f] {
 			lf.addBundleFile(f)
+			for i := range lf.Dependencies {
+				dep := &lf.Dependencies[i]
+				dep.DeployedFiles = slices.DeleteFunc(dep.DeployedFiles, func(p string) bool { return p == f })
+				delete(dep.DeployedHashes, f)
+			}
 		}
 	}
 

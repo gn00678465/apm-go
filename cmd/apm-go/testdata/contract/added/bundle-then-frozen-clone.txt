@@ -1,4 +1,4 @@
-basis: 決定 #470（2026-12-23）：clone 缺 bundle 的檔案時失敗並列出；提示的文字待確認
+basis: 2026-12-23 的決定：clone 缺 bundle 的檔案時失敗並列出；提示的文字待確認
 -- exit --
 1
 -- stdout --

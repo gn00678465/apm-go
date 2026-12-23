@@ -1,0 +1,24 @@
+basis: 2026-12-23 的決定：使用者自己的同名檔案跳過並警告，結束碼 0；Oracle 1.0.0 實跑，逐檔跳過、其餘照裝；提示的文字待確認
+-- exit --
+0
+-- stdout --
+ ! Bundle has no apm.lock.yaml -- skipping integrity check. This bundle may have been produced by an older or non-apm-go tool.
+ ! keeping ".claude/agents/rev.agent.md": a file with other content is there; run again with --force to overwrite it
+ ! keeping ".claude/skills/a/SKILL.md": a file with other content is there; run again with --force to overwrite it
+ + Installed 1 file(s) from local bundle ../b (2 skipped)
+../b (local bundle)
+└── 1 command -> .claude/commands/
+-- stderr --
+-- tree --
+home/
+tmp/
+work/b/agents/rev.agent.md 2451dd4d171eeaff
+work/b/commands/do.md 0410550520f7455a
+work/b/plugin.json cae6d255e9811b92
+work/b/skills/a/SKILL.md 40d4e33241a5e8e8
+work/p/.claude/agents/rev.agent.md 5029053c9b3c59b9
+work/p/.claude/commands/do.md 0410550520f7455a
+work/p/.claude/skills/a/SKILL.md 5029053c9b3c59b9
+work/p/.claude/skills/a/notes.md 1202826bb728b87e
+work/p/apm.lock.yaml f2fdfffb730a0c62
+work/p/apm.yml 7c277f2f69edc7f7

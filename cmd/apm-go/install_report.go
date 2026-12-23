@@ -354,9 +354,6 @@ func (r *installRun) printInstallSummary(apmCount, mcpCount int) {
 	ux.Success(os.Stdout, "Installed %s in %s.", strings.Join(parts, " and "), r.elapsed())
 }
 
-// pathTargets names the target that owns each deployed path of newLock, for
-// the lock's deployments section: the first of this run's targets whose
-// adapter can write the path, else what the old lock recorded.
 func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string) map[string]string {
 	owners := map[string]string{}
 	assign := func(files []string, bucket deploy.DeployBucket) {

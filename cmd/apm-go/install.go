@@ -1197,17 +1197,19 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return err
 	}
 	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", bundleOptions(lock, force))
-	if err != nil {
-		return fmt.Errorf("deploy local bundle: %w", err)
+	if result != nil {
+		for _, d := range result.Diags {
+			ux.Warn(os.Stderr, "%s", d)
+		}
 	}
-	for _, d := range result.Diags {
-		ux.Warn(os.Stderr, "%s", d)
+	if err != nil {
+		return recordUnfinishedBundle(result, lock, lockNode, err)
 	}
 
 	cleaned := cleanRetiredInstructions(lock, targets)
 	cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta)) || cleaned
 	if len(result.Files)+len(result.Staged) == 0 && !cleaned {
-		ux.Info(os.Stdout, "No files deployed from local bundle")
+		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))
 		return nil
 	}
 
@@ -1215,7 +1217,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return err
 	}
 
-	ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s", len(result.Files), bundleArg)
+	ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s%s", len(result.Files), bundleArg, skippedSuffix(result.Kept))
 	if len(result.Files) > 0 {
 		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
 	}
@@ -2275,6 +2277,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				return err
 			}
 		}
+	} else {
+		carryBundleFiles(newLock, existingLock)
 	}
 
 	// 6b. Merge surviving deployed files from the existing lockfile.
@@ -2287,7 +2291,6 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
-	carryBundleFiles(newLock, existingLock)
 	if existingLock != nil {
 		effectiveDeployRoot := "."
 		claimed := claimedPaths(newLock)

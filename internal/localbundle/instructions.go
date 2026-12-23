@@ -1,7 +1,6 @@
 package localbundle
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
-	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/pack/bundle"
 )
 
@@ -123,37 +121,9 @@ func bundleSlug(bundleDir string) string {
 }
 
 func (d bundleDest) onDisk(projectDir string) string {
-	dir, err := archive.ResolveIn(filepath.Join(projectDir, filepath.FromSlash(d.root)), path.Dir(d.rel))
+	dir, err := archive.ResolveIn(inProject(projectDir, d.root), path.Dir(d.rel))
 	if err != nil {
 		return d.rel
 	}
 	return path.Join(dir, path.Base(d.rel))
-}
-
-func (o Options) mayReplace(projectDir, record string, content []byte) bool {
-	dest := filepath.Join(projectDir, filepath.FromSlash(record))
-	info, err := os.Lstat(dest)
-	if os.IsNotExist(err) || o.Force {
-		return true
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	current, err := os.ReadFile(dest)
-	if err != nil {
-		return false
-	}
-	if bytes.Equal(lockfile.CanonicalDeployedBytes(current), lockfile.CanonicalDeployedBytes(content)) {
-		return true
-	}
-	recorded, ok := o.Recorded[record]
-	if !ok {
-		return false
-	}
-	same, err := lockfile.DeployedFileMatches(dest, recorded)
-	return err == nil && same
-}
-
-func keptFileDiag(record string) string {
-	return fmt.Sprintf("keeping %q: a file with other content is there; run again with --force to overwrite it", record)
 }

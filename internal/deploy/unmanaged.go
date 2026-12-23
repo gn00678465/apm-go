@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -10,15 +12,10 @@ import (
 	"github.com/apm-go/apm/internal/lockfile"
 )
 
-// Managed is what a project deploy may write over (issue #144): Paths, every
-// deploy-root-relative path the lock before the run records, for any bucket,
-// as the Oracle's managed set (install/pipeline.py:723-728), and Root, the
-// deploy root whose files decide whether a path is taken. Root is the real
-// one also for a trial deploy into a temporary directory, so the trial skips
-// what the deploy in place skips.
 type Managed struct {
-	Paths map[string]bool
-	Root  string
+	Paths  map[string]bool
+	Bundle map[string]bool
+	Root   string
 	// NoAdopt leaves what would be adopted as a path left to the user: a
 	// frozen install writes no lock, so an adopted path would be one the
 	// lock does not have, and its check of the deploy against the lock
@@ -64,14 +61,35 @@ func (g *unmanagedGuard) abs(rel string) string {
 	return filepath.Join(g.managed.Root, filepath.FromSlash(rel))
 }
 
-// managedDir tells whether the lock records dir or a path below it: a skill
-// directory one package deployed.
-func (g *unmanagedGuard) managedDir(dir string) bool {
-	if g.managed.Paths[dir] {
+func (g *unmanagedGuard) managedDir(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
+	bundled := false
+	for p := range g.managed.Paths {
+		if p != dir && !strings.HasPrefix(p, dir+"/") {
+			continue
+		}
+		if !g.managed.Bundle[p] {
+			return true
+		}
+		bundled = true
+	}
+	return bundled && !g.holdsUserFile(dir, rels, writes)
+}
+
+func (g *unmanagedGuard) holdsUserFile(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
+	if info, err := os.Lstat(g.abs(dir)); err != nil || !info.IsDir() {
 		return true
 	}
-	for p := range g.managed.Paths {
-		if strings.HasPrefix(p, dir+"/") {
+	for _, rel := range rels {
+		f := path.Join(dir, rel)
+		if g.managed.Paths[f] {
+			continue
+		}
+		if _, err := os.Lstat(g.abs(f)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		got, err := os.ReadFile(g.abs(f))
+		want, werr := writes(rel)
+		if err != nil || werr != nil || !bytes.Equal(got, want) {
 			return true
 		}
 	}
@@ -108,7 +126,7 @@ func (g *unmanagedGuard) file(depKey, destPath string, want []byte) placement {
 // skill decides the placement of the skill directory destDir, whose files
 // below it are rels: adopted when same finds it the same (skillSameOnDisk),
 // each file then recorded with its hash below Root.
-func (g *unmanagedGuard) skill(depKey, destDir string, rels []string, same func(abs string) bool) placement {
+func (g *unmanagedGuard) skill(depKey, destDir string, rels []string, writes func(rel string) ([]byte, error), same func(abs string) bool) placement {
 	if g == nil {
 		return placeWrite
 	}
@@ -117,7 +135,7 @@ func (g *unmanagedGuard) skill(depKey, destDir string, rels []string, same func(
 	}
 	d := placeWrite
 	abs := g.abs(destDir)
-	if _, err := os.Stat(abs); err == nil && !g.managedDir(destDir) {
+	if _, err := os.Stat(abs); err == nil && !g.managedDir(destDir, rels, writes) {
 		d = placeSkip
 		if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink == 0 && same(abs) {
 			hashes := map[string]string{}

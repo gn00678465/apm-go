@@ -197,6 +197,16 @@ var brokenBundle = steps(
 	file("b/apm.lock.yaml", "lockfile_version: '1'\npack:\n  format: plugin\n  target: all\n  bundle_files:\n    skills/a/SKILL.md: "+strings.Repeat("0", 64)+"\n    skills/gone/SKILL.md: "+strings.Repeat("1", 64)+"\ndependencies: []\n"),
 )
 
+var bundleBesideUserFiles = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
+	file("p/.claude/agents/rev.agent.md", "MINE.\n"),
+	file("p/.claude/skills/a/SKILL.md", "MINE.\n"),
+	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
+	file("b/agents/rev.agent.md", "REV.\n"),
+	file("b/commands/do.md", "DO.\n"),
+	file("b/skills/a/SKILL.md", "---\nname: a\ndescription: a\n---\nA.\n"),
+)
+
 var bundledProject = steps(
 	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
 	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),

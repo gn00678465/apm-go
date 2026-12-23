@@ -1,4 +1,4 @@
-basis: 決定 #470（2026-12-23）：一般 install 不清掉 bundle 的檔案；Oracle 1.0.0 實跑，lock 不變
+basis: 2026-12-23 的決定：一般 install 不清掉 bundle 的檔案；Oracle 1.0.0 實跑，lock 不變
 -- exit --
 0
 -- stdout --

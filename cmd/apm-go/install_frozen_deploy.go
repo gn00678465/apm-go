@@ -16,15 +16,6 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
-// Issue #65: a frozen install whose locked deployed files are not on disk (a
-// fresh clone, CI) deploys them from the lock instead of failing. The lock and
-// apm.yml are never written, and a deploy that does not reproduce the lock's
-// hashes is an error.
-//
-// Deliberate deviation from the Oracle: its --frozen checks the lock's
-// structure and then runs an ordinary install, which overwrites a changed
-// deployed file and rewrites the lock when the sources changed.
-
 const notInLockfile = "<not in lockfile>"
 
 func frozenViolationError(path, expected, observed string) error {
@@ -43,10 +34,6 @@ type frozenDeployPlan struct {
 	missing map[string]bool
 }
 
-// planFrozenDeploy checks the deployed files against the lock. It returns nil
-// when all of them verify, an error for a file that is there with other
-// content or cannot be read, and a plan when the only violations are paths
-// with nothing at them. It writes nothing and makes no network request.
 func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifest bool, targetFlag string) (*frozenDeployPlan, error) {
 	deployRoot := "."
 	viol := lockfile.VerifyDeployedState(lock, deployRoot)

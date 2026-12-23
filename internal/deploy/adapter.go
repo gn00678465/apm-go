@@ -246,13 +246,16 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	links, filter := skillLinksOf(p), skillCopyRulesOf(p)
 	if g := activeDeployMode.unmanaged; g != nil {
 		var rels []string
-		_ = walkSkillDir(p.SrcPath, links, filter, func(_, rel string, isDir bool) error {
+		srcs := map[string]string{}
+		_ = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
 			if !isDir {
 				rels = append(rels, rel)
+				srcs[rel] = src
 			}
 			return nil
 		})
-		switch g.skill(p.DepKey, destDir, rels, func(abs string) bool { return skillSameOnDisk(p, destDir, abs) }) {
+		writes := func(rel string) ([]byte, error) { return skillFileBytes(p, destDir, rel, srcs[rel]) }
+		switch g.skill(p.DepKey, destDir, rels, writes, func(abs string) bool { return skillSameOnDisk(p, destDir, abs) }) {
 		case placeSkip:
 			return nil, nil
 		case placeAdopt:

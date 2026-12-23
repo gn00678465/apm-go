@@ -3,9 +3,11 @@ package localbundle
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -24,10 +26,12 @@ type IntegrateResult struct {
 	Staged       []string
 	StagedHashes map[string]string
 	Diags        []string
+	Kept         []string
 }
 
 type Options struct {
 	Recorded map[string]string
+	Deployed map[string]string
 	Force    bool
 }
 
@@ -46,17 +50,6 @@ var targetRoutingTable = map[string]targetRouting{
 }
 
 func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets []string, projectDir string, opts Options) (*IntegrateResult, error) {
-	// One directory handle for every file this deploys. EnsureWithinRoot still
-	// decides which entries are safe to deploy at all (and still logs the ones
-	// it drops), but the handle is what the bytes actually go through: a
-	// resolved path string cannot survive an ancestor being swapped for a
-	// junction between the check and the write (external audit 2026-08-13,
-	// reproduced locally).
-	//
-	// The MCP config is the one file not written through THIS handle -- it goes
-	// through deploy.MCPTarget.WriteMCP, which opens its own handle on the same
-	// projectDir (mcp_common.go's writeMCPFile). The integrity hashes below are
-	// read back through this one.
 	projectRW, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {
 		return nil, err
@@ -80,25 +73,9 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			continue
 		}
 		for _, rel := range relKeys {
-			file, deployed, err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result)
-			if err != nil {
-				return nil, err
+			if err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result); err != nil {
+				return result.sorted(), err
 			}
-			if !deployed {
-				continue
-			}
-			deployedBytes, rerr := projectRW.ReadFile(file.written)
-			if rerr != nil {
-				return nil, fmt.Errorf("hash deployed file %s: %w", file.record, rerr)
-			}
-			hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(deployedBytes))
-			if file.staged {
-				result.Staged = append(result.Staged, file.record)
-				result.StagedHashes[file.record] = hash
-				continue
-			}
-			result.Files = append(result.Files, file.record)
-			result.Hashes[file.record] = hash
 		}
 	}
 
@@ -121,16 +98,11 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			result.Diags = append(result.Diags, diags...)
 			for _, f := range files {
 				mcpFilesWritten++
-				// The MCP file is still WRITTEN through WriteMCP's own path
-				// string (see this function's opening comment); reading it back
-				// through the handle at least confines what the manifest records.
 				mcpBytes, rerr := projectRW.ReadFile(f)
 				if rerr != nil {
-					return nil, fmt.Errorf("hash mcp file %s: %w", f, rerr)
+					return result.sorted(), fmt.Errorf("hash mcp file %s: %w", f, rerr)
 				}
-				hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
-				result.Files = append(result.Files, f)
-				result.Hashes[f] = hash
+				result.Hashes[f] = lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
 			}
 		}
 		if mcpFilesWritten == 0 {
@@ -139,11 +111,13 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 		}
 	}
 
-	sort.Strings(result.Files)
-	result.Files = dedupeSorted(result.Files)
-	sort.Strings(result.Staged)
-	result.Staged = dedupeSorted(result.Staged)
-	return result, nil
+	return result.sorted(), nil
+}
+
+func (r *IntegrateResult) sorted() *IntegrateResult {
+	r.Files = slices.Sorted(maps.Keys(r.Hashes))
+	r.Staged = slices.Sorted(maps.Keys(r.StagedHashes))
+	return r
 }
 
 func DeployPaths(bundleDir string, meta *bundle.PackMetadata) map[string]bool {
@@ -170,52 +144,52 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	return bundleDest{root: root, rel: rel}, ""
 }
 
-type bundleFile struct {
-	record  string
-	written string
-	staged  bool
+func (r *IntegrateResult) installed(record string) (hash string, ok bool) {
+	if hash, ok = r.StagedHashes[record]; ok {
+		return hash, true
+	}
+	hash, ok = r.Hashes[record]
+	return hash, ok
 }
 
-func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) (file bundleFile, ok bool, err error) {
-	firstSeg := ""
-	if idx := strings.IndexByte(rel, '/'); idx >= 0 {
-		firstSeg = rel[:idx]
-	}
-
-	if firstSeg == "extensions" {
-		return bundleFile{}, false, nil
-	}
+func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
 	if !safeBundleRelPath(rel) {
 		result.Diags = append(result.Diags, fmt.Sprintf("skipped unsafe bundle entry %q", rel))
-		return bundleFile{}, false, nil
+		return nil
 	}
 
-	instruction := firstSeg == "instructions"
 	dest, refusal := routing.dest(target, slug, rel)
 	if refusal != "" {
 		result.Diags = append(result.Diags, refusal)
-		return bundleFile{}, false, nil
+		return nil
 	}
 	record := path.Join(dest.root, dest.rel)
 
 	if hasReparsePointAncestor(bundleDir, rel) {
-		return bundleFile{}, false, nil
+		return nil
 	}
 
 	srcPath := filepath.Join(bundleDir, filepath.FromSlash(rel))
 	info, lerr := os.Lstat(srcPath)
 	if lerr != nil || isSymlinkOrReparsePoint(info) || !info.Mode().IsRegular() {
-		return bundleFile{}, false, nil
+		return nil
 	}
 
-	if _, derr := build.EnsureWithinRoot(filepath.Join(projectDir, filepath.FromSlash(dest.root)), filepath.FromSlash(dest.rel)); derr != nil {
-		result.Diags = append(result.Diags, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
-		return bundleFile{}, false, nil
+	if slices.Contains(result.Kept, record) {
+		return nil
+	}
+	if diag := linkedSkillDiag(projectDir, record); diag != "" {
+		result.keep(record, diag)
+		return nil
+	}
+	if _, derr := build.EnsureWithinRoot(inProject(projectDir, dest.root), filepath.FromSlash(dest.rel)); derr != nil {
+		result.keep(record, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
+		return nil
 	}
 
 	data, rerr := os.ReadFile(srcPath)
 	if rerr != nil {
-		return bundleFile{}, false, fmt.Errorf("read bundle file %s: %w", rel, rerr)
+		return fmt.Errorf("read bundle file %s: %w", rel, rerr)
 	}
 	if normalized, isText := normalizedBundleText(rel, data); isText {
 		data = normalized
@@ -224,34 +198,39 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		rendered, cerr := dest.render(data)
 		if cerr != nil {
 			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: %v", rel, target, cerr))
-			return bundleFile{}, false, nil
+			return nil
 		}
 		data = rendered
 	}
-	if instruction {
-		if prior, done := result.Hashes[record]; done && prior != lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data)) {
-			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
-			return bundleFile{}, false, nil
-		}
-		if !opts.mayReplace(projectDir, record, data) {
-			result.Diags = append(result.Diags, keptFileDiag(record))
-			return bundleFile{}, false, nil
-		}
+	hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data))
+	hashes := result.Hashes
+	if dest.staged {
+		hashes = result.StagedHashes
 	}
-	written := dest.rel
-	if instruction {
-		written = dest.onDisk(projectDir)
+	if prior, done := result.installed(record); done {
+		if prior != hash {
+			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
+		}
+		return nil
+	}
+	switch place, diag := opts.place(projectDir, record, data); place {
+	case placeKeep:
+		result.keep(record, diag)
+		return nil
+	case placeAdopt:
+		hashes[record] = hash
+		return nil
 	}
 	rootRW, rerr := projectRW.Sub(dest.root)
 	if rerr != nil {
-		return bundleFile{}, false, rerr
+		return rerr
 	}
 	defer rootRW.Close()
-	if err := rootRW.WriteFileAtomic(written, data); err != nil {
-		return bundleFile{}, false, fmt.Errorf("write bundle file %s: %w", rel, err)
+	if err := rootRW.WriteFileAtomic(dest.onDisk(projectDir), data); err != nil {
+		return fmt.Errorf("write bundle file %s: %w", rel, err)
 	}
-
-	return bundleFile{record: record, written: path.Join(dest.root, written), staged: dest.staged}, true, nil
+	hashes[record] = hash
+	return nil
 }
 
 // hasReparsePointAncestor reports whether any path segment from bundleDir
@@ -362,25 +341,12 @@ func bundleDeployFileRels(bundleDir string, meta *bundle.PackMetadata) []string 
 	out := make([]string, 0, len(seen))
 	for rel := range seen {
 		lower := strings.ToLower(rel)
-		if lower == "plugin.json" || lower == ".mcp.json" || lower == "apm.lock.yaml" {
+		if lower == "plugin.json" || lower == ".mcp.json" || lower == "apm.lock.yaml" || strings.HasPrefix(rel, "extensions/") {
 			continue
 		}
 		out = append(out, rel)
 	}
 	sort.Strings(out)
-	return out
-}
-
-func dedupeSorted(sorted []string) []string {
-	if len(sorted) < 2 {
-		return sorted
-	}
-	out := sorted[:1]
-	for _, f := range sorted[1:] {
-		if f != out[len(out)-1] {
-			out = append(out, f)
-		}
-	}
 	return out
 }
 

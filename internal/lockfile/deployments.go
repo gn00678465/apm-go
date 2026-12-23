@@ -61,13 +61,6 @@ func (d *LockedDep) ownerKey() string {
 	return key
 }
 
-// deploymentRows derives the lock's deployments section from the deployed
-// files of each dependency, the project's own deployed files and the MCP
-// servers of each target, the way the Oracle synthesizes it from the same
-// views (DeploymentLedgerCodec.from_lockfile and rows,
-// core/deployment_ledger.py:232, :656). The target of a file comes from
-// PathTargets when install or the parsed lock named it, else from the path
-// prefix.
 func deploymentRows(lf *Lockfile) *yaml.Node {
 	records := make(map[string]*deploymentRecord)
 	claim := func(owner string, paths []string, hashes map[string]string) {
