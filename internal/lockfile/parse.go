@@ -127,6 +127,25 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					lf.LocalDeployedHashes[val.Content[j].Value] = val.Content[j+1].Value
 				}
 			}
+		case "local_staged_files":
+			if val.Kind == yaml.SequenceNode {
+				for _, item := range val.Content {
+					if err := validatePathComponent("local_staged_files entry", item.Value); err != nil {
+						return nil, err
+					}
+					lf.LocalStagedFiles = append(lf.LocalStagedFiles, item.Value)
+				}
+			}
+		case "local_staged_file_hashes":
+			if val.Kind == yaml.MappingNode {
+				lf.LocalStagedHashes = make(map[string]string)
+				for j := 0; j < len(val.Content)-1; j += 2 {
+					if err := validatePathComponent("local_staged_file_hashes path", val.Content[j].Value); err != nil {
+						return nil, err
+					}
+					lf.LocalStagedHashes[val.Content[j].Value] = val.Content[j+1].Value
+				}
+			}
 		case "mcp_servers":
 			if val.Kind == yaml.SequenceNode {
 				for _, item := range val.Content {

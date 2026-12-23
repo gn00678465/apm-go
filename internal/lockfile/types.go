@@ -93,6 +93,8 @@ type Lockfile struct {
 	Dependencies        []LockedDep
 	LocalDeployedFiles  []string          // self-entry deployed file paths
 	LocalDeployedHashes map[string]string // self-entry path -> hash
+	LocalStagedFiles    []string
+	LocalStagedHashes   map[string]string
 
 	// MCPServers is the full current set of MCP server names deployed
 	// across all targets (local + all resolved deps), refreshed in full on

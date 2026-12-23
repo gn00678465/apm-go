@@ -321,7 +321,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile yields nil", func(t *testing.T) {
 		dir := t.TempDir()
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})
@@ -329,7 +329,7 @@ func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("invalid YAML yields nil, not an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "not: [valid\n")
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})
@@ -337,7 +337,7 @@ func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile_version yields nil", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "dependencies: []\n")
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})

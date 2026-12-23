@@ -34,6 +34,7 @@ var topFieldOrder = []string{
 	"deployments", "mcp_servers", "mcp_configs", "mcp_target_servers",
 	"mcp_config_provenance", "lsp_servers", "lsp_configs", "lsp_target_servers",
 	"lsp_config_provenance", "local_deployed_files", "local_deployed_file_hashes",
+	"local_staged_files", "local_staged_file_hashes",
 }
 
 // WriteLockfile serializes a Lockfile to the bytes of apm.lock.yaml. The
@@ -126,6 +127,14 @@ func SerializeLockfile(lf *Lockfile, original *yaml.Node) (*yaml.Node, error) {
 		case "local_deployed_file_hashes":
 			if len(lf.LocalDeployedHashes) > 0 {
 				addNode(root, key, stringMap(lf.LocalDeployedHashes))
+			}
+		case "local_staged_files":
+			if len(lf.LocalStagedFiles) > 0 {
+				addNode(root, key, stringSeq(sortedCopy(lf.LocalStagedFiles)))
+			}
+		case "local_staged_file_hashes":
+			if len(lf.LocalStagedHashes) > 0 {
+				addNode(root, key, stringMap(lf.LocalStagedHashes))
 			}
 		default:
 			if pair, ok := origTop[key]; ok {
@@ -265,6 +274,9 @@ func IsSemanticEqual(a, b *Lockfile) bool {
 		return false
 	}
 	if !mapsEqual(a.LocalDeployedHashes, b.LocalDeployedHashes) {
+		return false
+	}
+	if !slicesEqual(a.LocalStagedFiles, b.LocalStagedFiles) || !mapsEqual(a.LocalStagedHashes, b.LocalStagedHashes) {
 		return false
 	}
 	if !slicesEqual(a.MCPServers, b.MCPServers) {

@@ -23,26 +23,21 @@ import (
 // what cmd/apm-go/install.go's caller needs to print a summary and persist
 // LocalDeployedFiles/LocalDeployedHashes.
 type IntegrateResult struct {
-	Files  []string
-	Hashes map[string]string
-	Diags  []string
+	Files        []string
+	Hashes       map[string]string
+	Staged       []string
+	StagedHashes map[string]string
+	Diags        []string
 }
 
-// targetRouting mirrors one entry of Python's KNOWN_TARGETS
-// (integration/targets.py), restricted to the fields integrate_local_bundle
-// (install/services.py:702-1057) actually consults for a local-bundle
-// deploy: RootDir is TargetProfile.root_dir (the default deploy root every
-// bundle-relative path is joined against); SkillsRoot is the "skills"
-// primitive's PrimitiveMapping.deploy_root override when Python sets one
-// ("" means no override -- falls back to RootDir, exactly like Claude's own
-// skills primitive); HasInstructions reports whether "instructions" is a
-// key in that target's primitives dict, which gates Python's compile-only-
-// target staging branch (see deployBundleFile's doc comment for what
-// apm-go does instead).
+type Options struct {
+	Recorded map[string]string
+	Force    bool
+}
+
 type targetRouting struct {
-	RootDir         string
-	SkillsRoot      string
-	HasInstructions bool
+	RootDir    string
+	SkillsRoot string
 }
 
 // targetRoutingTable is a literal, hand-verified transcription of
@@ -52,49 +47,15 @@ type targetRouting struct {
 // cmd/apm-go/install.go's deploy.ResolveTargets already filters to
 // deploy.Adapters keys before calling IntegrateLocalBundle.
 var targetRoutingTable = map[string]targetRouting{
-	"claude":       {RootDir: ".claude", HasInstructions: true},
-	"copilot":      {RootDir: ".github", SkillsRoot: ".agents", HasInstructions: true},
+	"claude":       {RootDir: ".claude"},
+	"copilot":      {RootDir: ".github", SkillsRoot: ".agents"},
 	"codex":        {RootDir: ".codex", SkillsRoot: ".agents"},
 	"opencode":     {RootDir: ".opencode", SkillsRoot: ".agents"},
-	"antigravity":  {RootDir: ".agents", HasInstructions: true},
+	"antigravity":  {RootDir: ".agents"},
 	"agent-skills": {RootDir: ".agents"},
 }
 
-// IntegrateLocalBundle deploys bundleDir's already-plugin-final content
-// (whatever pack.bundle_files lists) into every resolved target, mirroring
-// integrate_local_bundle (install/services.py:702-1057).
-//
-// This is a deliberately independent code path from deploy.Run: a local
-// bundle has no apm.yml, no lockfile-resolved dependency graph, and no
-// per-dependency provenance to thread through the resolver -- it is an
-// imperative deploy of already-merged, already-conflict-resolved bundle
-// content (BundleProducer already ran file_map/hooks/mcp merge, and
-// PluginManifestProducer/BundleProducer authors already wrote each file
-// under its FINAL per-client name at pack time -- e.g. "agents/foo.agent.md"
-// -- not an apm-go .apm/ source primitive awaiting a per-target naming
-// transform). Deploying it means routing each pack.bundle_files entry,
-// UNCHANGED byte-for-byte and UNCHANGED filename, to the correct resolved
-// target's deploy root: NOT re-deriving a deploy.Primitive from it and
-// running it back through deploy.Adapters[target].DeployPrimitive (which
-// would re-apply that target's OWN naming/extension convention a second
-// time -- the bug this rewrite fixes; see Gate 6b's dual-bundle-fixture
-// transcript for the byte-identical proof against Python's own `apm
-// install`).
-//
-// MCP wiring is unaffected by this rewrite and still runs after the main
-// deploy loop via collectBundleMCPPrimitives + deploy.MCPTarget.WriteMCP --
-// mirroring local_bundle_handler.py's _wire_bundle_mcp_servers, which
-// ALSO deploys through the per-target MCPIntegrator rather than copying
-// .mcp.json verbatim (.mcp.json is bundle metadata, filtered out of the
-// verbatim per-file deploy loop below exactly like Python's pack_files
-// filter, services.py:801-806).
-//
-// Returns an empty, non-nil result (no error) when targets is empty --
-// mirroring Python's "no active targets resolved -- nothing will be
-// deployed" warn-and-return (not a failure): the caller
-// (cmd/apm-go/install.go) is responsible for deciding whether/how to warn
-// before ever calling this function with an empty targets slice.
-func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets []string, projectDir string) (*IntegrateResult, error) {
+func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets []string, projectDir string, opts Options) (*IntegrateResult, error) {
 	// One directory handle for every file this deploys. EnsureWithinRoot still
 	// decides which entries are safe to deploy at all (and still logs the ones
 	// it drops), but the handle is what the bytes actually go through: a
@@ -112,12 +73,13 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 	}
 	defer projectRW.Close()
 
-	result := &IntegrateResult{Hashes: map[string]string{}}
+	result := &IntegrateResult{Hashes: map[string]string{}, StagedHashes: map[string]string{}}
 	if len(targets) == 0 {
 		return result, nil
 	}
 
 	relKeys := bundleDeployFileRels(bundleDir, meta)
+	slug := bundleSlug(bundleDir)
 
 	mcpPrims, mcpDiags := collectBundleMCPPrimitives(bundleDir)
 	result.Diags = append(result.Diags, mcpDiags...)
@@ -128,7 +90,7 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			continue
 		}
 		for _, rel := range relKeys {
-			record, deployed, err := deployBundleFile(bundleDir, rel, routing, target, projectDir, projectRW, result)
+			file, deployed, err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result)
 			if err != nil {
 				return nil, err
 			}
@@ -140,13 +102,18 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			// hash IS the integrity manifest install verifies against later: an
 			// ancestor swapped between write and read would record the digest of
 			// a file outside the project as if it were the deployed one.
-			deployedBytes, rerr := projectRW.ReadFile(record)
+			deployedBytes, rerr := projectRW.ReadFile(file.written)
 			if rerr != nil {
-				return nil, fmt.Errorf("hash deployed file %s: %w", record, rerr)
+				return nil, fmt.Errorf("hash deployed file %s: %w", file.record, rerr)
 			}
 			hash := lockfile.HashBytes(deployedBytes)
-			result.Files = append(result.Files, record)
-			result.Hashes[record] = hash
+			if file.staged {
+				result.Staged = append(result.Staged, file.record)
+				result.StagedHashes[file.record] = hash
+				continue
+			}
+			result.Files = append(result.Files, file.record)
+			result.Hashes[file.record] = hash
 		}
 	}
 
@@ -189,64 +156,45 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 
 	sort.Strings(result.Files)
 	result.Files = dedupeSorted(result.Files)
+	sort.Strings(result.Staged)
+	result.Staged = dedupeSorted(result.Staged)
 	return result, nil
 }
 
-// deployBundleFile routes and verbatim-copies bundleDir/rel to target's
-// resolved deploy root, mirroring one iteration of integrate_local_bundle's
-// inner per-target/per-file loop (services.py:877-1043) restricted to what
-// apm-go's local-bundle consumer supports today. Returns ok=false (no
-// error) for every case Python's loop would `skipped += 1; continue` on --
-// this function does not track that counter (result.Diags carries the
-// human-readable reasons instead).
-//
-// Two Python special cases are handled as DOCUMENTED DEVIATIONS rather than
-// full ports (design.md's Gate 1 disposition table, Gate 6b "此修正不做什麼"):
-//
-//   - extensions/* (Anthropic "canvas" executable bundles): Python only
-//     deploys these when BOTH an experimental feature flag AND
-//     --trust-canvas-extensions are set; by default (both off) Python
-//     itself silently drops them before the per-target loop even starts.
-//     apm-go has no --trust-canvas-extensions flag and no "canvas"
-//     PrimitiveType in internal/deploy (a pre-existing gap, not something
-//     this task adds) -- so apm-go's behavior already matches Python's own
-//     default (off) behavior: always drop, never deploy.
-//   - instructions/* for a target with no native "instructions" primitive
-//     (codex, opencode in apm-go's registered set): Python stages these
-//     under apm_modules/<slug>/.apm/instructions/ for a later `apm compile`
-//     to merge into AGENTS.md/equivalent. apm-go has no local-bundle
-//     compile-staging counterpart (and no `apm-go compile` consumer for a
-//     staged bundle instruction file), so these files are skipped with a
-//     diagnostic instead of silently vanishing. test1 (Gate 6b's fixture)
-//     only exercises claude+copilot, both of which DO have a native
-//     instructions primitive, so this deviation does not affect that
-//     fixture's byte-identical comparison.
-func deployBundleFile(bundleDir, rel string, routing targetRouting, target, projectDir string, projectRW *rootfs.RootWriter, result *IntegrateResult) (record string, ok bool, err error) {
+type bundleFile struct {
+	record  string
+	written string
+	staged  bool
+}
+
+func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) (file bundleFile, ok bool, err error) {
 	firstSeg := ""
 	if idx := strings.IndexByte(rel, '/'); idx >= 0 {
 		firstSeg = rel[:idx]
 	}
 
 	if firstSeg == "extensions" {
-		return "", false, nil
-	}
-	if firstSeg == "instructions" && !routing.HasInstructions {
-		result.Diags = append(result.Diags, fmt.Sprintf(
-			"target %q has no native instructions surface; skipped bundle file %s "+
-				"(Python stages these under apm_modules/<slug>/.apm/instructions/ for "+
-				"'apm compile' -- local-bundle compile-staging is a documented deviation, not yet ported)",
-			target, rel))
-		return "", false, nil
+		return bundleFile{}, false, nil
 	}
 	if !safeBundleRelPath(rel) {
 		result.Diags = append(result.Diags, fmt.Sprintf("skipped unsafe bundle entry %q", rel))
-		return "", false, nil
+		return bundleFile{}, false, nil
 	}
 
 	root := routing.RootDir
 	if firstSeg == "skills" && routing.SkillsRoot != "" {
 		root = routing.SkillsRoot
 	}
+	dest := bundleDest{root: root, rel: rel}
+	instruction := firstSeg == "instructions"
+	if instruction {
+		var refusal string
+		if dest, refusal = instructionDest(target, root, slug, rel); refusal != "" {
+			result.Diags = append(result.Diags, refusal)
+			return bundleFile{}, false, nil
+		}
+	}
+	record := path.Join(dest.root, dest.rel)
 
 	// A leaf-only os.Lstat(srcPath) is fooled by a reparse point (e.g. an
 	// NTFS junction) sitting at an INTERMEDIATE path segment: Windows
@@ -257,13 +205,13 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, proj
 	// case for a normal `install` call, but IntegrateLocalBundle must not
 	// rely on always being called after it).
 	if hasReparsePointAncestor(bundleDir, rel) {
-		return "", false, nil
+		return bundleFile{}, false, nil
 	}
 
 	srcPath := filepath.Join(bundleDir, filepath.FromSlash(rel))
 	info, lerr := os.Lstat(srcPath)
 	if lerr != nil || isSymlinkOrReparsePoint(info) || !info.Mode().IsRegular() {
-		return "", false, nil
+		return bundleFile{}, false, nil
 	}
 
 	// Validation only: the returned path is deliberately dropped. What this
@@ -271,17 +219,39 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, proj
 	// target's own root is logged and left undeployed rather than failing
 	// the install -- and it makes that decision against the tighter
 	// projectDir/<root> boundary than the handle below enforces.
-	if _, derr := build.EnsureWithinRoot(filepath.Join(projectDir, filepath.FromSlash(root)), filepath.FromSlash(rel)); derr != nil {
+	if _, derr := build.EnsureWithinRoot(filepath.Join(projectDir, filepath.FromSlash(dest.root)), filepath.FromSlash(dest.rel)); derr != nil {
 		result.Diags = append(result.Diags, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
-		return "", false, nil
+		return bundleFile{}, false, nil
 	}
 
 	data, rerr := os.ReadFile(srcPath)
 	if rerr != nil {
-		return "", false, fmt.Errorf("read bundle file %s: %w", rel, rerr)
+		return bundleFile{}, false, fmt.Errorf("read bundle file %s: %w", rel, rerr)
 	}
 	if normalized, isText := normalizedBundleText(rel, data); isText {
 		data = normalized
+	}
+	if dest.render != nil {
+		rendered, cerr := dest.render(data)
+		if cerr != nil {
+			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: %v", rel, target, cerr))
+			return bundleFile{}, false, nil
+		}
+		data = rendered
+	}
+	if instruction {
+		if prior, done := result.Hashes[record]; done && prior != lockfile.HashBytes(data) {
+			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
+			return bundleFile{}, false, nil
+		}
+		if !opts.mayReplace(projectDir, record, data) {
+			result.Diags = append(result.Diags, keptFileDiag(record))
+			return bundleFile{}, false, nil
+		}
+	}
+	written := dest.rel
+	if instruction {
+		written = dest.onDisk(projectDir)
 	}
 	// Narrow the handle to this target's own root before writing. A handle on
 	// projectDir alone would be a WIDER boundary than the check above:
@@ -289,9 +259,9 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, proj
 	// link to .github would land the file in .github while the record still
 	// says .claude (external audit 2026-08-13). Sub confines the write to the
 	// same directory EnsureWithinRoot just validated against.
-	rootRW, rerr := projectRW.Sub(root)
+	rootRW, rerr := projectRW.Sub(dest.root)
 	if rerr != nil {
-		return "", false, rerr
+		return bundleFile{}, false, rerr
 	}
 	defer rootRW.Close()
 	// Atomic, not in-place: WriteFile truncates the inode, which writes
@@ -299,11 +269,11 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, proj
 	// Lstat and to every path check above it, so only the rename-based form
 	// keeps an outside file intact (rootwriter.go says so at WriteFile's own
 	// doc comment; this caller was using the wrong one).
-	if err := rootRW.WriteFileAtomic(rel, data); err != nil {
-		return "", false, fmt.Errorf("write bundle file %s: %w", rel, err)
+	if err := rootRW.WriteFileAtomic(written, data); err != nil {
+		return bundleFile{}, false, fmt.Errorf("write bundle file %s: %w", rel, err)
 	}
 
-	return path.Join(root, rel), true, nil
+	return bundleFile{record: record, written: path.Join(dest.root, written), staged: dest.staged}, true, nil
 }
 
 // hasReparsePointAncestor reports whether any path segment from bundleDir

@@ -176,7 +176,6 @@ func TestDocs_HintsNameTheProgramAndNoOracleURL(t *testing.T) {
 		"cmd/apm-go/deps_tree.go: apm install to":           "P29",
 		"cmd/apm-go/experimental.go: apm experimental list": "P24",
 		"cmd/apm-go/pack.go: apm pack":                      "P24",
-		"internal/localbundle/integrate.go: apm compile":    "P24",
 	})
 	checkFindings(t, "DOC-1: output sends the user to an Oracle page", urls, map[string]string{
 		"cmd/apm-go/marketplace_authoring_audit.go: https://microsoft.github.io/apm/reference/cli/marketplace/#apm-marketplace-audit-name": "P25",

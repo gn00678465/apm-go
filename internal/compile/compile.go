@@ -41,18 +41,6 @@ func HasCompilableContent(projectDir string) bool {
 	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0
 }
 
-// CollectInstructions gathers every *.instructions.md primitive in
-// priority order -- the project's own, in the order of the Oracle's walk
-// (collectLocalInstructions), then direct dependencies in manifest
-// declaration order, then transitive dependencies in lockfile sorted order
-// (mirrors deploy.Run's collection order) -- resolves same-name conflicts
-// via deploy.ResolvePrimitives (local wins, then first collected wins, as
-// primitives/models.py:193-249 keeps the first), drops any symlinked
-// instruction file of the project's own (linkedAPMInstructions reads
-// through a link; a dependency's come resolved, or fail the collection when
-// they leave the package), and reads and parses each one (readCandidate);
-// one it cannot use takes no part in the conflicts and is returned apart
-// when it is to be reported.
 func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInstruction, []SkippedInstruction, error) {
 	var ordered []deploy.Primitive
 	ordered = append(ordered, collectLocalInstructions(projectDir)...)
@@ -75,7 +63,8 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		ordered = append(ordered, prims...)
 	}
 
-	for _, dep := range sortedTransitiveDeps(loadLockfileDeps(projectDir), directKeys) {
+	lock := loadLockfile(projectDir)
+	for _, dep := range sortedTransitiveDeps(lock.Dependencies, directKeys) {
 		key := dep.UniqueKey()
 		prims, err := deploy.CollectDependencyPrimitives(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir())))
 		if err != nil {
@@ -83,6 +72,12 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		}
 		ordered = append(ordered, prims...)
 	}
+
+	staged, skipped, err := collectStagedInstructions(projectDir, lock)
+	if err != nil {
+		return nil, nil, err
+	}
+	ordered = append(ordered, staged...)
 
 	var instructionPrims []deploy.Primitive
 	for _, p := range ordered {
@@ -96,7 +91,6 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 	// cannot use leaves its name to the next instruction that has it.
 	parsed := make(map[string]ParsedInstruction, len(instructionPrims))
 	var readable []deploy.Primitive
-	var skipped []SkippedInstruction
 	for _, p := range instructionPrims {
 		pi, ok, err := readCandidate(p)
 		if err != nil {
@@ -208,24 +202,20 @@ func filterSymlinks(prims []deploy.Primitive) []deploy.Primitive {
 	return out
 }
 
-// loadLockfileDeps reads projectDir/apm.lock.yaml, if present, and returns
-// its locked dependencies. Any read/parse failure yields no transitive
-// deps rather than failing compile -- a missing or unreadable lockfile
-// simply means no transitive dependencies are known yet.
-func loadLockfileDeps(projectDir string) []lockfile.LockedDep {
+func loadLockfile(projectDir string) *lockfile.Lockfile {
 	data, err := os.ReadFile(filepath.Join(projectDir, "apm.lock.yaml"))
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
 	node, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
 	lock, err := lockfile.ParseLockfile(node)
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
-	return lock.Dependencies
+	return lock
 }
 
 // sortedTransitiveDeps returns the locked dependencies that are NOT already
@@ -301,6 +291,9 @@ func AgentsMDOutOfDate(projectDir string, m *manifest.Manifest) bool {
 	if !exists || kept != nil || !hasGeneratedMarker(existing) || !HasCompilableContent(projectDir) {
 		return false
 	}
-	content, _, err := generate(projectDir, m)
-	return err == nil && strings.ReplaceAll(string(existing), "\r\n", "\n") != content
+	content, result, err := generate(projectDir, m)
+	if err != nil || slices.ContainsFunc(result.Skipped, func(s SkippedInstruction) bool { return errors.Is(s.Err, deploy.ErrStagedMissing) }) {
+		return false
+	}
+	return strings.ReplaceAll(string(existing), "\r\n", "\n") != content
 }

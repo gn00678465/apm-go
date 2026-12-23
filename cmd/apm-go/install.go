@@ -205,7 +205,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// multiple positional packages, or an MCP install (already routed to
 	// runMCPInstall before runInstall is ever called), never reach here.
 	if len(packages) == 1 {
-		if handled, err := tryLocalBundleInstall(packages[0], targetFlag, skillSubset, deps.allowInsecure); handled {
+		if handled, err := tryLocalBundleInstall(packages[0], targetFlag, skillSubset, deps.allowInsecure, deps.force); handled {
 			return err
 		}
 	}
@@ -1121,7 +1121,7 @@ func printFrozenVerifiedDeps(w io.Writer, lock *lockfile.Lockfile) {
 // dependency-resolution install path unchanged. handled=true means this
 // call fully owns the outcome (success or failure); the caller must return
 // err verbatim without doing anything else.
-func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, allowInsecure bool) (handled bool, err error) {
+func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, allowInsecure, force bool) (handled bool, err error) {
 	fi, statErr := os.Stat(bundleArg)
 	if statErr != nil {
 		return false, nil // not an existing filesystem path -> not a bundle
@@ -1168,17 +1168,10 @@ func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, a
 			"resolver, MCP, registry, or policy machinery", bundleArg, strings.Join(rejected, ", "))
 	}
 
-	return true, runLocalBundleInstall(info, bundleArg, targetFlag)
+	return true, runLocalBundleInstall(info, bundleArg, targetFlag, force)
 }
 
-// runLocalBundleInstall deploys a detected local bundle: verifies its
-// embedded integrity manifest (if any), resolves install targets, warns on
-// a bundle/install target mismatch, deploys plugin-native content, and
-// persists local_deployed_files/local_deployed_file_hashes to the project
-// lockfile -- apm.yml is never touched (imperative deploy, not a
-// declarative dependency), mirroring install_local_bundle
-// (install/local_bundle_handler.py:34-297).
-func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag string) error {
+func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag string, force bool) error {
 	if !info.HasLockfile {
 		ux.Warn(os.Stderr, "Bundle has no apm.lock.yaml -- skipping integrity check. "+
 			"This bundle may have been produced by an older or non-apm-go tool.")
@@ -1194,7 +1187,10 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return fmt.Errorf("bundle integrity check failed for %s", bundleArg)
 	}
 
-	targets, targetDiags := deploy.ResolveTargets(targetFlag, nil, ".")
+	targets, targetDiags, err := resolveBundleTargets(targetFlag)
+	if err != nil {
+		return err
+	}
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -1211,7 +1207,11 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	if info.HasPackMeta {
 		packMeta = &info.PackMeta
 	}
-	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".")
+	lock, lockNode, err := readBundleLock()
+	if err != nil {
+		return err
+	}
+	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", bundleOptions(lock, force))
 	if err != nil {
 		return fmt.Errorf("deploy local bundle: %w", err)
 	}
@@ -1219,12 +1219,13 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		ux.Warn(os.Stderr, "%s", d)
 	}
 
-	if len(result.Files) == 0 {
+	cleaned := cleanRetiredInstructions(lock, targets)
+	if len(result.Files)+len(result.Staged) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle")
 		return nil
 	}
 
-	if err := persistLocalBundleDeployment(result); err != nil {
+	if err := persistLocalBundleDeployment(result, lock, lockNode); err != nil {
 		return err
 	}
 
@@ -1235,68 +1236,24 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	// the aggregate count, a regression relative to that. result.Files is
 	// already the exact per-file list deployAndFinalize's tree would
 	// consume; reusing the same helper here needs no new computation.
-	ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
+	if len(result.Files) > 0 {
+		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
+	}
+	printStagedHint(result, targets)
 	return nil
 }
 
-// persistLocalBundleDeployment merges result's deployed files/hashes into
-// apm.lock.yaml's local_deployed_files/local_deployed_file_hashes,
-// mirroring install_local_bundle's lockfile step (install/
-// local_bundle_handler.py:189-260, minus the legacy skill-path migration --
-// out of scope for this task): union with whatever was already recorded
-// (a local bundle install is additive, never replacing a project's own
-// local .apm/ primitive deployments or a PRIOR bundle install's files), and
-// never touches apm.yml.
-func persistLocalBundleDeployment(result *localbundle.IntegrateResult) error {
-	var existingLock *lockfile.Lockfile
-	var existingNode *yamllib.Node
-	lockData, lockErr := os.ReadFile("apm.lock.yaml")
-	if lockErr == nil {
-		lockNode, err := yamlcore.SafeLoad(lockData)
-		if err != nil {
-			return fmt.Errorf("parse apm.lock.yaml: %w", err)
-		}
-		existingNode = lockNode
-		existingLock, err = lockfile.ParseLockfile(lockNode)
-		if err != nil {
-			return fmt.Errorf("validate apm.lock.yaml: %w", err)
-		}
-	}
-
-	lf := existingLock
-	if lf == nil {
-		lf = &lockfile.Lockfile{Version: "1"}
-	}
-
-	fileSet := make(map[string]bool, len(lf.LocalDeployedFiles)+len(result.Files))
-	for _, f := range lf.LocalDeployedFiles {
-		fileSet[f] = true
-	}
-	for _, f := range result.Files {
-		fileSet[f] = true
-	}
-	merged := make([]string, 0, len(fileSet))
-	for f := range fileSet {
-		merged = append(merged, f)
-	}
-	sort.Strings(merged)
-	lf.LocalDeployedFiles = merged
-
-	if lf.LocalDeployedHashes == nil {
-		lf.LocalDeployedHashes = map[string]string{}
-	}
-	for f, h := range result.Hashes {
-		lf.LocalDeployedHashes[f] = h
-	}
+func persistLocalBundleDeployment(result *localbundle.IntegrateResult, lf *lockfile.Lockfile, existingNode *yamllib.Node) error {
+	lf.LocalDeployedFiles = mergedPaths(lf.LocalDeployedFiles, result.Files)
+	lf.LocalDeployedHashes = mergedHashes(lf.LocalDeployedHashes, result.Hashes)
+	lf.LocalStagedFiles = mergedPaths(lf.LocalStagedFiles, result.Staged)
+	lf.LocalStagedHashes = mergedHashes(lf.LocalStagedHashes, result.StagedHashes)
 
 	outBytes, err := lockfile.WriteLockfile(lf, existingNode)
 	if err != nil {
 		return fmt.Errorf("serialize lockfile: %w", err)
 	}
-	if err := writeLockfileBytes(outBytes); err != nil {
-		return err
-	}
-	return nil
+	return writeLockfileBytes(outBytes)
 }
 
 // allDirectDeps returns every direct (root) dependency a manifest declares,
@@ -1772,6 +1729,10 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 
 	newLock := &lockfile.Lockfile{
 		Version: lockfile.DetermineVersion(toLockDeps(result.Deps), existingVersion),
+	}
+	if existingLock != nil {
+		newLock.LocalStagedFiles = existingLock.LocalStagedFiles
+		newLock.LocalStagedHashes = existingLock.LocalStagedHashes
 	}
 	if !noProvenance {
 		newLock.APMVersion = version.Version

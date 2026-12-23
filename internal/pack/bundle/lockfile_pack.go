@@ -138,6 +138,8 @@ func EnrichLockfileForPack(lf *lockfile.Lockfile, meta PackMetadata, original *y
 	stripped := *lf
 	stripped.LocalDeployedFiles = nil
 	stripped.LocalDeployedHashes = nil
+	stripped.LocalStagedFiles = nil
+	stripped.LocalStagedHashes = nil
 
 	lockDoc, err := lockfile.SerializeLockfile(&stripped, original)
 	if err != nil {
