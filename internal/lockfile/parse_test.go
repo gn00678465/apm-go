@@ -3,6 +3,7 @@ package lockfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -251,5 +252,29 @@ func TestParseLockfile_FindByKey(t *testing.T) {
 	missing := lf.FindByKey("nonexistent")
 	if missing != nil {
 		t.Error("FindByKey should return nil for missing key")
+	}
+}
+
+func TestParseLockfile_RootedVirtualPathSaysHowToGoOn(t *testing.T) {
+	for _, tc := range []struct{ path, hint string }{
+		{"/pkg", `change it to "pkg", or delete apm.lock.yaml, then run 'apm-go install'`},
+		{`\pkg\sub`, `change it to "pkg\\sub", or delete apm.lock.yaml, then run 'apm-go install'`},
+		{"/../pkg", ""},
+		{"C:/pkg", ""},
+	} {
+		if tc.path == "C:/pkg" && runtime.GOOS != "windows" {
+			continue
+		}
+		doc, err := yamlcore.SafeLoad([]byte("lockfile_version: '1'\ndependencies:\n- repo_url: o/r\n  virtual_path: '" + tc.path + "'\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ParseLockfile(doc)
+		if err == nil || !strings.Contains(err.Error(), "must be a relative path (absolute path rejected)") {
+			t.Fatalf("virtual_path %q: error %v, want the refusal of an absolute path", tc.path, err)
+		}
+		if tc.hint == "" && strings.Contains(err.Error(), "apm-go install") || !strings.Contains(err.Error(), tc.hint) {
+			t.Errorf("virtual_path %q: error %q, want the hint %q", tc.path, err, tc.hint)
+		}
 	}
 }

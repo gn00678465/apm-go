@@ -235,9 +235,7 @@ func TestPathRules_PackagePathIsReadAlikeInManifestAndLockProperty(t *testing.T)
 	roundTrip.check(t, "a path apm.yml takes gives a lock that is read again", map[string]string{
 		"a relative path":                 "the lock is taken",
 		"a path with a leading separator": "the lock is taken",
-	}, map[string]*knownIssue{
-		"a path with a leading separator": {id: "H2B-3", got: "the lock is refused"},
-	})
+	}, nil)
 }
 
 func TestPathRules_RepositoryNamesNoOtherDirectoryProperty(t *testing.T) {
@@ -395,17 +393,16 @@ func pathRuleRepos(t *testing.T) string {
 func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 	t.Parallel()
 	repos := pathRuleRepos(t)
-	for _, tc := range []struct {
-		path, want string
-		known      *knownIssue
-	}{
+	for _, tc := range []struct{ path, want string }{
 		{path: "pkg", want: "0 0 0 0"},
 		{path: "pkg/", want: "0 0 0 0"},
 		{path: "./pkg", want: "0 0 0 0"},
 		{path: "pkg//sub", want: "0 0 0 0"},
 		{path: "pkg/./sub", want: "0 0 0 0"},
-		{path: "/pkg", want: "0 0 0 0", known: &knownIssue{id: "H2B-3", got: "0 1 1 1"}},
-		{path: "//pkg/sub", want: "0 0 0 0", known: &knownIssue{id: "H2B-3", got: "0 1 1 1"}},
+		{path: "/pkg", want: "0 0 0 0"},
+		{path: "//pkg/sub", want: "0 0 0 0"},
+		{path: `\pkg`, want: "0 0 0 0"},
+		{path: "/../pkg", want: "1"},
 		{path: "pkg/../pkg", want: "1"},
 		{path: "missing/../../x", want: "1"},
 	} {
@@ -422,10 +419,7 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 					break
 				}
 			}
-			if tc.known != nil && codes[0] == "1" {
-				t.Fatalf("%s looks fixed: apm.yml refuses the path %q; expect exit 1 and remove the known marker", tc.known, tc.path)
-			}
-			checkKnown(t, "exit codes of install, install, install --frozen, update", strings.Join(codes, " "), tc.want, tc.known)
+			checkKnown(t, "exit codes of install, install, install --frozen, update", strings.Join(codes, " "), tc.want, nil)
 			if t.Failed() {
 				t.Log(text)
 			}
