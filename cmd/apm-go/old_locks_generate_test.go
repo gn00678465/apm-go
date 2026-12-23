@@ -189,8 +189,8 @@ func TestOldLockGenerator_FailedVersionKeepsItsFiles(t *testing.T) {
 						t.Errorf("a run compared with %q does not report %q: %s", changed, diff, got)
 					}
 				}
-				if strings.Contains(got, groups[1]+"/") {
-					t.Errorf("a run compared with %q reports the unchanged %s: %s", changed, groups[1], got)
+				if strings.Count(got, "differs in generated_at or lock_sha256 alone") != 2*(len(groups)-1) {
+					t.Errorf("a run compared with %q does not take the other versions as equal: %s", changed, got)
 				}
 			}
 		})
