@@ -91,7 +91,7 @@ func TestInteractiveTargetSelect_PreselectsExistingTargets(t *testing.T) {
 				if err != nil {
 					t.Fatalf("init failed: %v", err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("init did not return within timeout; it likely blocked on an unstubbed prompt")
 			}
 

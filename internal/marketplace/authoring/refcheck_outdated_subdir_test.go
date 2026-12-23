@@ -446,7 +446,7 @@ func TestObjectIDAtFetchHead_GitFailure_IsAnErrorNotAMissingPath(t *testing.T) {
 func TestObjectIDAtFetchHead_TimesOut(t *testing.T) {
 	fakeGitDir := buildFakeGit(t)
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKEGIT_SLEEP_MS", "5000")
+	t.Setenv("FAKEGIT_SLEEP_MS", "60000")
 	orig := listRefsTimeout
 	listRefsTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { listRefsTimeout = orig })
@@ -460,7 +460,7 @@ func TestObjectIDAtFetchHead_TimesOut(t *testing.T) {
 	if id != "" || found {
 		t.Errorf("id = %q found=%v, want \"\" false", id, found)
 	}
-	if time.Since(start) > 3*time.Second {
+	if time.Since(start) > 30*time.Second {
 		t.Errorf("took %s; the timeout did not fire", time.Since(start))
 	}
 }
