@@ -330,7 +330,7 @@ func TestDoctor_MarketplaceConfig_BothExist_TruncatedTo120(t *testing.T) {
 	}
 }
 
-func TestDoctor_Help_MatchesUpstream(t *testing.T) {
+func TestDoctor_Help(t *testing.T) {
 	cmd := doctorCmd()
 	var sb strings.Builder
 	cmd.SetOut(&sb)
@@ -338,7 +338,7 @@ func TestDoctor_Help_MatchesUpstream(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Run environment diagnostics", "--verbose", "-v"} {
+	for _, want := range []string{"Check git, network, auth and marketplace config.", "exits 1 when a critical check fails", "--verbose", "-v"} {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("help missing %q:\n%s", want, sb.String())
 		}

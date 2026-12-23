@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -182,7 +181,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 	cmd.Flags().StringArrayVar(&mcpEnvPairs, "env", nil, "environment variable KEY=VALUE for a stdio MCP server, repeatable (requires --mcp)")
 	cmd.Flags().StringArrayVar(&mcpHeaderPairs, "header", nil, "HTTP header KEY=VALUE for a remote MCP server, repeatable (requires --mcp and --url)")
 	cmd.Flags().StringVar(&mcpVersion, "mcp-version", "", "pin the MCP registry entry to a specific version (requires --mcp)")
-	cmd.Flags().StringVar(&mcpRegistry, "registry", "", "MCP registry URL for resolving --mcp NAME (requires --mcp; not valid with --url or a stdio command)")
+	cmd.Flags().StringVar(&mcpRegistry, "registry", "", "MCP registry URL for resolving --mcp NAME (default: $MCP_REGISTRY_URL, then https://api.mcp.github.com; requires --mcp; not valid with --url or a stdio command)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys; with --mcp, replace a conflicting entry non-interactively")
 	cmd.Flags().BoolVar(&allowInsecure, "allow-insecure", false, "Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.")
 	cmd.Flags().StringArrayVar(&allowInsecureHosts, "allow-insecure-host", nil, "Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.")
@@ -1062,7 +1061,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m))
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
@@ -1764,7 +1763,7 @@ func hasMarketplaceProvenance(d *lockfile.LockedDep) bool {
 // buildLockfile converts a resolution result into the lockfile that would be
 // written for it, without touching disk (steps 5). Shared by runInstall and
 // runUpdate so both build the same lockfile shape from a resolution result.
-func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Lockfile, regLoader *registry.Loader, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys map[string]bool, noProvenance bool, marketplaceProvenance map[string]*marketplace.Provenance, localDeps map[string]*manifest.DependencyReference) (*lockfile.Lockfile, error) {
+func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Lockfile, regLoader *registry.Loader, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys map[string]bool, noProvenance bool, marketplaceProvenance map[string]*marketplace.Provenance, localDeps map[string]*manifest.DependencyReference, modulesDir string) (*lockfile.Lockfile, error) {
 	existingVersion := ""
 	if existingLock != nil {
 		existingVersion = existingLock.Version
@@ -1804,7 +1803,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		if ld.Source == "git" {
 			ld.Source = ""
 		}
-		moduleDir := filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir()))
+		moduleDir := filepath.Join(modulesDir, filepath.FromSlash(dep.ModuleDir()))
 
 		// req-lk-002/003: registry deps carry resolved_url + resolved_hash +
 		// version, collected out-of-band by the registry loader.
@@ -2152,37 +2151,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			updateGitignoreForApmModules()
 		}
 
-		// Populate per-dep DeployedFiles/DeployedHashes in lockfile entries
-		for i := range newLock.Dependencies {
-			dep := &newLock.Dependencies[i]
-			key := dep.UniqueKey()
-			if dr, ok := deployResult.PerDep[key]; ok {
-				files, hashes := dr.Recorded()
-				dep.DeployedFiles = withSkillDirs(files)
-				dep.DeployedHashes = hashes
-			}
-		}
-		// A package the command did not name keeps its old record, its
-		// deployed files merged back in step 6b; one with none is not
-		// recorded (measured, issue125 upd2-or).
-		if only != nil {
-			kept := newLock.Dependencies[:0]
-			for _, dep := range newLock.Dependencies {
-				if only[dep.UniqueKey()] {
-					kept = append(kept, dep)
-				} else if prevLock != nil && prevLock.FindByKey(dep.UniqueKey()) != nil {
-					entry := *prevLock.FindByKey(dep.UniqueKey())
-					entry.DeployedFiles, entry.DeployedHashes = nil, nil
-					kept = append(kept, entry)
-				}
-			}
-			newLock.Dependencies = kept
-		}
-		// Populate local deployed files
+		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
-			files, hashes := dr.Recorded()
-			newLock.LocalDeployedFiles = withSkillDirs(files)
-			newLock.LocalDeployedHashes = hashes
 			localProjectDeployed = len(dr.Files) > 0
 		}
 
@@ -2199,25 +2169,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if len(deployResult.MCPProvenance) > 0 {
-			seen := make(map[string]bool, len(deployResult.MCPProvenance))
-			targetsByServer := make(map[string]map[string]bool, len(deployResult.MCPProvenance))
-			for _, p := range deployResult.MCPProvenance {
-				if !seen[p.Server] {
-					seen[p.Server] = true
-					newLock.MCPServers = append(newLock.MCPServers, p.Server)
-				}
-				set, ok := targetsByServer[p.Server]
-				if !ok {
-					set = map[string]bool{}
-					targetsByServer[p.Server] = set
-				}
-				if p.Target != "" {
-					set[p.Target] = true
-				}
-			}
-			sort.Strings(newLock.MCPServers)
+			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
 			declaredMCP := manifestMCPByName(m)
-			recordMCPState(newLock, declaredMCP, deployResult.DependencyMCP, targetsByServer)
 
 			if run != nil || serviceOnly {
 				mcpTargets := map[string]bool{}
@@ -2251,14 +2204,15 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// hash recorded for it. A user-modified file, a file some OTHER
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
-		for _, d := range reconcileStaleSkillDeployments(existingLock, newLock, ".") {
+		cleanup := cleanStaleDeployments(m, prevLock, existingLock, newLock, orphans, deployResult, targets, only, ".")
+		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
 		}
 
 		if existingLock != nil {
 			if !scoped {
-				oc := cleanOrphanedDeployedFiles(orphans, newLock, refused, ".")
+				oc := cleanup.orphans
 				if n := len(oc.removed); n > 0 {
 					// Oracle sentence: core/command_logger.py:563-576. The
 					// paths are listed as for a stale file below (issue #30).
@@ -2275,20 +2229,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				}
 				orphans = oc.kept
 			}
-			var declared []string
-			if len(m.Target) > 0 {
-				declared, _ = deploy.ResolveTargets("", m.Target, "")
-			}
-			notCleaned := maps.Clone(deployResult.FailedBuckets)
-			for _, dep := range newLock.Dependencies {
-				if only != nil && !only[dep.UniqueKey()] {
-					if notCleaned == nil {
-						notCleaned = map[string]bool{}
-					}
-					notCleaned[dep.UniqueKey()] = true
-				}
-			}
-			for _, c := range cleanStaleDeployedFiles(prevLock, newLock, notCleaned, refused, targets, declared, ".") {
+			for _, c := range cleanup.stale {
 				if n := len(c.removed); n > 0 {
 					noun := "files"
 					if n == 1 {
@@ -2342,48 +2283,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
-	if existingLock != nil {
-		effectiveDeployRoot := "."
-		claimed := claimedPaths(newLock)
-		merge := func(bucket, dir string, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) ([]string, map[string]string) {
-			if failedBuckets[bucket] {
-				return mergeDeployedFilesIf(oldFiles, oldHashes, newFiles, newHashes,
-					func(string) bool { return true })
-			}
-			var userPaths, rest []string
-			for _, f := range oldFiles {
-				switch {
-				case refused[normalizeDeployPath(f)]:
-					userPaths = append(userPaths, f)
-				case claimed[normalizeDeployPath(f)]:
-				default:
-					rest = append(rest, f)
-				}
-			}
-			return mergeDeployedFiles(append(notTakenOver(bucket, rest, targets), userPaths...), oldHashes, newFiles, newHashes, effectiveDeployRoot)
-		}
-		for i := range newLock.Dependencies {
-			dep := &newLock.Dependencies[i]
-			if old := prevLock.FindByKey(dep.UniqueKey()); old != nil {
-				dep.DeployedFiles, dep.DeployedHashes = merge(dep.UniqueKey(), old.ModuleDir(),
-					old.DeployedFiles, old.DeployedHashes, dep.DeployedFiles, dep.DeployedHashes)
-			}
-		}
-		if len(existingLock.LocalDeployedFiles) > 0 {
-			// A lock written before issue #50 lists the merged MCP config
-			// file here; it is not carried over.
-			var oldLocal []string
-			for _, f := range existingLock.LocalDeployedFiles {
-				if !deploy.IsMCPConfigPath(f) {
-					oldLocal = append(oldLocal, f)
-				}
-			}
-			newLock.LocalDeployedFiles, newLock.LocalDeployedHashes = merge("", "",
-				oldLocal, existingLock.LocalDeployedHashes,
-				newLock.LocalDeployedFiles, newLock.LocalDeployedHashes)
-		}
-		newLock.Dependencies = append(newLock.Dependencies, orphans...)
-	}
+	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
 
 	// 7. No-op check. manifestChanged must gate this alongside lockfile
 	// equality (2026-07-30 Tier-2 finding): a dependencies.apm/
@@ -2415,7 +2315,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
-			ux.Info(os.Stdout, "Already up to date")
+			ux.Info(os.Stdout, upToDate)
 		}
 		return nil
 	}

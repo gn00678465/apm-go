@@ -1,0 +1,19 @@
+basis: PRODUCT.md "marketplace check"、"marketplace outdated"：檢查不到的套件算失敗，原因列在表格下方，--offline 也一樣
+-- exit --
+1
+-- stdout --
+╭────────┬─────────────────┬─────────┬────────┬─────────────────┬────────┬──────────────────────────╮
+│ STATUS │ NAME            │ CURRENT │ RANGE  │ LATEST-IN-RANGE │ LATEST │ NOTE                     │
+├────────┼─────────────────┼─────────┼────────┼─────────────────┼────────┼──────────────────────────┤
+│ x      │ example-package │ --      │ ^1.0.0 │ --              │ --     │ No cached refs (offline) │
+│ i      │ demo            │ --      │ --     │ --              │ --     │ local package; skipped   │
+╰────────┴─────────────────┴─────────┴────────┴─────────────────┴────────┴──────────────────────────╯
+ x example-package: Offline mode: no cached refs for 'me/example-package' (package 'example-package'). Run the command without --offline.
+ x 1 package(s) could not be checked
+-- stderr --
+-- tree --
+home/
+tmp/
+work/author/apm.yml b705e11dad668c5c
+work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
+work/author/packages/demo/apm.yml 5ba5b0e702a5bd15

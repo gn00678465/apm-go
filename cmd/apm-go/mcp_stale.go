@@ -111,24 +111,27 @@ func stringSet(names []string) map[string]bool {
 // opencode.json without making .opencode/, so it cleans both files whatever
 // the directories.
 func cleanStaleMCPServers(root string, targets, declared []string, existingLock *lockfile.Lockfile) error {
+	return removeStaleMCPServers(root, targets, declared, existingLock, func(target, name string) {
+		label := deploy.MCPConfigLabel(target)
+		if target == "codex" || target == "copilot" {
+			ux.Success(os.Stdout, "Removed stale MCP server '%s' from %s", name, label)
+		} else {
+			ux.Info(os.Stdout, "Removed stale MCP server '%s' from %s", name, label)
+		}
+	})
+}
+
+func removeStaleMCPServers(root string, targets, declared []string, existingLock *lockfile.Lockfile, removed func(target, name string)) error {
 	if existingLock == nil {
 		return nil
 	}
 	for _, r := range staleMCPRemovals(targets, declared, existingLock) {
-		removed, err := deploy.RemoveStaleMCPServers(root, r.target, r.names)
+		names, err := deploy.RemoveStaleMCPServers(root, r.target, r.names)
 		if err != nil {
 			return err
 		}
-		label := deploy.MCPConfigLabel(r.target)
-		for _, name := range removed {
-			// The Oracle prints its TOML and Copilot cleanups as success
-			// lines and the others as info
-			// (integration/mcp_integrator.py:125-349).
-			if r.target == "codex" || r.target == "copilot" {
-				ux.Success(os.Stdout, "Removed stale MCP server '%s' from %s", name, label)
-			} else {
-				ux.Info(os.Stdout, "Removed stale MCP server '%s' from %s", name, label)
-			}
+		for _, name := range names {
+			removed(r.target, name)
 		}
 	}
 	return nil

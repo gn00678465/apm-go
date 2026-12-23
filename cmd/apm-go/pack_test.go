@@ -156,15 +156,7 @@ func TestPackCmd_NoApmYMLAtAll_ExitsOne(t *testing.T) {
 
 // ── pack --help documents all three producers ────────────────────────────
 
-// TestPackCmd_HelpMatchesOraclePackHelpDocstring is ticket 17 phase 1's
-// Long-text regression: packCmd's Long field is now the Oracle's own
-// _PACK_HELP docstring (commands/pack.py:25-66) verbatim ("apm" ->
-// "apm-go"), not apm-go's previous self-authored three-bullet summary.
-// Locks the first description paragraph (the exact string help_semantic's
-// own parseHelpDescriptionParagraph extracts and compares) plus every
-// section header and the exit-code table, so a future edit can't silently
-// drift back toward paraphrasing.
-func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
+func TestPackCmd_HelpDescribesProducersAndExitCodes(t *testing.T) {
 	out, err := runPackCmd(t, "--help")
 	if err != nil {
 		t.Fatalf("pack --help returned error: %v", err)
@@ -179,7 +171,7 @@ func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
 		"both blocks present  ->  bundle plus selected marketplace artifacts",
 		"The lockfile (apm.lock.yaml) pins bundle contents.",
 		"Examples:",
-		"apm-go pack --format apm -o ./dist       # Legacy APM bundle layout",
+		"apm-go pack                              # Legacy Claude plugin bundle (current default)",
 		"Exit codes:",
 		"0  Success",
 		"1  Build or runtime error",
@@ -189,6 +181,11 @@ func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("pack --help output missing %q:\n%s", line, out)
+		}
+	}
+	for _, refused := range []string{"apm-go pack --format agent-plugin", "apm-go pack --format apm"} {
+		if strings.Contains(out, refused) {
+			t.Errorf("pack --help shows %q, a format pack refuses:\n%s", refused, out)
 		}
 	}
 }

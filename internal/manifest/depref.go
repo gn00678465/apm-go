@@ -406,7 +406,7 @@ func rejectBareShorthandAlias(s string) error {
 	}
 	preview := string(runes)
 	return fmt.Errorf(
-		"Shorthand '@alias' is not supported in '%s'. Use object form with 'git:', optional 'path:', and 'alias:' fields to install a dependency under a custom directory name. See: https://microsoft.github.io/apm/consumer/manage-dependencies/#reference-formats",
+		"Shorthand '@alias' is not supported in '%s'. Use object form with 'git:', optional 'path:', and 'alias:' fields to install a dependency under a custom directory name.",
 		preview,
 	)
 }
@@ -1863,7 +1863,7 @@ func validateVirtualPath(vp string) error {
 		}
 	}
 	if strings.HasSuffix(vp, ".collection.yml") || strings.HasSuffix(vp, ".collection.yaml") {
-		return fmt.Errorf(".collection.yml is no longer supported. Convert '%s' to an apm.yml with a 'dependencies' section. See: https://microsoft.github.io/apm/guides/dependencies/", vp)
+		return fmt.Errorf(".collection.yml is no longer supported. Convert '%s' to an apm.yml with a 'dependencies' section.", vp)
 	}
 	if virtualFileTail(parts) {
 		return nil

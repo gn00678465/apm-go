@@ -419,6 +419,29 @@ func TestNewGitCmd_AppliesSecureGitEnv(t *testing.T) {
 	}
 }
 
+func TestFetchGit_ManifestErrorsNameTheRepository(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"no manifest", map[string]string{"README.md": "x"}, "no marketplace manifest found in {remote}@main (tried marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)"},
+		{"a manifest that does not parse", map[string]string{".claude-plugin/marketplace.json": "{"}, `parse marketplace manifest ".claude-plugin/marketplace.json" of {remote}@main: unexpected end of JSON input`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := t.TempDir()
+			initGitRemote(t, remote, "main", tt.files)
+
+			_, err := fetchGit(context.Background(), &MarketplaceSource{URL: remote, Ref: "main", Path: defaultManifestPath})
+
+			if want := strings.ReplaceAll(tt.want, "{remote}", remote); err == nil || err.Error() != want {
+				t.Errorf("error\n got %v\nwant %s", err, want)
+			}
+		})
+	}
+}
+
 func TestValidateRef_AcceptsSafeRefShapes(t *testing.T) {
 	for _, ref := range []string{"main", "v1.0.0", "feature/foo", "release-1.2.3", strings.Repeat("a", 40)} {
 		if err := validateRef(ref); err != nil {

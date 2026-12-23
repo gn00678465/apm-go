@@ -1024,9 +1024,6 @@ func TestMarketplaceOutdated_NoAuthoringConfig_PropagatesLoadError(t *testing.T)
 	}
 }
 
-// TestMarketplaceOutdated_UpgradablePackage_ExitsNonZero covers mkt-042's
-// "exit 1 僅由 upgradable 計數驅動": a real remote package with a newer
-// in-range tag than its declared version must fail the command.
 func TestMarketplaceOutdated_UpgradablePackage_ExitsNonZero(t *testing.T) {
 	// Arrange
 	chdirTemp(t)
@@ -1079,37 +1076,6 @@ func TestMarketplaceOutdated_NoMatchingTags_DoesNotExitNonZero(t *testing.T) {
 	}
 	if !strings.Contains(out, "tool") || !strings.Contains(out, ux.SymbolWarn) || !strings.Contains(out, "No matching tags found") {
 		t.Errorf("output = %q, want a %s row noting no matching tags", out, ux.SymbolWarn)
-	}
-}
-
-// TestMarketplaceOutdated_FetchFailure_DoesNotExitNonZero covers mkt-042's
-// "[x] 不影響 exit code".
-func TestMarketplaceOutdated_FetchFailure_DoesNotExitNonZero(t *testing.T) {
-	// Arrange
-	chdirTemp(t)
-	dir := t.TempDir()
-	notARepo := filepath.Join(dir, "not-a-repo")
-	if err := os.MkdirAll(notARepo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	withFixtureRemoteLister(t, notARepo)
-	apmYML := "name: demo\nversion: 1.0.0\nmarketplace:\n" +
-		"  owner:\n    name: acme\n" +
-		"  packages:\n" +
-		"    - name: tool\n      source: owner/repo\n      version: \"^1.0.0\"\n"
-	if err := os.WriteFile("apm.yml", []byte(apmYML), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Act
-	out, err := runMarketplaceCmd(t, "outdated")
-
-	// Assert
-	if err != nil {
-		t.Fatalf("marketplace outdated returned error for a fetch failure: %v (output: %s), want exit 0 (mkt-042's [x] must not affect exit code)", err, out)
-	}
-	if !strings.Contains(out, "tool") || !strings.Contains(out, ux.SymbolError) {
-		t.Errorf("output = %q, want a %s row naming the package", out, ux.SymbolError)
 	}
 }
 

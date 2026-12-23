@@ -6,15 +6,7 @@ import (
 	"testing"
 )
 
-// The catalog block the pinned Oracle prints after its per-output success
-// lines (_render_marketplace_catalog, pack.py:763-777). Ticket 28: apm-go
-// printed none of these lines at all, and no parity case caught it because
-// no case ran a marketplace pack to a real success -- pack-check-* use
-// "-m none", pack-refuse-* exit 2 first, pack-json skips the deferred
-// renders. These tests plus the pack-marketplace-success/
-// pack-marketplace-multi-output cases close that hole from both sides.
-
-func TestRenderMarketplaceCatalog_MatchesOracleLines(t *testing.T) {
+func TestRenderMarketplaceCatalog_ListsEveryArtifact(t *testing.T) {
 	// Arrange
 	var buf bytes.Buffer
 	renders := []marketplaceRender{
@@ -27,8 +19,7 @@ func TestRenderMarketplaceCatalog_MatchesOracleLines(t *testing.T) {
 	// Assert
 	want := " i Marketplace artifacts ready:\n" +
 		" i   [claude] /proj/.claude-plugin/marketplace.json\n" +
-		" i How consumers install from this marketplace varies by AI assistant.\n" +
-		" i See: https://microsoft.github.io/apm/producer/publish-to-a-marketplace/#consume-from-any-assistant\n"
+		" i How consumers install from this marketplace varies by AI assistant.\n"
 	if got := buf.String(); got != want {
 		t.Errorf("catalog block mismatch\n got: %q\nwant: %q", got, want)
 	}

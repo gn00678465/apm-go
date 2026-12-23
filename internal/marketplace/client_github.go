@@ -106,7 +106,7 @@ func fetchGitHubAtPath(ctx context.Context, s *MarketplaceSource, path, ref stri
 		// Go's http.Client wraps a failed request in a *url.Error whose
 		// Error() embeds the full request URL (mirrors
 		// internal/mcpregistry.getJSON's regression test).
-		return nil, false, fmt.Errorf("could not reach GitHub (network error)")
+		return nil, false, &UnreachableError{Reason: "network error", text: "could not reach GitHub (network error)"}
 	}
 	defer resp.Body.Close()
 
@@ -114,7 +114,8 @@ func fetchGitHubAtPath(ctx context.Context, s *MarketplaceSource, path, ref stri
 		return nil, true, fmt.Errorf("marketplace manifest %q not found in %s/%s@%s on GitHub", path, s.Owner, s.Repo, ref)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("GitHub returned HTTP %d fetching the marketplace manifest", resp.StatusCode)
+		reason := fmt.Sprintf("GitHub returned HTTP %d fetching the marketplace manifest", resp.StatusCode)
+		return nil, false, &UnreachableError{Reason: reason, text: reason}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, urlFetchMaxBytes+1))

@@ -182,14 +182,7 @@ func TestInitCmd_ProjectNameArg(t *testing.T) {
 	}
 }
 
-// TestInitCmd_SuggestsOracleNextSteps locks the pinned Oracle's consumer
-// guidance: the success panel includes both the valid install command and
-// the Oracle's run-script line, with apm-go's sanctioned binary-name rewrite.
-//
-// The next-step lines print via ux.Info, which (ticket 10 attempt 3) now
-// redirects os.Stderr to os.Stdout the same way Warn/Error already did --
-// so this asserts against captureStdout, not stderr.
-func TestInitCmd_SuggestsOracleNextSteps(t *testing.T) {
+func TestInitCmd_SuggestsOnlyCommandsItHas(t *testing.T) {
 	dir := t.TempDir()
 	origDir, _ := os.Getwd()
 	os.Chdir(dir)
@@ -206,8 +199,8 @@ func TestInitCmd_SuggestsOracleNextSteps(t *testing.T) {
 	if !strings.Contains(stdout, "apm-go install") {
 		t.Errorf("init output = %q, want the valid 'apm-go install' next-step to remain", stdout)
 	}
-	if !strings.Contains(stdout, "apm-go run <script>") {
-		t.Errorf("init output = %q, want the Oracle's 'apm-go run <script>' next-step", stdout)
+	if strings.Contains(stdout, "apm-go run") {
+		t.Errorf("init output = %q, want no 'apm-go run' next-step: apm-go has no such command", stdout)
 	}
 }
 
