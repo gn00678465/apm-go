@@ -1,0 +1,33 @@
+{
+  "upstreams": {
+    "acme/tools": {
+      "tags": ["v1.0.0"],
+      "files": {
+        "apm.yml": "name: tools\nversion: 1.0.0\ndescription: tools\nauthor: acme\n",
+        ".apm/agents/reviewer.agent.md": "---\nname: reviewer\ndescription: Reviews a change\n---\nReview it.\n",
+        ".apm/instructions/style.instructions.md": "---\napplyTo: \"**/*.go\"\ndescription: Style\n---\n# Style\n",
+        ".apm/prompts/ship.prompt.md": "---\ndescription: Ship it\n---\nShip.\n",
+        ".apm/hooks/notify.json": "{\n  \"hooks\": {}\n}\n",
+        ".apm/skills/lint/SKILL.md": "---\nname: lint\ndescription: Lints\n---\nLint.\n",
+        ".apm/skills/lint/references/rules.md": "# Rules\n"
+      }
+    },
+    "acme/mono": {
+      "tags": [],
+      "files": {
+        "README.md": "mono\n",
+        "skills/alpha/SKILL.md": "---\nname: alpha\ndescription: Alpha\n---\nAlpha.\n",
+        "skills/beta/SKILL.md": "---\nname: beta\ndescription: Beta\n---\nBeta.\n"
+      }
+    }
+  },
+  "project": {
+    "apm.yml": "name: proj\nversion: 1.0.0\ndescription: proj\nauthor: me\ntargets:\n  - claude\n  - copilot\ndependencies:\n  apm:\n    - acme/tools#v1.0.0\n    - acme/mono/skills/alpha\n    - ./packages/house\n  mcp:\n    - name: demo\n      registry: false\n      transport: stdio\n      command: demo-server\n",
+    ".apm/agents/own.agent.md": "---\nname: own\ndescription: Own\n---\nOwn.\n",
+    "packages/house/apm.yml": "name: house\nversion: 1.0.0\ndescription: house\nauthor: me\n",
+    "packages/house/.apm/agents/host.agent.md": "---\nname: host\ndescription: Host\n---\nHost.\n",
+    "packages/house/.apm/skills/greet/SKILL.md": "---\nname: greet\ndescription: Greets\n---\nGreet.\n",
+    ".claude/agents/mine.md": "---\nname: mine\ndescription: Mine\n---\nMine.\n",
+    ".github/agents/mine.agent.md": "---\nname: mine\ndescription: Mine\n---\nMine.\n"
+  }
+}
