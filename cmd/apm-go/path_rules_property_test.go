@@ -467,6 +467,9 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 				t.Fatalf("%s looks fixed: apm.yml refuses the path %q; expect exit 1 and remove the known marker", tc.known, tc.path)
 			}
 			checkKnown(t, "exit codes of install, install, install --frozen, update", strings.Join(codes, " "), tc.want, tc.known)
+			if reason := fmt.Sprintf("refusing to resolve install path for %q outside apm_modules\n", "acme/mono/"+tc.path); tc.want == "1" && !strings.HasSuffix(text, reason) {
+				t.Errorf("the refusal does not end with %q", reason)
+			}
 			if t.Failed() {
 				t.Log(text)
 			}

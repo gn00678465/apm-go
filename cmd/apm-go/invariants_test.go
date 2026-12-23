@@ -247,7 +247,11 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 				if !strings.HasSuffix(res.text(), ": "+broken.reason+"\n") {
 					t.Errorf("INV-3: %s when %s does not end with the reason %q\n%s", command, failure, broken.reason, res.text())
 				}
-				got := fmt.Sprintf("exit %d\n%s", res.code, diffTrees(after, before))
+				copied := map[string]string{}
+				for rel, content := range files {
+					copied["apm_modules/_local/"+rel] = content
+				}
+				got := fmt.Sprintf("exit %d\n%s", res.code, diffTrees(after, before)+changedLeftovers(after, before, copied))
 				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1\n", leftover[command])
 			})
 		}
