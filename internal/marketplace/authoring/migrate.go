@@ -27,11 +27,17 @@ package authoring
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
@@ -117,6 +123,7 @@ func Migrate(dir string, opts MigrateOptions) (diff string, err error) {
 	// block; this also makes migration's output agree with the Oracle while
 	// preserving the legacy node objects for all other fields and comments.
 	stripInheritedLegacyFields(legacyRoot, root)
+	hide := urlSecretsOf(root, legacyRoot)
 
 	// Move legacyRoot in as the marketplace: key's value node -- the same
 	// *yaml.Node object the legacy file's parse produced, comments and
@@ -137,7 +144,7 @@ func Migrate(dir string, opts MigrateOptions) (diff string, err error) {
 		return "", fmt.Errorf("unable to surgically migrate marketplace.yml into apm.yml: apm.yml's top-level structure is not supported for surgical editing")
 	}
 
-	diff = unifiedDiff(string(apmSrc), string(out), "apm.yml (current)", "apm.yml (after migrate)")
+	diff = hide.Replace(unifiedDiff(string(apmSrc), string(out), "apm.yml (current)", "apm.yml (after migrate)"))
 
 	if opts.DryRun {
 		return diff, nil
@@ -196,4 +203,39 @@ func topLevelKeyIndex(m *yaml.Node, key string) int {
 		}
 	}
 	return -1
+}
+
+func urlSecretsOf(roots ...*yaml.Node) *strings.Replacer {
+	shownAs := map[string]string{}
+	add := func(text string) {
+		safe := gitops.SanitizeMessage(manifest.SafeSource(text))
+		if safe == text {
+			return
+		}
+		quoted, safeQuoted := strconv.Quote(text), strconv.Quote(safe)
+		shownAs[text] = safe
+		shownAs[strings.ReplaceAll(text, "'", "''")] = strings.ReplaceAll(safe, "'", "''")
+		shownAs[quoted[1:len(quoted)-1]] = safeQuoted[1 : len(safeQuoted)-1]
+	}
+	var walk func(node *yaml.Node, isDescription bool)
+	walk = func(node *yaml.Node, isDescription bool) {
+		if node.Kind == yaml.ScalarNode && !isDescription {
+			add(node.Value)
+		}
+		for _, line := range strings.Split(node.HeadComment+"\n"+node.LineComment+"\n"+node.FootComment, "\n") {
+			add(line)
+		}
+		for i, child := range node.Content {
+			walk(child, node.Kind == yaml.MappingNode && i%2 == 1 && node.Content[i-1].Value == "description")
+		}
+	}
+	for _, root := range roots {
+		walk(root, false)
+	}
+	longestFirst := slices.SortedFunc(maps.Keys(shownAs), func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, text := range longestFirst {
+		pairs = append(pairs, text, shownAs[text])
+	}
+	return strings.NewReplacer(pairs...)
 }

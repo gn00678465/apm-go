@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
@@ -135,9 +136,9 @@ func depsTable(label string, rows []depsRow, insecureOnly bool) ux.RichTable {
 		return "-"
 	}
 	for _, r := range rows {
-		cells := []string{r.name, r.version, r.source}
+		cells := []string{gitops.SanitizeMessage(r.name), r.version, r.source}
 		if insecureOnly {
-			cells = append(cells, r.origin)
+			cells = append(cells, gitops.SanitizeMessage(r.origin))
 		}
 		c := r.counts
 		cells = append(cells, count(c.prompts), count(c.instructions), count(c.agents), count(len(c.skills)), count(c.hooks))

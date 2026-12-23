@@ -314,11 +314,13 @@ func TestTextThatIsNoSourceStaysAsItIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := []string{"see", "https://127.0.0.1:1/docs", "https://127.0.0.1:1/acme/tools.git", "me@example.com", "Contact:", "@scope/pkg", "npm:@scope/pkg", "3:4", "a/b", "x:", "it's", `"quoted"`, "@h/x", "bob:", "10:30", "\u5bc6\u78bc"}
+	words := []string{"see", "https://127.0.0.1:1/docs", "https://127.0.0.1:1/acme/tools.git", "https://127.0.0.1:1/a?tab=2", "https://127.0.0.1:1/a?a=b&c=d", "https://127.0.0.1:1/a#faq", "me@example.com", "Contact:", "@scope/pkg", "npm:@scope/pkg", "3:4", "a/b", "x:", "it's", `"quoted"`, "@h/x", "bob:", "10:30", "\u5bc6\u78bc"}
 	texts := []string{
 		"See https://127.0.0.1:1/docs for details. Contact me@example.com.",
 		"x:" + strings.Repeat("a/b ", 2500) + "@h/x",
 		"Use: npm i @scope/pkg",
+		"Docs: https://127.0.0.1:1/a?tab=2",
+		"https://127.0.0.1:1/a?a=b&c=d or https://127.0.0.1:1/a#faq",
 	}
 	for range 3 {
 		var text []string
@@ -349,6 +351,7 @@ func TestTextThatIsNoSourceStaysAsItIs(t *testing.T) {
 		for _, argv := range [][]string{
 			args("install", "-v"), args("install", "--frozen"), args("update", "acme/tools"), args("deps", "tree"), args("audit", "-v"), args("search", "zz@local"),
 			args("marketplace", "add", filepath.ToSlash(home)+"/m", "-n", "again"), args("marketplace", "update", "local"), args("marketplace", "validate", "local"),
+			args("marketplace", "browse", "local"), args("search", "q@local"), args("marketplace", "add", filepath.ToSlash(home)+"/m", "-n", "more", "-v"),
 		} {
 			res, err := runTestExe(exe, dir, isolatedEnv(home, childProcessEnv+"="+childAsShipped), argv...)
 			if err != nil {
@@ -356,7 +359,17 @@ func TestTextThatIsNoSourceStaysAsItIs(t *testing.T) {
 			}
 			all = append(all, fmt.Sprintf("%q: %s", argv[:2], strings.ReplaceAll(res.text(), filepath.ToSlash(home), "HOME")))
 		}
-		return all
+		shown := strings.Join(strings.Fields(text), "")
+		for _, printed := range all[len(all)-3:] {
+			want := shown
+			if strings.Contains(printed, "Search Results") && len([]rune(text)) > searchDescriptionMaxLen {
+				want = strings.Join(strings.Fields(string([]rune(text)[:searchDescriptionMaxLen-3])), "")
+			}
+			if !strings.Contains(descriptionOf(printed), want) {
+				t.Errorf("the description %.300q is not printed whole:\n%.2000s", text, printed)
+			}
+		}
+		return all[:len(all)-3]
 	}
 	plain := outputs(filepath.Join(t.TempDir(), "p"), filepath.Join(t.TempDir(), "h"), "plain")
 	if !strings.Contains(plain[0], "https://127.0.0.1:1/acme/tools.git") {
@@ -370,6 +383,60 @@ func TestTextThatIsNoSourceStaysAsItIs(t *testing.T) {
 			}
 		}
 	})
+}
+
+func descriptionOf(printed string) string {
+	var cells []string
+	for _, line := range strings.Split(printed, "\n") {
+		if cols := strings.Split(line, "\u2502"); len(cols) > 3 {
+			cells = append(cells, cols[2])
+		} else if _, text, ok := strings.Cut(line, "- description:"); ok {
+			cells = append(cells, text)
+		}
+	}
+	return strings.Join(strings.Fields(strings.Join(cells, "")), "")
+}
+
+func TestMarketplaceMigrate_DiffHoldsTheDescriptionAndNoPassword(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, home := t.TempDir(), t.TempDir()
+	secret := func(before, after string) string { return before + "bob:" + urlSecret + "@127.0.0.1/foo/bar" + after }
+	kept := []string{
+		"  description: \"Docs: https://ex.com/a?tab=2#faq\"",
+		"  - {name: a, description: 'It''s at https://ex.com/a?a=b&c=d', source: ./a}",
+		"  - name: b", "    description: >-", "      More at", "      https://ex.com/b?tab=2",
+	}
+	for name, text := range map[string]string{
+		"apm.yml": "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n  - git: " + secret("https://", "?token="+urlSecretTail) + " # was " + secret("https://", "") +
+			"\n  - \"" + secret("", "") + "\"\n  - 'bob:it''s " + urlSecret + "@127.0.0.1/foo/bar'\n",
+		"marketplace.yml": "name: m\nowner: {name: o, url: \"" + secret("https://", "") + "\"}\n" + strings.ReplaceAll("  description: \"Docs: https://ex.com/a?tab=2#faq\"", "  description", "description") +
+			"\npackages:\n" + strings.Join(kept[1:], "\n") + "\n    source: ./b\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argv := args("marketplace", "migrate", "--dry-run")
+	res, err := runTestExe(exe, dir, isolatedEnv(home, childProcessEnv+"="+childAsShipped), argv...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSecretIn(t, argv, res.text())
+	want := []string{"git: https://127.0.0.1/foo/bar # was https://127.0.0.1/foo/bar", "- \"127.0.0.1/foo/bar\"", "- '127.0.0.1/foo/bar'", "url: \"https://127.0.0.1/foo/bar\"}"}
+	for _, line := range kept {
+		want = append(want, strings.TrimSpace(line))
+	}
+	for _, text := range want {
+		if !strings.Contains(res.text(), text) {
+			t.Errorf("exit %d, the diff does not hold %s", res.code, text)
+		}
+	}
+	if t.Failed() {
+		t.Log(res.text())
+	}
 }
 
 var anyDuration = regexp.MustCompile(`[0-9.]+(ms|s)\b|(after|for) [0-9]+ ms|[ \t]+(\n|$)`)

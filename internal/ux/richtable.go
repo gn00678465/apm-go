@@ -53,7 +53,6 @@ func RenderRichTable(w io.Writer, t RichTable, width int) {
 		emit(OutputRichTable, w, "")
 		return
 	}
-	t.Rows = cleanRows(t.Rows)
 	widths := richColumnWidths(t, width)
 	tableWidth := len(t.Columns) + 1
 	for _, cw := range widths {

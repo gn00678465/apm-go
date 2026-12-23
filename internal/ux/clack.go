@@ -214,7 +214,7 @@ func (c *Clack) Step(title, answer string) {
 		return
 	}
 	bar := mutedStyle.Render(c.sym.Bar)
-	for _, line := range strings.Split(clean(answer), "\n") {
+	for _, line := range strings.Split(answer, "\n") {
 		lipgloss.Fprintln(c.w, bar+"  "+line)
 	}
 }
@@ -224,7 +224,6 @@ func (c *Clack) Step(title, answer string) {
 // the right edge stays straight.
 func (c *Clack) Note(title string, body []string) {
 	fireClackEvent("Note")
-	body = cleanAll(body)
 	// noteOverhead is what the frame adds around the inner text on every
 	// body line: "│  " + text + "  │" = 6 columns, plus one spare column so
 	// the right border never sits in the terminal's last cell (the same

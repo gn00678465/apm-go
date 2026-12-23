@@ -17,9 +17,10 @@ import (
 // already-declared/duplicate entry from a genuinely new one) instead of the
 // default unstyled text.
 type Item struct {
-	Level int
-	Text  string
-	Muted bool
+	Level    int
+	Text     string
+	Muted    bool
+	Verbatim bool
 }
 
 // TreeNode is a node in a Tree, used for nested reports such as install
@@ -80,7 +81,6 @@ func Table(w io.Writer, headers []string, rows [][]string) {
 // w is consulted only for the terminal-width cap. The returned string
 // carries lipgloss styling; the caller's own writer downsamples it.
 func TableString(w io.Writer, headers []string, rows [][]string) string {
-	rows = cleanRows(rows)
 	t := table.New().
 		Border(lipgloss.RoundedBorder()).
 		BorderStyle(mutedStyle).
@@ -146,7 +146,10 @@ func List(w io.Writer, items []Item) {
 	w = errWriter(w)
 	for _, item := range items {
 		indent := "  " + strings.Repeat("  ", max(item.Level, 0))
-		text := clean(item.Text)
+		text := item.Text
+		if !item.Verbatim {
+			text = clean(text)
+		}
 		if item.Muted {
 			text = mutedStyle.Render(text)
 		}
@@ -230,7 +233,7 @@ func Box(w io.Writer, title string, body []string) {
 // "--- ...") red; every other line (context, "@@ ... @@" hunk headers, file
 // headers) is printed as-is.
 func Diff(w io.Writer, diffText string) {
-	lines := strings.Split(strings.TrimRight(clean(diffText), "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(diffText, "\n"), "\n")
 	for i, line := range lines {
 		lines[i] = colorDiffLine(line)
 	}

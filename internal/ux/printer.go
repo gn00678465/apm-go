@@ -196,14 +196,6 @@ func cleanAll(texts []string) []string {
 	return out
 }
 
-func cleanRows(rows [][]string) [][]string {
-	out := make([][]string, len(rows))
-	for i, row := range rows {
-		out[i] = cleanAll(row)
-	}
-	return out
-}
-
 func emit(kind OutputKind, w io.Writer, text string) {
 	lipgloss.Fprintln(w, text)
 	if outputRecorder != nil {
