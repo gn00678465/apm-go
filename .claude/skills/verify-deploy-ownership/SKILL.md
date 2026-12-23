@@ -14,7 +14,7 @@ This skill holds a TLA+ model of that order for one deployed path of one package
 Run it when a change touches a function in "What the model covers". To see whether that code changed since the model was last confirmed:
 
 ```sh
-git log --oneline 6dc653e..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/install_frozen_deploy.go cmd/apm-go/deploy_record.go cmd/apm-go/mcp_stale.go cmd/apm-go/project_writes.go cmd/apm-go/uninstall.go cmd/apm-go/uninstall_writes.go cmd/apm-go/update.go internal/deploy/deploy.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/lockfile/write.go internal/rootfs/rootwriter.go
+git log --oneline 8d997bb..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/install_frozen_deploy.go cmd/apm-go/deploy_record.go cmd/apm-go/mcp_stale.go cmd/apm-go/project_writes.go cmd/apm-go/uninstall.go cmd/apm-go/uninstall_writes.go cmd/apm-go/update.go internal/deploy/deploy.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/lockfile/write.go internal/rootfs/rootwriter.go
 ```
 
 ## The command
@@ -52,10 +52,10 @@ The model has two classes of stop, and the output names the class of each line:
 
 ## Known findings
 
-These are the limits of apm-go at `6dc653e`. Both need two things: the lock was not written, and something changed before the command was run again. Without the second, the same command finishes the work. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
+These are the limits of apm-go at `8d997bb`. Both need two things: the lock was not written, and something changed before the command was run again. Without the second, the same command finishes the work. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
 
 1. **`UserFileKept`, after an uninstall that did not write the lock.** `uninstall` has removed the file, and the lock still records its path. **Before the user runs `uninstall` again, they put a file of their own at that path.** The next `install` writes over it and says nothing. The error line of a failed lock write says to retry the same `uninstall` command, which takes the path out of the lock and leaves the user's file.
-2. **`NothingAbandoned`, after an install that did not write the lock.** `install <pkg>` has written the file, and no lock records it. **Before the next `install`, the package changed, or the file is one the deploy converts (`.codex/agents/*.toml`), or the write was cut off.** The next `install` ends with exit 0 and `1 file skipped -- local files exist, not managed by APM`. `install --force` takes the file over. A copied file of a package that did not change is adopted, and nothing is left behind.
+2. **`NothingAbandoned`, after an install that did not write the lock.** `install <pkg>` has written the file, and no lock records it. **Before the next `install`, the package changed, or the write was cut off, or the file is one an install never adopts: a converted one (`.codex/agents/*.toml`, a command) or a copilot hook.** The next `install` ends with exit 0 and `1 file skipped -- local files exist, not managed by APM`. `install --force` takes the file over. A copied file of a package that did not change is adopted, and nothing is left behind.
 
 ## Reading a failure
 
@@ -78,7 +78,7 @@ Do not remove a property, a starting state, a step or a kind of stop to make a l
 
 ## What the model covers
 
-Confirmed against the code at commit `6dc653e`. Move this commit, here and in "When to run it", only after you compared each row with the code at the new commit and the command passed there.
+Confirmed against the code at commit `8d997bb`. Move this commit, here and in "When to run it", only after you compared each row with the code at the new commit and the command passed there.
 
 | Model | Code |
 |---|---|
