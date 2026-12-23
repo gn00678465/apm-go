@@ -77,6 +77,15 @@ func TestSanitizeMessage(t *testing.T) {
 		{`dependency "ssh://git@h/o/r.git?S": bad`, `dependency "ssh://h/o/r.git": bad`},
 		{`dependency "ssh://git:p@h/o/r.git": bad`, `dependency "ssh://h/o/r.git": bad`},
 		{"SCP form requires user@host:path", "SCP form requires user@host:path"},
+		{`parse "bob:S@h.example:o/r.git": bad`, `parse "h.example:o/r.git": bad`},
+		{`parse "bob:S@h.example/o/r": bad`, `parse "h.example/o/r": bad`},
+		{"bob:S/x@y@[::1]:o/r.git -- bad", "[::1]:o/r.git -- bad"},
+		{"b:S@h:o/r bad", "h:o/r bad"},
+		{"plugin@market: not found", "plugin@market: not found"},
+		{"plugin:x@market: not found", "plugin:x@market: not found"},
+		{`open C:\p\a@b:c: bad`, `open C:\p\a@b:c: bad`},
+		{"open D:/p/a@b/c: bad", "open D:/p/a@b/c: bad"},
+		{"args: h:5000/img@sha256:abc", "args: h:5000/img@sha256:abc"},
 		{"line one\nhttps://u:p@h/x\nline three", "line one\nhttps://h/x\nline three"},
 	} {
 		if got := SanitizeMessage(tt.in); got != tt.want {
@@ -91,6 +100,25 @@ func randomSecret(r *rand.Rand, alphabet string) string {
 		b[i] = alphabet[r.Intn(len(alphabet))]
 	}
 	return "Zq" + string(b) + "qZ"
+}
+
+func TestSanitize_NoPasswordWithoutASchemeSurvives(t *testing.T) {
+	seed := rand.Int63()
+	r := rand.New(rand.NewSource(seed))
+	for range 5000 {
+		secret := randomSecret(r, "abcXYZ019-._~!$&()*+,;=:@/?#%[]{}|^<>\\")
+		if strings.Contains(secret, "://") {
+			continue
+		}
+		for _, format := range []string{"bob:%s@h.example:o/r.git", `parse "bob:%s@h.example/o/r": bad`, "x 'bob:%s@h.example:o/r' x"} {
+			in := fmt.Sprintf(format, secret)
+			for name, clean := range map[string]func(string) string{"SanitizeMessage": SanitizeMessage, "SanitizeGitOutput": SanitizeGitOutput} {
+				if got := clean(in); strings.Contains(got, secret) || !strings.Contains(got, "h.example") {
+					t.Fatalf("seed %d: %s(%q) = %q", seed, name, in, got)
+				}
+			}
+		}
+	}
 }
 
 func TestSanitizeGitOutput_NoSecretSurvives(t *testing.T) {

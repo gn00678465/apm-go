@@ -864,7 +864,7 @@ func TestParseMarketplaceSource_SCPStyleSSH_RejectsTraversalSegments(t *testing.
 }
 
 func TestParseMarketplaceSource_OtherSchemeRefused(t *testing.T) {
-	for _, raw := range []string{"ssh://git@github.com/owner/repo", "ssh://host/owner/repo", "git://host/owner/repo", "ftp://host/owner/repo"} {
+	for _, raw := range []string{"ssh://git@github.com/owner/repo", "ssh://host/owner/repo", "git://host/owner/repo", "ftp://host/owner/repo", "bob:pw@host.example/owner/repo", "bob:pw@host.example:owner/repo", "owner/repo@v1"} {
 		src, err := ParseMarketplaceSource(raw, "")
 		if err == nil || !strings.Contains(err.Error(), "is not a recognized SOURCE shape") {
 			t.Errorf("ParseMarketplaceSource(%q) = %+v, %v; want the error for the shape", raw, src, err)

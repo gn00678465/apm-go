@@ -103,6 +103,8 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 		{"credentials", "https://u:" + urlSecret + "@127.0.0.1:2/foo/bar.git", nil, false},
 		{"query", plain + "?token=" + urlSecret, nil, false},
 		{"password with a slash", "https://u:" + urlSecret + "/x@127.0.0.1:2/foo/bar.git", nil, false},
+		{"password with no scheme and a colon", "bob:" + urlSecret + "@127.0.0.1:foo/bar.git", nil, false},
+		{"password with no scheme and a slash", "bob:" + urlSecret + "@127.0.0.1/foo/bar", nil, false},
 		{"ssh password", "ssh://u:" + urlSecret + "@127.0.0.1:1/foo/bar.git", nil, false},
 	} {
 		t.Run(form.name, func(t *testing.T) {

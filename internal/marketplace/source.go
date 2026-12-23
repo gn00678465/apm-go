@@ -349,7 +349,7 @@ func parseShorthandSource(raw, hostOverride string) (*MarketplaceSource, error) 
 		decoded = raw
 	}
 	segments := nonEmptySegments(decoded)
-	if len(segments) < 2 {
+	if len(segments) < 2 || strings.Contains(decoded, "@") {
 		return nil, invalidSourceShapeError(raw)
 	}
 

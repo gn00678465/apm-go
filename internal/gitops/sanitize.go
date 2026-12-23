@@ -13,6 +13,8 @@ var (
 	plainHostRe   = regexp.MustCompile(`^(\[[0-9A-Fa-f:.%]*\]|[^:\[\]@]*)(:[0-9]*)?$`)
 	scpUserRe     = regexp.MustCompile("(^|[\\s'\"`(<=])([^\\s'\"`()<>=@/\\\\:]+(?::[^\\s'\"`]*)?)@([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.%]+\\]):([^\\s'\"`]*)")
 	scpURLRe      = regexp.MustCompile(`^([^\s@/\\:]+(?::.*)?)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.%]+\]):(.*)$`)
+	noSchemeRe    = regexp.MustCompile("(^|[\\s'\"`(<=])([^\\s'\"`()<>=@/\\\\:]+:[^\\s'\"`]+)@([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.%]+\\])([:/][^\\s'\"`])")
+	notPasswordRe = regexp.MustCompile(`^([A-Za-z]:[\\/]|[^:]+:[0-9]+/)`)
 	quotedPathRe  = regexp.MustCompile("(['\"`])/[^'\"`?\\n]*\\?[^\\n]*=")
 	closingQuotes = map[byte]*regexp.Regexp{
 		'\'': regexp.MustCompile(`'(?:[\s:;,.)\]]|$)`),
@@ -24,7 +26,7 @@ var (
 func SanitizeGitOutput(s string) string { return sanitizeLines(s, sanitizeText, safeURLRest) }
 
 func SanitizeMessage(s string) string {
-	return sanitizeLines(s, func(text string) string { return text }, func(url string) string {
+	return sanitizeLines(s, dropNoSchemePassword, func(url string) string {
 		query, hash := strings.IndexByte(url, '?'), strings.IndexByte(url, '#')
 		safe := safeURLRest(url)
 		if safe != hiddenURL && hash >= 0 && (query < 0 || hash < query) {
@@ -51,9 +53,19 @@ func SafeURL(raw string) string {
 	}
 	m := scpURLRe.FindStringSubmatch(raw)
 	if m == nil {
-		return raw
+		return dropNoSchemePassword(raw)
 	}
 	return safeSCP(m[1], m[2], m[3])
+}
+
+func dropNoSchemePassword(text string) string {
+	return noSchemeRe.ReplaceAllStringFunc(text, func(found string) string {
+		m := noSchemeRe.FindStringSubmatch(found)
+		if notPasswordRe.MatchString(m[2]) {
+			return found
+		}
+		return m[1] + m[3] + m[4]
+	})
 }
 
 func sanitizeLine(line string, cleanText, cleanURL func(string) string) string {
@@ -156,7 +168,7 @@ func sanitizeText(text string) string {
 		}
 		from = start + len(path)
 	}
-	return scpUserRe.ReplaceAllStringFunc(text, func(found string) string {
+	return scpUserRe.ReplaceAllStringFunc(dropNoSchemePassword(text), func(found string) string {
 		m := scpUserRe.FindStringSubmatch(found)
 		return m[1] + safeSCP(m[2], m[3], m[4])
 	})
