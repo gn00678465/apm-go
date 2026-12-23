@@ -1,4 +1,4 @@
-basis: 主人 2026-12-23 對 UPD-1 的決定：「update 遇到 ref 是分支或沒寫 ref 的套件時，向遠端查最新 commit，不同才重抓」；PRODUCT.md「The plan of `update`」
+basis: 依 2026-12-23 的決定（UPD-1）：「update 遇到 ref 是分支或沒寫 ref 的套件時，向遠端查最新 commit，不同才重抓」；PRODUCT.md「Git packages in `update`」
 -- exit --
 0
 -- stdout --
