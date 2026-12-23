@@ -70,7 +70,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 		ux.Warn(os.Stderr, "%s", d)
 	}
 	if len(targets) == 0 {
-		return nil, errNoDeployTarget()
+		return nil, errNoDeployTarget(true)
 	}
 	// A path no target of this run governs would not be written by the deploy.
 	for _, v := range viol {

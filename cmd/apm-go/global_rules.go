@@ -122,14 +122,6 @@ func bridgeRequested(cmd *cobra.Command) bool {
 	return f != nil && f.Changed && f.Value.String() == "true"
 }
 
-func bridgeUsageError(cmd *cobra.Command, err error) error {
-	if err == nil {
-		return nil
-	}
-	cmd.SilenceUsage = true
-	return withUsageError(err)
-}
-
 func bridgeArgs(allowed []string, count func([]string) error, project cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if !bridgeRequested(cmd) {
@@ -139,9 +131,9 @@ func bridgeArgs(allowed []string, count func([]string) error, project cobra.Posi
 			return project(cmd, args)
 		}
 		if err := checkBridgeFlags(cmd, allowed, args); err != nil {
-			return bridgeUsageError(cmd, err)
+			return withUsageError(err)
 		}
-		return bridgeUsageError(cmd, count(args))
+		return withUsageError(count(args))
 	}
 }
 
@@ -237,12 +229,12 @@ func bridgeFlagErrors(cmd *cobra.Command) {
 		depth := len(strings.Fields(c.CommandPath())) - 1
 		args := r.args[min(depth, len(r.args)):]
 		if refusal := bridgeFlagRefusal(c.Name(), r.seen, args); refusal != nil {
-			return bridgeUsageError(c, refusal)
+			return withUsageError(refusal)
 		}
 		if c.Name() == "install" && r.groupSet {
-			return bridgeUsageError(c, fmt.Errorf("--group cannot be used with --global; use '%s' instead", groupHint(args, r.group)))
+			return withUsageError(fmt.Errorf("--group cannot be used with --global; use '%s' instead", groupHint(args, r.group)))
 		}
-		return bridgeUsageError(c, err)
+		return withUsageError(err)
 	})
 }
 

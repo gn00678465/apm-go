@@ -338,7 +338,7 @@ func TestInvariant_DepsListLeavesOutWhatIsNoPackage(t *testing.T) {
 
 func TestInvariant_NoTargetErrorListsTheDetectionTable(t *testing.T) {
 	var listed []string
-	for line := range strings.Lines(errNoDeployTarget().Error()) {
+	for line := range strings.Lines(errNoDeployTarget(true).Error()) {
 		if signal, ok := strings.CutPrefix(line, "  - "); ok {
 			listed = append(listed, strings.TrimSpace(signal))
 		}
@@ -359,5 +359,5 @@ func TestInvariant_NoTargetErrorListsTheDetectionTable(t *testing.T) {
 		t.Errorf("INV-8: the signals of targets apm-go deploys to are\n%q\nwant\n%q", detected, want)
 	}
 	checkKnown(t, "INV-8: the signals the no-target error lists", strings.Join(listed, " "), strings.Join(want, " "),
-		&knownIssue{id: "P34", got: ".claude/ .codex/ .github/copilot-instructions.md .opencode/ CLAUDE.md"})
+		nil)
 }

@@ -189,7 +189,7 @@ func TestIssue125_MultipleHarnessesRefused(t *testing.T) {
 			stdout, stderr, code := run125(t, args...)
 			want := " x Multiple harnesses detected: " + c.want
 			if code != 2 || !strings.Contains(stdout, want) || strings.Contains(stderr, "Usage:") ||
-				!strings.Contains(stdout, "  1. Pass --target <name> (e.g. --target claude)") {
+				strings.Contains(stdout, "  1. Pass --target <name> (e.g. --target claude)") != (c.args[0] == "install") {
 				t.Fatalf("exit %d, stdout:\n%s\nstderr:\n%s\nwant exit 2 and %q", code, stdout, stderr, want)
 			}
 			for _, rel := range []string{"apm.lock.yaml", "apm_modules", ".gitignore", ".claude/agents", ".mcp.json"} {

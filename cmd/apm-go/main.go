@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -23,13 +24,9 @@ func buildRootCmd() *cobra.Command {
 
 func buildRootCmdWith(gd globalDeps) *cobra.Command {
 	root := &cobra.Command{
-		Use:     "apm-go",
-		Short:   "Agent Package Manager (Go)",
-		Version: version.Version,
-		// SilenceErrors: this app owns error printing (ux.Error, stdout with
-		// "[x] ", ticket 10 decision A) instead of cobra's own
-		// c.PrintErrln(c.ErrPrefix(), err.Error()) default, which writes
-		// "Error: ..." to stderr -- see renderRootError below.
+		Use:           "apm-go",
+		Short:         "Agent Package Manager (Go)",
+		Version:       version.Version,
 		SilenceErrors: true,
 	}
 
@@ -50,36 +47,27 @@ func buildRootCmdWith(gd globalDeps) *cobra.Command {
 	root.AddCommand(doctorCmd())
 	root.AddCommand(searchCmd())
 	root.AddCommand(selfUpdateCmd())
+	applyUsageRules(root)
 	return root
 }
 
-// renderRootError prints err's user-facing message for cmd (the command
-// root.ExecuteC() reports as having failed) and returns the process exit
-// code -- extracted from main() so a test can exercise this exact
-// rendering (wrapped in captureStdout/captureStderr, which redirect the
-// real os.Stdout/os.Stderr this function writes to) without spawning a
-// real apm-go subprocess.
 func renderRootError(cmd *cobra.Command, err error) int {
 	switch {
 	case isSilentExit(err):
-		// nothing to print
 	case isUsageError(err):
-		// Click's own UsageError.show() (ticket 13, decision recorded
-		// in .scratch/parity-runner/issues/10-error-output-contract.md):
-		// a "Usage: ...\nTry '<path> --help' for help.\n\n" block
-		// followed by a plain "Error: " line, all on STDERR --
-		// verified directly against the pinned Oracle, distinct from
-		// decision (A)'s stdout/"[x] " contract for ordinary runtime
-		// errors (CommandLogger._rich_error), which Click's own
-		// exception-handling layer never goes through. isBareUsageError
-		// skips the preamble for the one verified exception (a flag
-		// missing its argument, raised before Click has a Context to
-		// render a Usage line from -- see withBareUsageError).
-		if !isBareUsageError(err) {
-			fmt.Fprintf(os.Stderr, "Usage: %s\n", cmd.UseLine())
-			fmt.Fprintf(os.Stderr, "Try '%s --help' for help.\n\n", cmd.CommandPath())
+		var ec *exitCodeError
+		if errors.As(err, &ec) && ec.cmd != nil {
+			cmd = ec.cmd
 		}
-		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
+		cmd.InitDefaultHelpFlag()
+		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), err)
+	case jsonRequested(cmd):
+		ux.SetConsoleStderr(true)
+		defer ux.SetConsoleStderr(false)
+		if werr := emitJSONFailure(os.Stdout, cmd, err); werr != nil {
+			err = errors.Join(err, werr)
+		}
+		ux.Error(os.Stderr, "%s", err)
 	case isStderrError(err):
 		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
 	default:

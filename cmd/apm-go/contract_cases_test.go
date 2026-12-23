@@ -285,4 +285,13 @@ var contractScenarios = map[string]contractScenario{
 	"added/deps-list-dot-github":             {argv: args("deps", "list"), setup: modules("    - acme/.github\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub")}), cd: "p"},
 	"added/search-fetch-failure":             {argv: args("search", "demo@mk", "-v"), setup: goneMarketplace},
 	"added/bundle-integrity-failure":         {argv: args("install", "../b"), setup: brokenBundle, cd: "p"},
+	"added/pack-json-failure":                {argv: args("pack", "--json"), setup: file("p/apm.yml", "name: [\n"), cd: "p"},
+	"added/pack-json-refused-format":         {argv: args("pack", "--format", "agent-plugin", "--dry-run", "--json"), setup: licensedPlugin, cd: "plug"},
+	"added/pack-json-usage":                  {argv: args("pack", "--json", "-m", "nope"), setup: author, cd: "author"},
+	"added/global-list-json-failure":         {argv: args("global", "list", "--json"), setup: brokenGlobalState},
+	"added/global-doctor-json-failure":       {argv: args("global", "doctor", "--json"), setup: brokenGlobalState},
+	"added/global-group-list-json-failure":   {argv: args("global", "group", "list", "--json"), setup: brokenGlobalState},
+	"added/global-list-json-usage":           {argv: args("global", "list", "--bogus", "--json")},
+	"added/init-target-usage":                {argv: args("init", "x", "--yes", "--target", "nope")},
+	"added/update-many-harnesses":            {argv: args("update"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"), file("p/.apm/agents/a.agent.md", "a\n"), file("p/CLAUDE.md", "c\n"), file("p/.codex/x", "x\n")), cd: "p"},
 }

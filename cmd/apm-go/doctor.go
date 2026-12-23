@@ -143,9 +143,6 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 
 	for _, c := range checks {
 		if !c.informational && !c.passed {
-			// commands/doctor.py:26-30's `sys.exit(exit_code)` prints nothing
-			// beyond the table itself -- withSilentExitCode matches that
-			// (see its own doc comment for the ticket 08 finding this fixes).
 			return withSilentExitCode(1, errors.New("critical environment check failed"))
 		}
 	}

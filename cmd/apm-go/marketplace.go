@@ -177,7 +177,7 @@ func marketplaceAddCmd() *cobra.Command {
 
 			rawSource, fragmentRef := splitHTTPSSourceFragment(args[0])
 			if fragmentRef != "" && refGiven {
-				return fmt.Errorf("SOURCE's '#%s' fragment cannot be combined with --ref/--branch", fragmentRef)
+				return usageErrorf("SOURCE's '#%s' fragment cannot be combined with --ref/--branch", fragmentRef)
 			}
 			effectiveRef := fragmentRef
 			if effectiveRef == "" {
@@ -186,6 +186,9 @@ func marketplaceAddCmd() *cobra.Command {
 
 			src, err := marketplace.ParseMarketplaceSource(rawSource, host)
 			if err != nil {
+				if _, plain := marketplace.ParseMarketplaceSource(rawSource, ""); plain == nil {
+					return withUsageError(err)
+				}
 				return err
 			}
 			if effectiveRef != "" {
@@ -197,10 +200,10 @@ func marketplaceAddCmd() *cobra.Command {
 			// __init__.py:565-570 and :621-628's placement -- both checks
 			// run before the slow probe + fetch).
 			if host != "" && !isValidHostFQDN(host) {
-				return fmt.Errorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
+				return usageErrorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
 			}
 			if name != "" && !isValidMarketplaceAlias(name) {
-				return fmt.Errorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
+				return usageErrorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
 			}
 
 			w := cmd.OutOrStdout()
@@ -826,11 +829,6 @@ func marketplaceValidateCmd() *cobra.Command {
 			fmt.Fprintln(w)
 			ux.Info(w, "Summary: %d passed, %d warnings, %d errors", passed, warnings, errs)
 			if errs > 0 {
-				// validate.py:81-82: `sys.exit(1)` with no additional
-				// message -- the Results/Summary lines above already said
-				// everything. withSilentExitCode matches that contract
-				// (see its own doc comment; first added for ticket 08's
-				// doctor, same "[x] <message>" extra-line bug shape here).
 				return withSilentExitCode(1, fmt.Errorf("marketplace %q failed validation with %d error(s)", name, errs))
 			}
 			return nil
@@ -861,7 +859,7 @@ func marketplaceBuildCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:          "build",
 		Short:        "Removed: use 'apm-go pack' instead",
-		Args:         cobra.ArbitraryArgs,
+		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("'marketplace build' has been removed; use 'apm-go pack' instead")

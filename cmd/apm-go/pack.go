@@ -192,10 +192,6 @@ Exit codes:
 			})
 		},
 	}
-	// Click turns a flag given without its value into a usage error (exit
-	// 2, "Option '--format' requires an argument."); cobra reports it as a
-	// plain parse error. Map it here so the CLI contract matches (shared
-	// with `plugin init`, cmd/apm-go/plugin.go).
 	setBundleFormatFlagErrorFunc(cmd)
 
 	cmd.Flags().BoolVar(&offline, "offline", false, "Marketplace: use cached refs, skip network.")
@@ -414,24 +410,22 @@ type packOptions struct {
 // plugin-manifest producer that mErr prevented us from evaluating actually
 // needs to run.
 func runPack(cmd *cobra.Command, opts packOptions) error {
-	if opts.jsonOutput {
-		// Move ux's error/warning/info channel off stdout for the whole
-		// invocation, so the envelope is the only thing a consuming
-		// pipeline reads there (--json's own help text). Mirrors the
-		// Oracle's set_console_stderr; restored on the way out so a
-		// long-lived process or a test running several commands in
-		// sequence does not inherit it.
-		ux.SetConsoleStderr(true)
-		defer ux.SetConsoleStderr(false)
+	hasMarketplace := hasMarketplaceConfig(".")
+	if hasMarketplace {
+		if _, err := parseMarketplacePathOverrides(opts.pathOverrideArgs); err != nil {
+			return withUsageError(err)
+		}
+		if _, _, err := parseMarketplaceFilter(opts.marketplaceFilter); err != nil {
+			return withUsageError(err)
+		}
 	}
+
 	// --check-clean is always read-only, so it implies a dry run for every
 	// producer (Oracle v0.33.0 commands/pack.py:332-333).
 	implicitCheckCleanDryRun := opts.checkClean && !opts.dryRun
 	opts.dryRun = opts.dryRun || opts.checkClean
 
 	warnIfLicenseUndeclared(cmd.ErrOrStderr(), opts.jsonOutput)
-
-	hasMarketplace := hasMarketplaceConfig(".")
 
 	m, apmYMLRoot, mErr := loadPackManifest()
 	var hasDeps bool
@@ -613,16 +607,6 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		}
 	}
 
-	// Gate exit codes, applied after every producer's own output has
-	// rendered (pack.py:576-580's own comment: "3 wins over 4") -- verified
-	// live that Click's ctx.exit(3) short-circuits before the drift check's
-	// own ctx.exit(4) line ever runs when both gates fail simultaneously.
-	// Silent: the Oracle's ctx.exit(N) is a bare process exit with no
-	// additional message -- runReleaseGates' own renderVersionAlignment/
-	// renderDrift calls already printed every detail; a plain withExitCode
-	// here would append a redundant "[x] ..." line the Oracle never prints
-	// (doctor's own exit-code contract, cmd/apm-go/withSilentExitCode's doc
-	// comment, is the same pattern).
 	if gates.versionFailed {
 		return withSilentExitCode(3, fmt.Errorf("version alignment check failed"))
 	}
@@ -1345,12 +1329,6 @@ func composeMarketplaceDocument(format string, cfg *authoring.AuthoringConfig, r
 	})
 }
 
-// parseMarketplacePathOverrides parses --marketplace-path's repeatable
-// "FORMAT=PATH" values into a format -> path override map (mkt-054): FORMAT
-// must be a known output profile name, PATH must be non-empty. Malformed
-// input is a usage error (surfaced as an ordinary non-nil error, which
-// main()'s root.Execute() path turns into exit 1 -- this sub-task
-// implements no distinct "usage error" exit code).
 func parseMarketplacePathOverrides(values []string) (map[string]string, error) {
 	if len(values) == 0 {
 		return nil, nil

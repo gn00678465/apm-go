@@ -1,6 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P11 P12
-issue: 212
 -- exit --
 2
 -- stdout --
@@ -13,33 +11,3 @@ Error: unknown flag: --bogus
 home/
 tmp/
 work/
--- got-exit --
-1
--- got-stdout --
- x unknown flag: --bogus
--- got-stderr --
-Usage:
-  apm-go install [packages...] [flags]
-
-Flags:
-      --allow-insecure                    Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.
-      --allow-insecure-host stringArray   Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.
-      --dev                               install positional packages into devDependencies.apm instead of dependencies.apm
-      --env stringArray                   environment variable KEY=VALUE for a stdio MCP server, repeatable (requires --mcp)
-      --force                             overwrite files apm.lock.yaml does not record where a primitive deploys; with --mcp, replace a conflicting entry non-interactively
-      --frozen                            frozen install mode: lockfile must exist and cover all deps
-  -g, --global                            install one skill for every project, as apm-go global install does (takes only --target and --force) (deprecated: use 'apm-go global ...')
-      --header stringArray                HTTP header KEY=VALUE for a remote MCP server, repeatable (requires --mcp and --url)
-  -h, --help                              help for install
-      --max-archive-bytes int             max uncompressed archive bytes before fail-closed (req-sc-004) (default 104857600)
-      --max-entries int                   max archive entries before fail-closed (req-sc-004) (default 10000)
-      --mcp string                        add an MCP server entry to apm.yml and deploy it (mutually exclusive with positional packages and --skill)
-      --mcp-version string                pin the MCP registry entry to a specific version (requires --mcp)
-      --no-provenance                     omit apm_version from lockfile
-      --registry string                   MCP registry URL for resolving --mcp NAME (requires --mcp; not valid with --url or a stdio command)
-      --skill stringArray                 install only named skills from the package (repeatable)
-  -t, --target string                     explicit target(s) for deployment; use commas for multiple targets; repeating the flag keeps only the last value (use commas instead); overrides auto-detection
-      --transport string                  MCP transport: stdio, http, sse, streamable-http (requires --mcp)
-      --url string                        MCP server URL for http/sse/streamable-http transports (requires --mcp)
-  -v, --verbose                           print extra diagnostics (currently: list every pinned dependency after a successful --frozen install)
-

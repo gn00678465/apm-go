@@ -1,6 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P12
-breaks: 2
 -- exit --
 2
 -- stdout --
@@ -13,6 +11,3 @@ Error: unknown flag: --bogus
 home/
 tmp/
 work/
--- got-stdout --
- x unknown flag: --bogus
--- got-stderr --

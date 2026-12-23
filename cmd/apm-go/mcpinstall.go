@@ -60,6 +60,15 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err := validateMCPConflicts(opts); err != nil {
 		return err
 	}
+	if opts.Registry != "" {
+		if _, err := mcpregistry.NewClientFor(effectiveRegistryURL(opts), mcpregistry.SourceFlag); err != nil {
+			return usageErrorf("--registry: %w", err)
+		}
+	}
+	entryNode, err := buildPersistEntry(opts)
+	if err != nil {
+		return withUsageError(err)
+	}
 	// A registry the user chose, by --registry or MCP_REGISTRY_URL, that is
 	// this machine or a private network gets the Oracle's warning, whatever
 	// the server (install/mcp/registry.py:197-217, commands/install.py:751).
@@ -86,7 +95,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	chosen := resolveInstallTargets(opts.TargetFlag, m.Target)
 	if len(chosen.ambiguous) > 0 {
-		return errMultipleHarnesses(chosen.ambiguous)
+		return errMultipleHarnesses(chosen.ambiguous, true)
 	}
 	// A project with no target refuses before apm.yml is written, as the
 	// Oracle's harness check does (issue #123 item c57-3).
@@ -94,23 +103,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		for _, d := range chosen.diags {
 			ux.Error(os.Stderr, "%s", d)
 		}
-		return errNoDeployTarget()
+		return errNoDeployTarget(true)
 	}
 
-	// Compute the apm.yml value FIRST -- this is pure and requires no
-	// network call, even for a registry-backed entry (buildPersistEntry
-	// never resolves the registry, only opts). Checking identity before any
-	// expensive/networked work matches the Python original's actual order:
-	// an unchanged entry is a pure local no-op, never touching the
-	// registry. Round 2 originally deferred this ordering fix (reasoning
-	// unchanged-skips-deploy alone was enough parity); round 3 found that
-	// was incomplete -- without this split, apm-go would still make a
-	// registry HTTP call (and could fail on outage) for an entry that was
-	// never going to change or redeploy anyway.
-	entryNode, err := buildPersistEntry(opts)
-	if err != nil {
-		return err
-	}
 	setEntryMapOrder(entryNode, "env", kvPairKeys(opts.EnvPairs))
 	setEntryMapOrder(entryNode, "headers", kvPairKeys(opts.HeaderPairs))
 	compactList := !mcpListIsIndented(node, opts.section())
@@ -255,11 +250,6 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	return nil
 }
 
-type mcpUsageError struct{ err error }
-
-func (e *mcpUsageError) Error() string { return e.err.Error() }
-func (e *mcpUsageError) Unwrap() error { return e.err }
-
 // mcpListIsIndented reports whether <section>.mcp already has items the
 // user indented under the key ("mcp:" then "    - name"). An absent, empty or
 // flow list has no layout to keep.
@@ -337,45 +327,45 @@ func dropMCPTargetServer(lock *lockfile.Lockfile, name string, targets []string)
 
 func validateMCPConflicts(opts mcpInstallOpts) error {
 	if opts.Name == "" {
-		return fmt.Errorf("--mcp requires a server name")
+		return usageErrorf("--mcp requires a server name")
 	}
 	if strings.HasPrefix(opts.Name, "-") {
-		return fmt.Errorf("--mcp name cannot start with '-'; did you forget a value for --mcp?")
+		return usageErrorf("--mcp name cannot start with '-'; did you forget a value for --mcp?")
 	}
 	if len(opts.PrePackages) > 0 {
-		return fmt.Errorf("cannot mix --mcp with positional packages")
+		return usageErrorf("cannot mix --mcp with positional packages")
 	}
 	if len(opts.SkillSubset) > 0 {
-		return fmt.Errorf("--skill cannot be combined with --mcp")
+		return usageErrorf("--skill cannot be combined with --mcp")
 	}
 	if len(opts.HeaderPairs) > 0 && opts.URL == "" {
-		return fmt.Errorf("--header requires --url")
+		return usageErrorf("--header requires --url")
 	}
 	if len(opts.EnvPairs) > 0 && len(opts.Command) == 0 {
-		return fmt.Errorf("--env applies to stdio MCP servers; provide a stdio command after --, or use --header for a remote server")
+		return usageErrorf("--env applies to stdio MCP servers; provide a stdio command after --, or use --header for a remote server")
 	}
 	if opts.URL != "" && len(opts.Command) > 0 {
-		return fmt.Errorf("cannot specify both --url and a stdio command")
+		return usageErrorf("cannot specify both --url and a stdio command")
 	}
 	if opts.Transport == "stdio" && opts.URL != "" {
-		return fmt.Errorf("stdio transport doesn't accept --url")
+		return usageErrorf("stdio transport doesn't accept --url")
 	}
 	if opts.Transport == "stdio" && opts.URL == "" && len(opts.Command) == 0 {
-		return fmt.Errorf("stdio transport requires a stdio command after --; registry lookups only resolve remote (http/sse/streamable-http) servers")
+		return usageErrorf("stdio transport requires a stdio command after --; registry lookups only resolve remote (http/sse/streamable-http) servers")
 	}
 	if isRemoteTransport(opts.Transport) && len(opts.Command) > 0 {
-		return fmt.Errorf("remote transports don't accept a stdio command")
+		return usageErrorf("remote transports don't accept a stdio command")
 	}
 	if opts.Registry != "" && (opts.URL != "" || len(opts.Command) > 0) {
-		return fmt.Errorf("--registry only applies to registry-resolved MCP servers; remove --url or the stdio command, or drop --registry")
+		return usageErrorf("--registry only applies to registry-resolved MCP servers; remove --url or the stdio command, or drop --registry")
 	}
 	if opts.Version != "" && (opts.URL != "" || len(opts.Command) > 0) {
-		return fmt.Errorf("--mcp-version only applies to registry-resolved MCP servers; remove --url or the stdio command, or drop --mcp-version")
+		return usageErrorf("--mcp-version only applies to registry-resolved MCP servers; remove --url or the stdio command, or drop --mcp-version")
 	}
 	switch opts.Transport {
 	case "", "stdio", "http", "sse", "streamable-http":
 	default:
-		return fmt.Errorf("unknown MCP transport %q", opts.Transport)
+		return usageErrorf("unknown MCP transport %q", opts.Transport)
 	}
 	return nil
 }
@@ -648,7 +638,7 @@ func upsertMCPEntry(doc *yamllib.Node, section, name string, entryNode *yamllib.
 				if aerr != nil {
 					path = "apm.yml"
 				}
-				return "", withUsageError(&mcpUsageError{fmt.Errorf("MCP server '%s' already exists in %s. Use --force to replace (non-interactive).", name, path)})
+				return "", usageErrorf("MCP server '%s' already exists in %s. Use --force to replace (non-interactive).", name, path)
 			}
 			ok, cerr := confirm(name, diffEntry(existing, entryNode))
 			if cerr != nil {

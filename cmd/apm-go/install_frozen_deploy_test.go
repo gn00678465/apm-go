@@ -270,7 +270,7 @@ func TestInstallFrozen_Cold_NoTarget_ExitsTwoAndWritesNothing(t *testing.T) {
 
 	_, err := coldFrozen(t, true, "")
 
-	if err == nil || err.Error() != errNoDeployTarget().Error() {
+	if err == nil || err.Error() != errNoDeployTarget(true).Error() {
 		t.Fatalf("frozen install error = %v\nwant the no-target error", err)
 	}
 	if !strings.HasPrefix(err.Error(), "no deployment target detected\n") {

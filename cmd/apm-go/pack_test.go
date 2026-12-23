@@ -24,15 +24,13 @@ import (
 	"github.com/apm-go/apm/internal/marketplace/build"
 )
 
-// runPackCmd executes `pack <args...>` against a fresh packCmd() tree,
-// capturing combined stdout+stderr the same way runMarketplaceCmd does.
 func runPackCmd(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	c := packCmd()
+	c := buildRootCmd()
 	var buf bytes.Buffer
 	c.SetOut(&buf)
 	c.SetErr(&buf)
-	c.SetArgs(args)
+	c.SetArgs(append([]string{"pack"}, args...))
 	err := c.Execute()
 	return buf.String(), err
 }
@@ -571,10 +569,7 @@ func TestPackCmd_ArchiveFormat_CaseSensitive(t *testing.T) {
 	}
 }
 
-// TestPackCmd_ArchiveFormat_MissingArgument_BareUsageError mirrors the
-// bare (no Usage:/Try-help preamble) shape verified live to be identical to
-// --format's own missing-argument case.
-func TestPackCmd_ArchiveFormat_MissingArgument_BareUsageError(t *testing.T) {
+func TestPackCmd_ArchiveFormat_MissingArgument(t *testing.T) {
 	dir := chdirTemp(t)
 	writeArchiveFixture(t, dir)
 
@@ -880,16 +875,6 @@ func TestPackCmd_CheckVersions_Lockstep_Success(t *testing.T) {
 	}
 }
 
-// TestPackCmd_CheckVersions_Lockstep_Failure_Exit3 proves a real mismatch
-// exits 3 with the Oracle's exact wording. runReleaseGates' own error
-// (wrapped via withSilentExitCode, not withExitCode -- Oracle's own
-// ctx.exit(3) is a bare process exit with no additional message) is only
-// silenced by main()'s own root Execute() path (root.go's SilenceErrors:
-// true); packCmd() in isolation has no such setting, so cobra's own
-// default "Error: <err>" echo still appears in THIS test harness's
-// captured output -- that's a property of calling packCmd().Execute()
-// directly, not of withSilentExitCode itself, which was verified silent
-// against the REAL binary end-to-end.
 func TestPackCmd_CheckVersions_Lockstep_Failure_Exit3(t *testing.T) {
 	dir := chdirTemp(t)
 	writeLockstepFixture(t, dir, "1.0.0", "2.0.0")
@@ -1558,16 +1543,6 @@ marketplace:
 	}
 }
 
-// TestPack_EmptySourcePackage_Rejected is the CLI end-to-end regression for
-// schema.go's parsePackages fix: an empty `source: ""` package entry used to
-// skip manifest.ValidateMarketplaceSource entirely (it only ran when
-// "source != \"\""), letting `apm-go pack` succeed and silently emit a
-// malformed claude plugins[] entry (`{"source":{"source":"github","ref":...,
-// "sha":...}}`, missing "repo") -- reproduced end-to-end with a compiled
-// binary before the fix, per agent-schema.md's now-removed matching source-
-// table callout. ValidateMarketplaceSource's own dedicated message
-// ("marketplace source is empty") must now surface all the way out to pack's
-// exit code and stderr.
 func TestPack_EmptySourcePackage_Rejected(t *testing.T) {
 	chdirTemp(t)
 	writePackApmYML(t, `name: demo
@@ -1587,8 +1562,8 @@ marketplace:
 	if err == nil {
 		t.Fatalf("pack succeeded, want rejection of an empty-source package entry (output: %s)", out)
 	}
-	if !strings.Contains(out, "marketplace source is empty") {
-		t.Errorf("pack output = %q, want it to contain manifest.ValidateMarketplaceSource's own %q message", out, "marketplace source is empty")
+	if !strings.Contains(err.Error(), "marketplace source is empty") {
+		t.Errorf("pack error = %q, want it to contain manifest.ValidateMarketplaceSource's own %q message", err, "marketplace source is empty")
 	}
 }
 

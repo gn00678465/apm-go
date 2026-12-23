@@ -37,15 +37,9 @@ func pluginValidateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "validate [path]",
 		Short:        "Validate a plugin.json manifest against the Claude Code plugin schema",
+		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// cobra.Args (e.g. MaximumNArgs) is not used here so this exact
-			// usage-error text and wrapping stay under this command's own
-			// control rather than cobra's default "accepts at most N arg(s)"
-			// shape (T015 note).
-			if len(args) > 1 {
-				return withUsageError(fmt.Errorf("accepts at most 1 arg(s), received %d", len(args)))
-			}
 			path := "."
 			if len(args) == 1 {
 				path = args[0]
@@ -53,13 +47,6 @@ func pluginValidateCmd() *cobra.Command {
 			return runPluginValidate(cmd, path, strict, verbose)
 		},
 	}
-	// Any other cobra flag-parse error (unknown flag, malformed value) --
-	// this command has no Oracle counterpart to match wording against, so
-	// the generic usage-error contract (exit 2, stderr Usage/Try-help
-	// block) is all contracts/cli-plugin-validate.md requires.
-	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		return withUsageError(err)
-	})
 	cmd.Flags().BoolVar(&strict, "strict", false, "Fail (exit 1) when any warning is found; printed counts are unchanged")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List the recognized fields present in the manifest before the results")
 	return cmd

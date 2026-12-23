@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P13
 -- exit --
 2
 -- stdout --
@@ -30,19 +29,3 @@ work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
 work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
 work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
 work/pkgs/hello/apm.yml 8d8483a9a25ad19b
--- got-exit --
-1
--- got-stdout --
- x accepts at most 1 arg(s), received 2
--- got-stderr --
-Usage:
-  apm-go update [package] [flags]
-
-Flags:
-      --dry-run     preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy
-      --force       overwrite files apm.lock.yaml does not record where a primitive deploys
-      --frozen      refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI
-  -g, --global      upgrade global skills, as apm-go global upgrade does (every one when no skill is named) (deprecated: use 'apm-go global ...')
-  -h, --help        help for update
-      --no-frozen   override CI auto-frozen detection to allow a scoped update
-

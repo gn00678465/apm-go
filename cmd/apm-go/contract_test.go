@@ -294,7 +294,7 @@ func brokenRules(o contractObservation) map[string]string {
 		broken["3"] = fmt.Sprintf("只有警告的情境印了錯誤行 %q", failed)
 	}
 	stream := "stdout"
-	if slices.Contains(o.argv, "pack") && slices.Contains(o.argv, "--json") {
+	if slices.Contains(o.argv, "--json") {
 		stream = "stderr"
 	}
 	for _, e := range r.events {

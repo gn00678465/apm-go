@@ -129,6 +129,26 @@ type packJSONDriftDifference struct {
 	New  any    `json:"new"`
 }
 
+type jsonFailure struct {
+	OK     bool            `json:"ok"`
+	Errors []packJSONError `json:"errors"`
+}
+
+func emitJSONFailure(w io.Writer, cmd *cobra.Command, err error) error {
+	if cmd.Name() != "pack" {
+		return writePackJSON(w, jsonFailure{Errors: []packJSONError{{Code: "command_failed", Message: err.Error()}}}, true)
+	}
+	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	checkClean, _ := cmd.Flags().GetBool("check-clean")
+	return emitPackJSONFailure(w, packJSONFailureEnvelope{
+		DryRun:             dryRun || checkClean,
+		Warnings:           []string{},
+		Errors:             []packJSONError{{Code: "build_error", Message: err.Error()}},
+		MetadataEnrichment: metadataEnrichmentJSON(build.MetadataEnrichment{}),
+		Marketplace:        packJSONMarketplace{Outputs: []packJSONMarketplaceOutput{}},
+	})
+}
+
 // emitPackJSON writes the success envelope. The Oracle uses
 // json.dumps(envelope, indent=2) here -- two-space indent, non-ASCII as
 // \uXXXX, and a trailing newline from click.echo.
@@ -270,14 +290,6 @@ type packGateResults struct {
 	drift         *build.DriftReport
 }
 
-// packLogWriter is where every human-facing pack line goes. Under --json
-// that is stderr, leaving stdout carrying nothing but the envelope so a
-// consuming pipeline can parse it directly -- the second half of the flag's
-// own help text ("Emit machine-readable JSON to stdout; logs go to
-// stderr"), which the Oracle implements by flipping its module-level
-// _console_stderr. ux.SetConsoleStderr (called once in runPack) is the
-// matching half for lines that go through ux.Error/ux.Warn/ux.Info with an
-// os.Stderr writer, which otherwise get redirected to stdout.
 func packLogWriter(cmd *cobra.Command, opts packOptions) io.Writer {
 	if opts.jsonOutput {
 		return cmd.ErrOrStderr()

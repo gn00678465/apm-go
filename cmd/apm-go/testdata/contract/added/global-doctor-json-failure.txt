@@ -1,0 +1,12 @@
+basis: P49 第 8 節：--json 失敗時 stdout 印 {"ok": false, "errors": [...]}，stderr 印 ` x <訊息>`，結束碼不變
+-- exit --
+1
+-- stdout --
+{"ok": false, "errors": [{"code": "command_failed", "message": "{S//}{//}home{//}.apm{//}global{//}state.json is corrupt: invalid character 'b' looking for beginning of object key string"}]}
+-- stderr --
+ x {S}{/}home{/}.apm{/}global{/}state.json is corrupt: invalid character 'b' looking for beginning of object key string
+-- tree --
+home/.apm/global/state.json 17eed55d881c0dd5
+home/.apm/global/state.lock e3b0c44298fc1c14
+tmp/
+work/

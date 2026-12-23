@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	yamllib "go.yaml.in/yaml/v4"
@@ -141,12 +142,27 @@ func initCmd() *cobra.Command {
 	return cmd
 }
 
-// runInitCore is the shared body `initCmd` and `pluginInitCmd` (plugin.go)
-// both run (design.md §3), parameterized by mode. verbose is currently
-// accepted but unused by the shared body -- plugin init's own -v/--verbose
-// flag (R3.3.f) exists for upstream CLI-surface parity; wiring it to extra
-// output is not required by any AC in this task.
+func parseInitTargets(flag string) ([]string, error) {
+	if flag == "" {
+		return nil, nil
+	}
+	var targets []string
+	for _, t := range strings.Split(flag, ",") {
+		t = strings.TrimSpace(t)
+		if !slices.Contains(manifest.SupportedTargets, t) {
+			return nil, usageErrorf("target %q is not supported by init; allowed: %s", t, strings.Join(manifest.SupportedTargets, ", "))
+		}
+		targets = append(targets, t)
+	}
+	return targets, nil
+}
+
 func runInitCore(args []string, mode initMode, yes bool, targetFlag string, force bool, verbose bool) error {
+	flagTargets, err := parseInitTargets(targetFlag)
+	if err != nil {
+		return err
+	}
+
 	// originalCwd is the directory the command was invoked from, captured
 	// before Phase 1 possibly creates and enters a new project
 	// subdirectory. R4's plugin-native-root warning inspects THIS
@@ -302,18 +318,7 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 	var selectedTargets []string
 
 	if targetFlag != "" {
-		supported := make(map[string]bool)
-		for _, s := range manifest.SupportedTargets {
-			supported[s] = true
-		}
-		for _, t := range strings.Split(targetFlag, ",") {
-			t = strings.TrimSpace(t)
-			if !supported[t] {
-				return fmt.Errorf("target %q is not supported by init; allowed: %s",
-					t, strings.Join(manifest.SupportedTargets, ", "))
-			}
-			selectedTargets = append(selectedTargets, t)
-		}
+		selectedTargets = flagTargets
 	} else if yes || !ux.CanPrompt() {
 		selectedTargets = manifest.DetectTargets(cwd)
 	} else {

@@ -167,9 +167,103 @@ func TestContractUsageErrors(t *testing.T) {
 	}
 }
 
+func TestContractFlagUsageErrors(t *testing.T) {
+	project := file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n")
+	market := file("p/apm.yml", "name: p\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: o\n  packages: []\n")
+	instruction := steps(project, file("p/.apm/instructions/a.instructions.md", "a\n"))
+	for _, tc := range []struct {
+		argv    []string
+		setup   func(*contractBox)
+		message string
+	}{
+		{args("install", "--target", "nope"), project, `--target "nope": `},
+		{args("install", "--transport", "http"), project, "--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp"},
+		{args("install", "--mcp", "a", "--transport", "foo"), project, `unknown MCP transport "foo"`},
+		{args("install", "--mcp", "a", "--transport", ""), project, "--transport cannot be empty"},
+		{args("install", "--mcp", "a", "--url", ""), project, "--url cannot be empty"},
+		{args("install", "--mcp", "a", "--url", "https://e.test/mcp", "--header", "X"), project, "invalid KEY=VALUE pair"},
+		{args("install", "--mcp", "a", "--registry", ""), project, "--registry cannot be empty"},
+		{args("install", "--mcp", "a", "--registry", "ftp://localhost"), project, "--registry: "},
+		{args("install", "--mcp", "a", "--mcp-version", ""), project, "--mcp-version cannot be empty"},
+		{args("install", "--mcp", "a", "--"), project, "'--' must be followed by a stdio command"},
+		{args("install", "--mcp", ""), project, "--mcp requires a server name"},
+		{args("install", "--mcp", "a", "--skill", "s"), project, "--skill cannot be combined with --mcp"},
+		{args("install", "--mcp", "a", "--header", "k=v"), project, "--header requires --url"},
+		{args("install", "--mcp", "a", "--env", "X", "--", "cmd"), project, "invalid KEY=VALUE pair"},
+		{args("install", "./x", "--mcp", "a"), project, "cannot mix --mcp with positional packages"},
+		{args("install", "--max-entries", "abc"), project, `invalid argument "abc" for "--max-entries" flag`},
+		{args("install", "--allow-insecure-host", "a b"), project, "Invalid value for '--allow-insecure-host'"},
+		{args("install", "--skill", "s"), project, "--skill requires at least one positional package"},
+		{args("install", "./x", "--skill", " "), project, "--skill: skill name must be a non-empty string"},
+		{args("install", "--dev"), project, "--dev requires at least one positional package"},
+		{args("install", "./x", "--frozen", "--dev"), project, "--dev is not supported with a frozen install"},
+		{args("install", "./x", "--frozen", "--skill", "s"), project, "--skill is not supported with a frozen install"},
+		{args("update", "--frozen", "--no-frozen"), project, "[frozen no-frozen]"},
+		{args("update", "x", "--frozen"), project, "cannot update in frozen install mode"},
+		{args("compile", "--target", "nope"), instruction, "compile for target(s) none not implemented"},
+		{args("init", "y", "--yes", "--target", "claude,nope"), nil, `target "nope" is not supported by init`},
+		{args("plugin", "init", "y", "--yes", "--format"), nil, "Option '--format' requires an argument."},
+		{args("pack", "--format"), project, "Option '--format' requires an argument."},
+		{args("pack", "-m", "nope"), market, `unknown marketplace format "nope" in --marketplace;`},
+		{args("pack", "--marketplace-path", "bad"), market, "--marketplace-path must be FORMAT=PATH"},
+		{args("marketplace", "add", "o/r", "--host", "bad host"), nil, `invalid host "bad host"`},
+		{args("marketplace", "add", "o/r", "--name", "bad name"), nil, `invalid marketplace name "bad name"`},
+		{args("marketplace", "add", "https://a.test/o/r", "--host", "b.test"), nil, `--host "b.test" conflicts`},
+		{args("marketplace", "add", "https://a.test/o/r#v1", "--ref", "v2"), nil, "cannot be combined with --ref/--branch"},
+		{args("marketplace", "package", "add", "./x", "--version", "1.0.0", "--ref", "v1"), market, "--version and --ref are mutually exclusive"},
+		{args("marketplace", "package", "set", "x", "--version", "1.0.0", "--ref", "v1"), market, "--version and --ref are mutually exclusive"},
+		{args("instal"), nil, `unknown command "instal" for "apm-go"; did you mean 'install'?`},
+		{args("marketplace", "ad"), nil, `unknown command "ad" for "apm-go marketplace"; did you mean 'add'?`},
+		{args("help", "marketplace", "nope"), nil, `unknown command "nope" for "apm-go marketplace"`},
+		{args("global", "doctor", "--json", "x"), nil, `unknown command "x" for "apm-go global doctor"`},
+	} {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			t.Parallel()
+			b := newContractBox(t)
+			b.write("p/.keep", "")
+			if tc.setup != nil {
+				tc.setup(b)
+			}
+			words := tc.argv
+			if words[0] == "help" {
+				words = words[1:]
+			}
+			c := buildUsageRoot()
+			for _, w := range words {
+				i := slices.IndexFunc(c.Commands(), func(s *cobra.Command) bool { return s.Name() == w })
+				if i < 0 {
+					break
+				}
+				c = c.Commands()[i]
+			}
+			c.InitDefaultHelpFlag()
+			c.InitDefaultVersionFlag()
+			before := b.tree()
+			r := b.pipe(contractRun{argv: tc.argv, cd: "p"})
+			if err := (usageCase{path: c.CommandPath(), line: c.UseLine(), names: tc.message}).matches(r); err != nil {
+				t.Error(err)
+			}
+			if after := b.tree(); after != before {
+				t.Errorf("a usage error changed files\n%s", diffLines(before, after))
+			}
+		})
+	}
+}
+
+func TestContractFrozenByCIIsNoUsageError(t *testing.T) {
+	for _, argv := range [][]string{{"install", "./x", "--dev"}, {"install", "./x", "--skill", "s"}, {"update", "x"}} {
+		b := newContractBox(t)
+		b.write("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n")
+		r := b.pipe(contractRun{argv: argv, cd: "p", env: args("CI=1")})
+		if r.exit != 1 || r.stderr != "" || !strings.Contains(r.stdout, "frozen install") {
+			t.Errorf("%q under CI: exit %d, stdout %q, stderr %q; want exit 1 and the reason on stdout", argv, r.exit, r.stdout, r.stderr)
+		}
+	}
+}
+
 func buildUsageRoot() *cobra.Command {
 	root := buildRootCmd()
-	root.InitDefaultHelpCmd()
-	root.InitDefaultCompletionCmd()
+	root.InitDefaultHelpFlag()
+	root.InitDefaultVersionFlag()
 	return root
 }

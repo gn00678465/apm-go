@@ -46,8 +46,7 @@ apm_modules/, and without deploying any change to a target.
 With --global, it upgrades global skills as apm-go global upgrade does:
 the skill named, or every global skill when none is.`,
 		Args: bridgeArgs(updateBridgeFlags(), updateBridgeArgs, cobra.MaximumNArgs(1)),
-		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			defer silenceUsageForRuntimeError(cmd, &runErr)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if global {
 				return runUpdateGlobalBridge(gd, args)
 			}
@@ -60,11 +59,7 @@ the skill named, or every global skill when none is.`,
 			if len(args) == 1 {
 				pkg = args[0]
 			}
-			runErr = runUpdate(deps, frozen, noFrozen, pkg, dryRun)
-			if mh := (*multipleHarnessError)(nil); errors.As(runErr, &mh) {
-				cmd.SilenceUsage = true
-			}
-			return runErr
+			return runUpdate(deps, frozen, noFrozen, pkg, dryRun)
 		},
 	}
 	cmd.Flags().BoolVar(&frozen, "frozen", false, "refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI")
@@ -78,6 +73,7 @@ the skill named, or every global skill when none is.`,
 }
 
 func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) error {
+	frozenFlag := frozen
 	if noFrozen {
 		frozen = false
 	} else if !frozen && lockfile.IsCIEnvironment() {
@@ -89,7 +85,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// apm_modules clearing further down would already have run -- checking
 	// here first keeps a refused update from having any side effect at all.
 	if pkg != "" && frozen {
-		return fmt.Errorf("cannot update in frozen install mode; use --no-frozen to override")
+		return frozenConflict(frozenFlag, errors.New("cannot update in frozen install mode; use --no-frozen to override"))
 	}
 
 	data, err := os.ReadFile("apm.yml")
@@ -126,7 +122,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// As install refuses several detected harnesses, before anything is
 	// fetched (measured, issue125 proj2-or/m6).
 	if t := resolveInstallTargets("", m.Target); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
-		return errMultipleHarnesses(t.ambiguous)
+		return errMultipleHarnesses(t.ambiguous, false)
 	}
 
 	// C3 (07-11-update-local-deps): translate a scoped positional token that
@@ -304,27 +300,13 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	}
 	printUpdateSummary(oldLock, shownLock)
 
-	// C2 (07-11-update-local-deps): same deps-present/zero-target teaching
-	// exit as runInstall (install.go:613-618), reusing the identical
-	// errNoDeployTarget() wording/exit-code so the two commands never drift.
-	// Placed after printUpdateSummary (which has no side effect) so a doomed
-	// update's plan output still prints before the teaching error, matching
-	// the oracle's observed stdout ordering -- and before deployAndFinalize,
-	// so a doomed update never writes apm.lock.yaml (zero partial writes).
-	// Previously a deps-present update with no resolvable target silently
-	// exited 0 after already rewriting the lockfile (deployAndFinalize's
-	// no-op check compares semantic equality, not "did anything deploy"),
-	// destroying any local dep's deployed_files/deployed_file_hashes
-	// provenance with nothing deployed to show for it. targetFlag is always
-	// "" here -- apm-go's `update` has no --target flag (Python parity gap,
-	// out of this task's scope).
 	chosen := resolveInstallTargets("", m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
 	if (len(result.Deps) > 0 || len(m.MCPServers)+len(m.MCPDevServers) > 0) && len(targets) == 0 {
 		for _, d := range targetDiags {
 			ux.Error(os.Stderr, "%s", d)
 		}
-		return errNoDeployTarget()
+		return errNoDeployTarget(false)
 	}
 
 	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)

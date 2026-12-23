@@ -47,10 +47,8 @@ func globalCmd(d globalDeps) *cobra.Command {
 A global skill is stored once under ~/.apm/global and projected into the
 skills directory of each target: ~/.claude/skills, ~/.codex/skills and
 ~/.gemini/config/skills. ~/.agents/skills is read, never written.`,
-		Args: usageArgs(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		RunE: runGroup,
 	}
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return withUsageError(err) })
 	cmd.AddCommand(
 		globalInstallCmd(d),
 		globalUpgradeCmd(d),

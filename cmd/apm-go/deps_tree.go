@@ -24,8 +24,7 @@ func depsTreeCmd() *cobra.Command {
 		Use:   "tree",
 		Short: "Show the full dependency tree",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			defer silenceUsageForRuntimeError(cmd, &err)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDepsTree(os.Stdout, global)
 		},
 	}

@@ -90,8 +90,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 		Use:   "install [packages...]",
 		Short: "Install dependencies from apm.yml or by URL/shorthand",
 		Args:  bridgeArgs(installBridgeFlags(), installBridgeArgs, nil),
-		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			defer silenceUsageForRuntimeError(cmd, &runErr)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if globalFlag {
 				return runInstallGlobalBridge(gd, args, targetFlag, force)
 			}
@@ -100,18 +99,9 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				return withUsageError(err)
 			}
 
-			// Validate --target/-t up front, before any other flag routing
-			// (mirrors Python's TargetParamType, which validates at CLI
-			// argument-parsing time before the command body runs): a
-			// genuinely unknown token is rejected naming it, regardless of
-			// whether this ends up being a regular package install or an
-			// --mcp install (both share this flag). Known targets without a
-			// registered adapter (cursor/gemini/windsurf) are valid
-			// vocabulary and pass here -- ResolveTargets separately reports
-			// the non-fatal "no registered handler" diagnostic for those.
 			if targetFlag != "" {
 				if _, err := deploy.SplitTargetFlag(targetFlag); err != nil {
-					return withExitCode(2, err)
+					return withUsageError(err)
 				}
 			}
 
@@ -129,36 +119,33 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				cmd.Flags().Changed("env") || cmd.Flags().Changed("header") ||
 				cmd.Flags().Changed("mcp-version") || cmd.Flags().Changed("registry") || dashAt >= 0
 			if !mcpGiven && mcpFlagsGiven {
-				return fmt.Errorf("--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp")
+				return usageErrorf("--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp")
 			}
 
-			// An explicitly-passed EMPTY value (e.g. --url "") is
-			// indistinguishable from "not given" once it reaches opts as a
-			// plain string, so downstream code (buildPersistEntry etc.)
-			// would silently treat it as absent and fall through to a
-			// different branch (e.g. --mcp foo --url "" silently becomes a
-			// registry lookup for "foo" instead of erroring) -- reject it
-			// here, where Changed() is still available (found by codex
-			// review: round 5 only fixed the outer requires---mcp gate,
-			// missing this same class of gap one level in).
 			if cmd.Flags().Changed("url") && mcpURL == "" {
-				return fmt.Errorf("--url cannot be empty")
+				return usageErrorf("--url cannot be empty")
 			}
 			if cmd.Flags().Changed("transport") && mcpTransport == "" {
-				return fmt.Errorf("--transport cannot be empty")
+				return usageErrorf("--transport cannot be empty")
 			}
 			if cmd.Flags().Changed("registry") && mcpRegistry == "" {
-				return fmt.Errorf("--registry cannot be empty")
+				return usageErrorf("--registry cannot be empty")
 			}
 			if cmd.Flags().Changed("mcp-version") && mcpVersion == "" {
-				return fmt.Errorf("--mcp-version cannot be empty")
+				return usageErrorf("--mcp-version cannot be empty")
 			}
 			if dashAt >= 0 && len(stdioCommand) == 0 {
-				return fmt.Errorf("'--' must be followed by a stdio command")
+				return usageErrorf("'--' must be followed by a stdio command")
+			}
+
+			for _, name := range skillFlags {
+				if strings.TrimSpace(name) == "" {
+					return usageErrorf("--skill: skill name must be a non-empty string")
+				}
 			}
 
 			if mcpGiven {
-				err := runMCPInstall(mcpInstallOpts{
+				return runMCPInstall(mcpInstallOpts{
 					Name: mcpName, Transport: mcpTransport, URL: mcpURL,
 					EnvPairs: mcpEnvPairs, HeaderPairs: mcpHeaderPairs,
 					Version: mcpVersion, Registry: mcpRegistry, Force: force,
@@ -166,13 +153,6 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 					SkillSubset: skillFlags, TargetFlag: targetFlag,
 					NoProvenance: noProvenance, Dev: dev,
 				})
-				var mh *multipleHarnessError
-				var us *mcpUsageError
-				var ndt *noDeployTargetError
-				if errors.As(err, &mh) || errors.As(err, &us) || errors.As(err, &ndt) {
-					cmd.SilenceUsage = true
-				}
-				return err
 			}
 
 			deps := &installDeps{
@@ -186,21 +166,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				dev:                dev,
 				force:              force,
 			}
-			err = runInstall(deps, frozen, noProvenance, targetFlag, skillFlags, args)
-			// R17 (codex H8): suppress cobra's default usage dump for JUST
-			// the no-deployment-target diagnostic -- it is a structured,
-			// self-contained teaching message (scanned markers + concrete
-			// fixes), not a flag/argument mistake the 14-line flag usage
-			// dump would help with. unknownSkillError is the same class:
-			// the flag syntax is correct, the named skill just doesn't
-			// exist in the resolved package.
-			var ndt *noDeployTargetError
-			var usk *unknownSkillError
-			var mh *multipleHarnessError
-			if errors.As(err, &ndt) || errors.As(err, &usk) || errors.As(err, &mh) {
-				cmd.SilenceUsage = true
-			}
-			return err
+			return runInstall(deps, frozen, noProvenance, targetFlag, skillFlags, args)
 		},
 	}
 
@@ -272,40 +238,26 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 	// Determine frozen mode up front (explicit flag or CI default) so apm.yml can
 	// be optional in frozen verify-only mode (integrity is checked from lockfile+disk).
+	frozenFlag := frozen
 	if !frozen && lockfile.IsCIEnvironment() {
 		frozen = true
 		ux.Info(os.Stderr, "CI environment detected, defaulting to frozen install")
 	}
 
-	// --skill requires an actual package to scope to. Reject up front rather
-	// than silently no-op-ing: frozen installs skip resolution/deploy
-	// filtering entirely (nothing for --skill to scope), and with no
-	// positional package, requestedKeys below would stay empty.
 	if len(skillSubset) > 0 {
 		if frozen {
-			return fmt.Errorf("--skill is not supported with a frozen install (frozen installs pin exactly what's locked, with no per-package skill selection)")
+			return frozenConflict(frozenFlag, errors.New("--skill is not supported with a frozen install (frozen installs pin exactly what's locked, with no per-package skill selection)"))
 		}
 		if len(packages) == 0 {
-			return fmt.Errorf("--skill requires at least one positional package to install")
+			return usageErrorf("--skill requires at least one positional package to install")
 		}
 	}
-
-	// --dev requires an actual package to route into devDependencies.apm,
-	// and frozen installs never reach the manifest-write path at all: a
-	// frozen run returns from the "3. Frozen install" branch below (well
-	// before persistPackagesToManifest), so `--frozen --dev X` against an
-	// already-declared dependency previously printed
-	// moveDependencyBetweenSections' "moved from ... to devDependencies.apm"
-	// info message (a pure in-memory mutation of m, made before frozen mode
-	// is even checked) and then silently discarded it -- a misleading
-	// success-shaped message for a change that was never persisted. Reject
-	// up front, mirroring the --skill guard immediately above.
 	if deps.dev {
 		if frozen {
-			return fmt.Errorf("--dev is not supported with a frozen install (frozen installs pin exactly what's locked, with no section changes)")
+			return frozenConflict(frozenFlag, errors.New("--dev is not supported with a frozen install (frozen installs pin exactly what's locked, with no section changes)"))
 		}
 		if len(packages) == 0 {
-			return fmt.Errorf("--dev requires at least one positional package to install")
+			return usageErrorf("--dev requires at least one positional package to install")
 		}
 	}
 
@@ -724,7 +676,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// before anything is fetched or written, a frozen install too
 	// (core/target_detection.py:1137-1146).
 	if t := resolveInstallTargets(targetFlag, m.Target); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
-		return errMultipleHarnesses(t.ambiguous)
+		return errMultipleHarnesses(t.ambiguous, true)
 	}
 
 	// 2. Load existing lockfile
@@ -988,7 +940,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			// Declared MCP servers count too in a project (issue #123 item
 			// c57-3), as they do for the Oracle's harness check.
 			if len(deploy.CollectLocalPrimitives(".")) > 0 || len(m.MCPServers)+len(m.MCPDevServers) > 0 {
-				return errNoDeployTarget()
+				return errNoDeployTarget(true)
 			}
 			return nil
 		}
@@ -1022,7 +974,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			for _, d := range targetDiags {
 				ux.Error(os.Stderr, "%s", d)
 			}
-			return errNoDeployTarget()
+			return errNoDeployTarget(true)
 		}
 		// Registry access is experimental (API may change); require the opt-in flag
 		// before any live registry resolution. Gates network use only — apm.yml
@@ -1160,48 +1112,6 @@ func printFrozenVerifiedDeps(w io.Writer, lock *lockfile.Lockfile) {
 		items[i] = ux.Item{Text: lock.Dependencies[i].UniqueKey()}
 	}
 	ux.List(w, items)
-}
-
-// noDeployTargetError marks errNoDeployTarget's failure so installCmd's RunE
-// can selectively suppress cobra's default usage dump for JUST this error
-// (R17, codex H8), via errors.As, without setting SilenceUsage on the
-// command as a whole -- every other install error (bad --target token,
-// --skill validation, resolve/deploy failures, ...) must keep showing usage
-// exactly as before.
-type noDeployTargetError struct {
-	err error
-}
-
-func (e *noDeployTargetError) Error() string { return e.err.Error() }
-func (e *noDeployTargetError) Unwrap() error { return e.err }
-
-type unknownSkillError struct{ err error }
-
-func (e *unknownSkillError) Error() string { return e.err.Error() }
-func (e *unknownSkillError) Unwrap() error { return e.err }
-
-// errNoDeployTarget is the exit-2 teaching error shared by runInstall's two
-// zero-target gates (deps present, and local-primitives-only), so their
-// wording and exit code can never drift apart. R17 (prd.md, design.md §3):
-// apm-go's own signal-detection already scans manifest.SignalWhitelist's
-// marker paths to decide "nothing auto-detected" -- rather than a bare
-// one-line message followed by cobra's 14-flag usage dump, this prints that
-// same scanned list plus concrete remediation (presentation-only: no new
-// scanning is introduced here).
-func errNoDeployTarget() error {
-	var b strings.Builder
-	b.WriteString("no deployment target detected\n\n")
-	b.WriteString("Scanned for these harness markers (none found):\n")
-	for _, sig := range manifest.SignalWhitelist {
-		b.WriteString("  - " + sig.Path + "\n")
-	}
-	b.WriteString("\nTo fix, do one of the following:\n")
-	b.WriteString("  1. Pass --target <name> (e.g. --target claude)\n")
-	b.WriteString("  2. Add a targets: field to apm.yml, e.g.:\n")
-	b.WriteString("       targets:\n")
-	b.WriteString("         - claude\n")
-	b.WriteString("  3. Create one of the marker paths above so apm-go can auto-detect a target\n")
-	return withExitCode(2, &noDeployTargetError{err: errors.New(b.String())})
 }
 
 // tryLocalBundleInstall probes bundleArg for a local bundle (a directory,
@@ -1608,7 +1518,7 @@ func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return &unknownSkillError{fmt.Errorf("--skill %s: unknown skill(s) %s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "))}
+		return fmt.Errorf("--skill %s: unknown skill(s) %s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "))
 	}
 	return nil
 }

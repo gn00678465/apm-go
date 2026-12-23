@@ -27,15 +27,11 @@ func depsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deps",
 		Short: "Manage APM package dependencies",
-		// Click prints a group's usage to stderr and exits 2 when it is given
-		// no subcommand, and refuses an unknown one as a usage error.
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cmd.SilenceUsage = true
 			if len(args) > 0 {
 				return withUsageError(fmt.Errorf("No such command '%s'.", args[0]))
 			}
-			fmt.Fprint(os.Stderr, cmd.UsageString())
-			return withSilentExitCode(2, errors.New("missing command"))
+			return runGroup(cmd, nil)
 		},
 	}
 	cmd.AddCommand(depsListCmd())

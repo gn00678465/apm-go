@@ -251,7 +251,16 @@ added added/deps-list-dot-github
 added added/deps-list-dot-github-and-dot-apm
 added added/deps-list-plugin
 added added/frozen-missing-package
+added added/global-doctor-json-failure
+added added/global-group-list-json-failure
+added added/global-list-json-failure
+added added/global-list-json-usage
+added added/init-target-usage
 added added/install-missing-package
+added added/pack-json-failure
+added added/pack-json-refused-format
+added added/pack-json-usage
 added added/search-fetch-failure
+added added/update-many-harnesses
 added added/update-missing-package
 added added/validate-name-ref

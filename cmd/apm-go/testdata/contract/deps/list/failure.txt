@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P13
 -- exit --
 2
 -- stdout --
@@ -12,18 +11,3 @@ Error: unknown command "a" for "apm-go deps list"
 home/
 tmp/
 work/
--- got-exit --
-1
--- got-stdout --
- x unknown command "a" for "apm-go deps list"
--- got-stderr --
-Usage:
-  apm-go deps list [flags]
-
-Flags:
-      --all        Show both project and user-scope dependencies
-  -g, --global     List user-scope dependencies (~/.apm/) instead of project
-  -h, --help       help for list
-      --insecure   Show only installed dependencies locked to http:// sources
-      --skills     List each package's skill names below the table (names only; does not filter packages)
-

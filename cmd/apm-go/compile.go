@@ -60,11 +60,16 @@ func runCompile(targetFlag, projectDir string) error {
 	resolved, _ := deploy.ResolveTargets(targetFlag, m.Target, projectDir)
 	agentsTargets := compile.FilterAgentsFamily(resolved)
 	if len(agentsTargets) == 0 {
+		_, unknown := deploy.SplitTargetFlag(targetFlag)
 		label := "none"
 		if len(resolved) > 0 {
 			label = strings.Join(resolved, ",")
 		}
-		return withExitCode(2, fmt.Errorf("compile for target(s) %s not implemented in apm-go yet", label))
+		failure := fmt.Errorf("compile for target(s) %s not implemented in apm-go yet", label)
+		if unknown != nil {
+			return withUsageError(failure)
+		}
+		return withExitCode(2, failure)
 	}
 
 	result, err := compile.Run(projectDir, m)

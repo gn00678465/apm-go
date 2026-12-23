@@ -20,6 +20,7 @@ func globalUpgradeCmd(d globalDeps) *cobra.Command {
 An upgrade stores a new revision next to the old ones, which stay for
 rollback. With --check it only asks the source for its newest revision and
 records it in state.json.`,
+		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch {

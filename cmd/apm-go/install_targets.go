@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -31,29 +32,39 @@ func hasContentToIntegrate(m *manifest.Manifest) bool {
 		len(deploy.CollectLocalPrimitives(".")) > 0
 }
 
-// errMultipleHarnesses refuses a project in which several harnesses were
-// detected and nothing names the targets, with exit 2, as the Oracle's
-// AmbiguousHarnessError does (core/target_detection.py:1145-1146). The first
-// line is the Oracle's; the rest is apm-go's own, because the Oracle's text
-// names `apm targets` and `install --dry-run`, which apm-go does not have
-// (owner ruling, issue #125 comment 6282389166, item 1).
-func errMultipleHarnesses(ambiguous []string) error {
-	var b strings.Builder
-	b.WriteString("Multiple harnesses detected: " + strings.Join(ambiguous, ", ") + "\n\n")
-	b.WriteString("To fix, do one of the following:\n")
-	b.WriteString("  1. Pass --target <name> (e.g. --target " + ambiguous[0] + ")\n")
-	b.WriteString("  2. Add a targets: field to apm.yml, e.g.:\n")
-	b.WriteString("       targets:\n")
-	b.WriteString("         - " + ambiguous[0] + "\n")
-	return withExitCode(2, &multipleHarnessError{err: errors.New(b.String())})
+func errMultipleHarnesses(ambiguous []string, takesTargetFlag bool) error {
+	return withExitCode(2, fmt.Errorf("Multiple harnesses detected: %s\n\n%s", strings.Join(ambiguous, ", "),
+		targetFixes(ambiguous[0], takesTargetFlag)))
 }
 
-// multipleHarnessError is errMultipleHarnesses's failure, printed with no
-// usage text, as noDeployTargetError is.
-type multipleHarnessError struct{ err error }
+func errNoDeployTarget(takesTargetFlag bool) error {
+	var b strings.Builder
+	b.WriteString("no deployment target detected\n\nScanned for these harness markers (none found):\n")
+	for _, sig := range manifest.HarnessSignals {
+		if deploy.Adapters[sig.Target] != nil {
+			b.WriteString("  - " + sig.Path + "\n")
+		}
+	}
+	b.WriteString("\n" + targetFixes("claude", takesTargetFlag,
+		"Create one of the marker paths above so apm-go can auto-detect a target"))
+	return withExitCode(2, errors.New(b.String()))
+}
 
-func (e *multipleHarnessError) Error() string { return e.err.Error() }
-func (e *multipleHarnessError) Unwrap() error { return e.err }
+func targetFixes(example string, takesTargetFlag bool, more ...string) string {
+	fixes := append([]string{"Add a targets: field to apm.yml, e.g.:\n       targets:\n         - " + example}, more...)
+	if takesTargetFlag {
+		fixes = append([]string{"Pass --target <name> (e.g. --target " + example + ")"}, fixes...)
+	}
+	if len(fixes) == 1 {
+		return "To fix, do the following:\n  " + fixes[0] + "\n"
+	}
+	var b strings.Builder
+	b.WriteString("To fix, do one of the following:\n")
+	for i, fix := range fixes {
+		fmt.Fprintf(&b, "  %d. %s\n", i+1, fix)
+	}
+	return b.String()
+}
 
 // sortedTargets is the targets of the Targets: line, sorted as the Oracle's
 // resolve_targets sorts them (core/target_detection.py:1121-1135).

@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：群組指令沒帶子指令時結束碼 2，help 印到 stderr，和 deps 現在相同
-known: P18
 -- exit --
 2
 -- stdout --
@@ -30,31 +29,3 @@ Use "apm-go marketplace [command] --help" for more information about a command.
 home/
 tmp/
 work/
--- got-exit --
-0
--- got-stdout --
-Manage marketplace sources (add/list/browse/update/remove/validate)
-
-Usage:
-  apm-go marketplace [command]
-
-Available Commands:
-  add         Register a marketplace source
-  audit       Check that a registered marketplace's plugins resolve their dependencies through the marketplace
-  browse      Force-refresh and list the plugins in a registered marketplace
-  build       Removed: use 'apm-go pack' instead
-  check       Verify every marketplace package's pinned ref/version exists on its remote
-  init        Add a 'marketplace:' block to apm.yml (scaffolds apm.yml if missing)
-  list        List every registered marketplace
-  migrate     Fold marketplace.yml into apm.yml's 'marketplace:' block
-  outdated    Show marketplace packages with available upgrades
-  package     Manage packages in the marketplace authoring config
-  remove      Unregister a marketplace
-  update      Refresh one or every registered marketplace
-  validate    Validate marketplace structure and plugin schema
-
-Flags:
-  -h, --help   help for marketplace
-
-Use "apm-go marketplace [command] --help" for more information about a command.
--- got-stderr --

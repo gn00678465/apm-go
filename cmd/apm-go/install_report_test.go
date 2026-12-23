@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestInstallAndUpdate_RuntimeErrorPrintedOnce: a runtime failure of install
-// or update is one error line on stdout and nothing on stderr (issue #50
-// ruling R15; cobra printed the usage text after it). A usage error still
-// gets the usage text.
 func TestInstallAndUpdate_RuntimeErrorPrintedOnce(t *testing.T) {
 	tests := []struct {
 		name     string

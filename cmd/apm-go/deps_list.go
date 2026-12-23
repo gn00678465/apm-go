@@ -28,8 +28,7 @@ func depsListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List installed APM dependencies and their primitives",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			defer silenceUsageForRuntimeError(cmd, &err)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDepsList(os.Stdout, global, all, insecure, skills)
 		},
 	}
