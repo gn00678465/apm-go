@@ -120,7 +120,7 @@
 
 ### 每個 PR 都跑
 
-本機與 CI 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）。修補 PR 和調查任務在本機跑什麼，見下面「修補 PR 的本機範圍」和「調查任務」兩節：
+本機與 CI 的 `g1-gate` 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）。CI 另有 `windows-tests` job，和 `g1-gate` 同時在 Windows 跑全部 `go test ./...`。修補 PR 和調查任務在本機跑什麼，見下面「修補 PR 的本機範圍」和「調查任務」兩節：
 
 ```sh
 sh tools/check.sh            # 本機快速完整 G1（離線加 --offline）

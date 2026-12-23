@@ -1,9 +1,5 @@
 name: CI
 
-# Oracle parity is a reference, not a gate: tools/parity is run by hand when
-# a comparison with microsoft/apm is wanted (see AGENTS.md "Oracle as a
-# reference"), so CI runs only apm-go's own G1 gate via tools/check.sh.
-
 on:
   push:
   pull_request:
@@ -41,3 +37,19 @@ jobs:
           name: g1-gates-evidence
           path: .verify-evidence/ci/gates
           retention-days: 30
+
+  windows-tests:
+    name: windows-tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout apm-go
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run all tests
+        run: go test -count=1 -timeout 60m ./...
