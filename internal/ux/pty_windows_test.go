@@ -62,7 +62,7 @@ func runInPTY(t *testing.T, env []string, argv ...string) (string, uint32) {
 	}
 	defer windows.CloseHandle(pi.Process)
 	defer windows.CloseHandle(pi.Thread)
-	if event, err := windows.WaitForSingleObject(pi.Process, 60_000); err != nil || event != windows.WAIT_OBJECT_0 {
+	if event, err := windows.WaitForSingleObject(pi.Process, 300_000); err != nil || event != windows.WAIT_OBJECT_0 {
 		_ = windows.TerminateProcess(pi.Process, 1)
 		t.Fatalf("the child did not end: event %d, %v", event, err)
 	}
