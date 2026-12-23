@@ -1,5 +1,4 @@
 basis: P23 第 8 節：Next Steps 拿掉 Run a script 那一行，其他三行不變
-known: P23
 -- exit --
 0
 -- stdout --
@@ -67,60 +66,3 @@ stdout info | i Tip: Use agentrc to generate tailored agent instructions from yo
 home/
 tmp/
 work/myproj/apm.yml 0edf60fba3e1b7b4
--- got-stdout --
- > Created project directory: myproj
- > Initializing APM project: myproj
- + APM project initialized successfully!
-    Created Files
-╭──────┬─────────────╮
-│ File │ Description │
-├──────┼─────────────┤
-│ *    │ apm.yml     │
-╰──────┴─────────────╯
-
-╭──────────────────────────────────────────────────────────────────╮
-│ Next Steps                                                       │
-│ * Install a package:               apm-go install <owner>/<repo> │
-│ * Run a script:                    apm-go run <script>           │
-│ * Build a plugin? Scaffold one:    apm-go plugin init            │
-│ * Publishing a marketplace?:       apm-go marketplace init       │
-╰──────────────────────────────────────────────────────────────────╯
- i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
--- got-terminal-screen --
- [bold]>[/] Created project directory: myproj
- [bold]>[/] Initializing APM project: myproj
- [bold]+[/] APM project initialized successfully!
-    Created Files
-╭──────┬─────────────╮
-│ [bold]File[/] │ [bold]Description[/] │
-├──────┼─────────────┤
-│ *    │ apm.yml     │
-╰──────┴─────────────╯
-
-╭──────────────────────────────────────────────────────────────────╮
-│ [bold]Next Steps[/]                                                       │
-│ * Install a package:               apm-go install <owner>/<repo> │
-│ * Run a script:                    apm-go run <script>           │
-│ * Build a plugin? Scaffold one:    apm-go plugin init            │
-│ * Publishing a marketplace?:       apm-go marketplace init       │
-╰──────────────────────────────────────────────────────────────────╯
- [bold]i[/] Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
--- got-terminal-streams --
-stdout progress | > Created project directory: myproj
-stdout progress | > Initializing APM project: myproj
-stdout success | + APM project initialized successfully!
-stdout plain |    Created Files
-stdout table |╭──────┬─────────────╮
-stdout table |│ File │ Description │
-stdout table |├──────┼─────────────┤
-stdout table |│ *    │ apm.yml     │
-stdout table |╰──────┴─────────────╯
-stdout plain |
-stdout box |╭──────────────────────────────────────────────────────────────────╮
-stdout box |│ Next Steps                                                       │
-stdout box |│ * Install a package:               apm-go install <owner>/<repo> │
-stdout box |│ * Run a script:                    apm-go run <script>           │
-stdout box |│ * Build a plugin? Scaffold one:    apm-go plugin init            │
-stdout box |│ * Publishing a marketplace?:       apm-go marketplace init       │
-stdout box |╰──────────────────────────────────────────────────────────────────╯
-stdout info | i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc

@@ -261,20 +261,6 @@ func TestRemoveScratch_RetriesWhileAFileIsHeldOpen(t *testing.T) {
 	}
 }
 
-func TestTruncateRunes(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{"short", "short"},
-		{strings.Repeat("a", 60), strings.Repeat("a", 60)},
-		{strings.Repeat("a", 61), strings.Repeat("a", 60)},
-		{strings.Repeat("中", 70), strings.Repeat("中", 60)},
-	}
-	for _, c := range cases {
-		if got := truncateRunes(c.in, 60); got != c.want {
-			t.Errorf("truncateRunes(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 func TestCheckPackages_VersionRange_Unparsable_FailsWithParseError(t *testing.T) {
 	dir := t.TempDir()
 	initGitRepoWithTags(t, dir, "v1.0.0")

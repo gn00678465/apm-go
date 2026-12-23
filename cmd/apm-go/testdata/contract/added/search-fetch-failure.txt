@@ -1,6 +1,4 @@
 basis: 決定 4B（2026-12-23）、P17 第 8 節：細節和錯誤行一起寫到 stdout
-known: P17
-breaks: 4
 -- exit --
 1
 -- stdout --
@@ -12,8 +10,3 @@ breaks: 4
 home/.apm/marketplaces.json 7fcf3f6368775163 (masked: sandbox)
 tmp/
 work/
--- got-stdout --
- > Searching 'mk' for 'demo'...
- x Search failed: no marketplace manifest found under "{S//}{//}work{//}mk" (tried marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)
--- got-stderr --
-  - no marketplace manifest found under "{S//}{//}work{//}mk" (tried marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -134,7 +136,7 @@ func marketplaceNotRegisteredErr(verb, name string) error {
 func marketplaceCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "marketplace",
-		Short: "Manage marketplace sources (add/list/browse/update/remove/validate)",
+		Short: "Register, browse and author plugin marketplaces",
 	}
 	cmd.AddCommand(marketplaceAddCmd())
 	cmd.AddCommand(marketplaceListCmd())
@@ -177,7 +179,7 @@ func marketplaceAddCmd() *cobra.Command {
 
 			rawSource, fragmentRef := splitHTTPSSourceFragment(args[0])
 			if fragmentRef != "" && refGiven {
-				return fmt.Errorf("SOURCE's '#%s' fragment cannot be combined with --ref/--branch", fragmentRef)
+				return usageErrorf("SOURCE's '#%s' fragment cannot be combined with --ref/--branch", fragmentRef)
 			}
 			effectiveRef := fragmentRef
 			if effectiveRef == "" {
@@ -186,6 +188,9 @@ func marketplaceAddCmd() *cobra.Command {
 
 			src, err := marketplace.ParseMarketplaceSource(rawSource, host)
 			if err != nil {
+				if _, plain := marketplace.ParseMarketplaceSource(rawSource, ""); plain == nil {
+					return withUsageError(err)
+				}
 				return err
 			}
 			if effectiveRef != "" {
@@ -197,13 +202,16 @@ func marketplaceAddCmd() *cobra.Command {
 			// __init__.py:565-570 and :621-628's placement -- both checks
 			// run before the slow probe + fetch).
 			if host != "" && !isValidHostFQDN(host) {
-				return fmt.Errorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
+				return usageErrorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
 			}
 			if name != "" && !isValidMarketplaceAlias(name) {
-				return fmt.Errorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
+				return usageErrorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
 			}
 
 			w := cmd.OutOrStdout()
+			if src.HostIgnored != "" {
+				ux.Warn(cmd.ErrOrStderr(), "--host %q ignored: %s", host, src.HostIgnored)
+			}
 
 			// Mirrors upstream __init__.py:630-635: surface progress before
 			// the slow probe + fetch (5-30s for generic-git) so the user
@@ -212,20 +220,12 @@ func marketplaceAddCmd() *cobra.Command {
 			if provisionalLabel == "" {
 				provisionalLabel = fallbackMarketplaceAlias(src)
 			}
-			// Oracle commands/marketplace/__init__.py:632 starts registration
-			// with symbol="gear"; STATUS_SYMBOLS maps gear to "[*]" and the
-			// Oracle uses single quotes in this message.
-			ux.Gear(w, "Registering marketplace '%s'...", provisionalLabel)
+			ux.Progress(w, "Registering marketplace '%s'...", provisionalLabel)
 
-			// The Oracle distinguishes a missing local source directory from an
-			// existing directory whose marketplace.json candidates are absent
-			// (commands/marketplace/__init__.py:657-660; marketplace/client.py:
-			// 835-841). Preserve that actionable error before Fetch's generic
-			// probe-miss conversion below.
 			if src.Kind() == marketplace.KindLocal {
 				localPath := marketplace.LocalFilesystemPath(src.URL)
 				if _, statErr := os.Stat(localPath); os.IsNotExist(statErr) {
-					return fmt.Errorf("Failed to register marketplace: Failed to fetch marketplace '%s': local marketplace path does not exist: %s. Run 'apm-go marketplace update %s' to retry.", provisionalLabel, localPath, provisionalLabel)
+					return fmt.Errorf("Failed to register marketplace '%s': cannot reach %s: local marketplace path does not exist. %s", provisionalLabel, localPath, marketplaceAddRetryHint)
 				}
 			}
 
@@ -236,15 +236,7 @@ func marketplaceAddCmd() *cobra.Command {
 
 			m, err := marketplace.Fetch(context.Background(), src)
 			if err != nil {
-				// Oracle commands/marketplace/__init__.py:657-660 reports the
-				// local probe miss as a checked-path diagnostic before falling
-				// through to its generic exception handler. Keep the exact
-				// sentence for local sources; remote failures retain apm-go's
-				// transport diagnostic.
-				if src.Kind() == marketplace.KindLocal && isMissingLocalMarketplaceManifest(err) {
-					return fmt.Errorf("No marketplace.json found in '%s'. Checked: marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json", displaySource(src))
-				}
-				return fmt.Errorf("could not reach marketplace source: %w", err)
+				return marketplaceAddFetchError(provisionalLabel, src, err)
 			}
 
 			effectiveName, aliasWarning := resolveMarketplaceAlias(name, m.Name, src)
@@ -271,7 +263,7 @@ func marketplaceAddCmd() *cobra.Command {
 					{Text: fmt.Sprintf("plugins: %d", len(m.Plugins))},
 				}
 				if m.Description != "" {
-					items = append(items, ux.Item{Text: fmt.Sprintf("description: %s", m.Description)})
+					items = append(items, ux.Item{Text: fmt.Sprintf("description: %s", m.Description), Verbatim: true})
 				}
 				ux.List(w, items)
 			}
@@ -366,29 +358,28 @@ func aliasSourceLabel(explicitName, effectiveName, manifestName string) string {
 	}
 }
 
-// displaySource renders src's Source column/bullet value for a
-// user-facing message: a KindLocal source's on-disk "file://" URI (ticket
-// 24) is shown as the plain filesystem path it names, matching apm-go's own
-// pre-ticket-24 display (a bare path was, until now, also what was stored).
-// The Oracle does the equivalent stripping in its own display_source/
-// local_path properties (models.py:267-296) before ever printing a source
-// to the user, for the same reason: the "file://" scheme is a storage
-// detail, not something a user who typed a bare local path should see
-// echoed back. Every other Kind is unchanged from apm-go's existing
-// behaviour (the raw URL), which this ticket does not touch.
 func displaySource(src *marketplace.MarketplaceSource) string {
 	if src.Kind() == marketplace.KindLocal {
 		return marketplace.LocalFilesystemPath(src.URL)
 	}
-	return src.URL
+	return marketplace.SafeSourceURL(src.URL)
 }
 
-// isMissingLocalMarketplaceManifest identifies the local client's probe miss
-// so marketplace add can use the Oracle's actionable checked-path wording
-// (commands/marketplace/__init__.py:657-660) without rewriting unrelated
-// parse or filesystem errors.
-func isMissingLocalMarketplaceManifest(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no marketplace manifest found under")
+const marketplaceAddRetryHint = "Check the source, then run 'apm-go marketplace add' again."
+
+func marketplaceAddFetchError(name string, src *marketplace.MarketplaceSource, err error) error {
+	reason, hint := err.Error(), marketplaceAddRetryHint
+	var unreachable *marketplace.UnreachableError
+	var rejected *marketplace.RewriteRejectedError
+	switch {
+	case errors.As(err, &unreachable):
+		reason = fmt.Sprintf("cannot reach %s: %s", displaySource(src), unreachable.Reason)
+	case errors.As(err, &rejected):
+		reason, hint = rejected.Reason, "Correct the matching Git configuration, then run 'apm-go marketplace add' again."
+	case src.Kind() == marketplace.KindLocal && strings.Contains(reason, "no marketplace manifest found under"):
+		reason = fmt.Sprintf("no marketplace.json found in '%s' (checked marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)", displaySource(src))
+	}
+	return fmt.Errorf("Failed to register marketplace '%s': %s. %s", name, reason, hint)
 }
 
 // fallbackMarketplaceAlias derives a repo-name-shaped alias from src when
@@ -456,10 +447,14 @@ func marketplaceListCmd() *cobra.Command {
 			rows := make([][]string, 0, len(sources))
 			for i := range sources {
 				s := &sources[i]
+				ref, host, path := gitops.SanitizeMessage(s.Ref), gitops.SanitizeMessage(s.Host), gitops.SanitizeMessage(s.Path)
+				if s.Kind() == marketplace.KindLocal {
+					ref, host = "-", "-"
+				}
 				if verbose {
-					rows = append(rows, []string{s.Name, displaySource(s), s.Ref, s.Host, s.Path})
+					rows = append(rows, []string{s.Name, displaySource(s), ref, host, path})
 				} else {
-					rows = append(rows, []string{s.Name, displaySource(s), s.Ref, s.Path})
+					rows = append(rows, []string{s.Name, displaySource(s), ref, path})
 				}
 			}
 			// Ticket 26: upstream's table carries a title
@@ -564,8 +559,7 @@ func marketplaceUpdateCmd() *cobra.Command {
 				if src == nil {
 					return marketplaceNotRegisteredErr("update", name)
 				}
-				// Oracle __init__.py:977 starts this branch with symbol="gear".
-				ux.Gear(w, "Refreshing marketplace '%s'...", name)
+				ux.Progress(w, "Refreshing marketplace '%s'...", name)
 				m, err := marketplace.Fetch(context.Background(), src)
 				if err != nil {
 					return fmt.Errorf("refresh marketplace %q: %w", name, err)
@@ -589,14 +583,14 @@ func marketplaceUpdateCmd() *cobra.Command {
 				ux.Info(w, "No marketplaces registered.")
 				return nil
 			}
-			// Oracle __init__.py:989 starts the all-marketplace branch with
-			// symbol="gear".
-			ux.Gear(w, "Refreshing %d marketplace(s)...", len(sources))
+			ux.Progress(w, "Refreshing %d marketplace(s)...", len(sources))
+			failed := 0
 			for i := range sources {
 				s := &sources[i]
 				m, ferr := marketplace.Fetch(context.Background(), s)
 				if ferr != nil {
 					ux.Error(cmd.ErrOrStderr(), "failed to refresh marketplace %q: %v", s.Name, ferr)
+					failed++
 					continue
 				}
 				// The Oracle renders each successful item as a tree continuation
@@ -607,6 +601,9 @@ func marketplaceUpdateCmd() *cobra.Command {
 				if verbose {
 					ux.List(w, []ux.Item{{Text: fmt.Sprintf("source: %s", displaySource(s))}})
 				}
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d marketplaces failed to refresh", failed, len(sources))
 			}
 			// Upstream __init__.py:993's closing line.
 			// Oracle commands/marketplace/__init__.py:999 uses
@@ -712,12 +709,7 @@ func marketplaceValidateCmd() *cobra.Command {
 				return marketplaceNotRegisteredErr("validate", name)
 			}
 			w := cmd.OutOrStdout()
-			// Mirrors upstream validate.py:29-36's pre-fetch progress and
-			// post-fetch plugin count. validate.py:29's
-			// logger.start(..., symbol="gear") uses the Oracle's single-quote
-			// convention and its "gear" symbol (STATUS_SYMBOLS -> "[*]",
-			// ux.Gear's own doc comment) -- ticket 22.
-			ux.Gear(w, "Validating marketplace '%s'...", name)
+			ux.Progress(w, "Validating marketplace '%s'...", name)
 			m, err := marketplace.Fetch(context.Background(), src)
 			if err != nil {
 				return fmt.Errorf("could not reach marketplace %q: %w", name, err)
@@ -826,11 +818,6 @@ func marketplaceValidateCmd() *cobra.Command {
 			fmt.Fprintln(w)
 			ux.Info(w, "Summary: %d passed, %d warnings, %d errors", passed, warnings, errs)
 			if errs > 0 {
-				// validate.py:81-82: `sys.exit(1)` with no additional
-				// message -- the Results/Summary lines above already said
-				// everything. withSilentExitCode matches that contract
-				// (see its own doc comment; first added for ticket 08's
-				// doctor, same "[x] <message>" extra-line bug shape here).
 				return withSilentExitCode(1, fmt.Errorf("marketplace %q failed validation with %d error(s)", name, errs))
 			}
 			return nil
@@ -861,7 +848,7 @@ func marketplaceBuildCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:          "build",
 		Short:        "Removed: use 'apm-go pack' instead",
-		Args:         cobra.ArbitraryArgs,
+		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("'marketplace build' has been removed; use 'apm-go pack' instead")

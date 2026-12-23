@@ -132,7 +132,7 @@ apm-go compile               # 將已安裝的 instructions 編譯為 AGENTS.md
 | 位置 | 新增項目 | 作用 |
 |---|---|---|
 | `validate` | 整個指令 | 以 OpenAPM 安全子集（不允許 anchor、merge key、自訂 tag）與 manifest schema 檢查任意 YAML 檔 |
-| `normalize` | 整個指令 | 將 YAML 檔經安全子集載入後 round-trip 重新輸出（`--stdout` 印到標準輸出） |
+| `normalize` | 整個指令 | 將 YAML 檔經安全子集載入後 round-trip，印到標準輸出；不改動檔案 |
 | `pack` | `--claude-source-style github\|url` | 在 `marketplace.json` 輸出 `url` 來源，讓 Claude Code 在沒有 SSH 金鑰時改以 HTTPS 安裝 GitHub 套件（預設 `github`） |
 | `install` | `--max-archive-bytes`、`--max-entries` | 解壓縮大小（預設 100 MiB）與檔案數（預設 10000）上限，超過即失敗 |
 | `install` | `--no-provenance` | `apm.lock.yaml` 省略 `apm_version`，產生可重現的 lockfile |

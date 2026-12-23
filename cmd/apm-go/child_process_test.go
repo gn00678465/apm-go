@@ -20,6 +20,7 @@ const (
 	childProcessEnv   = "APM_GO_TEST_CHILD"
 	childLocalRemotes = "local-remotes"
 	childContract     = "contract"
+	childAsShipped    = "as-shipped"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -31,8 +32,10 @@ func runAsAPM() {
 		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
 			return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
 		}
+		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
 	case childContract:
 		setUpContractChild()
+	case childAsShipped:
 	default:
 		panic(childProcessEnv + "=" + mode)
 	}

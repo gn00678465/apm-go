@@ -36,8 +36,9 @@ var (
 type linkRun struct {
 	logical, root string
 	// deployDir is where this Run writes, a temporary directory for a trial.
-	deployDir  string
-	registries map[string]map[string]string
+	deployDir           string
+	registries          map[string]map[string]string
+	modulesDir, modules string
 }
 
 func newLinkRun(realRoot, deployDir string) *linkRun {
@@ -52,11 +53,50 @@ func newLinkRun(realRoot, deployDir string) *linkRun {
 	return &linkRun{logical: logical, root: root, deployDir: deployDir, registries: map[string]map[string]string{}}
 }
 
+func (r *linkRun) readModulesFrom(dir string) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	r.modulesDir, r.modules = abs, abs
+	if real, ok := resolvedExisting(abs); ok {
+		r.modules = real
+	}
+}
+
+func (r *linkRun) disk(p string) string {
+	if r.modules != "" {
+		if rel, ok := pathWithin(filepath.Join(r.root, "apm_modules"), p); ok {
+			return filepath.Join(r.modules, rel)
+		}
+	}
+	return p
+}
+
+func (r *linkRun) named(p string) string {
+	if r.modules != "" {
+		if rel, ok := pathWithin(r.modules, p); ok {
+			return filepath.Join(r.root, "apm_modules", rel)
+		}
+	}
+	return p
+}
+
+func (r *linkRun) existing(p string) (string, bool) {
+	real, ok := resolvedExisting(r.disk(p))
+	return r.named(real), ok
+}
+
 // frame is p as an absolute path in the Oracle's frame.
 func (r *linkRun) frame(p string) string {
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return p
+	}
+	if r.modulesDir != "" {
+		if rel, ok := pathWithin(r.modulesDir, abs); ok {
+			return filepath.Join(r.root, "apm_modules", rel)
+		}
 	}
 	if rel, ok := pathWithin(r.logical, abs); ok {
 		return filepath.Join(r.root, rel)
@@ -103,7 +143,14 @@ func linkSourceOf(p Primitive, origin, destRel string) (*linkSource, bool) {
 	key := strings.Join(scan, "\x00")
 	reg, ok := r.registries[key]
 	if !ok {
-		reg = contextRegistry(scan)
+		dirs := make([]string, len(scan))
+		for i, dir := range scan {
+			dirs[i] = r.disk(dir)
+		}
+		reg = contextRegistry(dirs)
+		for name, p := range reg {
+			reg[name] = r.named(p)
+		}
 		r.registries[key] = reg
 	}
 	s.registry = reg
@@ -205,12 +252,12 @@ func (s *linkSource) contextLink(link string) (string, bool) {
 		actual, ok = s.locate(filepath.Dir(s.file), link)
 	}
 	if !ok {
-		actual, ok = resolvedExisting(pyJoin(s.run.root, link))
+		actual, ok = s.run.existing(pyJoin(s.run.root, link))
 	}
 	if !ok {
 		return "", false
 	}
-	if _, err := os.Stat(actual); err != nil {
+	if _, err := os.Stat(s.run.disk(actual)); err != nil {
 		return "", false
 	}
 	return portableLinkRelpath(actual, s.target)
@@ -221,12 +268,12 @@ func (s *linkSource) contextLink(link string) (string, bool) {
 func (s *linkSource) locate(dir, link string) (string, bool) {
 	p := pyJoin(dir, link)
 	if !s.dep {
-		return resolvedExisting(p)
+		return s.run.existing(p)
 	}
-	if _, err := os.Stat(p); err != nil {
+	if _, err := os.Stat(s.run.disk(p)); err != nil {
 		return "", false
 	}
-	return diskCase(p), true
+	return s.run.named(diskCase(s.run.disk(p))), true
 }
 
 func diskCase(p string) string {
@@ -254,16 +301,17 @@ func (s *linkSource) assetLink(link string) (string, bool) {
 	}
 	var rel string
 	if s.dep {
-		candidate := diskCase(pyJoin(filepath.Dir(s.file), pathPart))
+		candidate := s.run.named(diskCase(s.run.disk(pyJoin(filepath.Dir(s.file), pathPart))))
 		var ok bool
 		if rel, ok = pathWithin(s.pkg, candidate); !ok {
 			return "", false
 		}
-		resolved, err := archive.ResolveIn(s.pkg, filepath.ToSlash(rel))
+		pkg := s.run.disk(s.pkg)
+		resolved, err := archive.ResolveIn(pkg, filepath.ToSlash(rel))
 		if err != nil {
 			return "", false
 		}
-		if info, err := os.Stat(filepath.Join(s.pkg, filepath.FromSlash(resolved))); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(filepath.Join(pkg, filepath.FromSlash(resolved))); err != nil || !info.Mode().IsRegular() {
 			return "", false
 		}
 		if s.preserved != "" {
@@ -272,11 +320,11 @@ func (s *linkSource) assetLink(link string) (string, bool) {
 			}
 		}
 	} else {
-		candidate, ok := resolvedExisting(pyJoin(filepath.Dir(s.file), pathPart))
+		candidate, ok := s.run.existing(pyJoin(filepath.Dir(s.file), pathPart))
 		if !ok {
 			return "", false
 		}
-		if info, err := os.Stat(candidate); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(s.run.disk(candidate)); err != nil || !info.Mode().IsRegular() {
 			return "", false
 		}
 		if s.preserved != "" {

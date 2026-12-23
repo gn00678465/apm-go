@@ -22,13 +22,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// marketplaceDocsURL is the docs anchor renderMarketplaceCatalog points at,
-// copied verbatim from the Oracle's MARKETPLACE_DOCS_URL (pack.py:21-23).
-// The Oracle deliberately never names a vendor CLI inline here -- APM is
-// vendor-agnostic and the install command varies by AI assistant -- so this
-// single link stands in for every per-assistant install recipe.
-const marketplaceDocsURL = "https://microsoft.github.io/apm/producer/publish-to-a-marketplace/#consume-from-any-assistant"
-
 // packCmd implements `apm pack`'s three independent, non-exclusive
 // producers (Phase 2-5, research/pack-parity-findings.md §1.3): a
 // dependencies: block builds a plugin-native bundle under ./build/
@@ -53,7 +46,6 @@ func packCmd() *cobra.Command {
 		format            string
 		claudePlugin      bool
 		output            string
-		target            string
 		archiveFlag       bool
 		archiveFormat     string
 		checkVersions     bool
@@ -66,19 +58,6 @@ func packCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pack",
 		Short: "Build marketplace.json, a plugin bundle, and/or a standalone plugin.json from apm.yml",
-		// Ticket 17 phase 1: this is the Oracle's own _PACK_HELP docstring
-		// (commands/pack.py:25-66) verbatim, "apm" -> "apm-go" (folded back
-		// by the parity runner's rewrite_binary_name normalization for
-		// comparison) -- replacing apm-go's previously self-authored
-		// three-bullet summary. help_semantic only compares the first
-		// paragraph ("Pack distributable artifacts..."), but the ticket
-		// asks for the whole docstring (examples, exit-code table) for
-		// genuine --help parity, not just to satisfy that narrow check.
-		// The docstring references --archive/--check-versions/--check-clean,
-		// which this phase does not implement yet (ticket 17's later
-		// phases) -- textually accurate to the Oracle regardless of what
-		// apm-go has actually wired up so far, same as the Oracle's own
-		// docstring is unconditional on nothing else in the file.
 		Long: `Pack distributable artifacts from your APM project.
 
 Reads apm.yml to decide what to produce:
@@ -95,8 +74,6 @@ Examples:
 
   # Bundle only (most common -- just dependencies: in apm.yml):
   apm-go pack                              # Legacy Claude plugin bundle (current default)
-  apm-go pack --format agent-plugin        # Portable Agent Plugins v1 bundle
-  apm-go pack --format apm -o ./dist       # Legacy APM bundle layout
 
   # Marketplace only (marketplace: in apm.yml, no dependencies:):
   apm-go pack
@@ -180,7 +157,6 @@ Exit codes:
 				verbose:                verbose,
 				bundleFormat:           bundleFormatLockValue(bf),
 				output:                 output,
-				target:                 target,
 				archive:                archiveFlag,
 				archiveFormat:          archiveFormat,
 				showZipMigrationNotice: showZipMigrationNotice,
@@ -192,10 +168,6 @@ Exit codes:
 			})
 		},
 	}
-	// Click turns a flag given without its value into a usage error (exit
-	// 2, "Option '--format' requires an argument."); cobra reports it as a
-	// plain parse error. Map it here so the CLI contract matches (shared
-	// with `plugin init`, cmd/apm-go/plugin.go).
 	setBundleFormatFlagErrorFunc(cmd)
 
 	cmd.Flags().BoolVar(&offline, "offline", false, "Marketplace: use cached refs, skip network.")
@@ -226,21 +198,6 @@ Exit codes:
 	// help_semantic's DefaultIfShown comparison. runBundleProducer applies
 	// the "./build" fallback itself when output == "".
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Bundle output directory (default: ./build).")
-	// Ticket 17 phase 1: exact Oracle help text (commands/pack.py:177-183).
-	// Wired through to bundle.ProduceOptions.Target (embedded in the
-	// bundle's apm.lock.yaml as pack.target, internal/pack/bundle/
-	// lockfile_pack.go's NewPackMetadata) only when explicitly given --
-	// apm-go does not replicate the Oracle's detect_target()-based
-	// auto-fill when --target is absent (commands/pack.py:361-368, a real,
-	// separate auto-detection feature, not "wire an existing value through
-	// a flag"); the absent-flag default stays "all", unchanged from before
-	// this ticket. Also not replicated: TargetParamType's comma-separated
-	// multi-value parsing and "copilot"->"vscode" alias resolution
-	// (target_detection.py:744-765) -- apm-go stores whatever single string
-	// is given, verbatim. Both simplifications are deliberately out of this
-	// phase's "no new logic" scope; the Oracle's own deprecation warning
-	// (pack.py:370-374) is likewise not reproduced here.
-	cmd.Flags().StringVarP(&target, "target", "t", "", "[Deprecated] Target platform filter. Bundles are now target-agnostic; the consumer's project decides where files land at install time. Value is recorded in pack.target as informational metadata only and is ignored by 'apm-go install'. The flag will be removed in a future release.")
 	// Ticket 17 phase 2: exact Oracle help text (commands/pack.py:184-194).
 	// --archive itself needs no default annotation: Click never shows one
 	// for an is_flag=True option with default=False (verified live), and
@@ -249,19 +206,6 @@ Exit codes:
 	cmd.Flags().BoolVar(&archiveFlag, "archive", false,
 		"Produce a .zip archive instead of a directory (previous default: .tar.gz; "+
 			"use --archive-format tar.gz for legacy CI pipelines).")
-	// Exact Oracle help text (commands/pack.py:195-205), including Click's
-	// own show_default=True auto-suffix ("  [default: zip]", note two
-	// leading spaces -- confirmed via direct Click introspection, since a
-	// terminal-width-wrapped --help capture alone hid it). Same "empty
-	// pflag default + baked-in literal text" pattern as --output/--target
-	// (ticket 17 phase 1): the Cobra/pflag default is deliberately "", not
-	// "zip", so pflag's own `(default "X")` auto-annotation (parens+quotes,
-	// a format that would never match Click's own) never fires; bundle.
-	// Produce's effectiveArchiveFormat applies the real "zip" default in
-	// code. --archive-format is a case-SENSITIVE Choice on the Oracle side
-	// (no case_sensitive=False, unlike --format) -- validated separately in
-	// RunE via validateArchiveFormatChoice, not coerceBundleFormat (which
-	// normalizes case/aliases, wrong for this flag).
 	cmd.Flags().Var(bundleFormatChoiceValue{&archiveFormat, archiveFormatChoices}, "archive-format",
 		"Archive format when --archive is set. 'zip' (default) is Claude Code and "+
 			"plugin-host compatible and matches apm publish output. 'tar.gz' is "+
@@ -367,8 +311,6 @@ type packOptions struct {
 	// output is --output/-o's raw value ("" when not given, meaning
 	// runBundleProducer's own "./build" default applies -- ticket 17).
 	output string
-	// target is --target/-t's raw value ("" when not given -- ticket 17).
-	target string
 	// archive/archiveFormat mirror --archive/--archive-format (ticket 17
 	// phase 2); archiveFormat is "" when --archive-format was not given
 	// (bundle.Produce's effectiveArchiveFormat applies the "zip" default).
@@ -414,24 +356,22 @@ type packOptions struct {
 // plugin-manifest producer that mErr prevented us from evaluating actually
 // needs to run.
 func runPack(cmd *cobra.Command, opts packOptions) error {
-	if opts.jsonOutput {
-		// Move ux's error/warning/info channel off stdout for the whole
-		// invocation, so the envelope is the only thing a consuming
-		// pipeline reads there (--json's own help text). Mirrors the
-		// Oracle's set_console_stderr; restored on the way out so a
-		// long-lived process or a test running several commands in
-		// sequence does not inherit it.
-		ux.SetConsoleStderr(true)
-		defer ux.SetConsoleStderr(false)
+	hasMarketplace := hasMarketplaceConfig(".")
+	if hasMarketplace {
+		if _, err := parseMarketplacePathOverrides(opts.pathOverrideArgs); err != nil {
+			return withUsageError(err)
+		}
+		if _, _, err := parseMarketplaceFilter(opts.marketplaceFilter); err != nil {
+			return withUsageError(err)
+		}
 	}
+
 	// --check-clean is always read-only, so it implies a dry run for every
 	// producer (Oracle v0.33.0 commands/pack.py:332-333).
 	implicitCheckCleanDryRun := opts.checkClean && !opts.dryRun
 	opts.dryRun = opts.dryRun || opts.checkClean
 
 	warnIfLicenseUndeclared(cmd.ErrOrStderr(), opts.jsonOutput)
-
-	hasMarketplace := hasMarketplaceConfig(".")
 
 	m, apmYMLRoot, mErr := loadPackManifest()
 	var hasDeps bool
@@ -613,16 +553,6 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		}
 	}
 
-	// Gate exit codes, applied after every producer's own output has
-	// rendered (pack.py:576-580's own comment: "3 wins over 4") -- verified
-	// live that Click's ctx.exit(3) short-circuits before the drift check's
-	// own ctx.exit(4) line ever runs when both gates fail simultaneously.
-	// Silent: the Oracle's ctx.exit(N) is a bare process exit with no
-	// additional message -- runReleaseGates' own renderVersionAlignment/
-	// renderDrift calls already printed every detail; a plain withExitCode
-	// here would append a redundant "[x] ..." line the Oracle never prints
-	// (doctor's own exit-code contract, cmd/apm-go/withSilentExitCode's doc
-	// comment, is the same pattern).
 	if gates.versionFailed {
 		return withSilentExitCode(3, fmt.Errorf("version alignment check failed"))
 	}
@@ -771,7 +701,6 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		OutputDir:                     outputDir,
 		PkgName:                       m.Name,
 		PkgVersion:                    pkgVersion,
-		Target:                        opts.target,
 		Force:                         opts.force,
 		DryRun:                        opts.dryRun,
 		HasLocalDep:                   hasLocalDep,
@@ -1330,7 +1259,6 @@ func renderMarketplaceCatalog(w io.Writer, renders []marketplaceRender) {
 		ux.Info(w, "  [%-*s] %s", labelWidth, r.format, r.absPath)
 	}
 	ux.Info(w, "How consumers install from this marketplace varies by AI assistant.")
-	ux.Info(w, "See: %s", marketplaceDocsURL)
 }
 
 // composeMarketplaceDocument dispatches to the mkt-050/052/053 mapper for
@@ -1345,12 +1273,6 @@ func composeMarketplaceDocument(format string, cfg *authoring.AuthoringConfig, r
 	})
 }
 
-// parseMarketplacePathOverrides parses --marketplace-path's repeatable
-// "FORMAT=PATH" values into a format -> path override map (mkt-054): FORMAT
-// must be a known output profile name, PATH must be non-empty. Malformed
-// input is a usage error (surfaced as an ordinary non-nil error, which
-// main()'s root.Execute() path turns into exit 1 -- this sub-task
-// implements no distinct "usage error" exit code).
 func parseMarketplacePathOverrides(values []string) (map[string]string, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -1389,8 +1311,7 @@ func parseMarketplaceFilter(value string) (filter map[string]bool, buildAll bool
 	}
 
 	filter = map[string]bool{}
-	for _, f := range strings.Split(trimmed, ",") {
-		f = strings.TrimSpace(f)
+	for _, f := range manifest.SplitList(trimmed) {
 		if f == "" {
 			continue
 		}
@@ -1613,7 +1534,7 @@ func emitDriftRecipe(w io.Writer, outPath, outputFormat, outputOverride string) 
 	ux.Info(w, "      git commit -m 'chore(marketplace): regen'")
 	ux.Info(w, "")
 	ux.Info(w, "    Why this exists: marketplace.json is checked in (lockfile pattern)")
-	ux.Info(w, "    so consumers can resolve packages without running 'apm pack'. CI")
+	ux.Info(w, "    so consumers can resolve packages without running 'apm-go pack'. CI")
 	ux.Info(w, "    enforces that the checked-in copy matches the apm.yml source of truth.")
 }
 

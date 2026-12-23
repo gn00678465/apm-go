@@ -52,10 +52,12 @@ func globalDoctorCmd(d globalDeps) *cobra.Command {
 
 It reports dangling links, missing and orphan projections, skills that
 ~/.agents/skills shadows, copy deploys, copies apm-go cannot prove it made,
-and skills in a target's directory that apm-go does not manage. --fix
-repairs the first three kinds and removes apm-go's own leftovers; it never
-removes a directory of the user's. It exits 1 when a finding needs
-attention: one --fix can repair, or a copy apm-go cannot prove it made.`,
+skills whose active revision does not satisfy the version constraint, and
+skills in a target's directory that apm-go does not manage. --fix repairs
+the first three kinds and removes apm-go's own leftovers; it never removes
+a directory of the user's. It exits 1 when a finding needs attention: one
+--fix can repair, a copy apm-go cannot prove it made, or a revision that
+does not satisfy the version constraint.`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

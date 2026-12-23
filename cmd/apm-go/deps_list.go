@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
@@ -28,8 +29,7 @@ func depsListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List installed APM dependencies and their primitives",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			defer silenceUsageForRuntimeError(cmd, &err)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDepsList(os.Stdout, global, all, insecure, skills)
 		},
 	}
@@ -136,9 +136,9 @@ func depsTable(label string, rows []depsRow, insecureOnly bool) ux.RichTable {
 		return "-"
 	}
 	for _, r := range rows {
-		cells := []string{r.name, r.version, r.source}
+		cells := []string{gitops.SanitizeMessage(r.name), r.version, r.source}
 		if insecureOnly {
-			cells = append(cells, r.origin)
+			cells = append(cells, gitops.SanitizeMessage(r.origin))
 		}
 		c := r.counts
 		cells = append(cells, count(c.prompts), count(c.instructions), count(c.agents), count(len(c.skills)), count(c.hooks))
@@ -289,7 +289,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			if err != nil {
 				// The Oracle never forwards the error, which names the
 				// absolute apm.yml path (cli.py:418-424).
-				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", display)
+				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", manifest.SafeSource(display))
 				continue
 			}
 			version = m.Version
@@ -297,7 +297,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			version = v
 		}
 		if orphaned {
-			orphans = append(orphans, display)
+			orphans = append(orphans, manifest.SafeSource(display))
 		}
 		source := "orphaned"
 		if !orphaned {
@@ -309,10 +309,10 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		insec, isInsecure := insecureDeps[logical]
 		origin := "direct"
 		if isInsecure && insec.ResolvedBy != "" {
-			origin = "via " + insec.ResolvedBy
+			origin = "via " + manifest.SafeSource(insec.ResolvedBy)
 		}
 		rows = append(rows, depsRow{
-			name: display, version: version, source: source, origin: origin,
+			name: manifest.SafeSource(display), version: version, source: source, origin: origin,
 			counts: countPrimitives(c.dir, c.rel), insecure: isInsecure,
 		})
 	}

@@ -54,15 +54,15 @@ func TestInvariant_NoColorRemovesColorOnATerminal(t *testing.T) {
 	base = append(base, "TERM=xterm-256color", colorChildEnv+"=1")
 	const colored, plain = "colour codes", "no colour codes"
 	for _, tc := range []struct {
-		name, want, known string
-		env               []string
+		name, want string
+		env        []string
 	}{
 		{name: "unset", want: colored},
 		{name: "empty", want: colored, env: []string{"NO_COLOR="}},
 		{name: "1", want: plain, env: []string{"NO_COLOR=1"}},
 		{name: "true", want: plain, env: []string{"NO_COLOR=true"}},
-		{name: "yes", want: plain, known: colored, env: []string{"NO_COLOR=yes"}},
-		{name: "0", want: plain, known: colored, env: []string{"NO_COLOR=0"}},
+		{name: "yes", want: plain, env: []string{"NO_COLOR=yes"}},
+		{name: "0", want: plain, env: []string{"NO_COLOR=0"}},
 	} {
 		t.Run("NO_COLOR "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -79,11 +79,8 @@ func TestInvariant_NoColorRemovesColorOnATerminal(t *testing.T) {
 			if colorSGRRe.MatchString(out) {
 				got = colored
 			}
-			switch {
-			case tc.known == "" && got != tc.want:
+			if got != tc.want {
 				t.Errorf("INV-6: %s, want %s\n%q", got, tc.want, out)
-			case tc.known != "" && got == tc.want:
-				t.Error("P27 looks fixed; remove the known marker")
 			}
 		})
 	}

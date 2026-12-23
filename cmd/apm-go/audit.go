@@ -144,7 +144,7 @@ func printAuditVerifiedFiles(w io.Writer, lock *lockfile.Lockfile) {
 		if len(dep.DeployedHashes) == 0 {
 			continue
 		}
-		items = append(items, ux.Item{Text: dep.UniqueKey()})
+		items = append(items, ux.Item{Text: dep.Label()})
 		paths := make([]string, 0, len(dep.DeployedHashes))
 		for p := range dep.DeployedHashes {
 			paths = append(paths, p)

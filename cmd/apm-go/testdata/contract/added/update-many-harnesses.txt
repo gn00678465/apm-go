@@ -1,0 +1,20 @@
+basis: P14 第 8 節：update 沒有 --target，不提它；PRODUCT.md「Target selection」：偵測到多個 harness 是結束碼 2，不印用法說明
+exit-2: PRODUCT.md「Target selection」：偵測到多個 harness 是結束碼 2
+-- exit --
+2
+-- stdout --
+ x Multiple harnesses detected: claude, codex
+                                          
+To fix, do the following:                 
+  Add a targets: field to apm.yml, e.g.:  
+       targets:                           
+         - claude                         
+                                          
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/.apm/agents/a.agent.md 87428fc522803d31
+work/p/.codex/x 73cb3858a687a849
+work/p/CLAUDE.md a3a5e715f0cc574a
+work/p/apm.yml 61fa5a78cf18296c

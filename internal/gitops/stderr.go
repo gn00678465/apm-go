@@ -73,7 +73,7 @@ func TranslateGitStderr(stderr string, exitCode int, operation, remote string) T
 		Kind:    kind,
 		Summary: gitErrorSummary(kind, operation, exitCode),
 		Hint:    gitErrorHint(kind, operation, remote),
-		Raw:     truncateRaw(stderr),
+		Raw:     truncateRaw(SanitizeGitOutput(stderr)),
 	}
 }
 
@@ -134,7 +134,7 @@ func gitErrorHint(kind GitErrorKind, operation, remote string) string {
 	case GitErrorNotFound:
 		label := "the remote"
 		if remote != "" {
-			label = "'" + remote + "'"
+			label = "'" + SafeURL(remote) + "'"
 		}
 		return fmt.Sprintf("Verify the remote %s exists and the ref is spelled correctly.", label)
 	case GitErrorTimeout:
@@ -148,4 +148,26 @@ func truncateRaw(s string) string {
 		return s
 	}
 	return s[:gitRawMaxLen] + "... (truncated)"
+}
+
+func GitFailureReason(output string) string {
+	previous := ""
+	for _, line := range strings.Split(SanitizeGitOutput(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Cloning into ") {
+			continue
+		}
+		reason, fatal := strings.CutPrefix(line, "fatal: ")
+		if !fatal {
+			reason, fatal = strings.CutPrefix(line, "error: ")
+		}
+		if fatal {
+			if strings.HasPrefix(reason, "Could not read from remote repository") && previous != "" {
+				reason = previous
+			}
+			return strings.TrimSuffix(reason, ".")
+		}
+		previous = line
+	}
+	return strings.TrimSuffix(previous, ".")
 }

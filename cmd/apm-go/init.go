@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	yamllib "go.yaml.in/yaml/v4"
@@ -55,7 +56,6 @@ var consumerMode = initMode{
 	successTitle:  "APM project initialized successfully!",
 	nextSteps: []string{
 		"Install a package:               apm-go install <owner>/<repo>",
-		"Run a script:                    apm-go run <script>",
 		"Build a plugin? Scaffold one:    apm-go plugin init",
 		"Publishing a marketplace?:       apm-go marketplace init",
 	},
@@ -88,11 +88,8 @@ var agentPluginMode = initMode{
 	nextSteps:    pluginNextSteps,
 }
 
-// pluginNextSteps is shared by both plugin modes (commands/init.py:322-327),
-// apm-go spelled in place of apm.
 var pluginNextSteps = []string{
 	"Add dev dependencies:    apm-go install --dev <owner>/<repo>",
-	"Pack as Agent Plugins v1:             apm-go pack --format agent-plugin",
 	"Pack as Claude plugin:                apm-go pack --format claude-plugin",
 }
 
@@ -141,12 +138,26 @@ func initCmd() *cobra.Command {
 	return cmd
 }
 
-// runInitCore is the shared body `initCmd` and `pluginInitCmd` (plugin.go)
-// both run (design.md §3), parameterized by mode. verbose is currently
-// accepted but unused by the shared body -- plugin init's own -v/--verbose
-// flag (R3.3.f) exists for upstream CLI-surface parity; wiring it to extra
-// output is not required by any AC in this task.
+func parseInitTargets(flag string) ([]string, error) {
+	if flag == "" {
+		return nil, nil
+	}
+	var targets []string
+	for _, t := range manifest.SplitList(flag) {
+		if !slices.Contains(manifest.SupportedTargets, t) {
+			return nil, usageErrorf("target %q is not supported by init; allowed: %s", t, strings.Join(manifest.SupportedTargets, ", "))
+		}
+		targets = append(targets, t)
+	}
+	return targets, nil
+}
+
 func runInitCore(args []string, mode initMode, yes bool, targetFlag string, force bool, verbose bool) error {
+	flagTargets, err := parseInitTargets(targetFlag)
+	if err != nil {
+		return err
+	}
+
 	// originalCwd is the directory the command was invoked from, captured
 	// before Phase 1 possibly creates and enters a new project
 	// subdirectory. R4's plugin-native-root warning inspects THIS
@@ -302,18 +313,7 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 	var selectedTargets []string
 
 	if targetFlag != "" {
-		supported := make(map[string]bool)
-		for _, s := range manifest.SupportedTargets {
-			supported[s] = true
-		}
-		for _, t := range strings.Split(targetFlag, ",") {
-			t = strings.TrimSpace(t)
-			if !supported[t] {
-				return fmt.Errorf("target %q is not supported by init; allowed: %s",
-					t, strings.Join(manifest.SupportedTargets, ", "))
-			}
-			selectedTargets = append(selectedTargets, t)
-		}
+		selectedTargets = flagTargets
 	} else if yes || !ux.CanPrompt() {
 		selectedTargets = manifest.DetectTargets(cwd)
 	} else {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -242,8 +243,21 @@ func skillNameInSubset(subset []string, name string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	only  map[string]bool
-	force bool
+	only       map[string]bool
+	force      bool
+	modulesDir string
+}
+
+func WithModulesDir(dir string) RunOption {
+	return func(o *runOptions) { o.modulesDir = dir }
+}
+
+func MCPConfigPaths() []string {
+	paths := make([]string, 0, len(mcpRemoveTargets))
+	for _, t := range mcpRemoveTargets {
+		paths = append(paths, t.relPath)
+	}
+	return paths
 }
 
 func WithForce() RunOption {
@@ -276,6 +290,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		linkRoot = managed.Root
 	}
 	activeDeployMode.links = newLinkRun(linkRoot, deployDir)
+	modulesDir := filepath.Join(projectDir, "apm_modules")
+	if o.modulesDir != "" {
+		modulesDir = o.modulesDir
+		if activeDeployMode.links != nil {
+			activeDeployMode.links.readModulesFrom(modulesDir)
+		}
+	}
 	defer func() {
 		activeDeployMode.projectDir = ""
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
@@ -300,7 +321,10 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		if rel, err := filepath.Rel(projectDir, f.path); err == nil {
 			shown = filepath.ToSlash(rel)
 		}
-		sourceDiags = append(sourceDiags, fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err))
+		if strings.Contains(key, "://") {
+			shown = "[REDACTED]"
+		}
+		sourceDiags = append(sourceDiags, manifest.RemoveCredentials(fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err), manifest.NoSchemeCredentials(key)))
 	}
 
 	// Local primitives first (req-pr-002: always win).
@@ -406,7 +430,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		directKeys[key] = true
 		depCanonKeys[key] = CanonicalDepKey(dep)
-		modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(DepRefDir(dep)))
+		modulePath := filepath.Join(modulesDir, filepath.FromSlash(DepRefDir(dep)))
 		prims, depServers, loadDiags, name, declared, err := collectDependencySources(key, modulePath, dep.Source == "registry")
 		if err != nil {
 			return nil, err
@@ -427,14 +451,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		noteDeclaredMCP(depServers)
 		mcpDiags = append(mcpDiags, loadDiags...)
-		collectMCP(depServers, "dependency:"+key, key)
+		collectMCP(depServers, "dependency:"+manifest.SafeSource(key), key)
 	}
 
 	// Transitive deps in lockfile sorted order (repo_url, virtual_path)
 	if resolved != nil {
 		transitive := sortedTransitiveDeps(resolved.Deps, directKeys)
 		for _, dep := range transitive {
-			modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir()))
+			modulePath := filepath.Join(modulesDir, filepath.FromSlash(dep.ModuleDir()))
 			prims, transitiveServers, loadDiags, name, declared, err := collectDependencySources(dep.Key, modulePath, dep.Kind == resolver.KindRegistry)
 			if err != nil {
 				return nil, err
@@ -1022,7 +1046,7 @@ func collectDependencySources(key, modulePath string, registry bool) ([]Primitiv
 		return nil, nil, nil, "", nil, err
 	} else if m != nil {
 		if err := checkDeclaredComponents(t.dir, m); err != nil {
-			return nil, nil, nil, "", nil, fmt.Errorf("dependency %s: %w", key, err)
+			return nil, nil, nil, "", nil, manifest.WithoutCredentials(fmt.Errorf("dependency %s: %w", key, err), key)
 		}
 	}
 	prims, err := collectDependency(t)

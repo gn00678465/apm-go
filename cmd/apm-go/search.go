@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -108,10 +109,13 @@ func searchCmd() *cobra.Command {
 			// Oracle __init__.py:1382-1383 (search_marketplace -> fetch_marketplace).
 			m, err := marketplace.Fetch(context.Background(), src)
 			if err != nil {
-				if verbose {
-					ux.List(cmd.ErrOrStderr(), []ux.Item{{Text: err.Error()}})
+				err = fmt.Errorf("Search failed: %w", err)
+				if !verbose {
+					return err
 				}
-				return fmt.Errorf("Search failed: %w", err)
+				ux.Error(cmd.ErrOrStderr(), "%s", err)
+				ux.List(cmd.ErrOrStderr(), []ux.Item{{Text: errors.Unwrap(err).Error()}})
+				return withSilentExitCode(1, err)
 			}
 
 			var results []marketplace.MarketplacePlugin

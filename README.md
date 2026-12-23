@@ -132,7 +132,7 @@ These commands and flags exist only in apm-go. Their defaults keep the standard 
 | Where | Addition | What it does |
 |---|---|---|
 | `validate` | whole command | Check any YAML file against the OpenAPM safe subset (no anchors, merge keys, or custom tags) and the manifest schema |
-| `normalize` | whole command | Round-trip a YAML file through the safe-subset loader and print or rewrite it (`--stdout`) |
+| `normalize` | whole command | Round-trip a YAML file through the safe-subset loader and print it on stdout; the file is not changed |
 | `pack` | `--claude-source-style github\|url` | Emit `url` sources in `marketplace.json` so Claude Code installs GitHub packages over HTTPS when no SSH key is available (default `github`) |
 | `install` | `--max-archive-bytes`, `--max-entries` | Fail-closed limits on uncompressed archive size (default 100 MiB) and entry count (default 10000) |
 | `install` | `--no-provenance` | Omit `apm_version` from `apm.lock.yaml` for reproducible lockfiles |

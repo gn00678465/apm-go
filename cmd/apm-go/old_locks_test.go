@@ -55,10 +55,15 @@ var oldLockMCPConfigs = map[string]string{
 
 var oldLockKeptConfigs = []string{".claude/settings.json", ".github/mcp.json", ".gitignore"}
 
-var oldLockFrozenOnCleanClone = map[string]string{
-	"apm-go-v0.3.0": "content-integrity violation: .mcp.json expected sha256:6cb265ae08c667e196180a9b0a59884c42aae7deeef6941a92010d4569936d95, observed <missing>",
-	"apm-go-v0.4.0": "content-integrity violation: .claude/commands/ship.md expected <not in lockfile>",
-	"apm-go-v0.4.1": "content-integrity violation: .github/hooks/tools-notify.json expected <not in lockfile>",
+type frozenRefusal struct {
+	reason  string
+	fetched bool
+}
+
+var oldLockFrozenOnCleanClone = map[string]frozenRefusal{
+	"apm-go-v0.3.0": {"content-integrity violation: .mcp.json expected sha256:6cb265ae08c667e196180a9b0a59884c42aae7deeef6941a92010d4569936d95, observed <missing>", false},
+	"apm-go-v0.4.0": {"content-integrity violation: .claude/commands/ship.md expected <not in lockfile>", true},
+	"apm-go-v0.4.1": {"content-integrity violation: .github/hooks/tools-notify.json expected <not in lockfile>", true},
 }
 
 var (
@@ -321,6 +326,16 @@ func diffTrees(got, want map[string]string) string {
 	return strings.Join(lines, "\n")
 }
 
+func changedLeftovers(got, want, was map[string]string) string {
+	var lines []string
+	for _, rel := range slices.Sorted(maps.Keys(got)) {
+		if _, wanted := want[rel]; !wanted && got[rel] != was[rel] {
+			lines = append(lines, fmt.Sprintf("left behind with other content: %s\n  got  %q\n  want %q", rel, got[rel], was[rel]))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func withoutPaths(tree map[string]string, paths []string) map[string]string {
 	out := maps.Clone(tree)
 	for _, p := range paths {
@@ -421,9 +436,62 @@ func (r *oldLockRun) execute(fx oldLockFixture, remotes string) {
 	}
 }
 
-func (r *oldLockRun) hasModule(key string) bool {
-	_, ok := r.modules["apm_modules/"+key+"/"]
-	return ok
+func (r *oldLockRun) wantModules(fx oldLockFixture) map[string]string {
+	frozen := r.op.name == "frozen install"
+	house := "_local/house"
+	if frozen {
+		if refusal, refused := oldLockFrozenOnCleanClone[r.producer]; refused && r.kind == "clean clone" && !refusal.fetched {
+			return r.modulesBefore
+		}
+		if r.producer == "apm-go-v0.3.0" && r.kind != "moved" {
+			house = legacyHouseKey(r.project)
+		}
+	}
+	want := map[string]string{}
+	add := func(rel, content string) {
+		want[rel] = content
+		for i, c := range strings.TrimSuffix(rel, "/") {
+			if c == '/' {
+				want[rel[:i+1]] = ""
+			}
+		}
+	}
+	for _, pkg := range []struct {
+		owner, key, from string
+		files            map[string]string
+	}{
+		{"acme/tools", "acme/tools", "", fx.upstreams["acme/tools"]},
+		{"acme/mono/skills/alpha", "acme/mono/skills/alpha", "skills/alpha/", fx.upstreams["acme/mono"]},
+		{"_local/house", house, "packages/house/", fx.project},
+	} {
+		if pkg.owner == r.op.dropped {
+			continue
+		}
+		for rel, content := range pkg.files {
+			if below, ok := strings.CutPrefix(rel, pkg.from); ok {
+				add("apm_modules/"+pkg.key+"/"+below, content)
+			}
+		}
+	}
+	if r.op.dropped != "acme/tools" {
+		add("apm_modules/acme/tools/.git/", "")
+	}
+	for rel, content := range r.modulesBefore {
+		droppedStays := r.op.dropped != "" && strings.HasPrefix(rel, "apm_modules/"+r.op.dropped+"/")
+		legacyStays := frozen && r.kind == "moved" && strings.HasPrefix(rel, "apm_modules/"+recordedLegacyHouse+"/")
+		reused := r.op.args[0] == "install" && !frozen && rel == "apm_modules/acme/mono/skills/alpha/.apm-pin"
+		if droppedStays || legacyStays || reused {
+			add(rel, content)
+		}
+	}
+	return want
+}
+
+func (r *oldLockRun) moduleProblem(fx oldLockFixture) string {
+	if diff := diffTrees(r.modules, r.wantModules(fx)); diff != "" {
+		return fmt.Sprintf("apm_modules after exit %d:\n%s\noutput:\n%s", r.result.code, diff, r.result.text())
+	}
+	return ""
 }
 
 func (r *oldLockRun) wantTree(fx oldLockFixture) map[string]string {
@@ -564,7 +632,8 @@ func (r *oldLockRun) legacyState(t *testing.T, fx oldLockFixture) string {
 	}
 	wantModules := maps.Clone(r.modulesBefore)
 	maps.DeleteFunc(wantModules, func(rel, _ string) bool { return strings.HasPrefix(rel, "apm_modules/"+recordedLegacyHouse+"/") })
-	lines = append(lines, diffTrees(r.modules, wantModules))
+	lines = append(lines, diffTrees(r.modules, wantModules),
+		changedLeftovers(r.after, r.wantTree(fx), r.before), changedLeftovers(r.modules, wantModules, r.modulesBefore))
 	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), "\n")
 }
 
@@ -638,13 +707,8 @@ func (r *oldLockRun) checkRecords(t *testing.T, fx oldLockFixture) {
 	if !slices.Equal(files, want) {
 		t.Errorf("the lock records the files\n%q\nwant\n%q", files, want)
 	}
-	if r.hasModule(recordedLegacyHouse) || r.hasModule(legacyHouseKey(r.project)) {
-		t.Errorf("apm_modules keeps the directory of the old lock: %q", slices.Sorted(maps.Keys(r.modules)))
-	}
-	for _, key := range wantKeys {
-		if !r.hasModule(key) {
-			t.Errorf("apm_modules has no %s: %q", key, slices.Sorted(maps.Keys(r.modules)))
-		}
+	if problem := r.moduleProblem(fx); problem != "" {
+		t.Error(problem)
 	}
 }
 
@@ -663,10 +727,13 @@ func (r *oldLockRun) frozenProblems(fx oldLockFixture) (problems []string) {
 	if diff := diffTrees(r.after, want); diff != "" {
 		report("deployed files after exit %d:\n%s\noutput:\n%s", r.result.code, diff, r.result.text())
 	}
+	if problem := r.moduleProblem(fx); problem != "" {
+		problems = append(problems, problem)
+	}
 	if r.kind == "clean clone" {
-		if refusal := oldLockFrozenOnCleanClone[r.producer]; refusal != "" {
-			if r.result.code != 1 || !strings.Contains(r.result.stdout, refusal) {
-				report("exit %d, want 1 with %q\n%s", r.result.code, refusal, r.result.text())
+		if refusal, refused := oldLockFrozenOnCleanClone[r.producer]; refused {
+			if r.result.code != 1 || !strings.Contains(r.result.stdout, refusal.reason) {
+				report("exit %d, want 1 with %q\n%s", r.result.code, refusal.reason, r.result.text())
 			}
 			return problems
 		}
@@ -684,41 +751,32 @@ func (r *oldLockRun) frozenProblems(fx oldLockFixture) (problems []string) {
 	if r.result.code != 0 {
 		report("exit %d\n%s", r.result.code, r.result.text())
 	}
-	if r.kind == "moved" {
-		return problems
-	}
-	house := "_local/house"
-	if r.producer == "apm-go-v0.3.0" {
-		house = legacyHouseKey(r.project)
-	}
-	var local []string
-	for rel := range r.modules {
-		if dir, ok := strings.CutPrefix(rel, "apm_modules/_local/"); ok && strings.Count(dir, "/") == 1 && strings.HasSuffix(dir, "/") {
-			local = append(local, "_local/"+strings.TrimSuffix(dir, "/"))
-		}
-	}
-	if !slices.Equal(local, []string{house}) {
-		report("apm_modules holds the local package as %q, want %q, the key of the lock", local, house)
-	}
 	return problems
 }
 
-func TestOldLocks_ChangedConfigIsFound(t *testing.T) {
+func TestOldLocks_ChangedFileIsFound(t *testing.T) {
 	t.Parallel()
 	fx := loadOldLockFixture(t)
 	base := t.TempDir()
 	remotes := filepath.Join(base, "remotes")
 	fx.makeRemotes(t, remotes)
-	frozen, uninstallLocal := oldLockOps[2], oldLockOps[len(oldLockOps)-1]
+	install, update, frozen, uninstallLocal := oldLockOps[0], oldLockOps[1], oldLockOps[2], oldLockOps[len(oldLockOps)-1]
 	for i, tc := range []struct {
 		producer, kind string
 		op             oldLockOp
 		configs        []string
+		modules        []string
 	}{
-		{"apm-go-v0.4.4", "in place", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json", ".gitignore"}},
-		{"apm-go-v0.4.4", "clean clone", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json"}},
-		{"oracle-0.33.0", "in place", frozen, []string{".mcp.json", ".github/mcp.json", ".claude/settings.json", ".github/hooks/tools-notify.json", ".gitignore"}},
-		{"apm-go-v0.3.0", "moved", uninstallLocal, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/notify.json", ".gitignore"}},
+		{"apm-go-v0.4.4", "in place", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
+		{"apm-go-v0.4.4", "clean clone", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json"}, []string{"_local/house/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"apm-go-v0.4.4", "in place", install, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"apm-go-v0.4.4", "clean clone", update, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"apm-go-v0.4.0", "clean clone", frozen, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
+		{"apm-go-v0.3.0", "clean clone", frozen, nil, nil},
+		{"apm-go-v0.3.0", "moved", frozen, nil, []string{"_local/house/apm.yml", recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
+		{"oracle-0.33.0", "clean clone", frozen, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"oracle-0.33.0", "in place", frozen, []string{".mcp.json", ".github/mcp.json", ".claude/settings.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
+		{"apm-go-v0.3.0", "moved", uninstallLocal, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/notify.json", ".gitignore", ".claude/agents/host.md"}, []string{recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
 	} {
 		t.Run(tc.producer+"/"+tc.kind+"/"+tc.op.name, func(t *testing.T) {
 			t.Parallel()
@@ -731,7 +789,13 @@ func TestOldLocks_ChangedConfigIsFound(t *testing.T) {
 				if known := r.legacyKnown(); known != nil {
 					return r.legacyProblems(t, fx, known)
 				}
-				return r.frozenProblems(fx)
+				if r.op.name == "frozen install" {
+					return r.frozenProblems(fx)
+				}
+				if problem := r.moduleProblem(fx); problem != "" {
+					return []string{problem}
+				}
+				return nil
 			}
 			if got := problems(); len(got) > 0 {
 				t.Fatalf("before any change: %q", got)
@@ -750,6 +814,28 @@ func TestOldLocks_ChangedConfigIsFound(t *testing.T) {
 				if len(problems()) == 0 {
 					t.Errorf("a run that changes %s passes", config)
 				}
+			}
+			r.after = after
+			modules := r.modules
+			for _, file := range tc.modules {
+				rel := "apm_modules/" + file
+				if _, ok := modules[rel]; !ok {
+					t.Fatalf("the project has no %s", rel)
+				}
+				r.modules = withoutPaths(modules, []string{rel})
+				if len(problems()) == 0 {
+					t.Errorf("a run that deletes %s passes", rel)
+				}
+				r.modules = maps.Clone(modules)
+				r.modules[rel] += " "
+				if len(problems()) == 0 {
+					t.Errorf("a run that changes %s passes", rel)
+				}
+			}
+			r.modules = maps.Clone(modules)
+			r.modules["apm_modules/partial/apm.yml"] = ""
+			if len(problems()) == 0 {
+				t.Error("a run that leaves apm_modules/partial/apm.yml passes")
 			}
 		})
 	}

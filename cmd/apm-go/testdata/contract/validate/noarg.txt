@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P13
 -- exit --
 2
 -- stdout --
@@ -12,8 +11,3 @@ Error: accepts 1 arg(s), received 0
 home/
 tmp/
 work/
--- got-exit --
-1
--- got-stdout --
- x accepts 1 arg(s), received 0
--- got-stderr --

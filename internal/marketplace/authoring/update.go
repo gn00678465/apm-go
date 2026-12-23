@@ -92,7 +92,7 @@ func PlanPackageUpdatesWith(cfg *AuthoringConfig, names []string, includePrerele
 		row := outdatedForPackage(cfg, pkg, deps, false, includePrerelease, "")
 		switch {
 		case row.Status == "[x]":
-			failures = append(failures, fmt.Sprintf("cannot update: package '%s': %s", pkg.Name, row.Note))
+			failures = append(failures, fmt.Sprintf("cannot update: package '%s': %s", pkg.Name, row.Err))
 		case row.TargetRef != "":
 			u.Action, u.NewRef = UpdateApply, row.TargetRef
 			if row.TargetVersion != "" {

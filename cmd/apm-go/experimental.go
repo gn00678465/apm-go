@@ -44,7 +44,7 @@ func experimentalCmd() *cobra.Command {
 					// unknown feature as an error plus this list hint and exits
 					// without Cobra's usage block.
 					ux.Error(cmd.OutOrStdout(), "Unknown experimental feature: %s", args[0])
-					ux.Info(cmd.OutOrStdout(), "Run 'apm experimental list' to see all available features.")
+					ux.Info(cmd.OutOrStdout(), "Run 'apm-go experimental list' to see all available features.")
 					return withSilentExitCode(1, err)
 				}
 				return err
@@ -69,7 +69,7 @@ func experimentalCmd() *cobra.Command {
 				if strings.HasPrefix(err.Error(), "unknown experimental feature") {
 					// Same Oracle unknown-feature contract as enable above.
 					ux.Error(cmd.OutOrStdout(), "Unknown experimental feature: %s", args[0])
-					ux.Info(cmd.OutOrStdout(), "Run 'apm experimental list' to see all available features.")
+					ux.Info(cmd.OutOrStdout(), "Run 'apm-go experimental list' to see all available features.")
 					return withSilentExitCode(1, err)
 				}
 				return err

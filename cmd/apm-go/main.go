@@ -1,11 +1,17 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
@@ -23,13 +29,9 @@ func buildRootCmd() *cobra.Command {
 
 func buildRootCmdWith(gd globalDeps) *cobra.Command {
 	root := &cobra.Command{
-		Use:     "apm-go",
-		Short:   "Agent Package Manager (Go)",
-		Version: version.Version,
-		// SilenceErrors: this app owns error printing (ux.Error, stdout with
-		// "[x] ", ticket 10 decision A) instead of cobra's own
-		// c.PrintErrln(c.ErrPrefix(), err.Error()) default, which writes
-		// "Error: ..." to stderr -- see renderRootError below.
+		Use:           "apm-go",
+		Short:         "Agent Package Manager (Go)",
+		Version:       version.Version,
 		SilenceErrors: true,
 	}
 
@@ -50,46 +52,55 @@ func buildRootCmdWith(gd globalDeps) *cobra.Command {
 	root.AddCommand(doctorCmd())
 	root.AddCommand(searchCmd())
 	root.AddCommand(selfUpdateCmd())
+	applyUsageRules(root)
 	return root
 }
 
-// renderRootError prints err's user-facing message for cmd (the command
-// root.ExecuteC() reports as having failed) and returns the process exit
-// code -- extracted from main() so a test can exercise this exact
-// rendering (wrapped in captureStdout/captureStderr, which redirect the
-// real os.Stdout/os.Stderr this function writes to) without spawning a
-// real apm-go subprocess.
 func renderRootError(cmd *cobra.Command, err error) int {
+	reason := gitops.SanitizeMessage(err.Error())
 	switch {
 	case isSilentExit(err):
-		// nothing to print
 	case isUsageError(err):
-		// Click's own UsageError.show() (ticket 13, decision recorded
-		// in .scratch/parity-runner/issues/10-error-output-contract.md):
-		// a "Usage: ...\nTry '<path> --help' for help.\n\n" block
-		// followed by a plain "Error: " line, all on STDERR --
-		// verified directly against the pinned Oracle, distinct from
-		// decision (A)'s stdout/"[x] " contract for ordinary runtime
-		// errors (CommandLogger._rich_error), which Click's own
-		// exception-handling layer never goes through. isBareUsageError
-		// skips the preamble for the one verified exception (a flag
-		// missing its argument, raised before Click has a Context to
-		// render a Usage line from -- see withBareUsageError).
-		if !isBareUsageError(err) {
-			fmt.Fprintf(os.Stderr, "Usage: %s\n", cmd.UseLine())
-			fmt.Fprintf(os.Stderr, "Try '%s --help' for help.\n\n", cmd.CommandPath())
+		var ec *exitCodeError
+		if errors.As(err, &ec) && ec.cmd != nil {
+			cmd = ec.cmd
 		}
-		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
+		cmd.InitDefaultHelpFlag()
+		fmt.Fprintf(os.Stderr, "Usage: %s\nTry '%s --help' for help.\n\nError: %s\n", cmd.UseLine(), cmd.CommandPath(), onOneLine(reason))
+	case jsonRequested(cmd):
+		ux.SetConsoleStderr(true)
+		defer ux.SetConsoleStderr(false)
+		if werr := emitJSONFailure(os.Stdout, cmd, reason); werr != nil {
+			reason += "\n" + werr.Error()
+		}
+		ux.Error(os.Stderr, "%s", reason)
 	case isStderrError(err):
-		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %s\n", reason)
 	default:
-		ux.Error(os.Stderr, "%s", err)
+		ux.Error(os.Stderr, "%s", reason)
 	}
 	return exitCodeOf(err)
 }
 
+func onOneLine(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 || unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
+			quoted := strconv.Quote(s[:n])
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
+}
+
 func main() {
 	ux.Init()
+	ux.SetTextFilter(gitops.SanitizeMessage)
+	gitops.RememberArguments(append(os.Args[1:], os.Getenv("MCP_REGISTRY_URL"))...)
 	root := buildRootCmd()
 	cmd, err := executeRoot(root, os.Args[1:])
 	if err != nil {
@@ -144,7 +155,7 @@ func validateCmd() *cobra.Command {
 }
 
 func normalizeCmd() *cobra.Command {
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:          "normalize <file>",
 		Short:        "Parse and re-emit a YAML file (round-trip)",
 		Args:         cobra.ExactArgs(1),
@@ -166,8 +177,6 @@ func normalizeCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().Bool("stdout", false, "Write to stdout (default behavior, kept for runner compatibility)")
-	return cmd
 }
 
 // initCmd is defined in init.go

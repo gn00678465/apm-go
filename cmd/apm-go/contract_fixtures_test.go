@@ -188,6 +188,8 @@ var missingSecondLock = steps(missingSecond, file("p/apm.lock.yaml",
 
 var goneMarketplace = steps(registeredMarketplace, func(b *contractBox) { b.remove("mk") })
 
+var brokenGlobalState = file("~/.apm/global/state.json", "{bad")
+
 var brokenBundle = steps(
 	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
 	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),

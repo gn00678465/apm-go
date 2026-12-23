@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -90,8 +89,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 		Use:   "install [packages...]",
 		Short: "Install dependencies from apm.yml or by URL/shorthand",
 		Args:  bridgeArgs(installBridgeFlags(), installBridgeArgs, nil),
-		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			defer silenceUsageForRuntimeError(cmd, &runErr)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if globalFlag {
 				return runInstallGlobalBridge(gd, args, targetFlag, force)
 			}
@@ -100,18 +98,9 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				return withUsageError(err)
 			}
 
-			// Validate --target/-t up front, before any other flag routing
-			// (mirrors Python's TargetParamType, which validates at CLI
-			// argument-parsing time before the command body runs): a
-			// genuinely unknown token is rejected naming it, regardless of
-			// whether this ends up being a regular package install or an
-			// --mcp install (both share this flag). Known targets without a
-			// registered adapter (cursor/gemini/windsurf) are valid
-			// vocabulary and pass here -- ResolveTargets separately reports
-			// the non-fatal "no registered handler" diagnostic for those.
 			if targetFlag != "" {
 				if _, err := deploy.SplitTargetFlag(targetFlag); err != nil {
-					return withExitCode(2, err)
+					return withUsageError(err)
 				}
 			}
 
@@ -129,36 +118,33 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				cmd.Flags().Changed("env") || cmd.Flags().Changed("header") ||
 				cmd.Flags().Changed("mcp-version") || cmd.Flags().Changed("registry") || dashAt >= 0
 			if !mcpGiven && mcpFlagsGiven {
-				return fmt.Errorf("--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp")
+				return usageErrorf("--transport, --url, --env, --header, --mcp-version, --registry, and a stdio '--' command all require --mcp")
 			}
 
-			// An explicitly-passed EMPTY value (e.g. --url "") is
-			// indistinguishable from "not given" once it reaches opts as a
-			// plain string, so downstream code (buildPersistEntry etc.)
-			// would silently treat it as absent and fall through to a
-			// different branch (e.g. --mcp foo --url "" silently becomes a
-			// registry lookup for "foo" instead of erroring) -- reject it
-			// here, where Changed() is still available (found by codex
-			// review: round 5 only fixed the outer requires---mcp gate,
-			// missing this same class of gap one level in).
 			if cmd.Flags().Changed("url") && mcpURL == "" {
-				return fmt.Errorf("--url cannot be empty")
+				return usageErrorf("--url cannot be empty")
 			}
 			if cmd.Flags().Changed("transport") && mcpTransport == "" {
-				return fmt.Errorf("--transport cannot be empty")
+				return usageErrorf("--transport cannot be empty")
 			}
 			if cmd.Flags().Changed("registry") && mcpRegistry == "" {
-				return fmt.Errorf("--registry cannot be empty")
+				return usageErrorf("--registry cannot be empty")
 			}
 			if cmd.Flags().Changed("mcp-version") && mcpVersion == "" {
-				return fmt.Errorf("--mcp-version cannot be empty")
+				return usageErrorf("--mcp-version cannot be empty")
 			}
 			if dashAt >= 0 && len(stdioCommand) == 0 {
-				return fmt.Errorf("'--' must be followed by a stdio command")
+				return usageErrorf("'--' must be followed by a stdio command")
+			}
+
+			for _, name := range skillFlags {
+				if strings.TrimSpace(name) == "" {
+					return usageErrorf("--skill: skill name must be a non-empty string")
+				}
 			}
 
 			if mcpGiven {
-				err := runMCPInstall(mcpInstallOpts{
+				return runMCPInstall(mcpInstallOpts{
 					Name: mcpName, Transport: mcpTransport, URL: mcpURL,
 					EnvPairs: mcpEnvPairs, HeaderPairs: mcpHeaderPairs,
 					Version: mcpVersion, Registry: mcpRegistry, Force: force,
@@ -166,17 +152,10 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 					SkillSubset: skillFlags, TargetFlag: targetFlag,
 					NoProvenance: noProvenance, Dev: dev,
 				})
-				var mh *multipleHarnessError
-				var us *mcpUsageError
-				var ndt *noDeployTargetError
-				if errors.As(err, &mh) || errors.As(err, &us) || errors.As(err, &ndt) {
-					cmd.SilenceUsage = true
-				}
-				return err
 			}
 
 			deps := &installDeps{
-				tags:               &gitops.RealTagLister{},
+				tags:               newTagLister(),
 				loader:             newGitPackageLoader("apm_modules"),
 				maxEntries:         maxEntries,
 				maxArchiveBytes:    maxArchiveBytes,
@@ -186,21 +165,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 				dev:                dev,
 				force:              force,
 			}
-			err = runInstall(deps, frozen, noProvenance, targetFlag, skillFlags, args)
-			// R17 (codex H8): suppress cobra's default usage dump for JUST
-			// the no-deployment-target diagnostic -- it is a structured,
-			// self-contained teaching message (scanned markers + concrete
-			// fixes), not a flag/argument mistake the 14-line flag usage
-			// dump would help with. unknownSkillError is the same class:
-			// the flag syntax is correct, the named skill just doesn't
-			// exist in the resolved package.
-			var ndt *noDeployTargetError
-			var usk *unknownSkillError
-			var mh *multipleHarnessError
-			if errors.As(err, &ndt) || errors.As(err, &usk) || errors.As(err, &mh) {
-				cmd.SilenceUsage = true
-			}
-			return err
+			return runInstall(deps, frozen, noProvenance, targetFlag, skillFlags, args)
 		},
 	}
 
@@ -216,7 +181,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 	cmd.Flags().StringArrayVar(&mcpEnvPairs, "env", nil, "environment variable KEY=VALUE for a stdio MCP server, repeatable (requires --mcp)")
 	cmd.Flags().StringArrayVar(&mcpHeaderPairs, "header", nil, "HTTP header KEY=VALUE for a remote MCP server, repeatable (requires --mcp and --url)")
 	cmd.Flags().StringVar(&mcpVersion, "mcp-version", "", "pin the MCP registry entry to a specific version (requires --mcp)")
-	cmd.Flags().StringVar(&mcpRegistry, "registry", "", "MCP registry URL for resolving --mcp NAME (requires --mcp; not valid with --url or a stdio command)")
+	cmd.Flags().StringVar(&mcpRegistry, "registry", "", "MCP registry URL for resolving --mcp NAME (default: $MCP_REGISTRY_URL, then https://api.mcp.github.com; requires --mcp; not valid with --url or a stdio command)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite files apm.lock.yaml does not record where a primitive deploys; with --mcp, replace a conflicting entry non-interactively")
 	cmd.Flags().BoolVar(&allowInsecure, "allow-insecure", false, "Allow HTTP (insecure) dependencies. Required when dependencies use http:// URLs.")
 	cmd.Flags().StringArrayVar(&allowInsecureHosts, "allow-insecure-host", nil, "Allow transitive HTTP (insecure) dependencies from this hostname. Repeat for multiple hosts.")
@@ -272,40 +237,26 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 	// Determine frozen mode up front (explicit flag or CI default) so apm.yml can
 	// be optional in frozen verify-only mode (integrity is checked from lockfile+disk).
+	frozenFlag := frozen
 	if !frozen && lockfile.IsCIEnvironment() {
 		frozen = true
 		ux.Info(os.Stderr, "CI environment detected, defaulting to frozen install")
 	}
 
-	// --skill requires an actual package to scope to. Reject up front rather
-	// than silently no-op-ing: frozen installs skip resolution/deploy
-	// filtering entirely (nothing for --skill to scope), and with no
-	// positional package, requestedKeys below would stay empty.
 	if len(skillSubset) > 0 {
 		if frozen {
-			return fmt.Errorf("--skill is not supported with a frozen install (frozen installs pin exactly what's locked, with no per-package skill selection)")
+			return frozenConflict(frozenFlag, errors.New("--skill is not supported with a frozen install (frozen installs pin exactly what's locked, with no per-package skill selection)"))
 		}
 		if len(packages) == 0 {
-			return fmt.Errorf("--skill requires at least one positional package to install")
+			return usageErrorf("--skill requires at least one positional package to install")
 		}
 	}
-
-	// --dev requires an actual package to route into devDependencies.apm,
-	// and frozen installs never reach the manifest-write path at all: a
-	// frozen run returns from the "3. Frozen install" branch below (well
-	// before persistPackagesToManifest), so `--frozen --dev X` against an
-	// already-declared dependency previously printed
-	// moveDependencyBetweenSections' "moved from ... to devDependencies.apm"
-	// info message (a pure in-memory mutation of m, made before frozen mode
-	// is even checked) and then silently discarded it -- a misleading
-	// success-shaped message for a change that was never persisted. Reject
-	// up front, mirroring the --skill guard immediately above.
 	if deps.dev {
 		if frozen {
-			return fmt.Errorf("--dev is not supported with a frozen install (frozen installs pin exactly what's locked, with no section changes)")
+			return frozenConflict(frozenFlag, errors.New("--dev is not supported with a frozen install (frozen installs pin exactly what's locked, with no section changes)"))
 		}
 		if len(packages) == 0 {
-			return fmt.Errorf("--dev requires at least one positional package to install")
+			return usageErrorf("--dev requires at least one positional package to install")
 		}
 	}
 
@@ -724,7 +675,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// before anything is fetched or written, a frozen install too
 	// (core/target_detection.py:1137-1146).
 	if t := resolveInstallTargets(targetFlag, m.Target); len(t.ambiguous) > 0 && hasContentToIntegrate(m) {
-		return errMultipleHarnesses(t.ambiguous)
+		return errMultipleHarnesses(t.ambiguous, true)
 	}
 
 	// 2. Load existing lockfile
@@ -742,6 +693,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return fmt.Errorf("validate apm.lock.yaml: %w", err)
 		}
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 
 	// 3. Frozen install (frozen mode was resolved up front, incl. CI default).
 	if frozen {
@@ -988,7 +940,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			// Declared MCP servers count too in a project (issue #123 item
 			// c57-3), as they do for the Oracle's harness check.
 			if len(deploy.CollectLocalPrimitives(".")) > 0 || len(m.MCPServers)+len(m.MCPDevServers) > 0 {
-				return errNoDeployTarget()
+				return errNoDeployTarget(true)
 			}
 			return nil
 		}
@@ -1022,7 +974,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			for _, d := range targetDiags {
 				ux.Error(os.Stderr, "%s", d)
 			}
-			return errNoDeployTarget()
+			return errNoDeployTarget(true)
 		}
 		// Registry access is experimental (API may change); require the opt-in flag
 		// before any live registry resolution. Gates network use only — apm.yml
@@ -1110,7 +1062,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m))
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
@@ -1157,51 +1109,19 @@ func printFrozenVerifiedDeps(w io.Writer, lock *lockfile.Lockfile) {
 	}
 	items := make([]ux.Item, len(lock.Dependencies))
 	for i := range lock.Dependencies {
-		items[i] = ux.Item{Text: lock.Dependencies[i].UniqueKey()}
+		items[i] = ux.Item{Text: lock.Dependencies[i].Label()}
 	}
 	ux.List(w, items)
 }
 
-// noDeployTargetError marks errNoDeployTarget's failure so installCmd's RunE
-// can selectively suppress cobra's default usage dump for JUST this error
-// (R17, codex H8), via errors.As, without setting SilenceUsage on the
-// command as a whole -- every other install error (bad --target token,
-// --skill validation, resolve/deploy failures, ...) must keep showing usage
-// exactly as before.
-type noDeployTargetError struct {
-	err error
-}
-
-func (e *noDeployTargetError) Error() string { return e.err.Error() }
-func (e *noDeployTargetError) Unwrap() error { return e.err }
-
-type unknownSkillError struct{ err error }
-
-func (e *unknownSkillError) Error() string { return e.err.Error() }
-func (e *unknownSkillError) Unwrap() error { return e.err }
-
-// errNoDeployTarget is the exit-2 teaching error shared by runInstall's two
-// zero-target gates (deps present, and local-primitives-only), so their
-// wording and exit code can never drift apart. R17 (prd.md, design.md §3):
-// apm-go's own signal-detection already scans manifest.SignalWhitelist's
-// marker paths to decide "nothing auto-detected" -- rather than a bare
-// one-line message followed by cobra's 14-flag usage dump, this prints that
-// same scanned list plus concrete remediation (presentation-only: no new
-// scanning is introduced here).
-func errNoDeployTarget() error {
-	var b strings.Builder
-	b.WriteString("no deployment target detected\n\n")
-	b.WriteString("Scanned for these harness markers (none found):\n")
-	for _, sig := range manifest.SignalWhitelist {
-		b.WriteString("  - " + sig.Path + "\n")
+func withoutLockedCredentials(err error, lock *lockfile.Lockfile) error {
+	if lock == nil {
+		return err
 	}
-	b.WriteString("\nTo fix, do one of the following:\n")
-	b.WriteString("  1. Pass --target <name> (e.g. --target claude)\n")
-	b.WriteString("  2. Add a targets: field to apm.yml, e.g.:\n")
-	b.WriteString("       targets:\n")
-	b.WriteString("         - claude\n")
-	b.WriteString("  3. Create one of the marker paths above so apm-go can auto-detect a target\n")
-	return withExitCode(2, &noDeployTargetError{err: errors.New(b.String())})
+	for i := range lock.Dependencies {
+		err = manifest.WithoutCredentials(err, lock.Dependencies[i].RepoURL)
+	}
+	return err
 }
 
 // tryLocalBundleInstall probes bundleArg for a local bundle (a directory,
@@ -1608,7 +1528,7 @@ func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return &unknownSkillError{fmt.Errorf("--skill %s: unknown skill(s) %s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "))}
+		return fmt.Errorf("--skill %s: unknown skill(s) %s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "))
 	}
 	return nil
 }
@@ -1854,7 +1774,7 @@ func hasMarketplaceProvenance(d *lockfile.LockedDep) bool {
 // buildLockfile converts a resolution result into the lockfile that would be
 // written for it, without touching disk (steps 5). Shared by runInstall and
 // runUpdate so both build the same lockfile shape from a resolution result.
-func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Lockfile, regLoader *registry.Loader, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys map[string]bool, noProvenance bool, marketplaceProvenance map[string]*marketplace.Provenance, localDeps map[string]*manifest.DependencyReference) (*lockfile.Lockfile, error) {
+func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Lockfile, regLoader *registry.Loader, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys map[string]bool, noProvenance bool, marketplaceProvenance map[string]*marketplace.Provenance, localDeps map[string]*manifest.DependencyReference, modulesDir string) (*lockfile.Lockfile, error) {
 	existingVersion := ""
 	if existingLock != nil {
 		existingVersion = existingLock.Version
@@ -1894,7 +1814,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		if ld.Source == "git" {
 			ld.Source = ""
 		}
-		moduleDir := filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir()))
+		moduleDir := filepath.Join(modulesDir, filepath.FromSlash(dep.ModuleDir()))
 
 		// req-lk-002/003: registry deps carry resolved_url + resolved_hash +
 		// version, collected out-of-band by the registry loader.
@@ -2242,37 +2162,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			updateGitignoreForApmModules()
 		}
 
-		// Populate per-dep DeployedFiles/DeployedHashes in lockfile entries
-		for i := range newLock.Dependencies {
-			dep := &newLock.Dependencies[i]
-			key := dep.UniqueKey()
-			if dr, ok := deployResult.PerDep[key]; ok {
-				files, hashes := dr.Recorded()
-				dep.DeployedFiles = withSkillDirs(files)
-				dep.DeployedHashes = hashes
-			}
-		}
-		// A package the command did not name keeps its old record, its
-		// deployed files merged back in step 6b; one with none is not
-		// recorded (measured, issue125 upd2-or).
-		if only != nil {
-			kept := newLock.Dependencies[:0]
-			for _, dep := range newLock.Dependencies {
-				if only[dep.UniqueKey()] {
-					kept = append(kept, dep)
-				} else if prevLock != nil && prevLock.FindByKey(dep.UniqueKey()) != nil {
-					entry := *prevLock.FindByKey(dep.UniqueKey())
-					entry.DeployedFiles, entry.DeployedHashes = nil, nil
-					kept = append(kept, entry)
-				}
-			}
-			newLock.Dependencies = kept
-		}
-		// Populate local deployed files
+		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
-			files, hashes := dr.Recorded()
-			newLock.LocalDeployedFiles = withSkillDirs(files)
-			newLock.LocalDeployedHashes = hashes
 			localProjectDeployed = len(dr.Files) > 0
 		}
 
@@ -2289,25 +2180,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if len(deployResult.MCPProvenance) > 0 {
-			seen := make(map[string]bool, len(deployResult.MCPProvenance))
-			targetsByServer := make(map[string]map[string]bool, len(deployResult.MCPProvenance))
-			for _, p := range deployResult.MCPProvenance {
-				if !seen[p.Server] {
-					seen[p.Server] = true
-					newLock.MCPServers = append(newLock.MCPServers, p.Server)
-				}
-				set, ok := targetsByServer[p.Server]
-				if !ok {
-					set = map[string]bool{}
-					targetsByServer[p.Server] = set
-				}
-				if p.Target != "" {
-					set[p.Target] = true
-				}
-			}
-			sort.Strings(newLock.MCPServers)
+			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
 			declaredMCP := manifestMCPByName(m)
-			recordMCPState(newLock, declaredMCP, deployResult.DependencyMCP, targetsByServer)
 
 			if run != nil || serviceOnly {
 				mcpTargets := map[string]bool{}
@@ -2341,14 +2215,15 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// hash recorded for it. A user-modified file, a file some OTHER
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
-		for _, d := range reconcileStaleSkillDeployments(existingLock, newLock, ".") {
+		cleanup := cleanStaleDeployments(m, prevLock, existingLock, newLock, orphans, deployResult, targets, only, ".")
+		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
 		}
 
 		if existingLock != nil {
 			if !scoped {
-				oc := cleanOrphanedDeployedFiles(orphans, newLock, refused, ".")
+				oc := cleanup.orphans
 				if n := len(oc.removed); n > 0 {
 					// Oracle sentence: core/command_logger.py:563-576. The
 					// paths are listed as for a stale file below (issue #30).
@@ -2365,20 +2240,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				}
 				orphans = oc.kept
 			}
-			var declared []string
-			if len(m.Target) > 0 {
-				declared, _ = deploy.ResolveTargets("", m.Target, "")
-			}
-			notCleaned := maps.Clone(deployResult.FailedBuckets)
-			for _, dep := range newLock.Dependencies {
-				if only != nil && !only[dep.UniqueKey()] {
-					if notCleaned == nil {
-						notCleaned = map[string]bool{}
-					}
-					notCleaned[dep.UniqueKey()] = true
-				}
-			}
-			for _, c := range cleanStaleDeployedFiles(prevLock, newLock, notCleaned, refused, targets, declared, ".") {
+			for _, c := range cleanup.stale {
 				if n := len(c.removed); n > 0 {
 					noun := "files"
 					if n == 1 {
@@ -2432,48 +2294,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
-	if existingLock != nil {
-		effectiveDeployRoot := "."
-		claimed := claimedPaths(newLock)
-		merge := func(bucket, dir string, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) ([]string, map[string]string) {
-			if failedBuckets[bucket] {
-				return mergeDeployedFilesIf(oldFiles, oldHashes, newFiles, newHashes,
-					func(string) bool { return true })
-			}
-			var userPaths, rest []string
-			for _, f := range oldFiles {
-				switch {
-				case refused[normalizeDeployPath(f)]:
-					userPaths = append(userPaths, f)
-				case claimed[normalizeDeployPath(f)]:
-				default:
-					rest = append(rest, f)
-				}
-			}
-			return mergeDeployedFiles(append(notTakenOver(bucket, rest, targets), userPaths...), oldHashes, newFiles, newHashes, effectiveDeployRoot)
-		}
-		for i := range newLock.Dependencies {
-			dep := &newLock.Dependencies[i]
-			if old := prevLock.FindByKey(dep.UniqueKey()); old != nil {
-				dep.DeployedFiles, dep.DeployedHashes = merge(dep.UniqueKey(), old.ModuleDir(),
-					old.DeployedFiles, old.DeployedHashes, dep.DeployedFiles, dep.DeployedHashes)
-			}
-		}
-		if len(existingLock.LocalDeployedFiles) > 0 {
-			// A lock written before issue #50 lists the merged MCP config
-			// file here; it is not carried over.
-			var oldLocal []string
-			for _, f := range existingLock.LocalDeployedFiles {
-				if !deploy.IsMCPConfigPath(f) {
-					oldLocal = append(oldLocal, f)
-				}
-			}
-			newLock.LocalDeployedFiles, newLock.LocalDeployedHashes = merge("", "",
-				oldLocal, existingLock.LocalDeployedHashes,
-				newLock.LocalDeployedFiles, newLock.LocalDeployedHashes)
-		}
-		newLock.Dependencies = append(newLock.Dependencies, orphans...)
-	}
+	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
 
 	// 7. No-op check. manifestChanged must gate this alongside lockfile
 	// equality (2026-07-30 Tier-2 finding): a dependencies.apm/
@@ -2505,7 +2326,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
-			ux.Info(os.Stdout, "Already up to date")
+			ux.Info(os.Stdout, upToDate)
 		}
 		return nil
 	}
@@ -3788,11 +3609,19 @@ type remoteChangeLoader struct {
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	if l.pin != nil && l.lock != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" {
-		if locked := l.lock.FindByKey(deploy.DepRefKey(ref)); locked != nil && !resolver.SameRemote(ref, locked) {
+		if l.changed(ref) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
 		}
 	}
 	return l.next.LoadPackage(ref, resolvedRef)
+}
+
+func (l remoteChangeLoader) changed(ref *manifest.DependencyReference) bool {
+	if l.lock == nil {
+		return false
+	}
+	locked := l.lock.FindByKey(deploy.DepRefKey(ref))
+	return locked != nil && ref.ArtifactoryPrefix == "" && !resolver.SameRemote(ref, locked)
 }
 
 // lockedRegistryResolution gives the registry loader the resolution the lock
@@ -3838,6 +3667,8 @@ func resolvingName(ref *manifest.DependencyReference) string {
 	}
 	return ref.RepoURL
 }
+
+var newTagLister = func() resolver.TagLister { return &gitops.RealTagLister{} }
 
 // newGitPackageLoader is the loader install and update fetch packages into
 // modulesDir with. Tests replace it to clone a git dependency from a path

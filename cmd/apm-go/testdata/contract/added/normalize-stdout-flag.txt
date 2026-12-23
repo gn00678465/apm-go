@@ -1,0 +1,14 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+basis: 決定 7(b)、P31 第 8 節：移除 normalize --stdout
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go normalize <file> [flags]
+Try 'apm-go normalize --help' for help.
+
+Error: unknown flag: --stdout
+-- tree --
+home/
+tmp/
+work/a.yml 37b128c59f1f5097

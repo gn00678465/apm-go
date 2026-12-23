@@ -39,9 +39,9 @@ func (r *RealTagLister) listTags(cloneURL string, insecureHTTP bool) ([]semver.T
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("git ls-remote %s: %s", SanitizeGitOutput(cloneURL), SanitizeGitOutput(string(ee.Stderr)))
+			return nil, fmt.Errorf("git ls-remote %s: %s", SafeURL(cloneURL), SanitizeGitOutput(string(ee.Stderr)))
 		}
-		return nil, fmt.Errorf("git ls-remote %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("git ls-remote %s: %w", SafeURL(cloneURL), err)
 	}
 
 	return parseTagsOutput(string(out)), nil

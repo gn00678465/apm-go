@@ -340,8 +340,8 @@ func TestProjectMode_ArgRulesUnchanged(t *testing.T) {
 		{[]string{"uninstall", "--xyz"}, "unknown flag: --xyz"},
 	} {
 		stdout, stderr, code := run125(t, tc.args...)
-		if code != 1 || !strings.Contains(stdout+stderr, tc.want) {
-			t.Errorf("%v: exit %d, want 1 and %q\nstdout:\n%s\nstderr:\n%s", tc.args, code, tc.want, stdout, stderr)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%v: exit %d, want 2 and %q\nstdout:\n%s\nstderr:\n%s", tc.args, code, tc.want, stdout, stderr)
 		}
 	}
 }
@@ -408,7 +408,7 @@ func TestGlobalBridge_FlagErrorsExitTwoInAnyOrder(t *testing.T) {
 	}
 }
 
-func TestProjectMode_FlagErrorsWithoutGlobalExitOne(t *testing.T) {
+func TestProjectMode_FlagErrorsWithoutGlobalNameNoPhase2(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -428,8 +428,8 @@ func TestProjectMode_FlagErrorsWithoutGlobalExitOne(t *testing.T) {
 			e := newGlobalEnv(t)
 			t.Chdir(t.TempDir())
 			out, errOut, code := e.run(tc.args...)
-			if code != 1 || !strings.Contains(out+errOut, tc.want) || strings.Contains(out+errOut, "Phase 2") {
-				t.Fatalf("exit %d, want 1 and %q\nstdout:\n%s\nstderr:\n%s", code, tc.want, out, errOut)
+			if code != 2 || out != "" || !strings.Contains(errOut, tc.want) || strings.Contains(errOut, "Phase 2") {
+				t.Fatalf("exit %d, want 2 and %q\nstdout:\n%s\nstderr:\n%s", code, tc.want, out, errOut)
 			}
 			if _, err := os.Lstat(e.paths().Root()); !os.IsNotExist(err) {
 				t.Errorf("the project error made %s (err %v)", e.paths().Root(), err)

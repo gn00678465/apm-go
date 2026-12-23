@@ -23,8 +23,7 @@ A group names a set of installed skills. 'apm-go global enable --group <group>'
 deploys the group to a target, and the target follows the group from then on:
 a skill added to the group is deployed there, a skill removed from it is taken
 out.`,
-		Args: usageArgs(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		RunE: runGroup,
 	}
 	cmd.AddCommand(
 		globalGroupCreateCmd(d),

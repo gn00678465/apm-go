@@ -247,7 +247,11 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 				if !strings.HasSuffix(res.text(), ": "+broken.reason+"\n") {
 					t.Errorf("INV-3: %s when %s does not end with the reason %q\n%s", command, failure, broken.reason, res.text())
 				}
-				got := fmt.Sprintf("exit %d\n%s", res.code, diffTrees(after, before))
+				copied := map[string]string{}
+				for rel, content := range files {
+					copied["apm_modules/_local/"+rel] = content
+				}
+				got := fmt.Sprintf("exit %d\n%s", res.code, diffTrees(after, before)+changedLeftovers(after, before, copied))
 				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1\n", leftover[command])
 			})
 		}
@@ -362,7 +366,7 @@ func TestInvariant_DepsListLeavesOutWhatIsNoPackage(t *testing.T) {
 
 func TestInvariant_NoTargetErrorListsTheDetectionTable(t *testing.T) {
 	var listed []string
-	for line := range strings.Lines(errNoDeployTarget().Error()) {
+	for line := range strings.Lines(errNoDeployTarget(true).Error()) {
 		if signal, ok := strings.CutPrefix(line, "  - "); ok {
 			listed = append(listed, strings.TrimSpace(signal))
 		}
@@ -383,5 +387,5 @@ func TestInvariant_NoTargetErrorListsTheDetectionTable(t *testing.T) {
 		t.Errorf("INV-8: the signals of targets apm-go deploys to are\n%q\nwant\n%q", detected, want)
 	}
 	checkKnown(t, "INV-8: the signals the no-target error lists", strings.Join(listed, " "), strings.Join(want, " "),
-		&knownIssue{id: "P34", got: ".claude/ .codex/ .github/copilot-instructions.md .opencode/ CLAUDE.md"})
+		nil)
 }

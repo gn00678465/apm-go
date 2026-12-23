@@ -55,7 +55,7 @@ var listRefsTimeout = 30 * time.Second
 
 func (gitRefLister) ListRemoteRefs(source string) ([]RemoteRef, error) {
 	cloneURL := resolveCloneURL(source)
-	safeURL := gitops.SanitizeGitOutput(cloneURL)
+	safeURL := gitops.SafeURL(cloneURL)
 
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
 		return nil, err

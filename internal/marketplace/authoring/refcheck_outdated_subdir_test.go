@@ -101,14 +101,16 @@ func TestOutdatedSubdirPin_InvalidSubdir_IconXWithoutReadingObjects(t *testing.T
 // ── rule 4 ───────────────────────────────────────────────────────────────
 
 func TestOutdatedSubdirPin_ReadFails_IconX(t *testing.T) {
-	long := "git fetch https://github.com/owner/repo.git: timed out after 30s"
+	unreachable := &RemoteError{errors.New("git fetch https://github.com/owner/repo.git: timed out after 30s")}
+	unreadable := errors.New("git rev-parse plugins/tool: a reason that is longer than the sixty characters a note was cut to")
 	for name, tc := range map[string]struct {
 		errs map[string]error
 		note string
+		err  error
 	}{
-		"PinnedCommit": {map[string]error{shaA: errors.New("git fetch: connection reset")}, "git fetch: connection reset"},
-		"Tip":          {map[string]error{shaB: errors.New("git fetch: connection reset")}, "git fetch: connection reset"},
-		"NoteCutTo60":  {map[string]error{shaA: errors.New(long), shaB: errors.New(long)}, "git fetch https://github.com/owner/repo.git: timed out after"},
+		"PinnedCommit": {map[string]error{shaA: unreachable}, "cannot reach the remote", unreachable},
+		"Tip":          {map[string]error{shaB: unreachable}, "cannot reach the remote", unreachable},
+		"NotRemote":    {map[string]error{shaA: unreadable, shaB: unreadable}, unreadable.Error(), unreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			objects := &fakeSubdirObjects{ids: map[string]string{shaA: "tree1", shaB: "tree2"}, errs: tc.errs}
@@ -116,6 +118,9 @@ func TestOutdatedSubdirPin_ReadFails_IconX(t *testing.T) {
 			r := outdatedRowWith(t, subdirPin(), OutdatedDeps{Lister: tipMoved(), Objects: objects}, false)
 
 			assertRow(t, r, shaA[:12], "--", shaB[:12], "[x]", tc.note, false)
+			if !errors.Is(r.Err, tc.err) {
+				t.Errorf("Err = %v, want %v", r.Err, tc.err)
+			}
 			assertTargetRef(t, r, "")
 			assertCallCount(t, objects, 1, 2)
 		})
@@ -212,8 +217,8 @@ func TestOutdatedSubdirPin_ObjectsNeverReadOutsideTheRule(t *testing.T) {
 		status  string
 		note    string
 	}{
-		"Offline":        {subdirPin(), panicLister{}, true, "[x]", "Offline mode: no cached refs for 'owner/repo' (package 'tool"},
-		"ListRefsFails":  {subdirPin(), mapRefLister{err: errors.New("denied")}, false, "[x]", "denied"},
+		"Offline":        {subdirPin(), panicLister{}, true, "[x]", "No cached refs (offline)"},
+		"ListRefsFails":  {subdirPin(), mapRefLister{err: errors.New("denied")}, false, "[x]", "cannot reach the remote"},
 		"NoHead":         {subdirPin(), mapRefLister{refs: []semver.TagInfo{tagRef("v1.0.0", shaC)}}, false, "[x]", "Remote advertised no HEAD"},
 		"NoSubdir":       {noSubdir, tipMoved(), false, "[!]", "Default branch tip moved"},
 		"DisplayVersion": {versioned, mapRefLister{refs: []semver.TagInfo{headRef(shaB), tagRef("v1.0.0", shaA), tagRef("v1.1.0", shaB)}}, false, "[!]", ""},

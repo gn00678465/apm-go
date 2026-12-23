@@ -1,6 +1,4 @@
 basis: 決定 4B（2026-12-23）、P16 第 8 節：差異清單和標題一起寫到 stdout
-known: P16
-breaks: 4
 -- exit --
 2
 -- stdout --
@@ -33,7 +31,3 @@ work/mcp/.claude/
 work/mcp/.mcp.json 872cd64dfe09b7ea
 work/mcp/apm.lock.yaml 1e210faa60f04115
 work/mcp/apm.yml ca6a2090b89af401
--- got-terminal-streams --
-stdout warn | ! MCP server "fs" already exists. Replacement diff:
-stderr list |  -   args: [-y server-fs] -> [other]
-stdout info | i MCP server "fs" unchanged

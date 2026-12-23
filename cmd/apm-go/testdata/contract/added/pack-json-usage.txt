@@ -1,0 +1,16 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+basis: 對 #409 的裁定：用法錯誤帶 --json 也照 4A
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go pack [flags]
+Try 'apm-go pack --help' for help.
+
+Error: unknown marketplace format "nope" in --marketplace; known formats: claude, codex
+-- tree --
+home/
+tmp/
+work/author/apm.yml 1af6cce2c6898592
+work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
+work/author/packages/demo/apm.yml 5ba5b0e702a5bd15

@@ -270,11 +270,6 @@ func TestRunUpdate_DepsPresentZeroTarget_ExitsWithTeachingMessage(t *testing.T) 
 	if got := exitCodeOf(err); got != 2 {
 		t.Errorf("exitCodeOf(err) = %d, want 2", got)
 	}
-	// ULD-13 (07-11-update-local-deps): printUpdateSummary's "Update plan for
-	// apm.yml" heading must still reach stdout before the zero-target gate
-	// returns its teaching error -- codex's checklist re-verification found
-	// this heading missing, matching the oracle's observed stdout ordering
-	// (design.md C2 "排序修正": plan first, teaching error second).
 	if !strings.Contains(stdout, "Update plan for apm.yml") {
 		t.Errorf("expected the update plan heading to print before the zero-target gate, got stdout: %q", stdout)
 	}

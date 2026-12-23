@@ -1,10 +1,12 @@
 package gitops
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 )
 
 // allowedGitProtocols is the DEFAULT allow-list SecureGitEnv hands to every
@@ -27,6 +29,21 @@ const allowedGitProtocols = "https:ssh:git"
 // never reach the file protocol.
 const allowedGitProtocolsLocal = allowedGitProtocols + ":file"
 
+var commandContext atomic.Pointer[context.Context]
+
+func UseContext(ctx context.Context) (restore func()) {
+	prev := commandContext.Swap(&ctx)
+	return func() { commandContext.Store(prev) }
+}
+
+func newGit(args ...string) *exec.Cmd {
+	ctx := context.Background()
+	if set := commandContext.Load(); set != nil {
+		ctx = *set
+	}
+	return exec.CommandContext(ctx, "git", args...)
+}
+
 // gitCommand builds an *exec.Cmd for `git args...` with the project's full
 // git hardening applied (SecureGitEnv: no interactive prompts + the default
 // remote GIT_ALLOW_PROTOCOL allow-list). EVERY git invocation in this
@@ -34,7 +51,7 @@ const allowedGitProtocolsLocal = allowedGitProtocols + ":file"
 // clone), never exec.Command("git", ...) directly, so the hardening can
 // never be forgotten at a call site.
 func gitCommand(args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	cmd := newGit(args...)
 	ApplySecureGitEnv(cmd)
 	return cmd
 }
@@ -43,7 +60,7 @@ func gitCommand(args ...string) *exec.Cmd {
 // "file" transport: cloning an explicit local `git: ./path` dependency. It
 // is never used for a remote clone.
 func gitLocalCloneCommand(args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	cmd := newGit(args...)
 	cmd.Env = secureGitEnvWithProtocols(allowedGitProtocolsLocal)
 	return cmd
 }
@@ -62,7 +79,7 @@ func cloneCommandFor(url string, insecureHTTP bool, args ...string) *exec.Cmd {
 		return gitLocalCloneCommand(args...)
 	}
 	if insecureHTTP && strings.HasPrefix(strings.ToLower(url), "http://") {
-		cmd := exec.Command("git", args...)
+		cmd := newGit(args...)
 		cmd.Env = secureGitEnvWithProtocols(allowedGitProtocolsHTTP)
 		return cmd
 	}

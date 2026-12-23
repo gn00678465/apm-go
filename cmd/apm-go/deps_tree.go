@@ -13,6 +13,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
@@ -24,8 +25,7 @@ func depsTreeCmd() *cobra.Command {
 		Use:   "tree",
 		Short: "Show the full dependency tree",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			defer silenceUsageForRuntimeError(cmd, &err)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDepsTree(os.Stdout, global)
 		},
 	}
@@ -82,7 +82,7 @@ func buildDepsTree(dir string) ux.RichNode {
 			root.Children = append(root.Children, branch)
 		}
 		for _, d := range unresolved {
-			branch := ux.RichNode{Label: depDisplayName(d) + " (could not place in tree; run apm install to resolve)", Style: treeWarnStyle}
+			branch := ux.RichNode{Label: depDisplayName(d) + " (could not place in tree; run apm-go install to resolve)", Style: treeWarnStyle}
 			branch.Children = treeChildren(d.uniqueKey(), children)
 			root.Children = append(root.Children, branch)
 		}
@@ -205,7 +205,7 @@ func depDisplayName(d lockEntry) string {
 	if version == "" {
 		version = "latest"
 	}
-	return key + "@" + version
+	return manifest.RemoveCredentials(key, manifest.NoSchemeCredentials(d.RepoURL)) + "@" + version
 }
 
 // isAbsoluteLocalPath is _is_absolute_local_path (cli.py:72-84): a path that

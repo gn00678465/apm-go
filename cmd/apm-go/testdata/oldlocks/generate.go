@@ -212,7 +212,17 @@ func main() {
 	}
 }
 
-var perRun = regexp.MustCompile(`(?m)^(generated_at:|  "lock_sha256":) .*$`)
+var perRun = map[string]*regexp.Regexp{
+	"apm.lock.yaml": regexp.MustCompile(`(?m)^(generated_at: )"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z"$`),
+	"state.json":    regexp.MustCompile(`(?m)^(  "lock_sha256": )"[0-9a-f]{64}"(,)$`),
+}
+
+func withoutPerRun(name string, content []byte) []byte {
+	if field := perRun[name]; field != nil {
+		return field.ReplaceAll(content, []byte("$1$2"))
+	}
+	return content
+}
 
 func compareDirs(got, want string) (diffs []string) {
 	names := map[string]bool{}
@@ -228,7 +238,7 @@ func compareDirs(got, want string) (diffs []string) {
 		case gErr != nil || wErr != nil:
 			diffs = append(diffs, fmt.Sprintf("%s: %v", name, errors.Join(gErr, wErr)))
 		case bytes.Equal(g, w):
-		case bytes.Equal(perRun.ReplaceAll(g, []byte("$1")), perRun.ReplaceAll(w, []byte("$1"))):
+		case bytes.Equal(withoutPerRun(name, g), withoutPerRun(name, w)):
 			fmt.Printf("%s differs in generated_at or lock_sha256 alone\n", filepath.Join(filepath.Base(got), name))
 		default:
 			diffs = append(diffs, name+" differs")

@@ -42,7 +42,7 @@ func validateNoDotDotSegments(field, value string) error {
 	norm := strings.ReplaceAll(value, "\\", "/")
 	for _, seg := range strings.Split(norm, "/") {
 		if seg == ".." {
-			return fmt.Errorf("lockfile: %s %q must not contain \"..\" path segments", field, value)
+			return fmt.Errorf("lockfile: %s %q must not contain \"..\" path segments", field, manifest.SafeSource(value))
 		}
 	}
 	return nil

@@ -17,9 +17,10 @@ import (
 // already-declared/duplicate entry from a genuinely new one) instead of the
 // default unstyled text.
 type Item struct {
-	Level int
-	Text  string
-	Muted bool
+	Level    int
+	Text     string
+	Muted    bool
+	Verbatim bool
 }
 
 // TreeNode is a node in a Tree, used for nested reports such as install
@@ -142,9 +143,13 @@ func BulletList(w io.Writer, items []Item) {
 // level, preserving the shape of Oracle logger.progress/tree_item output
 // (utils/console.py STATUS_SYMBOLS and core/command_logger.py:158-160).
 func List(w io.Writer, items []Item) {
+	w = errWriter(w)
 	for _, item := range items {
 		indent := "  " + strings.Repeat("  ", max(item.Level, 0))
 		text := item.Text
+		if !item.Verbatim {
+			text = clean(text)
+		}
 		if item.Muted {
 			text = mutedStyle.Render(text)
 		}
@@ -186,7 +191,7 @@ func buildBulletList(items []Item) *list.List {
 			stack = append(stack, sub)
 		}
 		stack = stack[:level+1]
-		text := it.Text
+		text := clean(it.Text)
 		if it.Muted {
 			text = mutedStyle.Render(text)
 		}
@@ -203,7 +208,7 @@ func Tree(w io.Writer, root TreeNode) {
 }
 
 func toLipglossTree(n TreeNode) *tree.Tree {
-	t := tree.Root(n.Text)
+	t := tree.Root(clean(n.Text))
 	for _, c := range n.Children {
 		t.Child(toLipglossTree(c))
 	}
@@ -212,13 +217,13 @@ func toLipglossTree(n TreeNode) *tree.Tree {
 
 // Section renders a section heading to w.
 func Section(w io.Writer, title string) {
-	emit(OutputSection, w, headingStyle.Render(title))
+	emit(OutputSection, w, headingStyle.Render(clean(title)))
 }
 
 // Box renders title and body (one entry per line) inside a bordered box to
 // w, used for a final confirmation summary (e.g. init's "About to create").
 func Box(w io.Writer, title string, body []string) {
-	lines := append([]string{headingStyle.Render(title)}, body...)
+	lines := append([]string{headingStyle.Render(clean(title))}, cleanAll(body)...)
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
 	emit(OutputBox, w, boxStyle.Render(content))
 }

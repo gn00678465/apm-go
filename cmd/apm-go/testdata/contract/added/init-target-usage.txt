@@ -1,0 +1,14 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+basis: #414 的裁定：指令自己檢查的旗標值也照 4A，不建專案目錄
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go init [project-name] [flags]
+Try 'apm-go init --help' for help.
+
+Error: target "nope" is not supported by init; allowed: copilot, claude, opencode, codex, antigravity, agent-skills
+-- tree --
+home/
+tmp/
+work/

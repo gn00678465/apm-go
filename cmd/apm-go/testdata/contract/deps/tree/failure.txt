@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P13
 -- exit --
 2
 -- stdout --
@@ -12,15 +11,3 @@ Error: unknown command "a" for "apm-go deps tree"
 home/
 tmp/
 work/
--- got-exit --
-1
--- got-stdout --
- x unknown command "a" for "apm-go deps tree"
--- got-stderr --
-Usage:
-  apm-go deps tree [flags]
-
-Flags:
-  -g, --global   Show user-scope dependency tree (~/.apm/)
-  -h, --help     help for tree
-

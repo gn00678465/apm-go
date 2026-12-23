@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -39,7 +40,7 @@ func main() {
 		}
 	case "install":
 		if kind != "no-lock" && kind != "fails" {
-			if err := os.WriteFile("apm.lock.yaml", fmt.Appendf(nil, "generated_at: %d\nnew\n", time.Now().UnixNano()), 0o644); err != nil {
+			if err := os.WriteFile("apm.lock.yaml", fmt.Appendf(nil, "generated_at: %q\nnew\n", time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")), 0o644); err != nil {
 				panic(err)
 			}
 		}
@@ -163,10 +164,34 @@ func TestOldLockGenerator_FailedVersionKeepsItsFiles(t *testing.T) {
 			if got := compare("work-2"); !strings.HasPrefix(got, "exit 0\n") || strings.Count(got, "differs in generated_at or lock_sha256 alone") != 2*len(groups) {
 				t.Errorf("a second run compared with the first: %s", got)
 			}
-			writeTestFile(t, filepath.Join(out, groups[0], "apm.lock.yaml"), "generated_at: 1\nother\n")
-			writeTestFile(t, filepath.Join(out, groups[1], "extra"), "")
-			if got := compare("work-3"); !strings.HasPrefix(got, "exit 1\n") || !strings.Contains(got, groups[0]+"/apm.lock.yaml differs\n") || !strings.Contains(got, groups[1]+"/extra: ") {
-				t.Errorf("a run compared with changed files: %s", got)
+			sum := regexp.MustCompile(`  "lock_sha256": "[0-9a-f]{64}",\n`).FindString(after[groups[0]+"/state.json"])
+			if sum == "" {
+				t.Fatalf("state.json has no lock_sha256 line: %q", after[groups[0]+"/state.json"])
+			}
+			lockLine, field := "generated_at: \"2026-01-02T03:04:05Z\"\n", strings.TrimSuffix(sum, "\n")
+			for i, changed := range []map[string]string{
+				{"apm.lock.yaml": lockLine + "other\n", "state.json": strings.Replace(after[groups[0]+"/state.json"], sum, field+" \"other\": true,\n", 1)},
+				{"apm.lock.yaml": strings.TrimSuffix(lockLine, "\n") + " other\nnew\n", "state.json": strings.Replace(after[groups[0]+"/state.json"], sum, sum+"  \"other\": true,\n", 1)},
+				{"apm.lock.yaml": lockLine + lockLine + "new\n", "state.json": strings.Replace(after[groups[0]+"/state.json"], sum, sum+sum, 1)},
+				{"apm.lock.yaml": "new\n", "state.json": strings.Replace(after[groups[0]+"/state.json"], sum, "", 1)},
+				{"apm.lock.yaml": "generated_at: other\nnew\n", "state.json": strings.Replace(after[groups[0]+"/state.json"], sum, "  \"lock_sha256\": \"other\",\n", 1), "extra": ""},
+			} {
+				want := []string{"apm.lock.yaml differs\n", "state.json differs\n"}
+				for name, content := range changed {
+					writeTestFile(t, filepath.Join(out, groups[0], name), content)
+					if name == "extra" {
+						want = append(want, "extra: ")
+					}
+				}
+				got := compare(fmt.Sprintf("changed-%d", i))
+				for _, diff := range want {
+					if !strings.HasPrefix(got, "exit 1\n") || !strings.Contains(got, groups[0]+"/"+diff) {
+						t.Errorf("a run compared with %q does not report %q: %s", changed, diff, got)
+					}
+				}
+				if strings.Count(got, "differs in generated_at or lock_sha256 alone") != 2*(len(groups)-1) {
+					t.Errorf("a run compared with %q does not take the other versions as equal: %s", changed, got)
+				}
 			}
 		})
 	}

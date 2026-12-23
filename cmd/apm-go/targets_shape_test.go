@@ -15,24 +15,16 @@ import (
 // no-deployment-target teaching error must recommend the plural targets:
 // key, and must not print the singular target: example anymore.
 func TestErrNoDeployTarget_TeachesPluralTargetsKey(t *testing.T) {
-	msg := errNoDeployTarget().Error()
+	msg := errNoDeployTarget(true).Error()
 
 	if !strings.Contains(msg, "targets:") {
-		t.Errorf("errNoDeployTarget() = %q, want it to mention 'targets:' (plural)", msg)
+		t.Errorf("errNoDeployTarget(true) = %q, want it to mention 'targets:' (plural)", msg)
 	}
 	if regexp.MustCompile(`(?m)^\s*target:\s*$`).MatchString(msg) {
-		t.Errorf("errNoDeployTarget() = %q, must not print the singular 'target:' example", msg)
+		t.Errorf("errNoDeployTarget(true) = %q, must not print the singular 'target:' example", msg)
 	}
 }
 
-// TestInstallCmd_NoDeployTarget_PrintsPluralTargetsExample is the 2026-07-30
-// codex Tier 2 M2 fix: AC4 was previously only verified (a) at the function
-// level via TestErrNoDeployTarget_TeachesPluralTargetsKey, and (b) manually,
-// once, via the prebuilt binary (verification-record.md). This drives the
-// real `install` command end to end -- local .apm/ primitives present, no
-// resolvable deploy target -- and asserts on the actual process-visible
-// error and exit code cobra returns, not just errNoDeployTarget() in
-// isolation.
 func TestInstallCmd_NoDeployTarget_PrintsPluralTargetsExample(t *testing.T) {
 	dir := t.TempDir()
 	origDir, _ := os.Getwd()

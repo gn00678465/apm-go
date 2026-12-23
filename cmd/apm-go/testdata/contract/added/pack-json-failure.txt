@@ -1,0 +1,12 @@
+basis: P49 第 8 節：--json 失敗時 stdout 印 {"ok": false, "errors": [...]}，stderr 印 ` x <訊息>`，結束碼不變
+basis: Oracle 0.33.0 commands/pack.py:71-83：失敗時的欄位、build_error 和單行格式
+-- exit --
+1
+-- stdout --
+{"ok": false, "dry_run": false, "warnings": [], "errors": [{"code": "build_error", "message": "parse apm.yml: YAML parse error: yaml: line 2: did not find expected node content"}], "metadata_enrichment": {"certifiable": true, "outcomes": []}, "marketplace": {"outputs": []}, "bundle": null}
+-- stderr --
+ x parse apm.yml: YAML parse error: yaml: line 2: did not find expected node content
+-- tree --
+home/
+tmp/
+work/p/apm.yml be9c33cb743e62ed

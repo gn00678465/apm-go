@@ -95,10 +95,10 @@ var packOracleSemanticJSON = map[string]bool{
 
 var oracleStatusPrefix = regexp.MustCompile(`(?m)^\[(.)\] ?`)
 
-// oracleTextAsApmGo rewrites the Oracle's "[c] " status prefix to apm-go's
-// centered " c " form (PRODUCT.md, status symbols). The Oracle's success
-// class is [*]; apm-go's is +.
+var oracleDocsLine = regexp.MustCompile(`(?m)^\[i\] See: https://microsoft\.github\.io/apm/\S*\n`)
+
 func oracleTextAsApmGo(s string) string {
+	s = oracleDocsLine.ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, "[*] ", "[+] ")
 	return oracleStatusPrefix.ReplaceAllString(s, " $1 ")
 }
