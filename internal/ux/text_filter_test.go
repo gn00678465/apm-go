@@ -1,0 +1,37 @@
+package ux
+
+import (
+	"bytes"
+	"io"
+	"strings"
+	"testing"
+)
+
+func TestSetTextFilter_AppliesToEveryLinePrinter(t *testing.T) {
+	restore := SetTextFilter(func(s string) string { return strings.ReplaceAll(s, "SECRET", "...") })
+	t.Cleanup(restore)
+	print := map[string]func(w io.Writer){
+		"Success":  func(w io.Writer) { Success(w, "%s", "a SECRET") },
+		"Info":     func(w io.Writer) { Info(w, "%s", "a SECRET") },
+		"Warn":     func(w io.Writer) { Warn(w, "%s", "a SECRET") },
+		"Error":    func(w io.Writer) { Error(w, "%s", "a SECRET") },
+		"Progress": func(w io.Writer) { Progress(w, "%s", "a SECRET") },
+		"Plain":    func(w io.Writer) { Plain(w, "%s", "a SECRET") },
+		"List":     func(w io.Writer) { List(w, []Item{{Text: "a SECRET"}}) },
+		"Bullets":  func(w io.Writer) { BulletList(w, []Item{{Text: "a SECRET"}}) },
+		"Tree":     func(w io.Writer) { Tree(w, TreeNode{Text: "a SECRET", Children: []TreeNode{{Text: "b SECRET"}}}) },
+	}
+	for name, printTo := range print {
+		var buf bytes.Buffer
+		printTo(&buf)
+		if got := buf.String(); strings.Contains(got, "SECRET") || !strings.Contains(got, "a ...") {
+			t.Errorf("%s printed %q", name, got)
+		}
+	}
+	restore()
+	var buf bytes.Buffer
+	Info(&buf, "a SECRET")
+	if !strings.Contains(buf.String(), "a SECRET") {
+		t.Errorf("after restore Info printed %q", buf.String())
+	}
+}

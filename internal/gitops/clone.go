@@ -124,7 +124,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	return parseModuleManifest(installDir)
@@ -143,7 +143,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, repo, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	commit, err := ResolveCommit(tmpClone)
@@ -192,7 +192,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRe
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 	commit, err := ResolveCommit(tmpClone)
 	if err != nil {

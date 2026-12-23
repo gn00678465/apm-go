@@ -253,7 +253,7 @@ func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err er
 	if err != nil {
 		return "", cleanup, err
 	}
-	safeURL := gitops.SanitizeGitOutput(cloneURL)
+	safeURL := gitops.SafeURL(cloneURL)
 
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
 		return "", cleanup, &RemoteError{err}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/ux"
@@ -84,7 +85,7 @@ func globalListing(cfg globalskill.Config, st globalskill.State, only projector.
 		if tag != "" && !slices.Contains(sk.Tags, tag) {
 			continue
 		}
-		row := globalListSkill{ID: id, Name: sk.Name, SourceType: sk.Source.Type, SourceRef: sk.Source.Ref, Subpath: sk.Source.Subpath, UpdateStatus: globalskill.UpdateUnknown, Tags: append([]string{}, sk.Tags...), Targets: []globalListTarget{}}
+		row := globalListSkill{ID: id, Name: sk.Name, SourceType: sk.Source.Type, SourceRef: gitops.SafeURL(sk.Source.Ref), Subpath: sk.Source.Subpath, UpdateStatus: globalskill.UpdateUnknown, Tags: append([]string{}, sk.Tags...), Targets: []globalListTarget{}}
 		if s, ok := st.Skills[id]; ok {
 			row.ActiveRev, row.UpdateStatus = s.ActiveRev, s.UpdateStatus
 		}

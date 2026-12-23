@@ -20,6 +20,7 @@ const (
 	childProcessEnv   = "APM_GO_TEST_CHILD"
 	childLocalRemotes = "local-remotes"
 	childContract     = "contract"
+	childAsShipped    = "as-shipped"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -33,6 +34,7 @@ func runAsAPM() {
 		}
 	case childContract:
 		setUpContractChild()
+	case childAsShipped:
 	default:
 		panic(childProcessEnv + "=" + mode)
 	}

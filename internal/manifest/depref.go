@@ -1810,7 +1810,7 @@ func parseNetlocHostPort(netloc string, validateHost bool) (host string, port in
 		if ps != "" {
 			for i := 0; i < len(ps); i++ {
 				if ps[i] < '0' || ps[i] > '9' {
-					return "", 0, fmt.Errorf("invalid port in %q", netloc)
+					return "", 0, fmt.Errorf("invalid port: not a number")
 				}
 			}
 			p, e := strconv.Atoi(ps)

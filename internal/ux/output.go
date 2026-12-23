@@ -145,7 +145,7 @@ func List(w io.Writer, items []Item) {
 	w = errWriter(w)
 	for _, item := range items {
 		indent := "  " + strings.Repeat("  ", max(item.Level, 0))
-		text := item.Text
+		text := clean(item.Text)
 		if item.Muted {
 			text = mutedStyle.Render(text)
 		}
@@ -187,7 +187,7 @@ func buildBulletList(items []Item) *list.List {
 			stack = append(stack, sub)
 		}
 		stack = stack[:level+1]
-		text := it.Text
+		text := clean(it.Text)
 		if it.Muted {
 			text = mutedStyle.Render(text)
 		}
@@ -204,7 +204,7 @@ func Tree(w io.Writer, root TreeNode) {
 }
 
 func toLipglossTree(n TreeNode) *tree.Tree {
-	t := tree.Root(n.Text)
+	t := tree.Root(clean(n.Text))
 	for _, c := range n.Children {
 		t.Child(toLipglossTree(c))
 	}
