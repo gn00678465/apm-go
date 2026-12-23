@@ -34,18 +34,21 @@ func hintRuns() []hintRun {
 	skill := map[string]string{"demo/SKILL.md": "---\nname: demo\ndescription: Demo\n---\nDemo.\n"}
 	installed := [][]string{{"global", "install", "./demo", "--target", "claude"}}
 	legacyConfig := "name: shop\ndescription: Shop\nversion: 1.0.0\nowner:\n  name: o\n  url: https://example.com\npackages:\n  - name: tool\n    source: ./tool\n    version: 1.0.0\n"
+	noFormat := func(format string) *knownIssue {
+		return &knownIssue{id: "P28", got: "exit 2\n x bundle format '" + format + "' is not yet supported by apm-go; use --format claude-plugin\n"}
+	}
 	return []hintRun{
 		{name: "init suggests install", prints: []string{"init", "-y"}, hint: "apm-go install <owner>/<repo>", command: []string{"install", "o/pkg", "--target", "claude"}, want: "exit 0"},
 		{name: "init suggests plugin init", prints: []string{"init", "-y"}, hint: "apm-go plugin init", command: []string{"plugin", "init", "demo", "-y"}, want: "exit 0"},
 		{name: "init suggests marketplace init", prints: []string{"init", "-y"}, hint: "apm-go marketplace init", command: []string{"marketplace", "init"}, want: "exit 0"},
 		{name: "plugin init suggests install --dev", prints: []string{"plugin", "init", "-y"}, hint: "apm-go install --dev <owner>/<repo>", command: []string{"install", "--dev", "o/pkg", "--target", "claude"}, want: "exit 0"},
-		{name: "plugin init suggests the Agent Plugins format", prints: []string{"plugin", "init", "-y"}, hint: "apm-go pack --format agent-plugin", command: []string{"pack", "--format", "agent-plugin"}, want: "exit 0", known: &knownIssue{id: "P28", got: "exit 2"}},
+		{name: "plugin init suggests the Agent Plugins format", prints: []string{"plugin", "init", "-y"}, hint: "apm-go pack --format agent-plugin", command: []string{"pack", "--format", "agent-plugin"}, want: "exit 0", known: noFormat("agent-plugin")},
 		{name: "plugin init suggests the Claude plugin format", prints: []string{"plugin", "init", "-y"}, hint: "apm-go pack --format claude-plugin", command: []string{"pack", "--format", "claude-plugin"}, want: "exit 0"},
-		{name: "pack --help shows the APM format", files: map[string]string{"apm.yml": hintManifest}, prints: []string{"pack", "--help"}, hint: "apm-go pack --format apm -o ./dist", command: []string{"pack", "--format", "apm", "-o", "./dist"}, want: "exit 0", known: &knownIssue{id: "P28", got: "exit 2"}},
-		{name: "pack --help shows the Agent Plugins format", files: map[string]string{"apm.yml": hintManifest}, prints: []string{"pack", "--help"}, hint: "apm-go pack --format agent-plugin", command: []string{"pack", "--format", "agent-plugin"}, want: "exit 0", known: &knownIssue{id: "P28", got: "exit 2"}},
+		{name: "pack --help shows the APM format", files: map[string]string{"apm.yml": hintManifest}, prints: []string{"pack", "--help"}, hint: "apm-go pack --format apm -o ./dist", command: []string{"pack", "--format", "apm", "-o", "./dist"}, want: "exit 0", known: noFormat("apm")},
+		{name: "pack --help shows the Agent Plugins format", files: map[string]string{"apm.yml": hintManifest}, prints: []string{"pack", "--help"}, hint: "apm-go pack --format agent-plugin", command: []string{"pack", "--format", "agent-plugin"}, want: "exit 0", known: noFormat("agent-plugin")},
 		{name: "pack --help shows a marketplace pack", files: shop, prints: []string{"pack", "--help"}, hint: "apm-go pack --offline --dry-run", command: []string{"pack", "--offline", "--dry-run"}, want: "exit 0"},
 		{name: "pack --help shows an archive", files: shop, prints: []string{"pack", "--help"}, hint: "apm-go pack --archive --offline", command: []string{"pack", "--archive", "--offline"}, want: "exit 0"},
-		{name: "a missing marketplace source", prints: []string{"marketplace", "add", "./missing"}, hint: "apm-go marketplace update missing", command: []string{"marketplace", "update", "missing"}, want: "exit 0", known: &knownIssue{id: "P38", got: "exit 1"}},
+		{name: "a missing marketplace source", prints: []string{"marketplace", "add", "./missing"}, hint: "apm-go marketplace update missing", command: []string{"marketplace", "update", "missing"}, want: "exit 0", known: &knownIssue{id: "P38", got: "exit 1\n x Failed to update marketplace: Marketplace 'missing' is not registered. Run 'apm-go marketplace add https://github.com/OWNER/REPO' or 'apm-go marketplace add OWNER/REPO' to register it, or 'apm-go marketplace list' to see registered marketplaces.\n"}},
 		{name: "an unregistered marketplace suggests list", prints: []string{"marketplace", "update", "nope"}, hint: "apm-go marketplace list", command: []string{"marketplace", "list"}, want: "exit 0"},
 		{name: "an unregistered marketplace suggests add", files: shop, prints: []string{"marketplace", "update", "nope"}, hint: "apm-go marketplace add OWNER/REPO", command: []string{"marketplace", "add", "./shop"}, want: "exit 0"},
 		{name: "marketplace list suggests browse", files: shop, before: addShop, prints: []string{"marketplace", "list"}, hint: "apm-go marketplace browse <name>", command: []string{"marketplace", "browse", "shop"}, want: "exit 0", shows: "tool"},
@@ -111,7 +114,11 @@ func TestDocs_HintedCommandsWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			res := mustRunChild(t, project, home, nil, r.command...)
-			checkKnown(t, "DOC-2b: apm-go "+strings.Join(r.command, " "), fmt.Sprintf("exit %d", res.code), r.want, r.known)
+			got := fmt.Sprintf("exit %d", res.code)
+			if res.code != 0 {
+				got += "\n" + res.text()
+			}
+			checkKnown(t, "DOC-2b: apm-go "+strings.Join(r.command, " "), got, r.want, r.known)
 			if r.known == nil && !strings.Contains(res.text(), r.shows) {
 				t.Errorf("DOC-2b: apm-go %s does not show %q", strings.Join(r.command, " "), r.shows)
 			}

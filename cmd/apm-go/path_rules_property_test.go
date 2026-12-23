@@ -51,6 +51,27 @@ func lockWithEntry(t *testing.T, fields ...string) error {
 	return err
 }
 
+func lockReads(t *testing.T, field, value string, fields ...string) string {
+	t.Helper()
+	src := "lockfile_version: '1'\ndependencies:\n- " + strings.Join(append(fields, field+": "+yamlQuoted(value)), "\n  ") + "\n"
+	doc, err := yamlcore.SafeLoad([]byte(src))
+	if err != nil {
+		t.Fatalf("%q: %v", src, err)
+	}
+	lock, err := lockfile.ParseLockfile(doc)
+	if err != nil {
+		return refused
+	}
+	if len(lock.Dependencies) != 1 {
+		t.Fatalf("%q has %d dependencies", src, len(lock.Dependencies))
+	}
+	dep := lock.Dependencies[0]
+	if read := map[string]string{"repo_url": dep.RepoURL, "local_path": dep.LocalPath}[field]; read != value {
+		return "read as another value"
+	}
+	return taken
+}
+
 type verdictTally map[string]map[string]string
 
 func (v verdictTally) add(class, got, example string) {
@@ -226,7 +247,11 @@ func TestPathRules_PackagePathIsReadAlikeInManifestAndLockProperty(t *testing.T)
 			if rooted {
 				class = "a path with a leading separator"
 			}
-			roundTrip.add(class, "the lock is "+verdict(lockWithEntry(t, "repo_url: acme/mono", "virtual_path: "+yamlQuoted(recorded))), value)
+			got := "the lock is taken"
+			if err := lockWithEntry(t, "repo_url: acme/mono", "virtual_path: "+yamlQuoted(recorded)); err != nil {
+				got = "the lock is refused: " + strings.ReplaceAll(err.Error(), fmt.Sprintf("%q", recorded), "<path>")
+			}
+			roundTrip.add(class, got, value)
 		}
 	}
 	if seen[taken] < 500 || seen[refused] < 500 {
@@ -236,7 +261,7 @@ func TestPathRules_PackagePathIsReadAlikeInManifestAndLockProperty(t *testing.T)
 		"a relative path":                 "the lock is taken",
 		"a path with a leading separator": "the lock is taken",
 	}, map[string]*knownIssue{
-		"a path with a leading separator": {id: "H2B-3", got: "the lock is refused"},
+		"a path with a leading separator": {id: "H2B-3", got: "the lock is refused: " + rootedPathRefusal("<path>")},
 	})
 }
 
@@ -266,7 +291,7 @@ func TestPathRules_RepositoryNamesNoOtherDirectoryProperty(t *testing.T) {
 		value := strings.Join(parts, "/")
 		_, err := manifest.ParseDepString(value)
 		inManifest.add(class, verdict(err), value)
-		inLock.add(class, verdict(lockWithEntry(t, "repo_url: "+yamlQuoted(value))), value)
+		inLock.add(class, lockReads(t, "repo_url", value), value)
 	}
 	want := map[string]string{"two names": taken, "a .. part": refused, "a . part": refused, "an empty part": refused, "one name": refused}
 	inManifest.check(t, law+": apm.yml", want, nil)
@@ -330,7 +355,11 @@ func TestPathRules_LocalPathIsReadAlikeInManifestAndLockProperty(t *testing.T) {
 		}
 		ref, err := manifestEntry(t, "path: "+yamlQuoted(value))
 		if strings.HasPrefix(value, "C:/") && want == refused && strings.Trim(value[3:], "./") == "" && !strings.Contains(value, "..") {
-			driveRoot.add("the root of a drive", verdict(err), value)
+			got := verdict(err)
+			if err == nil && ref.LocalPath != value {
+				got = "read as another value"
+			}
+			driveRoot.add("the root of a drive", got, value)
 			continue
 		}
 		seen[want]++
@@ -340,7 +369,7 @@ func TestPathRules_LocalPathIsReadAlikeInManifestAndLockProperty(t *testing.T) {
 		if err == nil && ref.LocalPath != value {
 			t.Fatalf("%s: apm.yml reads path %q as %q", law, value, ref.LocalPath)
 		}
-		inLock.add("a path apm.yml has "+want, verdict(lockWithEntry(t, "repo_url: _local/dep", "source: local", "local_path: "+yamlQuoted(value))), value)
+		inLock.add("a path apm.yml has "+want, lockReads(t, "local_path", value, "repo_url: _local/dep", "source: local"), value)
 	}
 	if seen[taken] < 500 || seen[refused] < 500 {
 		t.Fatalf("the generated paths are one-sided: %v", seen)
@@ -392,6 +421,14 @@ func pathRuleRepos(t *testing.T) string {
 	return root
 }
 
+func rootedPathRefusal(path string) string {
+	return "lockfile: dependency virtual_path " + path + " must be a relative path (absolute path rejected)"
+}
+
+func unreadableLock(path string) *knownIssue {
+	return &knownIssue{id: "H2B-3", got: "0" + strings.Repeat(" 1 (x validate apm.lock.yaml: "+rootedPathRefusal(`"`+path+`"`)+")", 3)}
+}
+
 func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 	t.Parallel()
 	repos := pathRuleRepos(t)
@@ -404,8 +441,8 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 		{path: "./pkg", want: "0 0 0 0"},
 		{path: "pkg//sub", want: "0 0 0 0"},
 		{path: "pkg/./sub", want: "0 0 0 0"},
-		{path: "/pkg", want: "0 0 0 0", known: &knownIssue{id: "H2B-3", got: "0 1 1 1"}},
-		{path: "//pkg/sub", want: "0 0 0 0", known: &knownIssue{id: "H2B-3", got: "0 1 1 1"}},
+		{path: "/pkg", want: "0 0 0 0", known: unreadableLock("/pkg")},
+		{path: "//pkg/sub", want: "0 0 0 0", known: unreadableLock("//pkg/sub")},
 		{path: "pkg/../pkg", want: "1"},
 		{path: "missing/../../x", want: "1"},
 	} {
@@ -416,7 +453,11 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 			var text string
 			for _, args := range [][]string{{"install"}, {"install"}, {"install", "--frozen"}, {"update"}} {
 				res := mustRunChild(t, project, home, nil, args...)
-				codes = append(codes, fmt.Sprint(res.code))
+				code := fmt.Sprint(res.code)
+				if len(codes) > 0 && res.code != 0 {
+					code += " (" + strings.TrimSpace(res.text()) + ")"
+				}
+				codes = append(codes, code)
 				text += "$ apm-go " + strings.Join(args, " ") + "\n" + res.text()
 				if len(codes) == 1 && res.code != 0 {
 					break
@@ -430,6 +471,83 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 				t.Log(text)
 			}
 		})
+	}
+}
+
+var lostSiblings = knownIssue{id: "H2B-5", got: `exit 0
+missing: .claude/agents/x.md
+missing: apm_modules/acme/
+missing: apm_modules/acme/x/
+missing: apm_modules/acme/x/.apm/
+missing: apm_modules/acme/x/.apm/agents/
+missing: apm_modules/acme/x/.apm/agents/x.agent.md
+missing: apm_modules/acme/x/.git/
+missing: apm_modules/acme/x/apm.yml
+missing: apm_modules/acme/y/
+missing: apm_modules/acme/y/.apm/
+missing: apm_modules/acme/y/.apm/agents/
+missing: apm_modules/acme/y/.apm/agents/y.agent.md
+missing: apm_modules/acme/y/.git/
+missing: apm_modules/acme/y/apm.yml
+apm.yml without acme/x
+lock: acme/y with .claude/agents/y.md`}
+
+func uninstallState(t *testing.T, code int, before, after map[string]string) string {
+	t.Helper()
+	const manifestName, lockName = "apm.yml", "apm.lock.yaml"
+	state := fmt.Sprintf("exit %d", code)
+	names := []string{manifestName, lockName}
+	if diff := diffTrees(withoutPaths(after, names), withoutPaths(before, names)); diff != "" {
+		state += "\n" + diff
+	}
+	switch after[manifestName] {
+	case before[manifestName]:
+	case strings.Replace(before[manifestName], "    - acme/x\n", "", 1):
+		state += "\napm.yml without acme/x"
+	default:
+		state += "\napm.yml: " + after[manifestName]
+	}
+	if after[lockName] != before[lockName] {
+		keys, files := recordedFiles(t, after[lockName])
+		state += "\nlock: " + strings.Join(keys, " ") + " with " + strings.Join(files, " ")
+	}
+	return state
+}
+
+func TestPathRules_MissingManifestsAloneAreNotTheKnownLoss(t *testing.T) {
+	const lock = "lockfile_version: '1'\ndependencies:\n"
+	entry := func(name string) string {
+		return "- repo_url: acme/" + name + "\n  deployed_files:\n  - .claude/agents/" + name + ".md\n  deployed_file_hashes:\n    .claude/agents/" + name + ".md: sha256:" + strings.Repeat("a", 64) + "\n"
+	}
+	before := map[string]string{"apm.yml": "dependencies:\n  apm:\n    - acme/x\n    - acme/y\n", "apm.lock.yaml": lock + entry("x") + entry("y"),
+		".claude/agents/x.md": "x", ".claude/agents/y.md": "y", "apm_modules/": "", "apm_modules/acme/": ""}
+	for _, name := range []string{"x", "y"} {
+		dir := "apm_modules/acme/" + name + "/"
+		for _, rel := range []string{"", ".apm/", ".apm/agents/", ".apm/agents/" + name + ".agent.md", ".git/", "apm.yml"} {
+			before[dir+rel] = ""
+		}
+	}
+	uninstalled := withoutPaths(before, []string{".claude/agents/x.md"})
+	uninstalled["apm.yml"] = "dependencies:\n  apm:\n    - acme/y\n"
+	uninstalled["apm.lock.yaml"] = lock + entry("y")
+	without := func(gone func(rel string) bool) map[string]string {
+		after := maps.Clone(uninstalled)
+		maps.DeleteFunc(after, func(rel, _ string) bool { return strings.HasPrefix(rel, "apm_modules/acme/") && gone(rel) })
+		return after
+	}
+	for _, tc := range []struct {
+		name  string
+		after map[string]string
+		known bool
+	}{
+		{"the whole acme directory", without(func(string) bool { return true }), true},
+		{"the manifests alone", without(func(rel string) bool { return strings.HasSuffix(rel, "/apm.yml") }), false},
+		{"all but the acme directory", without(func(rel string) bool { return rel != "apm_modules/acme/" }), false},
+		{"the package it was given", without(func(rel string) bool { return strings.HasPrefix(rel, "apm_modules/acme/x/") }), false},
+	} {
+		if verdict := knownVerdict(uninstallState(t, 0, before, tc.after), "exit 1", &lostSiblings); (verdict == "") != tc.known {
+			t.Errorf("an uninstall that removes %s: verdict %q, want the known loss %v", tc.name, verdict, tc.known)
+		}
 	}
 }
 
@@ -449,15 +567,16 @@ func TestPathRules_ChangedLockRemovesNoOtherPackage(t *testing.T) {
 			if err := os.WriteFile(lock, []byte(changed), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			res := mustRunChild(t, project, home, nil, "uninstall", "acme/x")
-			var left []string
-			for _, name := range []string{"x", "y"} {
-				if _, err := os.Stat(filepath.Join(project, "apm_modules", "acme", name, "apm.yml")); err == nil {
-					left = append(left, "acme/"+name)
-				}
+			before, err := readTree(project, ".")
+			if err != nil {
+				t.Fatal(err)
 			}
-			got := fmt.Sprintf("exit %d, apm_modules keeps %q", res.code, left)
-			checkKnown(t, "undecided: uninstall acme/x with repo_url "+repoURL+" in the lock", got, `exit 1, apm_modules keeps ["acme/x" "acme/y"]`, &knownIssue{id: "H2B-5", got: `exit 0, apm_modules keeps []`})
+			res := mustRunChild(t, project, home, nil, "uninstall", "acme/x")
+			after, err := readTree(project, ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkKnown(t, "undecided: uninstall acme/x with repo_url "+repoURL+" in the lock", uninstallState(t, res.code, before, after), "exit 1", &lostSiblings)
 			if t.Failed() {
 				t.Log(res.text())
 			}
