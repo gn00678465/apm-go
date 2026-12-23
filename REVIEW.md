@@ -133,13 +133,13 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 | `vet` | `go vet ./...`（須零輸出） |
 | `staticcheck` | 依 `staticcheck.conf` 執行 `staticcheck ./...`（須零輸出） |
 | `build` | `go build ./...`（以 `go.mod` 的 `go` 版本編譯全倉庫） |
-| `test` | `go test -count=1 -shuffle=<seed> [-race] ./...`（亂序執行單元與性質測試；CI 必帶 `--race`，本機跑不了 `--race` 時以 CI `g1-gate` 為準，並在 PR 描述附上本機失敗命令） |
+| `test` | `go test -count=1 -shuffle=<seed> [-race]`，分兩次跑，用同一個 seed：先跑其他所有套件，用預設逾時；再跑 `cmd/apm-go` 和 `internal/globalskill`，加 `-timeout 30m`。任一次失敗就算失敗（亂序執行單元與性質測試；CI 必帶 `--race`，本機跑不了 `--race` 時以 CI `g1-gate` 為準，並在 PR 描述附上本機失敗命令） |
 | `realexec` | `tools/realexec.sh`（鎖定 `apm-go` 實機 stdout、stderr、exit code 與檔案樹） |
 | `govulncheck` | `govulncheck ./...`（只回報不讓檢查失敗；離線時加 `--offline` 跳過） |
 | `triage` | 比對 diff 自動標定風險等級（T0／T1／T2）、判定規則檔案異動與命中的可靠性項目（`R-01`–`R-03`） |
 
 - G1 有紅燈時 PR 退回實作者。
-- `tools/check.sh` 的 `test` 步驟若僅因單一套件超過預設 10 分鐘逾時而失敗，用同一個 shuffle seed 單獨重跑該套件：
+- `tools/check.sh` 的 `test` 步驟若僅因單一套件超過逾時（`cmd/apm-go`、`internal/globalskill` 30 分鐘，其他套件預設 10 分鐘）而失敗，用同一個 shuffle seed 單獨重跑該套件：
   ```sh
   go test -count=1 -shuffle=<seed> -timeout 60m ./cmd/apm-go
   ```

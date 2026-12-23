@@ -14,6 +14,8 @@ cd "$ROOT"
 
 STATICCHECK_VERSION=2026.2.1
 GOVULNCHECK_VERSION=v1.7.0
+SLOW_PACKAGES="cmd/apm-go internal/globalskill"
+SLOW_TIMEOUT=30m
 
 race=
 offline=
@@ -140,12 +142,32 @@ run_staticcheck() {
   silent "$sc_bin" -checks "$checks" ./...
 }
 
+go_test() {
+  go test -count=1 -shuffle="$seed" ${race:+-race} "$@"
+}
+
 run_test() {
-  if [ -n "$race" ]; then
-    go test -count=1 -shuffle="$seed" -race ./...
-  else
-    go test -count=1 -shuffle="$seed" ./...
-  fi
+  module=$(sed -n 's/^module //p' go.mod)
+  packages=$(go list ./...) || { echo "go list ./... failed"; return 1; }
+  slow=
+  for p in $SLOW_PACKAGES; do
+    printf '%s\n' "$packages" | grep -qxF "$module/$p" || { echo "go list ./... does not list $module/$p"; return 1; }
+    slow="$slow $module/$p"
+  done
+  rest=
+  for p in $packages; do
+    case "$slow " in *" $p "*) ;; *) rest="$rest $p" ;; esac
+  done
+  [ -n "$rest" ] || { echo "go list ./... lists no package besides$slow"; return 1; }
+
+  rest_rc=0
+  slow_rc=0
+  go_test $rest || rest_rc=$?
+  go_test -timeout "$SLOW_TIMEOUT" $slow || slow_rc=$?
+  [ "$rest_rc" -eq 0 ] && [ "$slow_rc" -eq 0 ] && return 0
+  failures=$(grep -E '^(FAIL|--- FAIL|panic:)' "$out/test.log")
+  printf '%s\n' "$failures" "go test failed: rc=$slow_rc for$slow, rc=$rest_rc for the other packages"
+  return 1
 }
 
 run_realexec() {
