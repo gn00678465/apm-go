@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,13 @@ func repoRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return filepath.Dir(wd)
+}
+
+func parallelOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Parallel()
+	}
 }
 
 func isolatedGitEnv(home, cache, pathEnv string) []string {
@@ -165,10 +173,24 @@ exit 0
 	return repo, fakeBin, cache, env
 }
 
+const fakeToolNotUsed = 97
+
+const withFakeToolsFirst = `dir=$(cd "$1" && pwd) || exit 97
+shift
+PATH="$dir:$PATH"
+export PATH
+for fake in "$dir"/*; do
+  name=${fake##*/}
+  found=$(command -v "$name")
+  [ "$found" = "$fake" ] || { echo "$name is $found, not the fake $fake"; exit 97; }
+done
+exec /bin/sh "$@"`
+
 func runCheckSH(t *testing.T, shPath, repo string, env []string, args ...string) (int, string, string) {
 	t.Helper()
 	outDir := filepath.Join(t.TempDir(), "gates")
-	fullArgs := append([]string{"tools/check.sh", "--out", filepath.ToSlash(outDir)}, args...)
+	fakeBin := filepath.ToSlash(filepath.Join(filepath.Dir(repo), "bin"))
+	fullArgs := append([]string{"-c", withFakeToolsFirst, "sh", fakeBin, "tools/check.sh", "--out", filepath.ToSlash(outDir)}, args...)
 	cmd := exec.Command(shPath, fullArgs...)
 	cmd.Dir = repo
 	cmd.Env = env
@@ -184,6 +206,9 @@ func runCheckSH(t *testing.T, shPath, repo string, env []string, args ...string)
 			t.Fatalf("failed to run sh tools/check.sh: %v", err)
 		}
 	}
+	if rc == fakeToolNotUsed {
+		t.Fatalf("%s does not run the fake tools: %s", shPath, buf.String())
+	}
 	return rc, buf.String(), outDir
 }
 
@@ -195,7 +220,61 @@ func readFileOrEmpty(p string) string {
 	return string(b)
 }
 
+func everySH(t *testing.T) []string {
+	t.Helper()
+	shells := []string{requireSH(t)}
+	if runtime.GOOS != "windows" {
+		return shells
+	}
+	out, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRoot := filepath.Join(strings.TrimSpace(string(out)), "..", "..", "..")
+	for _, dir := range []string{"bin", filepath.Join("usr", "bin")} {
+		sh := filepath.Join(gitRoot, dir, "sh.exe")
+		if _, err := os.Stat(sh); err != nil {
+			t.Fatalf("Git for Windows has no %s: %v", sh, err)
+		}
+		shells = append(shells, sh)
+	}
+	return shells
+}
+
+func TestCheckSH_RunsTheFakeToolsInEverySH(t *testing.T) {
+	parallelOnWindows(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shPath := range everySH(t) {
+		calls := filepath.Join(t.TempDir(), "calls.txt")
+		record := "echo \"${0##*/} $*\" >> '" + filepath.ToSlash(calls) + "'\n"
+		repo, fakeBin, _, env := setupFakeCheckRepo(t, "main", "#!/bin/sh\n"+record+`case "$1" in
+  install)
+    mkdir -p "$GOBIN"
+    cp "${0%/*}/gofmt" "$GOBIN/staticcheck"
+    ;;
+  list)
+    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill internal/rootfs
+    ;;
+esac
+exit 0
+`)
+		writeTextFile(t, filepath.Join(fakeBin, "gofmt"), "#!/bin/sh\n"+record, 0o755)
+		writeTextFile(t, filepath.Join(fakeBin, "git"), "#!/bin/sh\n"+record+"exec '"+filepath.ToSlash(realGit)+"' \"$@\"\n", 0o755)
+		_, out, _ := runCheckSH(t, shPath, repo, env)
+		got := "\n" + readFileOrEmpty(calls)
+		for _, want := range []string{"git ls-files -z *.go", "git diff --no-renames --name-only -z", "gofmt -l", "go vet ./...", "go test -count=1", "go run golang.org/x/vuln/cmd/govulncheck@", "staticcheck -checks"} {
+			if !strings.Contains(got, "\n"+want) {
+				t.Errorf("%s: check.sh did not call the fake %q; calls:%s\noutput:\n%s", shPath, want, got, out)
+			}
+		}
+	}
+}
+
 func TestCheckSH_BaseValidation(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 
 	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
@@ -216,6 +295,7 @@ func TestCheckSH_BaseValidation(t *testing.T) {
 }
 
 func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 
 	repoRen, _, _, envRen := setupFakeCheckRepo(t, "main", "")
@@ -257,6 +337,7 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 }
 
 func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	sensitive := []string{
 		"install.sh",
@@ -281,27 +362,34 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		".github/workflows/mutation.yml",
 	}
 
-	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
-	for _, rel := range sensitive {
-		full := filepath.Join(repo, filepath.FromSlash(rel))
-		orig, err := os.ReadFile(full)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if err := os.WriteFile(full, append(orig, []byte("\n# touch\n")...), 0o644); err != nil {
-			t.Fatalf("write %s: %v", rel, err)
-		}
-		_, _, outDir := runCheckSH(t, shPath, repo, env)
-		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-		if err := os.WriteFile(full, orig, 0o644); err != nil {
-			t.Fatalf("restore %s: %v", rel, err)
-		}
-		if !strings.Contains(triage, "risk_tier: T1") {
-			t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
-		}
-		if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
-			t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
-		}
+	const groups = 4
+	for g := range groups {
+		t.Run(fmt.Sprint(g), func(t *testing.T) {
+			parallelOnWindows(t)
+			repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+			for i := g; i < len(sensitive); i += groups {
+				rel := sensitive[i]
+				full := filepath.Join(repo, filepath.FromSlash(rel))
+				orig, err := os.ReadFile(full)
+				if err != nil {
+					t.Fatalf("read %s: %v", rel, err)
+				}
+				if err := os.WriteFile(full, append(orig, []byte("\n# touch\n")...), 0o644); err != nil {
+					t.Fatalf("write %s: %v", rel, err)
+				}
+				_, _, outDir := runCheckSH(t, shPath, repo, env)
+				triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+				if err := os.WriteFile(full, orig, 0o644); err != nil {
+					t.Fatalf("restore %s: %v", rel, err)
+				}
+				if !strings.Contains(triage, "risk_tier: T1") {
+					t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
+				}
+				if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
+					t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
+				}
+			}
+		})
 	}
 }
 
@@ -390,6 +478,7 @@ func changeEveryRuleDir(t *testing.T, repo string, env []string, namesIn func(di
 }
 
 func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	names := []string{"模型.tla", "two words.tla", "[DM]eployOwnership.tla", "規格 [a].md"}
 	for i, source := range changeSources {
@@ -413,6 +502,7 @@ func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
 }
 
 func TestCheckSH_TriageListsEveryRuleFileName(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	repo, _, env := setupQuotepathRepo(t, "")
 	want := changeEveryRuleDir(t, repo, env, func(dir string) []string {
@@ -427,6 +517,7 @@ func TestCheckSH_TriageListsEveryRuleFileName(t *testing.T) {
 }
 
 func TestCheckSH_TriageKeepsNamesALocaleSortsAsEqual(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	repo, _, env := setupQuotepathRepo(t, "")
 	var want []string
@@ -439,6 +530,7 @@ func TestCheckSH_TriageKeepsNamesALocaleSortsAsEqual(t *testing.T) {
 }
 
 func TestCheckSH_TriageNamesWindowsCannotHold(t *testing.T) {
+	parallelOnWindows(t)
 	if runtime.GOOS == "windows" {
 		t.Skip(`Windows file names cannot hold *, ", \, a tab or a line break`)
 	}
@@ -463,6 +555,7 @@ func TestCheckSH_TriageNamesWindowsCannotHold(t *testing.T) {
 }
 
 func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	const hit = "package archive\n\nvar _ = filepath.Join\n"
 	for i, rel := range []string{"internal/archive/路徑.go", "internal/archive/路徑 二.go", "internal/archive/路徑.go", "internal/archive/[c]lean.go"} {
@@ -497,6 +590,7 @@ func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
 }
 
 func TestCheckSH_TriageFailsWhenAFileListFails(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	realGit, err := exec.LookPath("git")
 	if err != nil {
@@ -519,6 +613,7 @@ func TestCheckSH_TriageFailsWhenAFileListFails(t *testing.T) {
 }
 
 func TestCheckSH_GofmtReadsEveryTrackedGoFile(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	repo, fakeBin, env := setupQuotepathRepo(t, "")
 	seen := filepath.Join(t.TempDir(), "seen.txt")
@@ -598,6 +693,7 @@ func testCalls(t *testing.T, callLog string) (slow, rest []string) {
 }
 
 func TestCheckSH_TestStepRunsEachPackageOnceWithOneSeed(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	for _, race := range []bool{false, true} {
 		callLog := filepath.Join(t.TempDir(), "calls.txt")
@@ -630,6 +726,7 @@ func TestCheckSH_TestStepRunsEachPackageOnceWithOneSeed(t *testing.T) {
 }
 
 func TestCheckSH_TestStepFailsWhenEitherRunFails(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	failing := map[string]string{
 		"slow": `    case "$*" in *cmd/apm-go*) echo "FAIL slow-run"; exit 1 ;; esac
@@ -651,6 +748,7 @@ func TestCheckSH_TestStepFailsWhenEitherRunFails(t *testing.T) {
 }
 
 func TestCheckSH_TestStepFailsOnBadPackageList(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	lists := map[string]string{
 		"empty":                    "    exit 0",
@@ -673,6 +771,7 @@ func TestCheckSH_TestStepFailsOnBadPackageList(t *testing.T) {
 }
 
 func TestCheckSH_OfflineAndPrewarmErrors(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 
 	forbidDownloadGo := `#!/bin/sh
@@ -744,6 +843,7 @@ exit 0
 }
 
 func TestReproOriginalTemplate_ExitCodes(t *testing.T) {
+	parallelOnWindows(t)
 	shPath := requireSH(t)
 	root := repoRoot(t)
 	templatePath := filepath.Join(root, "tools", "repro_original.sh.example")
@@ -753,6 +853,7 @@ func TestReproOriginalTemplate_ExitCodes(t *testing.T) {
 	writeTextFile(t, filepath.Join(modDir, "ok", "sample_test.go"), "package ok\nimport \"testing\"\nfunc TestPass(t *testing.T) {}\nfunc TestFail(t *testing.T) { t.Fatal(\"boom\") }\n", 0o644)
 	writeTextFile(t, filepath.Join(modDir, "bad", "broken_test.go"), "package bad\nfunc Broken( { }\n", 0o644)
 
+	var lastOutput string
 	runRepro := func(pkg, testName string, pathOverride string) int {
 		cmd := exec.Command(shPath, filepath.ToSlash(templatePath))
 		cmd.Dir = modDir
@@ -769,7 +870,8 @@ func TestReproOriginalTemplate_ExitCodes(t *testing.T) {
 			env = append(filtered, "PATH="+pathOverride)
 		}
 		cmd.Env = env
-		err := cmd.Run()
+		out, err := cmd.CombinedOutput()
+		lastOutput = string(out)
 		if err == nil {
 			return 0
 		}
@@ -795,5 +897,8 @@ func TestReproOriginalTemplate_ExitCodes(t *testing.T) {
 	emptyDir := t.TempDir()
 	if rc := runRepro("./ok", "TestPass", emptyDir); rc != 2 {
 		t.Fatalf("missing go binary exit code = %d, want 2", rc)
+	}
+	if !strings.Contains(lastOutput, "repro: go not found") {
+		t.Fatalf("PATH without go: output %q does not say that go is missing", lastOutput)
 	}
 }

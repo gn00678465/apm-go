@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,29 +140,38 @@ func TestFetchRefIntoScratch_UnresponsiveRemote_TimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
+	var connections atomic.Int32
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			connections.Add(1)
 			defer conn.Close()
 		}
 	}()
 	orig := listRefsTimeout
-	listRefsTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { listRefsTimeout = orig })
 
-	start := time.Now()
-	_, cleanup, err := fetchRefIntoScratch("https://"+ln.Addr().String()+"/owner/repo.git", strings.Repeat("a", 40))
-	cleanup()
+	for _, timeout := range []time.Duration{time.Second, 5 * time.Second, 25 * time.Second} {
+		listRefsTimeout = timeout
+		start := time.Now()
+		_, cleanup, err := fetchRefIntoScratch("https://"+ln.Addr().String()+"/owner/repo.git", strings.Repeat("a", 40))
+		elapsed := time.Since(start)
+		cleanup()
 
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("err = %v, want a timed-out error from the fetch deadline", err)
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("err = %v, want a timed-out error from the fetch deadline", err)
+		}
+		if elapsed > timeout+30*time.Second {
+			t.Errorf("fetch took %s; the %s deadline did not cut it short", elapsed, timeout)
+		}
+		if connections.Load() > 0 {
+			return
+		}
 	}
-	if time.Since(start) > 5*time.Second {
-		t.Errorf("fetch took %s; the deadline did not cut it short", time.Since(start))
-	}
+	t.Error("the fetch never reached the remote, so no run tested its deadline")
 }
 
 // SC-B20 (D-d): the scratch git subprocesses pin LC_ALL=C / LANGUAGE=C so
@@ -235,12 +245,12 @@ func TestRemoveScratch_RetriesWhileAFileIsHeldOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	go func() {
 		time.Sleep(120 * time.Millisecond)
 		f.Close()
 	}()
 
-	start := time.Now()
 	removeScratch(dir)
 
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

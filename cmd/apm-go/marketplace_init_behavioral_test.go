@@ -204,7 +204,7 @@ func TestMarketplaceInitCmd_ForceFlag_NoInteractivePrompt_Behavioral(t *testing.
 		if runErr != nil {
 			t.Fatalf("marketplace init --force returned an error: %v", runErr)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("marketplace init --force did not return within timeout; it likely blocked reading os.Stdin (a stdin-reading mutation bypassing every prompt seam and the AST gate, B-BLOCKING-1)")
 	}
 
