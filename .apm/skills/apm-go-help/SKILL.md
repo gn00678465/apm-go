@@ -47,6 +47,22 @@ disable-model-invocation: true
 
 測試的規則（`TestMain` 固定 CI 變數與 git 設定、expected 值從預期行為來而不是照程式重算）在 `AGENTS.md`「Testing patterns」。寫出 Oracle 怎麼做之前，要先實際跑過 Oracle 0.33.0 或引用它的 file:line（`AGENTS.md` 強制規則 3）。
 
+## 部署專案 skill
+
+專案 skill 的原始檔在 `.apm/skills/`，`.claude/skills/` 和 `.agents/skills/` 是部署副本。改完原始檔後，用正式發布的 `apm-go` 部署。不要手改副本，也不要用自己編譯的版本。
+
+1. 把最新正式版下載到新的空目錄：`gh release download -R gn00678465/apm-go -D <新目錄> -p SHA256SUMS -p '<這台電腦的執行檔>'`。
+2. 在 `<新目錄>` 核對雜湊：`sha256sum --ignore-missing -c SHA256SUMS`。
+3. 回到 repo 根目錄，先跑 `<新目錄>/<執行檔> install --frozen`，再跑 `<新目錄>/<執行檔> install`。第一個指令照 lock 取得第三方套件；少了它，沒有 `apm_modules/` 的 checkout 會把第三方套件換成最新的 commit。
+4. 看 `git status` 和 `git diff apm.lock.yaml`。`apm_version` 要是正式版的版本號，其他改動只能是你改的 skill。
+
+用自己編譯的版本部署，會發生兩件事：
+
+- `apm.lock.yaml` 的 `apm_version` 變成 `dev`，看不出副本是哪一版寫的。
+- 寫出哪些檔案，由你分支上還沒發布的程式決定，可能和正式版不同。PR #227 這樣部署時，多出一份 lock 沒有記錄的 `.agents/skills/verify-globalskill/`。
+
+已經這樣部署過時，用正式版重跑第 3 步。
+
 ## 挑一個 skill 或工具
 
 | 使用者想要 | skill 或工具 |
@@ -54,7 +70,6 @@ disable-model-invocation: true
 | 證明改動在真的執行檔上有效 | [`verify-apm-go`](../verify-apm-go/SKILL.md) |
 | 讓看板上的 issue 自動經過調查、實作、審查、開 PR | `/board`（使用者全域的 skill；`board card start <N>`） |
 | 跟 Oracle 逐案比對 | `tools/parity`（手動，不在 CI） |
-| 合併後整理經驗 | `AGENTS.md`「Lessons review」，結果進 `LESSONS.md` |
 | 開或改 PR | `pull-request`（`AGENTS.md`「Commits and PRs」） |
 | 寫 commit | `commit` |
 | 在 herdr 裡叫另一個 agent 審查 | `herdr`，例如 codex 跑 `$ponytail-review` |
@@ -76,13 +91,13 @@ disable-model-invocation: true
 | agent 卡在權限提示不動 | 對由變數或 glob 組成的路徑跑了 `rm`。改用字面上的絕對路徑，或每次重跑寫進新目錄。 |
 | 幾個 `verify.sh check` 同時跑互相弄壞 | 它們共用 `~/.cache/apm-go-verify/tmp`。各自加 `XDG_CACHE_HOME=<各自的目錄> GOCACHE=$HOME/.cache/go-build`。 |
 | 找不到 Oracle | 重建：`git clone --depth 1 --branch v0.33.0 https://github.com/microsoft/apm.git ~/.cache/apm-go-verify/oracle`，再用 Python 3.12 建 `.venv` 並 `pip install -e .`。 |
-| Linux 上過、Windows 上壞 | 路徑切分或 symlink 判斷。用 Windows sandbox 跑一次，junction 和 symlink 都要測（`LESSONS.md`）。 |
-| 升級後舊 lock 出錯 | 用前一版和 Oracle 0.33.0 各寫一份 lock，跑 install、update、frozen install、uninstall（`LESSONS.md`）。 |
+| Linux 上過、Windows 上壞 | 路徑切分或 symlink 判斷。用 Windows sandbox 跑一次，junction 和 symlink 都要測。 |
+| 升級後舊 lock 出錯 | 用前一版和 Oracle 0.33.0 各寫一份 lock，跑 install、update、frozen install、uninstall。 |
 | board 卡片停在 `needs_user` | `/board`，照 `board status` 印出的原因處理。 |
 
 ## 開 PR、合併、發版
 
-- PR：用 `pull-request` skill 開。PR 說明要逐條交代 `AGENTS.md` 的強制規則，以及每條適用的 lesson 你怎麼處理。
+- PR：用 `pull-request` skill 開。PR 說明要逐條交代 `AGENTS.md` 的強制規則。
 - 升級後使用者看得到的改動，開 PR 的同一步就要在下一版的 `Release notes: vX.Y.Z` issue 加一行（強制規則 2）。
 - 合併：`gh pr merge <N> --merge --match-head-commit <審過的 head> --delete-branch -R gn00678465/apm-go`，再刪本機 branch 與 worktree。每個 `gh` 指令都加 `-R gn00678465/apm-go`。
 - 發版：在 main 上打 tag 並 push，不需要改版號的 commit。順序是 `vX.Y.Z-beta.N` → `vX.Y.Z-rc.N` → `vX.Y.Z`，見 `AGENTS.md`「Release」。
