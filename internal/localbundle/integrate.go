@@ -18,10 +18,6 @@ import (
 	"github.com/apm-go/apm/internal/rootfs"
 )
 
-// IntegrateResult mirrors integrate_local_bundle's return shape (Python:
-// {"deployed_files": [...], "deployed_file_hashes": {...}}), narrowed to
-// what cmd/apm-go/install.go's caller needs to print a summary and persist
-// LocalDeployedFiles/LocalDeployedHashes.
 type IntegrateResult struct {
 	Files        []string
 	Hashes       map[string]string
@@ -40,12 +36,6 @@ type targetRouting struct {
 	SkillsRoot string
 }
 
-// targetRoutingTable is a literal, hand-verified transcription of
-// targets.py's KNOWN_TARGETS entries for exactly the six targets apm-go's
-// deploy.Adapters registers (adapter.go) -- an adapterless target
-// (cursor/gemini/windsurf/...) never reaches this table because
-// cmd/apm-go/install.go's deploy.ResolveTargets already filters to
-// deploy.Adapters keys before calling IntegrateLocalBundle.
 var targetRoutingTable = map[string]targetRouting{
 	"claude":       {RootDir: ".claude"},
 	"copilot":      {RootDir: ".github", SkillsRoot: ".agents"},
@@ -97,16 +87,11 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			if !deployed {
 				continue
 			}
-			// Read back through the same handle the file was written through.
-			// A joined path string would walk the directory chain again, and this
-			// hash IS the integrity manifest install verifies against later: an
-			// ancestor swapped between write and read would record the digest of
-			// a file outside the project as if it were the deployed one.
 			deployedBytes, rerr := projectRW.ReadFile(file.written)
 			if rerr != nil {
 				return nil, fmt.Errorf("hash deployed file %s: %w", file.record, rerr)
 			}
-			hash := lockfile.HashBytes(deployedBytes)
+			hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(deployedBytes))
 			if file.staged {
 				result.Staged = append(result.Staged, file.record)
 				result.StagedHashes[file.record] = hash
@@ -143,7 +128,7 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 				if rerr != nil {
 					return nil, fmt.Errorf("hash mcp file %s: %w", f, rerr)
 				}
-				hash := lockfile.HashBytes(mcpBytes)
+				hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
 				result.Files = append(result.Files, f)
 				result.Hashes[f] = hash
 			}
@@ -196,14 +181,6 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 	}
 	record := path.Join(dest.root, dest.rel)
 
-	// A leaf-only os.Lstat(srcPath) is fooled by a reparse point (e.g. an
-	// NTFS junction) sitting at an INTERMEDIATE path segment: Windows
-	// transparently resolves every path component except the final one, so
-	// Lstat on the full joined path reports whatever regular file sits on
-	// the OTHER side of the junction, never the junction itself (Gate 6b's
-	// B2 finding -- VerifyBundleIntegrity's own sweep already rejects this
-	// case for a normal `install` call, but IntegrateLocalBundle must not
-	// rely on always being called after it).
 	if hasReparsePointAncestor(bundleDir, rel) {
 		return bundleFile{}, false, nil
 	}
@@ -214,11 +191,6 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		return bundleFile{}, false, nil
 	}
 
-	// Validation only: the returned path is deliberately dropped. What this
-	// call still buys is the SKIP decision -- an entry that escapes the
-	// target's own root is logged and left undeployed rather than failing
-	// the install -- and it makes that decision against the tighter
-	// projectDir/<root> boundary than the handle below enforces.
 	if _, derr := build.EnsureWithinRoot(filepath.Join(projectDir, filepath.FromSlash(dest.root)), filepath.FromSlash(dest.rel)); derr != nil {
 		result.Diags = append(result.Diags, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
 		return bundleFile{}, false, nil
@@ -240,7 +212,7 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		data = rendered
 	}
 	if instruction {
-		if prior, done := result.Hashes[record]; done && prior != lockfile.HashBytes(data) {
+		if prior, done := result.Hashes[record]; done && prior != lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data)) {
 			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
 			return bundleFile{}, false, nil
 		}
@@ -253,22 +225,11 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 	if instruction {
 		written = dest.onDisk(projectDir)
 	}
-	// Narrow the handle to this target's own root before writing. A handle on
-	// projectDir alone would be a WIDER boundary than the check above:
-	// os.Root follows links that stay inside it, so swapping .claude for a
-	// link to .github would land the file in .github while the record still
-	// says .claude (external audit 2026-08-13). Sub confines the write to the
-	// same directory EnsureWithinRoot just validated against.
 	rootRW, rerr := projectRW.Sub(dest.root)
 	if rerr != nil {
 		return bundleFile{}, false, rerr
 	}
 	defer rootRW.Close()
-	// Atomic, not in-place: WriteFile truncates the inode, which writes
-	// through every name it has. A hard link planted at rel is invisible to
-	// Lstat and to every path check above it, so only the rename-based form
-	// keeps an outside file intact (rootwriter.go says so at WriteFile's own
-	// doc comment; this caller was using the wrong one).
 	if err := rootRW.WriteFileAtomic(written, data); err != nil {
 		return bundleFile{}, false, fmt.Errorf("write bundle file %s: %w", rel, err)
 	}

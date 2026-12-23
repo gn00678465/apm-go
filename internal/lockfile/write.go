@@ -27,8 +27,6 @@ var entryFieldOrder = []string{
 	"tree_sha256",
 }
 
-// topFieldOrder is the top-level key order of the Oracle's LockFile.to_yaml
-// (deps/lockfile.py:844). Keys apm-go does not model keep their slot.
 var topFieldOrder = []string{
 	"lockfile_version", "generated_at", "apm_version", "dependencies",
 	"deployments", "mcp_servers", "mcp_configs", "mcp_target_servers",

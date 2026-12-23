@@ -250,8 +250,6 @@ type Result struct {
 	// output-parity gap was "sources are known but never surfaced" -- no
 	// compile decision, ordering, or rendering changes ride along).
 	Sources []string
-	// Skipped are the instructions left out for their frontmatter, for the
-	// command to report.
 	Skipped []SkippedInstruction
 	Kept    *KeptFile
 }

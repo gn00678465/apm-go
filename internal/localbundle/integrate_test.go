@@ -315,7 +315,6 @@ func TestIntegrateLocalBundle_DoesNotWriteThroughAHardLink(t *testing.T) {
 		t.Skipf("SKIPPED: cannot create a hard link here: %v", err)
 	}
 
-	// Act
 	if _, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir, Options{}); err != nil {
 		t.Fatalf("IntegrateLocalBundle() error = %v", err)
 	}

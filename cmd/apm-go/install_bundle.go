@@ -90,8 +90,7 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 		if _, err := os.Lstat(f); !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		lf.LocalDeployedFiles = slices.DeleteFunc(lf.LocalDeployedFiles, func(r string) bool { return r == f })
-		delete(lf.LocalDeployedHashes, f)
+		dropDeployedRecords(lf, []string{f})
 		dropped = true
 	}
 	if n := len(removed); n > 0 {
@@ -104,6 +103,13 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 		ux.List(os.Stdout, items)
 	}
 	return dropped
+}
+
+func dropDeployedRecords(lf *lockfile.Lockfile, paths []string) {
+	lf.LocalDeployedFiles = slices.DeleteFunc(lf.LocalDeployedFiles, func(r string) bool { return slices.Contains(paths, r) })
+	for _, p := range paths {
+		delete(lf.LocalDeployedHashes, p)
+	}
 }
 
 func printStagedHint(result *localbundle.IntegrateResult, targets []string) {

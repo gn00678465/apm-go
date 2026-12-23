@@ -262,3 +262,43 @@ func TestBundleInstall_StagedInstructionsReachAgentsMD(t *testing.T) {
 		t.Errorf("compile of a clone: no %q in:\n%s", want, out)
 	}
 }
+
+func TestBundleInstall_StagedPathLeavesDeployedFiles(t *testing.T) {
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
+	b.run(t, "install", bundleArg)
+	sum := b.lock(t).LocalStagedHashes[bundleStagedRule]
+	if sum == "" {
+		t.Fatalf("no hash recorded for %s", bundleStagedRule)
+	}
+	b.write(t, map[string]string{"proj/apm.lock.yaml": "lockfile_version: '1'\ndependencies: []\nlocal_deployed_files:\n- " + bundleStagedRule +
+		"\nlocal_deployed_file_hashes:\n  " + bundleStagedRule + ": " + sum + "\n"})
+
+	b.run(t, "install", bundleArg)
+	lock := b.lock(t)
+	if slices.Contains(lock.LocalDeployedFiles, bundleStagedRule) || lock.LocalDeployedHashes[bundleStagedRule] != "" {
+		t.Errorf("the staged file is still recorded as deployed: %v %v", lock.LocalDeployedFiles, lock.LocalDeployedHashes)
+	}
+	if !slices.Equal(lock.LocalStagedFiles, []string{bundleStagedRule}) {
+		t.Errorf("local_staged_files: %v", lock.LocalStagedFiles)
+	}
+
+	b.run(t, "install")
+	if err := os.RemoveAll(b.path("apm_modules")); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.run(t, "install", "--frozen"); !strings.Contains(out, "Frozen install") {
+		t.Errorf("frozen install of a clone:\n%s", out)
+	}
+}
+
+func TestBundleInstall_CRLFScriptIsVerified(t *testing.T) {
+	const script = "echo one\r\necho two\r\n"
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{"pub/.apm/skills/sk/run.sh": script})
+	b.run(t, "install", bundleArg)
+	got, err := os.ReadFile(b.path(".claude/skills/sk/run.sh"))
+	if err != nil || string(got) != script {
+		t.Errorf("run.sh = %q, %v", got, err)
+	}
+	b.run(t, "install", "--frozen")
+	b.run(t, "audit")
+}

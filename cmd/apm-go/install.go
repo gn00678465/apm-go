@@ -196,14 +196,6 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 }
 
 func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string, skillSubset []string, packages []string) (runErr error) {
-	// Local-bundle early-exit (research/pack-parity-findings.md §6; design.md
-	// "install <bundle-path> 消費回路"), mirroring Python's install.py:1260's
-	// placement: checked before EVERYTHING else in this function -- before
-	// apm.yml is even read -- so a bundle path never accidentally falls into
-	// the ordinary dependency-resolution pipeline. Only the sole-positional-
-	// argument shape is probed (Python: `len(packages) == 1`); zero or
-	// multiple positional packages, or an MCP install (already routed to
-	// runMCPInstall before runInstall is ever called), never reach here.
 	if len(packages) == 1 {
 		if handled, err := tryLocalBundleInstall(packages[0], targetFlag, skillSubset, deps.allowInsecure, deps.force); handled {
 			return err
@@ -1114,13 +1106,6 @@ func printFrozenVerifiedDeps(w io.Writer, lock *lockfile.Lockfile) {
 	ux.List(w, items)
 }
 
-// tryLocalBundleInstall probes bundleArg for a local bundle (a directory,
-// .zip, or .tar.gz/.tgz produced by `apm-go pack`), mirroring Python's
-// install.py:1260-1331 early-exit. handled=false means bundleArg is not a
-// recognized bundle -- the caller falls through to the ordinary
-// dependency-resolution install path unchanged. handled=true means this
-// call fully owns the outcome (success or failure); the caller must return
-// err verbatim without doing anything else.
 func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, allowInsecure, force bool) (handled bool, err error) {
 	fi, statErr := os.Stat(bundleArg)
 	if statErr != nil {
@@ -1230,12 +1215,6 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	}
 
 	ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s", len(result.Files), bundleArg)
-	// R12b (prd.md/design.md §3): an ordinary `apm install` already breaks
-	// down its deployed files by primitive kind and target root
-	// (deployedFilesTree, R10b) -- local-bundle install used to only print
-	// the aggregate count, a regression relative to that. result.Files is
-	// already the exact per-file list deployAndFinalize's tree would
-	// consume; reusing the same helper here needs no new computation.
 	if len(result.Files) > 0 {
 		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
 	}
@@ -1246,6 +1225,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 func persistLocalBundleDeployment(result *localbundle.IntegrateResult, lf *lockfile.Lockfile, existingNode *yamllib.Node) error {
 	lf.LocalDeployedFiles = mergedPaths(lf.LocalDeployedFiles, result.Files)
 	lf.LocalDeployedHashes = mergedHashes(lf.LocalDeployedHashes, result.Hashes)
+	dropDeployedRecords(lf, result.Staged)
 	lf.LocalStagedFiles = mergedPaths(lf.LocalStagedFiles, result.Staged)
 	lf.LocalStagedHashes = mergedHashes(lf.LocalStagedHashes, result.StagedHashes)
 
