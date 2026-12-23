@@ -22,7 +22,7 @@
 
 | 等級 | 適用範圍 | 必經關卡 |
 |---|---|---|
-| **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules 與 `LESSONS.md`）。 |
+| **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules）。 |
 | **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`）、`install.sh`、`tools/*`、`.github/workflows/*`，以及「原則」列出的判定規則檔案。這些檔案的改動不得列為 T0、不能跳過 G2。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
 | **T2** | 安全邊界、憑證／機密、狀態機、併發／去重／鎖定、解析器、檔案系統封限、依賴解析與鎖檔、遠端 Git 操作。 | G0 → G1 ＋ 變異閘門（按需／夜間）＋ 特種挖蟲機（按需）→ G2（必附呼叫端上下文，最多 2 輪）→ 人類審查。 |
 
@@ -53,6 +53,8 @@
     - `tools/realexec.sh`
     - `spec/conformance/**`
     - `.apm/skills/verify-apm-go/scripts/verify.sh`（來源）及 `.agents/skills/verify-apm-go/scripts/verify.sh`、`.claude/skills/verify-apm-go/scripts/verify.sh`（部署副本）
+    - `.apm/skills/verify-globalskill/scripts/mutants.py`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
+    - `.apm/skills/verify-deploy-ownership/scripts/check.py`、`.apm/skills/verify-deploy-ownership/model/**`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
   - 刪除、跳過或放寬既有測試／不變量檢查時，也必須列給人類決定。
 - **G1 與 G2 嚴格互斥。** 編譯、格式、vet、staticcheck、單元／性質測試、競態檢查、實機輸出與漏洞掃描全歸 G1；G2 審查 prompt 不塞入 G1 警告，也不重複挑 G1 已覆蓋的純語法或風格問題。
 - **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試（需要實機驗證 CLI 行為時，搭配 `verify-apm-go` skill 在獨立沙盒中留下證據；此為代理操作手冊，不取代 G1 的 CI 測試）。
@@ -99,15 +101,14 @@
   - `<刻意不處理的輸入、平台或延後項目>`
 - **T2 Context Files**（僅 T2 必填）:
   - `<受本次介面或資料結構變更影響的呼叫端檔案清單>`
-- **Promoted rules & lessons**:
+- **Promoted rules**:
   - [ ] Promoted 1：本機能跑的檢查都跑過；列在 Not verified 的項目附上失敗的命令
   - [ ] Promoted 2：既有使用者升級後看得到的改變，已寫進下一版 release-notes issue
   - [ ] Promoted 3：寫到 Oracle 的行為都實跑過 Oracle 0.33.0 或引用 file:line；寫到 PRODUCT.md 都引用原文
   - [ ] Promoted 4：修補缺陷或回應審查時，已列出共用同一前提的所有路徑並一起修完（新功能第一次開 PR 標 N/A）
-  - [ ] LESSONS.md：每條適用的 lesson 都寫明怎麼處理
 ```
 
-只改文件的 PR 不填 Laws、Limits 與 T2 Context Files，但仍須勾選 Promoted rules & lessons。
+只改文件的 PR 不填 Laws、Limits 與 T2 Context Files，但仍須勾選 Promoted rules。
 
 落在 Limits 裡的邊界，審查者不開 P0、P1、P2。審查者認為某條 Limit 不合理時，標成 `design-decision` 交給人決定，不擋這一輪。Limits 有兩個例外：
 
@@ -118,7 +119,7 @@
 
 ### 每個 PR 都跑
 
-本機與 CI 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）。修補 PR 和調查任務在本機跑什麼，見下面「修補 PR 的本機範圍」和「調查任務」兩節：
+本機與 CI 的 `g1-gate` 共用同一支單一入口 `tools/check.sh`（`verify.sh check` 直接轉呼叫它）。CI 另有 `windows-tests` job，和 `g1-gate` 同時在 Windows 跑全部 `go test ./...`。修補 PR 和調查任務在本機跑什麼，見下面「修補 PR 的本機範圍」和「調查任務」兩節：
 
 ```sh
 sh tools/check.sh            # 本機快速完整 G1（離線加 --offline）
@@ -133,13 +134,13 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 | `vet` | `go vet ./...`（須零輸出） |
 | `staticcheck` | 依 `staticcheck.conf` 執行 `staticcheck ./...`（須零輸出） |
 | `build` | `go build ./...`（以 `go.mod` 的 `go` 版本編譯全倉庫） |
-| `test` | `go test -count=1 -shuffle=<seed> [-race] ./...`（亂序執行單元與性質測試；CI 必帶 `--race`，本機跑不了 `--race` 時以 CI `g1-gate` 為準，並在 PR 描述附上本機失敗命令） |
+| `test` | `go test -count=1 -shuffle=<seed> [-race]`，分兩次跑，用同一個 seed：先跑其他所有套件，用預設逾時；再跑 `cmd/apm-go` 和 `internal/globalskill`，加 `-timeout 30m`。任一次失敗就算失敗（亂序執行單元與性質測試；CI 必帶 `--race`，本機跑不了 `--race` 時以 CI `g1-gate` 為準，並在 PR 描述附上本機失敗命令） |
 | `realexec` | `tools/realexec.sh`（鎖定 `apm-go` 實機 stdout、stderr、exit code 與檔案樹） |
 | `govulncheck` | `govulncheck ./...`（只回報不讓檢查失敗；離線時加 `--offline` 跳過） |
 | `triage` | 比對 diff 自動標定風險等級（T0／T1／T2）、判定規則檔案異動與命中的可靠性項目（`R-01`–`R-03`） |
 
 - G1 有紅燈時 PR 退回實作者。
-- `tools/check.sh` 的 `test` 步驟若僅因單一套件超過預設 10 分鐘逾時而失敗，用同一個 shuffle seed 單獨重跑該套件：
+- `tools/check.sh` 的 `test` 步驟若僅因單一套件超過逾時（`cmd/apm-go`、`internal/globalskill` 30 分鐘，其他套件預設 10 分鐘）而失敗，用同一個 shuffle seed 單獨重跑該套件：
   ```sh
   go test -count=1 -shuffle=<seed> -timeout 60m ./cmd/apm-go
   ```
@@ -215,7 +216,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 2. 測試與獨立模型是否誠實（未偷弱化斷言、未縮窄輸入範圍、未讓 model 偷匯入或重算 production 邏輯）。
 3. 命中的可靠性項目，實作者的驗證結果是否成立。
 4. 回歸測試是否有效（暫時拿掉修正會失敗）。
-5. `AGENTS.md` 的強制規則（No code comments、Promoted rules 1–4、Git、YAML、UX 規則）與 `LESSONS.md`。
+5. `AGENTS.md` 的強制規則（No code comments、Promoted rules 1–4、Git、YAML、UX 規則）。
 
 **性質測試：不能被打破的約束**
 
@@ -316,7 +317,7 @@ Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，
 - 每條 P0–P2 必同時具備「Authority」（檔名與章節或條目）與「見證」（重播指令、失敗測試、或 file:line 契約違反路徑）；缺 Authority 而需人決定的標 design-decision，其餘缺要件者一律記 P3。
 - 安全審查只報信心 8 以上且有具體攻擊路徑的問題；罕見理論邊界記 P3。
 - 命名、可讀性和風格類的 P3 最多列 2 條；改動前就存在的問題標 `Pre-existing`。
-- 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4、Git 與 YAML 規則，以及 LESSONS.md。
+- 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4，以及 Git 與 YAML 規則。
 - 只輸出一張表（編號 | 嚴重度 | 類別 | 位置 | Authority | 見證 | 最小修正 | 信心分數）和結論（APPROVED / CHANGES_REQUESTED）。
 ```
 
@@ -350,7 +351,7 @@ Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，
 
 ## 可靠性項目
 
-每一項皆來自 `LESSONS.md` 中真實復發過的事故。工具或實作者依「路徑」與「新增行」比對 diff，兩者皆命中才觸發（無「新增行」條件時，路徑命中即觸發）。沒有真實事故或 commit 來源的不加入，過時的項目刪除。
+每一項皆來自真實復發過的事故。工具或實作者依「路徑」與「新增行」比對 diff，兩者皆命中才觸發（無「新增行」條件時，路徑命中即觸發）。沒有真實事故或 commit 來源的不加入，過時的項目刪除。
 
 | 編號 | 路徑 | 新增行 | 檢查 | 來源 |
 |---|---|---|---|---|

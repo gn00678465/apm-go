@@ -115,6 +115,10 @@ case "$1" in
     done
     exit 0
     ;;
+  list)
+    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill internal/globalskill/projector internal/rootfs
+    exit 0
+    ;;
   mod|vet|test|run)
     exit 0
     ;;
@@ -142,6 +146,12 @@ exit 0
 	writeTextFile(t, filepath.Join(repo, ".apm", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, ".agents", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, ".claude", "skills", "verify-apm-go", "scripts", "verify.sh"), "#!/bin/sh\n", 0o755)
+	for _, root := range []string{".apm", ".agents", ".claude"} {
+		skills := filepath.Join(repo, root, "skills")
+		writeTextFile(t, filepath.Join(skills, "verify-globalskill", "scripts", "mutants.py"), "pass\n", 0o644)
+		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "scripts", "check.py"), "pass\n", 0o644)
+		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "model", "DeployOwnership.tla"), "model\n", 0o644)
+	}
 	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "ci.yml"), "name: ci\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "mutation.yml"), "name: mut\n", 0o644)
 
@@ -254,6 +264,15 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		".apm/skills/verify-apm-go/scripts/verify.sh",
 		".agents/skills/verify-apm-go/scripts/verify.sh",
 		".claude/skills/verify-apm-go/scripts/verify.sh",
+		".apm/skills/verify-globalskill/scripts/mutants.py",
+		".agents/skills/verify-globalskill/scripts/mutants.py",
+		".claude/skills/verify-globalskill/scripts/mutants.py",
+		".apm/skills/verify-deploy-ownership/scripts/check.py",
+		".agents/skills/verify-deploy-ownership/scripts/check.py",
+		".claude/skills/verify-deploy-ownership/scripts/check.py",
+		".apm/skills/verify-deploy-ownership/model/DeployOwnership.tla",
+		".agents/skills/verify-deploy-ownership/model/DeployOwnership.tla",
+		".claude/skills/verify-deploy-ownership/model/DeployOwnership.tla",
 		"REVIEW.md",
 		"tools/check.sh",
 		"tools/realexec.sh",
@@ -278,6 +297,123 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		}
 		if !strings.Contains(triage, "risk_tier: T1") {
 			t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
+		}
+		if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
+			t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
+		}
+	}
+}
+
+func splitTestFakeGo(callLog, listScript, testScript string) string {
+	return `#!/bin/sh
+case "$1" in
+  env)
+    exit 0
+    ;;
+  install)
+    mkdir -p "$GOBIN"
+    printf '#!/bin/sh\nexit 0\n' > "$GOBIN/staticcheck"
+    chmod +x "$GOBIN/staticcheck"
+    exit 0
+    ;;
+  list)
+` + listScript + `
+    ;;
+  test)
+    echo "$*" >> "` + filepath.ToSlash(callLog) + `"
+` + testScript + `
+    ;;
+esac
+exit 0
+`
+}
+
+const splitTestPackages = `    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill internal/globalskill/projector internal/rootfs tools
+    exit 0`
+
+func testCalls(t *testing.T, callLog string) (slow, rest []string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(readFileOrEmpty(callLog)), "\n") {
+		if strings.Contains(line, "example.com/fake/cmd/apm-go") {
+			slow = append(slow, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	return slow, rest
+}
+
+func TestCheckSH_TestStepRunsEachPackageOnceWithOneSeed(t *testing.T) {
+	shPath := requireSH(t)
+	for _, race := range []bool{false, true} {
+		callLog := filepath.Join(t.TempDir(), "calls.txt")
+		repo, _, _, env := setupFakeCheckRepo(t, "main", splitTestFakeGo(callLog, splitTestPackages, ""))
+		var args []string
+		raceFlag := ""
+		if race {
+			args = append(args, "--race")
+			raceFlag = "-race "
+		}
+		_, out, outDir := runCheckSH(t, shPath, repo, env, args...)
+		if !strings.Contains(out, "ok    test\n") {
+			t.Fatalf("race=%v: test step did not pass:\n%s", race, out)
+		}
+		_, seed, ok := strings.Cut(readFileOrEmpty(filepath.Join(outDir, "summary.txt")), "shuffle seed ")
+		if !ok {
+			t.Fatalf("summary names no shuffle seed:\n%s", out)
+		}
+		seed, _, _ = strings.Cut(seed, ",")
+		slow, rest := testCalls(t, callLog)
+		wantSlow := "test -count=1 -shuffle=" + seed + " " + raceFlag + "-timeout 30m example.com/fake/cmd/apm-go example.com/fake/internal/globalskill"
+		wantRest := "test -count=1 -shuffle=" + seed + " " + raceFlag + "example.com/fake/internal/globalskill/projector example.com/fake/internal/rootfs example.com/fake/tools"
+		if len(slow) != 1 || slow[0] != wantSlow {
+			t.Fatalf("race=%v: slow packages ran as %q, want once as %q", race, slow, wantSlow)
+		}
+		if len(rest) != 1 || rest[0] != wantRest {
+			t.Fatalf("race=%v: other packages ran as %q, want once as %q", race, rest, wantRest)
+		}
+	}
+}
+
+func TestCheckSH_TestStepFailsWhenEitherRunFails(t *testing.T) {
+	shPath := requireSH(t)
+	failing := map[string]string{
+		"slow": `    case "$*" in *cmd/apm-go*) echo "FAIL slow-run"; exit 1 ;; esac
+    echo "ok rest-run"`,
+		"rest": `    case "$*" in *cmd/apm-go*) echo "ok slow-run" ;; *) echo "FAIL rest-run"; exit 1 ;; esac`,
+	}
+	for name, script := range failing {
+		callLog := filepath.Join(t.TempDir(), "calls.txt")
+		repo, _, _, env := setupFakeCheckRepo(t, "main", splitTestFakeGo(callLog, splitTestPackages, script))
+		rc, out, outDir := runCheckSH(t, shPath, repo, env)
+		if rc != 1 || !strings.Contains(out, "FAIL  test (rc=1)") || !strings.Contains(out, "      FAIL "+name+"-run") {
+			t.Fatalf("%s run failed, but check.sh ended with rc=%d and:\n%s", name, rc, out)
+		}
+		log := readFileOrEmpty(filepath.Join(outDir, "test.log"))
+		if !strings.Contains(log, "slow-run") || !strings.Contains(log, "rest-run") {
+			t.Fatalf("test.log lacks the output of one run:\n%s", log)
+		}
+	}
+}
+
+func TestCheckSH_TestStepFailsOnBadPackageList(t *testing.T) {
+	shPath := requireSH(t)
+	lists := map[string]string{
+		"empty":                    "    exit 0",
+		"go list fails":            splitTestPackages[:strings.LastIndex(splitTestPackages, "exit 0")] + "exit 1",
+		"no cmd/apm-go":            "    printf 'example.com/fake/%s\n' internal/globalskill internal/rootfs\n    exit 0",
+		"no internal/globalskill":  "    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill/projector\n    exit 0",
+		"nothing but the slow two": "    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill\n    exit 0",
+	}
+	for name, script := range lists {
+		callLog := filepath.Join(t.TempDir(), "calls.txt")
+		repo, _, _, env := setupFakeCheckRepo(t, "main", splitTestFakeGo(callLog, script, ""))
+		rc, out, _ := runCheckSH(t, shPath, repo, env)
+		if rc != 1 || !strings.Contains(out, "FAIL  test (rc=1)") {
+			t.Fatalf("package list %q: rc=%d, want a failed test step:\n%s", name, rc, out)
+		}
+		if calls := readFileOrEmpty(callLog); calls != "" {
+			t.Fatalf("package list %q: go test ran anyway: %q", name, calls)
 		}
 	}
 }
@@ -306,6 +442,10 @@ case "$1" in
       fi
       shift
     done
+    exit 0
+    ;;
+  list)
+    printf 'example.com/fake/%s\n' cmd/apm-go internal/globalskill internal/globalskill/projector internal/rootfs
     exit 0
     ;;
   vet|test|run)
