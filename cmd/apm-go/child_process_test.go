@@ -32,6 +32,7 @@ func runAsAPM() {
 		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
 			return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
 		}
+		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
 	case childContract:
 		setUpContractChild()
 	case childAsShipped:

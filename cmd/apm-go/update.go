@@ -53,7 +53,7 @@ the skill named, or every global skill when none is.`,
 				return runUpdateGlobalBridge(gd, args)
 			}
 			deps := &installDeps{
-				tags:   &gitops.RealTagLister{},
+				tags:   newTagLister(),
 				loader: newGitPackageLoader("apm_modules"),
 				force:  force,
 			}

@@ -1,17 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
@@ -20,23 +26,106 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
+const (
+	interruptedExitCode = 130
+	interruptGrace      = time.Second
+	removeRetries       = 40
+	removeRetryWait     = 50 * time.Millisecond
+)
+
 func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, pkg string, resolverCfg resolver.ResolverConfig) error {
+	interrupts := make(chan os.Signal, 2)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupts)
 	scratch, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
 	if err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
-	defer os.RemoveAll(scratch)
+	restoreTemp := useTempDir(scratch)
+	ctx, cancel := context.WithCancel(context.Background())
+	restoreGit := gitops.UseContext(ctx)
 	run := &updateDryRun{
 		m: m, existingLock: existingLock, pkg: pkg, force: deps.force,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
+		clones: map[string]bool{}, reused: map[string]bool{},
 	}
-	if err := os.Mkdir(run.root, 0o755); err != nil {
-		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
+	done := make(chan error, 1)
+	go func() {
+		if err := os.Mkdir(run.root, 0o755); err != nil {
+			done <- fmt.Errorf("update --dry-run: create scratch directory: %w", err)
+			return
+		}
+		done <- run.preview(deps, resolverCfg)
+	}()
+
+	interrupted := false
+	select {
+	case err = <-done:
+	case <-interrupts:
+		interrupted = true
+		go func() {
+			<-interrupts
+			os.Exit(interruptedExitCode)
+		}()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(interruptGrace):
+		}
 	}
-	if err := run.preview(deps, resolverCfg); err != nil {
+	cancel()
+	if !interrupted {
+		restoreGit()
+		restoreTemp()
+	}
+	rerr := removeScratch(scratch)
+	if interrupted {
+		select {
+		case <-done:
+		case <-time.After(2 * removeRetryWait):
+		}
+		rerr = removeScratch(scratch)
+	}
+	if rerr != nil {
+		ux.Warn(os.Stdout, "could not remove the temporary directory %s: %v; delete it by hand", scratch, rerr)
+	}
+	if interrupted {
+		return withSilentExitCode(interruptedExitCode, errors.New("interrupted"))
+	}
+	if err != nil {
 		return projectPathsError(err, scratch)
 	}
 	return nil
+}
+
+func useTempDir(dir string) (restore func()) {
+	var undo []func()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		old, set := os.LookupEnv(name)
+		os.Setenv(name, dir)
+		undo = append(undo, func() {
+			if set {
+				os.Setenv(name, old)
+			} else {
+				os.Unsetenv(name)
+			}
+		})
+	}
+	return func() {
+		for _, f := range undo {
+			f()
+		}
+	}
+}
+
+func removeScratch(dir string) error {
+	for try := 1; ; try++ {
+		err := os.RemoveAll(dir)
+		if err == nil || try == removeRetries {
+			return err
+		}
+		time.Sleep(removeRetryWait)
+	}
 }
 
 type updateDryRun struct {
@@ -45,6 +134,8 @@ type updateDryRun struct {
 	pkg              string
 	force            bool
 	modulesDir, root string
+
+	clones, reused map[string]bool
 }
 
 func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverConfig) error {
@@ -66,7 +157,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 	if pinner, ok := gitLoader.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		remote.pin = pinner.PinCheckout
 	}
-	loader := checkoutCopyLoader{next: remote, modulesDir: r.modulesDir, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
+	loader := checkoutCopyLoader{next: remote, run: r, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
 
 	var result *resolver.ResolutionResult
 	var err error
@@ -239,9 +330,76 @@ func packageInstalled(moduleDir string) bool {
 }
 
 func (r *updateDryRun) copyDiffers(moduleDir string) bool {
-	before, errBefore := lockfile.ComputePackageHash(filepath.Join("apm_modules", filepath.FromSlash(moduleDir)))
-	after, errAfter := lockfile.ComputePackageHash(filepath.Join(r.modulesDir, filepath.FromSlash(moduleDir)))
-	return errBefore != nil || errAfter != nil || before != after || !packageInstalled(moduleDir)
+	if r.reused[moduleDir] {
+		return false
+	}
+	sub := filepath.FromSlash(moduleDir)
+	return treesDiffer(filepath.Join("apm_modules", sub), filepath.Join(r.modulesDir, sub), r.clones[moduleDir])
+}
+
+func treesDiffer(a, b string, skipRootGit bool) bool {
+	inA, errA := treeEntries(a, skipRootGit)
+	inB, errB := treeEntries(b, skipRootGit)
+	if errA != nil || errB != nil || len(inA) != len(inB) {
+		return true
+	}
+	for rel, entry := range inA {
+		other, ok := inB[rel]
+		if !ok || !sameEntryMode(entry, other) {
+			return true
+		}
+		switch pathA, pathB := filepath.Join(a, rel), filepath.Join(b, rel); {
+		case entry.Type()&fs.ModeSymlink != 0:
+			toA, errA := os.Readlink(pathA)
+			toB, errB := os.Readlink(pathB)
+			if errA != nil || errB != nil || toA != toB {
+				return true
+			}
+		case entry.Type().IsRegular() && !sameBytes(pathA, pathB):
+			return true
+		}
+	}
+	return false
+}
+
+func treeEntries(root string, skipRootGit bool) (map[string]fs.DirEntry, error) {
+	entries := map[string]fs.DirEntry{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if skipRootGit && rel == ".git" {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		entries[rel] = d
+		return nil
+	})
+	return entries, err
+}
+
+func sameEntryMode(a, b fs.DirEntry) bool {
+	infoA, errA := a.Info()
+	infoB, errB := b.Info()
+	return errA == nil && errB == nil && infoA.Mode() == infoB.Mode()
+}
+
+func sameMode(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && infoA.Mode() == infoB.Mode()
+}
+
+func sameBytes(a, b string) bool {
+	dataA, errA := os.ReadFile(a)
+	dataB, errB := os.ReadFile(b)
+	return errA == nil && errB == nil && bytes.Equal(dataA, dataB)
 }
 
 func contentChanged(oldLock *lockfile.Lockfile, targets []string, bucket deploy.DeployBucket, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) bool {
@@ -302,14 +460,19 @@ func (r *updateDryRun) copyDeployed() {
 		if data, err := os.ReadFile(src); err == nil {
 			_ = os.MkdirAll(filepath.Dir(dst), 0o755)
 			_ = os.WriteFile(dst, data, 0o600)
+			_ = os.Chmod(dst, info.Mode().Perm())
 		}
 	}
 }
 
 func (r *updateDryRun) rewritten(refused map[string]bool) ([]string, error) {
+	refusedSkills := map[string]bool{}
+	for f := range refused {
+		refusedSkills[deploy.SkillDirOf(f)] = true
+	}
 	var paths []string
 	err := filepath.WalkDir(r.root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(r.root, p)
@@ -317,15 +480,18 @@ func (r *updateDryRun) rewritten(refused map[string]bool) ([]string, error) {
 			return err
 		}
 		f := filepath.ToSlash(rel)
-		if refused[f] {
-			return nil
-		}
-		want, err := lockfile.HashDeployedFile(p)
-		if err != nil {
-			return err
-		}
 		skill := deploy.SkillDirOf(f)
-		if got, err := lockfile.HashDeployedFile(rel); err == nil && got == want && !isSymlink(skill) {
+		switch {
+		case d.IsDir():
+			if skill == "" || refusedSkills[skill] {
+				return nil
+			}
+			if info, err := os.Stat(rel); err == nil && info.IsDir() {
+				return nil
+			}
+		case refused[f]:
+			return nil
+		case sameBytes(p, rel) && sameMode(p, rel) && !isSymlink(skill) && (skill == "" || !isSymlink(f)):
 			return nil
 		}
 		if skill != "" {
@@ -385,37 +551,86 @@ func refuseLinkedPaths(deployed *deploy.DeployResult) error {
 }
 
 type checkoutCopyLoader struct {
-	next       resolver.PackageLoader
-	modulesDir string
-	cleared    []string
+	next    remoteChangeLoader
+	run     *updateDryRun
+	cleared []string
 }
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && resolvedRef != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" && !slices.Contains(l.cleared, dir) {
-		if err := l.copyCheckout(dir, ref.Alias); err != nil {
-			return nil, err
+	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" {
+		l.run.clones[dir] = true
+		if l.next.pin != nil && !l.next.changed(ref) && !slices.Contains(l.cleared, dir) {
+			if err := l.keepCheckout(ref, dir, resolvedRef); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return l.next.LoadPackage(ref, resolvedRef)
 }
 
-func (l checkoutCopyLoader) copyCheckout(dir, alias string) error {
+func (l checkoutCopyLoader) keepCheckout(ref *manifest.DependencyReference, dir, resolvedRef string) error {
 	src := filepath.Join("apm_modules", filepath.FromSlash(dir))
-	if err := archive.CheckPackageDir("apm_modules", src, alias); err != nil {
+	if err := archive.CheckPackageDir("apm_modules", src, ref.Alias); err != nil {
 		return err
 	}
-	dst := filepath.Join(l.modulesDir, filepath.FromSlash(dir))
-	if _, err := os.Stat(dst); err == nil {
+	dst := filepath.Join(l.run.modulesDir, filepath.FromSlash(dir))
+	if _, err := os.Lstat(dst); err == nil {
 		return nil
 	}
-	if info, err := os.Stat(filepath.Join(src, ".git")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(src); err != nil || !info.IsDir() || !gitops.Reusable(src, ref, resolvedRef, gitops.Pin{}) {
 		return nil
 	}
-	if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
-		return os.RemoveAll(dst)
+	if err := copyCheckout(src, dst); err != nil {
+		return fmt.Errorf("copy %s: %w", src, err)
 	}
+	l.run.reused[dir] = true
+	l.next.pin(dir, gitops.Pin{Keep: true})
 	return nil
+}
+
+func copyCheckout(src, dst string) error {
+	from, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
+	if from, err = filepath.Abs(from); err != nil {
+		return err
+	}
+	return filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, p)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(to, 0o755)
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			if inside, err := filepath.Rel(from, target); filepath.IsAbs(target) && err == nil && filepath.IsLocal(inside) {
+				target = filepath.Join(dst, inside)
+			}
+			return projector.RecreateLink(p, to, target)
+		case !d.Type().IsRegular():
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, data, info.Mode().Perm()|0o200)
+	})
 }
 
 func projectPathsError(err error, scratch string) error {

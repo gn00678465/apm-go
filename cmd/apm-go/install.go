@@ -155,7 +155,7 @@ func newInstallCmd(gd globalDeps) *cobra.Command {
 			}
 
 			deps := &installDeps{
-				tags:               &gitops.RealTagLister{},
+				tags:               newTagLister(),
 				loader:             newGitPackageLoader("apm_modules"),
 				maxEntries:         maxEntries,
 				maxArchiveBytes:    maxArchiveBytes,
@@ -3598,11 +3598,19 @@ type remoteChangeLoader struct {
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	if l.pin != nil && l.lock != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" {
-		if locked := l.lock.FindByKey(deploy.DepRefKey(ref)); locked != nil && !resolver.SameRemote(ref, locked) {
+		if l.changed(ref) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
 		}
 	}
 	return l.next.LoadPackage(ref, resolvedRef)
+}
+
+func (l remoteChangeLoader) changed(ref *manifest.DependencyReference) bool {
+	if l.lock == nil {
+		return false
+	}
+	locked := l.lock.FindByKey(deploy.DepRefKey(ref))
+	return locked != nil && ref.ArtifactoryPrefix == "" && !resolver.SameRemote(ref, locked)
 }
 
 // lockedRegistryResolution gives the registry loader the resolution the lock
@@ -3648,6 +3656,8 @@ func resolvingName(ref *manifest.DependencyReference) string {
 	}
 	return ref.RepoURL
 }
+
+var newTagLister = func() resolver.TagLister { return &gitops.RealTagLister{} }
 
 // newGitPackageLoader is the loader install and update fetch packages into
 // modulesDir with. Tests replace it to clone a git dependency from a path
