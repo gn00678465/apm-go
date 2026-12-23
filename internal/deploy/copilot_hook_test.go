@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -112,4 +114,60 @@ func TestRun_SharedCopilotHookIsNeverAdopted(t *testing.T) {
 	if len(deployed) != 2 || !deployed["same"] || deployed["diff"] {
 		t.Errorf("deployed %v, want same alone", deployed)
 	}
+}
+
+func symlink(t *testing.T, link, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("this account cannot make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func checkCopilotHookStaysInside(t *testing.T, link func(t *testing.T, link, target string), linkRel, targetRel string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(root, "project")
+	mkFile(t, filepath.Join(project, "apm_modules", "acme", "a"), ".apm/hooks/h.json", `{"hooks": {}}`)
+	mkFile(t, filepath.Join(root, "outside"), "a-h.json", "the user's file\n")
+	link(t, filepath.Join(project, filepath.FromSlash(linkRel)), filepath.Join(root, filepath.FromSlash(targetRel)))
+	before := deployTree(t, filepath.Join(root, "outside"))
+
+	m, resolved := depManifest("acme/a")
+	result, err := Run([]string{"copilot"}, project, m, resolved, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := deployTree(t, filepath.Join(root, "outside")); !reflect.DeepEqual(got, before) {
+		t.Errorf("outside changed: %v, want %v", got, before)
+	}
+	if d := result.PerDep["acme/a"]; d != nil && len(d.Files) != 0 {
+		t.Errorf("recorded %v, want nothing", d.Files)
+	}
+	if !result.FailedBuckets["acme/a"] {
+		t.Errorf("failed buckets %v, want acme/a", result.FailedBuckets)
+	}
+	if len(result.Diags) != 1 || !strings.HasPrefix(result.Diags[0], "deploy h to copilot failed: ") {
+		t.Errorf("diagnostics %q, want the failed hook alone", result.Diags)
+	}
+}
+
+func TestRun_CopilotHookIsNotWrittenThroughASymlink(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		checkCopilotHookStaysInside(t, symlink, ".github/hooks", "outside")
+	})
+	t.Run("file", func(t *testing.T) {
+		checkCopilotHookStaysInside(t, symlink, ".github/hooks/a-h.json", "outside/a-h.json")
+	})
+	t.Run("dangling file", func(t *testing.T) {
+		checkCopilotHookStaysInside(t, symlink, ".github/hooks/a-h.json", "outside/new.json")
+	})
 }
