@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/deploy"
 )
 
 const brokenCodexConfig = "[mcp_servers\n"
@@ -53,6 +55,27 @@ func (p *dryRunProject) lockRecordsTheAgentsOnDisk() {
 	}
 }
 
+func (p *dryRunProject) lockRecordsTheServersOnDisk() {
+	p.t.Helper()
+	lock := p.file("apm.lock.yaml")
+	for _, want := range []string{
+		"mcp_servers:\n- foo-mcp\n- new-mcp\n",
+		"  foo-mcp:\n    name: foo-mcp\n",
+		"  new-mcp:\n    name: new-mcp\n",
+		"mcp_target_servers:\n  claude:\n  - foo-mcp\n  - new-mcp\n  codex:\n  - foo-mcp\n",
+	} {
+		if !strings.Contains(lock, want) {
+			p.t.Errorf("the lock does not have\n%s\n%s", want, lock)
+		}
+	}
+	if config := p.file(".mcp.json"); !strings.Contains(config, `"new-mcp"`) {
+		p.t.Errorf(".mcp.json has no new-mcp:\n%s", config)
+	}
+	if strings.Contains(lock, "  codex:\n  - foo-mcp\n  - new-mcp\n") {
+		p.t.Errorf("the lock records new-mcp for codex, whose file was not written:\n%s", lock)
+	}
+}
+
 func TestStaleMCPCleanupFailure_LockRecordsWhatWasDeployed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -82,9 +105,7 @@ func TestStaleMCPCleanupFailure_LockRecordsWhatWasDeployed(t *testing.T) {
 				t.Errorf("apm.yml was changed or reported as changed:\n%s", res.stdout)
 			}
 			p.lockRecordsTheAgentsOnDisk()
-			if lock := p.file("apm.lock.yaml"); !strings.Contains(lock, "mcp_servers:\n- foo-mcp\n") || strings.Contains(lock, "new-mcp") {
-				t.Errorf("the lock is to keep the MCP record it had:\n%s", lock)
-			}
+			p.lockRecordsTheServersOnDisk()
 
 			p.write(map[string]string{".codex/config.toml": config})
 			if res := p.run(tc.args...); res.code != 0 {
@@ -151,7 +172,7 @@ func TestUpdateDryRun_StaleMCPCleanupFailure(t *testing.T) {
 			real := p.run("update")
 			last := func(s string) string {
 				lines := strings.Split(strings.TrimSpace(s), "\n")
-				return " " + strings.ReplaceAll(strings.TrimSpace(lines[len(lines)-1]), "existing "+p.dir+string(filepath.Separator), "existing ")
+				return " " + strings.TrimSpace(lines[len(lines)-1])
 			}
 			if dry.code != 1 || real.code != 1 || last(dry.stdout) != last(real.stdout) || !strings.HasPrefix(last(real.stdout), tc.says) {
 				t.Errorf("update --dry-run: exit %d\n%s\nupdate: exit %d\n%s", dry.code, dry.text(), real.code, real.text())
@@ -239,5 +260,29 @@ func TestInstallFrozen_WritesNoProjectFile(t *testing.T) {
 	}
 	if got := treeSnapshot(t, "."); !mapsEqual(got, want) {
 		t.Errorf("after the frozen install:\n%v\nwant:\n%v", got, want)
+	}
+}
+
+type unreadableConfigTarget struct {
+	deploy.TargetAdapter
+	deploy.MCPTarget
+}
+
+func (a unreadableConfigTarget) WriteMCP(prims []deploy.Primitive, root string) ([]string, []string, []string, error) {
+	_, written, diags, err := a.MCPTarget.WriteMCP(prims, root)
+	return []string{"gone.json"}, written, diags, err
+}
+
+func TestInstall_ServerWrittenBeforeTheFailureIsRecorded(t *testing.T) {
+	summaryProject(t, map[string]string{"apm.yml": staleMCPManifest("claude, codex", "foo-mcp")})
+	claude := deploy.Adapters["claude"]
+	deploy.Adapters["claude"] = unreadableConfigTarget{claude, claude.(deploy.MCPTarget)}
+	t.Cleanup(func() { deploy.Adapters["claude"] = claude })
+	stdout, _, code := runCompileCLI(t, "install")
+	if code != 1 || !strings.Contains(stdout, "hash mcp file gone.json") {
+		t.Fatalf("exit %d, want 1\n%s", code, stdout)
+	}
+	if lock := readTestFile(t, "apm.lock.yaml"); !strings.Contains(lock, "mcp_target_servers:\n  claude:\n  - foo-mcp\n  codex:\n  - foo-mcp\n") {
+		t.Errorf("both config files have the server, and the lock is to record it for both:\n%s", lock)
 	}
 }

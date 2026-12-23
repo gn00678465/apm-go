@@ -174,18 +174,40 @@ func recordMCPState(lock *lockfile.Lockfile, declared map[string]*manifest.MCPDe
 
 func keepMCPState(lock, old *lockfile.Lockfile) {
 	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
+	addMCPState(lock, old)
+}
+
+func addMCPState(lock, old *lockfile.Lockfile) {
 	if old == nil {
 		return
 	}
-	lock.MCPServers = slices.Clone(old.MCPServers)
-	lock.MCPConfigs = maps.Clone(old.MCPConfigs)
-	if old.MCPTargetServers != nil {
-		lock.MCPTargetServers = make(map[string][]string, len(old.MCPTargetServers))
-		for t, servers := range old.MCPTargetServers {
-			lock.MCPTargetServers[t] = slices.Clone(servers)
+	written := stringSet(lock.MCPServers)
+	for _, server := range old.MCPServers {
+		if !written[server] {
+			lock.MCPServers = append(lock.MCPServers, server)
 		}
 	}
-	lock.MCPConfigProvenance = maps.Clone(old.MCPConfigProvenance)
+	sort.Strings(lock.MCPServers)
+	lock.MCPConfigs = withOldServers(lock.MCPConfigs, old.MCPConfigs, written)
+	lock.MCPConfigProvenance = withOldServers(lock.MCPConfigProvenance, old.MCPConfigProvenance, written)
+	if old.MCPTargetServers != nil && lock.MCPTargetServers == nil {
+		lock.MCPTargetServers = make(map[string][]string, len(old.MCPTargetServers))
+	}
+	for target, servers := range old.MCPTargetServers {
+		lock.MCPTargetServers[target] = sortedStringSet(stringSet(slices.Concat(lock.MCPTargetServers[target], servers)))
+	}
+}
+
+func withOldServers[V any](records, old map[string]V, written map[string]bool) map[string]V {
+	if old != nil && records == nil {
+		records = make(map[string]V, len(old))
+	}
+	for server, record := range old {
+		if !written[server] {
+			records[server] = record
+		}
+	}
+	return records
 }
 
 // mcpAdapterLine is the line an Oracle MCP adapter prints once it has

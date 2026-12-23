@@ -199,3 +199,33 @@ func TestUninstall_ManifestFailureNamesACommandThatFinishes(t *testing.T) {
 		})
 	}
 }
+
+func TestUninstall_SharedLocalSlot_FailureWithoutModulesLeavesNone(t *testing.T) {
+	for _, step := range []string{"deployed files", "apm.lock.yaml", ""} {
+		t.Run("stops at "+step, func(t *testing.T) {
+			proj := sharedLocalProject(t, false)
+			if err := os.RemoveAll(filepath.Join(proj, "apm_modules")); err != nil {
+				t.Fatal(err)
+			}
+			_, heal := failProjectWriteAt(t, step)
+			stdout, _, code := runCompileCLI(t, "uninstall", "./a/dep")
+			if step == "" {
+				if code != 0 || readTestFile(t, "apm_modules/_local/dep/.apm/skills/sb/SKILL.md") != sharedSkillB {
+					t.Fatalf("exit %d, want 0 and the package that stays in apm_modules\n%s", code, stdout)
+				}
+				return
+			}
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\n%s", code, stdout)
+			}
+			if _, err := os.Lstat("apm_modules"); !os.IsNotExist(err) {
+				t.Errorf("the failed uninstall left apm_modules/, which was not there: %v", treeSnapshot(t, "apm_modules"))
+			}
+			heal()
+			mustRunCLI(t, "uninstall", "./a/dep")
+			if got := readTestFile(t, "apm_modules/_local/dep/.apm/skills/sb/SKILL.md"); got != sharedSkillB {
+				t.Errorf("the package that stays has %q", got)
+			}
+		})
+	}
+}

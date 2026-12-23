@@ -445,3 +445,47 @@ func TestUpdateDryRun_AgreesWithUpdateOnOldLocks(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateDryRun_FailureNamesThePathsUpdateNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		says  func(p *dryRunProject) string
+	}{
+		{"MCP config that is not valid", map[string]string{".codex/config.toml": brokenCodexConfig},
+			func(*dryRunProject) string {
+				return "existing " + filepath.Join(".codex", "config.toml") + " is not valid"
+			}},
+		{"plugin component that is not there", map[string]string{"dep/plugin.json": "{\"name\": \"dep\", \"agents\": [\"./nope\"]}\n"},
+			func(p *dryRunProject) string {
+				return "in plugin root '" + filepath.Join(p.dir, "apm_modules", "_local", "dep") + "'"
+			}},
+		{"package with an apm.yml that is not valid", map[string]string{"dep/apm.yml": "name: [\n"},
+			func(*dryRunProject) string { return "_local/dep" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := newDryRunProject(t, map[string]string{
+				"apm.yml":     staleMCPManifest("claude, codex", "foo-mcp") + "  apm:\n  - ./dep\n",
+				"dep/apm.yml": "name: dep\nversion: 1.0.0\n",
+			})
+			p.install()
+			p.write(map[string]string{"apm.yml": staleMCPManifest("claude, codex", "new-mcp") + "  apm:\n  - ./dep\n"})
+			p.write(tc.files)
+			reason := func(args ...string) string {
+				res := p.run(args...)
+				if res.code != 1 {
+					t.Fatalf("%v: exit %d, want 1\n%s", args, res.code, res.text())
+				}
+				lines := strings.Split(strings.TrimSpace(res.stdout), "\n")
+				return strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "x "), "update --dry-run: ")
+			}
+			dry := reason("update", "--dry-run")
+			real := strings.TrimPrefix(reason("update"), "update: ")
+			if dry != real || !strings.Contains(real, tc.says(p)) {
+				t.Errorf("update --dry-run: %s\nupdate:           %s\nwant both with %s", dry, real, tc.says(p))
+			}
+		})
+	}
+}

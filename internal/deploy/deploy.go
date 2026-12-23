@@ -893,6 +893,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			for _, f := range files {
+				for _, name := range written {
+					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
+						Server: name,
+						Source: mcpSourceByName[name],
+						File:   f,
+						Target: target,
+					})
+				}
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
 				if err != nil {
 					result.unfinished(fmt.Errorf("hash mcp file %s: %w", f, err))
@@ -902,14 +910,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					result.MCPFiles = map[string]string{}
 				}
 				result.MCPFiles[f] = hash
-				for _, name := range written {
-					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
-						Server: name,
-						Source: mcpSourceByName[name],
-						File:   f,
-						Target: target,
-					})
-				}
 			}
 		}
 	}

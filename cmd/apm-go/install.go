@@ -920,9 +920,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		printHeldLines(heldLines)
 		result = &resolver.ResolutionResult{}
 	} else {
-		// No target ends the install before any package is fetched or copied:
-		// Oracle 0.33.0 prints no Resolving line, leaves no apm_modules/ and
-		// refuses before a package that cannot be fetched fails.
 		if len(targets) == 0 {
 			printHeldLines(heldLines)
 			for _, d := range targetDiags {
@@ -1048,7 +1045,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), force: deps.force, virtualBranch: virtualBranchOf(regLoader)})
+			fetched: fetchedKeys(fetched), force: deps.force, virtualBranch: virtualBranchOf(regLoader)}, nil)
 }
 
 // printFrozenVerifiedDeps lists every dependency a successful --frozen
@@ -1928,7 +1925,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun, modules *replacedModules) error {
 	detectRoot := "."
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -2114,7 +2111,10 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if unfinished != nil {
-			keepMCPState(newLock, existingLock)
+			if len(deployResult.MCPProvenance) > 0 {
+				recordDeployedMCP(newLock, m, deployResult)
+			}
+			addMCPState(newLock, existingLock)
 		} else if len(deployResult.MCPProvenance) > 0 {
 			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
 			declaredMCP := manifestMCPByName(m)
@@ -2212,7 +2212,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 		if mcpFailure == nil && unfinished == nil {
 			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
-				keepMCPState(newLock, existingLock)
+				addMCPState(newLock, existingLock)
 				unfinished = err
 			}
 		}
@@ -2244,6 +2244,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 	failure := cmp.Or(mcpFailure, unfinished)
 	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) {
+		modules.commit()
 		if failure != nil {
 			return failure
 		}
@@ -2264,6 +2265,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	if err := writeLockfileBytes(outBytes); err != nil {
 		return err
 	}
+	modules.commit()
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
@@ -3492,9 +3494,14 @@ type remoteChangeLoader struct {
 	scope *updateScope
 	tags  *tagCommits
 	pin   func(dir string, pin gitops.Pin)
+
+	modules *replacedModules
 }
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if dir := deploy.DepRefDir(ref); dir != "" {
+		l.modules.noteAbsent(filepath.Join("apm_modules", filepath.FromSlash(dir)))
+	}
 	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
 		var locked *lockfile.LockedDep
 		if l.lock != nil {

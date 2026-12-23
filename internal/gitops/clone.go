@@ -26,6 +26,18 @@ type RealPackageLoader struct {
 	virtualBranches map[string]string
 	pins            map[string]Pin
 	latest          map[string]string
+	replace         func(dir string) error
+}
+
+func (r *RealPackageLoader) ReplaceWith(replace func(dir string) error) {
+	r.replace = replace
+}
+
+func (r *RealPackageLoader) clear(dir string) error {
+	if r.replace != nil {
+		return r.replace(dir)
+	}
+	return os.RemoveAll(dir)
 }
 
 type Pin struct {
@@ -121,7 +133,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		// Stale/mismatched checkout (req-lk-007): skipping the clone here
 		// would silently keep wrong content forever, changing the
 		// observable post-install result versus a fresh install.
-		if err := os.RemoveAll(installDir); err != nil {
+		if err := r.clear(installDir); err != nil {
 			return nil, fmt.Errorf("remove stale checkout %s: %w", installDir, err)
 		}
 	}
@@ -569,7 +581,7 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 	// Replace any stale prior materialization so the result matches a fresh
 	// copy of the current source (parity with the stale-checkout repair on the
 	// git path).
-	if err := os.RemoveAll(installDir); err != nil {
+	if err := r.clear(installDir); err != nil {
 		return nil, fmt.Errorf("remove stale local copy %s: %w", installDir, err)
 	}
 	created := absentDirs(filepath.Dir(installDir))

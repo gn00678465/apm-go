@@ -182,7 +182,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if out.mcpFailure == nil {
 			if err := removeStaleMCPServers(".", r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
 				out.mcpFailure = err
-				keepMCPState(newLock, r.existingLock)
+				addMCPState(newLock, r.existingLock)
 			}
 		}
 		if out.rewritten, err = r.rewritten(refused); err != nil {
@@ -429,14 +429,25 @@ func projectPathsError(err error, scratch string) error {
 		return err
 	}
 	text := err.Error()
-	for _, spell := range []func(string) string{
-		func(p string) string { return p },
-		filepath.ToSlash,
-		func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
-	} {
-		text = strings.ReplaceAll(text, spell(filepath.Join(scratch, "project")), spell(project))
-		text = strings.ReplaceAll(text, spell(scratch), spell(project))
+	replace := func(scratch, project string) {
+		for _, spell := range []func(string) string{
+			func(p string) string { return p },
+			filepath.ToSlash,
+			func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
+		} {
+			for _, dir := range []string{filepath.Join(scratch, "project"), scratch} {
+				text = strings.ReplaceAll(text, "'"+spell(dir), "'"+spell(project))
+				text = strings.ReplaceAll(text, spell(dir+string(filepath.Separator)), "")
+				text = strings.ReplaceAll(text, spell(dir), spell(project))
+			}
+		}
 	}
+	realScratch, scratchErr := archive.RealPath(scratch)
+	realProject, projectErr := archive.RealPath(project)
+	if scratchErr == nil && projectErr == nil {
+		replace(realScratch, realProject)
+	}
+	replace(scratch, project)
 	if text == err.Error() {
 		return err
 	}

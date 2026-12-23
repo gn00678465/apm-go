@@ -216,6 +216,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return runUpdateDryRun(m, existingLock, deps, pkg, resolverCfg)
 	}
 
+	modules := &replacedModules{}
+	defer modules.rollback()
+
 	// Composite loader: registry-sourced deps go through the HTTP consumer,
 	// everything else via git (mirrors runInstall).
 	regLoader := &registry.Loader{
@@ -225,6 +228,10 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		Next:            deps.loader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
+		Replace:         modules.replace,
+	}
+	if replacer, ok := deps.loader.(interface{ ReplaceWith(func(string) error) }); ok {
+		replacer.ReplaceWith(modules.replace)
 	}
 
 	// req-lk-010: force a from-scratch download for the update's scope, even
@@ -246,18 +253,17 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		if err := archive.CheckWithin("apm_modules", installDir); err != nil {
 			return fmt.Errorf("refusing to clear %q: %w", key, err)
 		}
-		if err := os.RemoveAll(installDir); err != nil {
+		if err := modules.replace(installDir); err != nil {
 			return fmt.Errorf("clear %s before update: %w", key, err)
 		}
 	}
 
 	insecure := updateInsecureLoader(m, regLoader)
 	tags := newTagCommits(deps.tags)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags}
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags, modules: modules}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
-	newLocalCopies := absentLocalCopies(m)
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
@@ -265,11 +271,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		result, err = resolver.PlanScopedUpdate(m, oldLock, tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
-		removeNewLocalCopies(newLocalCopies)
 		return fmt.Errorf("update: %w", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
-		removeNewLocalCopies(newLocalCopies)
 		return err
 	}
 
@@ -304,7 +308,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget(false)
 	}
 
-	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)
+	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone
