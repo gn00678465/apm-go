@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
@@ -14,6 +15,7 @@ var (
 
 func RememberArguments(args ...string) (restore func()) {
 	prev := argumentCredentials
+	all := slices.Clone(prev)
 	for _, arg := range args {
 		_, value, _ := strings.Cut(arg, "=")
 		candidates := []string{arg, value}
@@ -22,10 +24,12 @@ func RememberArguments(args ...string) (restore func()) {
 		}
 		for _, one := range candidates {
 			if credentials := credentialsOf(one); credentials != "" {
-				argumentCredentials = append(argumentCredentials, credentials)
+				all = append(all, credentials)
 			}
 		}
 	}
+	slices.SortFunc(all, func(a, b string) int { return len(b) - len(a) })
+	argumentCredentials = all
 	return func() { argumentCredentials = prev }
 }
 
