@@ -288,6 +288,7 @@ var contractScenarios = map[string]contractScenario{
 	"added/pack-json-failure":                {argv: args("pack", "--json"), setup: file("p/apm.yml", "name: [\n"), cd: "p"},
 	"added/pack-json-refused-format":         {argv: args("pack", "--format", "agent-plugin", "--dry-run", "--json"), setup: licensedPlugin, cd: "plug"},
 	"added/pack-json-usage":                  {argv: args("pack", "--json", "-m", "nope"), setup: author, cd: "author"},
+	"added/pack-target-flag":                 {argv: args("pack", "--target", "claude"), setup: licensedPlugin, cd: "plug"},
 	"added/global-list-json-failure":         {argv: args("global", "list", "--json"), setup: brokenGlobalState},
 	"added/global-doctor-json-failure":       {argv: args("global", "doctor", "--json"), setup: brokenGlobalState},
 	"added/global-group-list-json-failure":   {argv: args("global", "group", "list", "--json"), setup: brokenGlobalState},

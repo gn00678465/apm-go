@@ -53,7 +53,6 @@ func packCmd() *cobra.Command {
 		format            string
 		claudePlugin      bool
 		output            string
-		target            string
 		archiveFlag       bool
 		archiveFormat     string
 		checkVersions     bool
@@ -180,7 +179,6 @@ Exit codes:
 				verbose:                verbose,
 				bundleFormat:           bundleFormatLockValue(bf),
 				output:                 output,
-				target:                 target,
 				archive:                archiveFlag,
 				archiveFormat:          archiveFormat,
 				showZipMigrationNotice: showZipMigrationNotice,
@@ -222,21 +220,6 @@ Exit codes:
 	// help_semantic's DefaultIfShown comparison. runBundleProducer applies
 	// the "./build" fallback itself when output == "".
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Bundle output directory (default: ./build).")
-	// Ticket 17 phase 1: exact Oracle help text (commands/pack.py:177-183).
-	// Wired through to bundle.ProduceOptions.Target (embedded in the
-	// bundle's apm.lock.yaml as pack.target, internal/pack/bundle/
-	// lockfile_pack.go's NewPackMetadata) only when explicitly given --
-	// apm-go does not replicate the Oracle's detect_target()-based
-	// auto-fill when --target is absent (commands/pack.py:361-368, a real,
-	// separate auto-detection feature, not "wire an existing value through
-	// a flag"); the absent-flag default stays "all", unchanged from before
-	// this ticket. Also not replicated: TargetParamType's comma-separated
-	// multi-value parsing and "copilot"->"vscode" alias resolution
-	// (target_detection.py:744-765) -- apm-go stores whatever single string
-	// is given, verbatim. Both simplifications are deliberately out of this
-	// phase's "no new logic" scope; the Oracle's own deprecation warning
-	// (pack.py:370-374) is likewise not reproduced here.
-	cmd.Flags().StringVarP(&target, "target", "t", "", "[Deprecated] Target platform filter. Bundles are now target-agnostic; the consumer's project decides where files land at install time. Value is recorded in pack.target as informational metadata only and is ignored by 'apm-go install'. The flag will be removed in a future release.")
 	// Ticket 17 phase 2: exact Oracle help text (commands/pack.py:184-194).
 	// --archive itself needs no default annotation: Click never shows one
 	// for an is_flag=True option with default=False (verified live), and
@@ -245,19 +228,6 @@ Exit codes:
 	cmd.Flags().BoolVar(&archiveFlag, "archive", false,
 		"Produce a .zip archive instead of a directory (previous default: .tar.gz; "+
 			"use --archive-format tar.gz for legacy CI pipelines).")
-	// Exact Oracle help text (commands/pack.py:195-205), including Click's
-	// own show_default=True auto-suffix ("  [default: zip]", note two
-	// leading spaces -- confirmed via direct Click introspection, since a
-	// terminal-width-wrapped --help capture alone hid it). Same "empty
-	// pflag default + baked-in literal text" pattern as --output/--target
-	// (ticket 17 phase 1): the Cobra/pflag default is deliberately "", not
-	// "zip", so pflag's own `(default "X")` auto-annotation (parens+quotes,
-	// a format that would never match Click's own) never fires; bundle.
-	// Produce's effectiveArchiveFormat applies the real "zip" default in
-	// code. --archive-format is a case-SENSITIVE Choice on the Oracle side
-	// (no case_sensitive=False, unlike --format) -- validated separately in
-	// RunE via validateArchiveFormatChoice, not coerceBundleFormat (which
-	// normalizes case/aliases, wrong for this flag).
 	cmd.Flags().Var(bundleFormatChoiceValue{&archiveFormat, archiveFormatChoices}, "archive-format",
 		"Archive format when --archive is set. 'zip' (default) is Claude Code and "+
 			"plugin-host compatible and matches apm publish output. 'tar.gz' is "+
@@ -363,8 +333,6 @@ type packOptions struct {
 	// output is --output/-o's raw value ("" when not given, meaning
 	// runBundleProducer's own "./build" default applies -- ticket 17).
 	output string
-	// target is --target/-t's raw value ("" when not given -- ticket 17).
-	target string
 	// archive/archiveFormat mirror --archive/--archive-format (ticket 17
 	// phase 2); archiveFormat is "" when --archive-format was not given
 	// (bundle.Produce's effectiveArchiveFormat applies the "zip" default).
@@ -755,7 +723,6 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		OutputDir:                     outputDir,
 		PkgName:                       m.Name,
 		PkgVersion:                    pkgVersion,
-		Target:                        opts.target,
 		Force:                         opts.force,
 		DryRun:                        opts.dryRun,
 		HasLocalDep:                   hasLocalDep,

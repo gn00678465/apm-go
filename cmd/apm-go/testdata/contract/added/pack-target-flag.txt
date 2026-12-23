@@ -1,0 +1,15 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+basis: P32 第 8 節：移除 pack --target 和 -t
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go pack [flags]
+Try 'apm-go pack --help' for help.
+
+Error: unknown flag: --target
+-- tree --
+home/
+tmp/
+work/plug/apm.yml bbd41fec6bf84240
+work/plug/plugin.json 26b859ac9fffcc52

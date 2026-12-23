@@ -51,7 +51,7 @@ func packRevParse(t *testing.T, dir, ref string) string {
 
 func TestPackCmd_FlagsWired(t *testing.T) {
 	cmd := packCmd()
-	for _, name := range []string{"offline", "include-prerelease", "dry-run", "marketplace", "marketplace-path", "output", "target", "archive", "archive-format", "legacy-skill-paths", "check-versions", "check-clean"} {
+	for _, name := range []string{"offline", "include-prerelease", "dry-run", "marketplace", "marketplace-path", "output", "archive", "archive-format", "legacy-skill-paths", "check-versions", "check-clean"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("pack is missing --%s", name)
 		}
@@ -65,8 +65,8 @@ func TestPackCmd_FlagsWired(t *testing.T) {
 	if cmd.Flags().ShorthandLookup("o") == nil {
 		t.Error("pack is missing the -o shorthand for --output")
 	}
-	if cmd.Flags().ShorthandLookup("t") == nil {
-		t.Error("pack is missing the -t shorthand for --target")
+	if cmd.Flags().Lookup("target") != nil || cmd.Flags().ShorthandLookup("t") != nil {
+		t.Error("pack still has --target or -t")
 	}
 }
 
@@ -310,44 +310,7 @@ func TestPackCmd_OutputFlag_RejectsPathEscapingProjectRoot(t *testing.T) {
 	}
 }
 
-// ── --target/-t (ticket 17 phase 1) ─────────────────────────────────────
-
-// TestPackCmd_TargetFlag_RecordsInEmbeddedLockfile proves --target/-t is
-// wired through to the embedded apm.lock.yaml's pack.target metadata field
-// (internal/pack/bundle/lockfile_pack.go's NewPackMetadata) -- a real
-// apm.lock.yaml must already exist on disk for embedPackLockfile to run at
-// all (bundle/producer.go:220's `if opts.Lockfile != nil` guard).
-func TestPackCmd_TargetFlag_RecordsInEmbeddedLockfile(t *testing.T) {
-	dir := chdirTemp(t)
-	if err := os.MkdirAll(filepath.Join(dir, ".apm", "agents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".apm", "agents", "foo.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writePackApmYML(t, "name: demo\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/tool\n")
-	if err := os.WriteFile(filepath.Join(dir, "apm.lock.yaml"), []byte("lockfile_version: \"1\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := runPackCmd(t, "--target", "claude")
-	if err != nil {
-		t.Fatalf("pack --target returned error: %v (output: %s)", err, out)
-	}
-	data, rerr := os.ReadFile(filepath.Join(dir, "build", "demo-1.0.0", "apm.lock.yaml"))
-	if rerr != nil {
-		t.Fatalf("expected an embedded apm.lock.yaml: %v", rerr)
-	}
-	if !strings.Contains(string(data), "target: claude") {
-		t.Errorf("embedded apm.lock.yaml = %q, want pack.target: claude", string(data))
-	}
-}
-
-// TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven locks the pre-ticket-17
-// default: omitting --target must keep recording pack.target: all,
-// unchanged -- apm-go does not replicate the Oracle's detect_target()
-// auto-fill (commands/pack.py:361-368) when --target is absent.
-func TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven(t *testing.T) {
+func TestPackCmd_BundleLockTargetIsAll(t *testing.T) {
 	dir := chdirTemp(t)
 	if err := os.MkdirAll(filepath.Join(dir, ".apm", "agents"), 0o755); err != nil {
 		t.Fatal(err)
@@ -369,7 +332,7 @@ func TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven(t *testing.T) {
 		t.Fatalf("expected an embedded apm.lock.yaml: %v", rerr)
 	}
 	if !strings.Contains(string(data), "target: all") {
-		t.Errorf("embedded apm.lock.yaml = %q, want the unchanged default pack.target: all", string(data))
+		t.Errorf("embedded apm.lock.yaml = %q, want pack.target: all", string(data))
 	}
 }
 
