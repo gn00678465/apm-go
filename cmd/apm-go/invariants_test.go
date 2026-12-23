@@ -197,11 +197,7 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 			return os.Remove(filepath.Join(project, "pkg", "apm.yml"))
 		},
 	}
-	commands := map[string][]string{"install": {"install"}, "update": {"update"}, "frozen install": {"install", "--frozen"}}
-	leftover := map[string]*knownIssue{
-		"update":         {id: "P04", issue: 222, got: "exit 1, _local: ok old"},
-		"frozen install": {id: "P04", issue: 222, got: "exit 1, _local: ok old"},
-	}
+	commands := map[string][]string{"install": {"install"}, "update": {"update"}, "update dry run": {"update", "--dry-run"}, "frozen install": {"install", "--frozen"}}
 	for failure, breakPackage := range failures {
 		for command, args := range commands {
 			t.Run(command+"/"+failure, func(t *testing.T) {
@@ -231,7 +227,7 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 				}
 				res := mustRunChild(t, project, home, nil, args...)
 				got := fmt.Sprintf("exit %d, _local: %s", res.code, localCopies(project))
-				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1, _local: old", leftover[command])
+				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1, _local: old", nil)
 			})
 		}
 	}

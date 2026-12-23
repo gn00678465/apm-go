@@ -256,6 +256,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
+	newLocalCopies := absentLocalCopies(m)
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, loader, resolverCfg)
@@ -263,9 +264,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		result, err = resolver.PlanScopedUpdate(m, oldLock, deps.tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
+		removeNewLocalCopies(newLocalCopies)
 		return fmt.Errorf("update: %w", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
+		removeNewLocalCopies(newLocalCopies)
 		return err
 	}
 
