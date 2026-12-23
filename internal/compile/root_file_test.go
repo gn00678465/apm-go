@@ -111,3 +111,49 @@ func TestRun_KeepsWhatIsNoRegularFile(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentsMDOutOfDate(t *testing.T) {
+	m := &manifest.Manifest{}
+	dir := projectWithInstruction(t)
+	if AgentsMDOutOfDate(dir, m) {
+		t.Error("no AGENTS.md: true")
+	}
+	mkFile(t, dir, "AGENTS.md", v030AgentsMD)
+	if !AgentsMDOutOfDate(dir, m) {
+		t.Error("v0.3.0 output: false")
+	}
+	if _, err := Run(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	if AgentsMDOutOfDate(dir, m) {
+		t.Error("just compiled: true")
+	}
+	mkFile(t, dir, "b.instructions.md", "Body B.\n")
+	if !AgentsMDOutOfDate(dir, m) {
+		t.Error("an instruction more: false")
+	}
+	mkFile(t, dir, "AGENTS.md", "Mine.\n")
+	if AgentsMDOutOfDate(dir, m) {
+		t.Error("the user's own: true")
+	}
+}
+
+func TestAgentsMDOutOfDate_WhatCompileRefuses(t *testing.T) {
+	dir := projectWithInstruction(t)
+	mkFile(t, dir, "AGENTS.md", v044AgentsMD)
+	mkFile(t, dir, "outside.md", "Outside.\n")
+	mkFile(t, dir, "apm_modules/acme/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
+	mkFile(t, dir, "apm_modules/acme/dep/.apm/instructions/x.instructions.md", "X.\n")
+	link := filepath.Join(dir, "apm_modules/acme/dep/.apm/instructions/y.instructions.md")
+	if err := os.Symlink(filepath.Join(dir, "outside.md"), link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	m := &manifest.Manifest{ParsedDeps: []*manifest.DependencyReference{{RepoURL: "acme/dep"}}}
+	if _, err := Run(dir, m); err == nil {
+		t.Fatal("compile takes a link that leaves the package; this test needs one it refuses")
+	}
+
+	if AgentsMDOutOfDate(dir, m) {
+		t.Error("true where compile fails, want false")
+	}
+}

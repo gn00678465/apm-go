@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/apm-go/apm/internal/deploy"
@@ -15,22 +16,6 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
-
-var agentsFamilyTargets = map[string]bool{
-	"antigravity": true,
-	"codex":       true,
-	"opencode":    true,
-}
-
-func FilterAgentsFamily(targets []string) []string {
-	var out []string
-	for _, t := range targets {
-		if agentsFamilyTargets[t] {
-			out = append(out, t)
-		}
-	}
-	return out
-}
 
 var TargetNames = []string{"antigravity", "claude", "codex", "copilot", "opencode"}
 
@@ -291,17 +276,31 @@ func sourcePaths(instructions []SourcedInstruction) []string {
 	return paths
 }
 
-// Run collects instructions, renders AGENTS.md, stabilizes its Build ID,
-// and writes it idempotently to projectDir/AGENTS.md (design.md §3/§6).
-func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
+func generate(projectDir string, m *manifest.Manifest) (string, *Result, error) {
 	instructions, skipped, err := CollectInstructions(projectDir, m)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	content := StabilizeBuildID(RenderAgentsMD(instructions))
-	wrote, kept, err := WriteAGENTSMD(projectDir, content)
+	return content, &Result{InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
+}
+
+func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
+	content, result, err := generate(projectDir, m)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Wrote: wrote, Kept: kept, InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
+	if result.Wrote, result.Kept, err = WriteAGENTSMD(projectDir, content); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func AgentsMDOutOfDate(projectDir string, m *manifest.Manifest) bool {
+	existing, exists, kept := readRootFile(projectDir, agentsMDName)
+	if !exists || kept != nil || !hasGeneratedMarker(existing) || !HasCompilableContent(projectDir) {
+		return false
+	}
+	content, _, err := generate(projectDir, m)
+	return err == nil && strings.ReplaceAll(string(existing), "\r\n", "\n") != content
 }

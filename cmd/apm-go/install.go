@@ -2412,6 +2412,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if mcpFailure != nil {
 			return mcpFailure
 		}
+		warnStaleAgentsMD()
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
@@ -2452,6 +2453,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	if !serviceOnly {
 		updateGitignoreForApmModules()
 	}
+	warnStaleAgentsMD()
 	if serviceOnly {
 		ux.Success(os.Stdout, serviceOnlyDone)
 		return nil

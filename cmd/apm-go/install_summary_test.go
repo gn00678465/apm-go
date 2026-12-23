@@ -89,7 +89,6 @@ func TestInstallSummary_FourTargets(t *testing.T) {
 			"  |-- 2 instruction(s) integrated -> .claude/rules/, .github/instructions/\n" +
 			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
-			" i Instructions installed for codex, opencode. Run 'apm-go compile' to update AGENTS.md.\n" +
 			"\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 		{args, " > Installing dependencies from apm.yml...\n" +
@@ -100,7 +99,6 @@ func TestInstallSummary_FourTargets(t *testing.T) {
 			"  |-- 2 commands integrated -> .claude/commands/, .opencode/commands/\n" +
 			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
 			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
-			" i Instructions installed for codex, opencode. Run 'apm-go compile' to update AGENTS.md.\n" +
 			"\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})

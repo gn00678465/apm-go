@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apm-go/apm/internal/compile"
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/resolver"
@@ -337,23 +336,6 @@ func hashesOnDisk(lock *lockfile.Lockfile, root string) map[string]string {
 	return before
 }
 
-// printCompileHint tells the user to run compile when a dependency brought
-// instructions and a target reads them from AGENTS.md
-// (install/phases/finalize.py:147).
-func printCompileHint(targets []string, result *resolver.ResolutionResult) {
-	family := compile.FilterAgentsFamily(targets)
-	if len(family) == 0 {
-		return
-	}
-	for _, dep := range result.Deps {
-		matches, _ := filepath.Glob(filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir()), ".apm", "instructions", "*.instructions.md"))
-		if len(matches) > 0 {
-			ux.Info(os.Stdout, "Instructions installed for %s. Run 'apm-go compile' to update AGENTS.md.", strings.Join(family, ", "))
-			return
-		}
-	}
-}
-
 // printInstallSummary prints the last line of an install
 // (core/command_logger.py:958). apmCount and mcpCount are what this run
 // installed or configured, not what the lock holds.
@@ -469,8 +451,8 @@ func (r *installRun) finish(o installOutcome) error {
 		}
 		return &mcpFailedError{err: o.mcpFailure, run: r}
 	}
-	if o.apmInstalled > 0 {
-		printCompileHint(o.targets, o.result)
+	if warnStaleAgentsMD() {
+		r.noteDiagnostic()
 	}
 	r.printDiagnostics(o)
 	r.printInstallSummary(o.apmInstalled, o.mcpConfigured)

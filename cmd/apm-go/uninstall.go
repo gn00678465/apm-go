@@ -452,7 +452,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		return err
 	}
 
-	printUninstallSummary(plan, orphans, removedModuleDirs, cleaned, keptFiles, func() { handover.printBlocks(lock, removeRoot) })
+	printUninstallSummary(plan, orphans, removedModuleDirs, cleaned, keptFiles, func() {
+		handover.printBlocks(lock, removeRoot)
+		warnStaleAgentsMD()
+	})
 	return nil
 }
 

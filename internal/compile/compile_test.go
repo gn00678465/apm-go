@@ -240,26 +240,6 @@ func TestHasCompilableContent(t *testing.T) {
 	})
 }
 
-func TestFilterAgentsFamily(t *testing.T) {
-	got := FilterAgentsFamily([]string{"claude", "codex", "copilot", "opencode", "antigravity"})
-	want := []string{"codex", "opencode", "antigravity"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	}
-
-	if got := FilterAgentsFamily([]string{"claude", "copilot"}); len(got) != 0 {
-		t.Errorf("expected no agents-family matches, got %v", got)
-	}
-	if got := FilterAgentsFamily(nil); len(got) != 0 {
-		t.Errorf("expected no matches for nil input, got %v", got)
-	}
-}
-
 // TestRun_WritesAndIsIdempotent exercises the end-to-end Run() orchestration
 // (collect -> render -> stabilize -> write), including the idempotent
 // no-op-on-unchanged-content path (design.md §6).
