@@ -50,7 +50,7 @@ var richTitleStyle = lipgloss.NewStyle().Italic(true)
 // would read console markup and emoji codes in them, this does not.
 func RenderRichTable(w io.Writer, t RichTable, width int) {
 	if len(t.Columns) == 0 {
-		lipgloss.Fprintln(w, "")
+		emit(OutputRichTable, w, "")
 		return
 	}
 	widths := richColumnWidths(t, width)
@@ -83,7 +83,7 @@ func RenderRichTable(w io.Writer, t RichTable, width int) {
 			out[i] = ansi.Truncate(line, max(width, 0), "")
 		}
 	}
-	lipgloss.Fprintln(w, strings.Join(out, "\n"))
+	emit(OutputRichTable, w, strings.Join(out, "\n"))
 }
 
 // TerminalColumns is Python's shutil.get_terminal_size((fallback, 24))

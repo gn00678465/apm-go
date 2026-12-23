@@ -72,7 +72,7 @@ var terminalWidthFor = func(w io.Writer) int {
 // ergonomic addition over upstream rich's show_lines=False default).
 // Single-line tables keep the separator-free rendering.
 func Table(w io.Writer, headers []string, rows [][]string) {
-	lipgloss.Fprintln(w, TableString(w, headers, rows))
+	emit(OutputTable, w, TableString(w, headers, rows))
 }
 
 // TableString renders the same table Table prints, as a string, for callers
@@ -132,7 +132,7 @@ func anyCellMultiline(rows [][]string) bool {
 // BulletList renders a leveled bullet list to w. Indentation is expressed as
 // nested sub-lists (lipgloss/list's native mechanism for hierarchy).
 func BulletList(w io.Writer, items []Item) {
-	lipgloss.Fprintln(w, buildBulletList(items).String())
+	emit(OutputBulletList, w, buildBulletList(items).String())
 }
 
 // List renders the stream-facing list form used by Oracle continuation
@@ -148,7 +148,7 @@ func List(w io.Writer, items []Item) {
 		if item.Muted {
 			text = mutedStyle.Render(text)
 		}
-		lipgloss.Fprintln(w, indent+"- "+text)
+		emit(OutputList, w, indent+"- "+text)
 	}
 }
 
@@ -199,7 +199,7 @@ func buildBulletList(items []Item) *list.List {
 // Tree renders a nested tree to w using lipgloss/tree's native connecting
 // lines (├─ / └─ / │).
 func Tree(w io.Writer, root TreeNode) {
-	lipgloss.Fprintln(w, toLipglossTree(root).String())
+	emit(OutputTree, w, toLipglossTree(root).String())
 }
 
 func toLipglossTree(n TreeNode) *tree.Tree {
@@ -212,7 +212,7 @@ func toLipglossTree(n TreeNode) *tree.Tree {
 
 // Section renders a section heading to w.
 func Section(w io.Writer, title string) {
-	lipgloss.Fprintln(w, headingStyle.Render(title))
+	emit(OutputSection, w, headingStyle.Render(title))
 }
 
 // Box renders title and body (one entry per line) inside a bordered box to
@@ -220,7 +220,7 @@ func Section(w io.Writer, title string) {
 func Box(w io.Writer, title string, body []string) {
 	lines := append([]string{headingStyle.Render(title)}, body...)
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	lipgloss.Fprintln(w, boxStyle.Render(content))
+	emit(OutputBox, w, boxStyle.Render(content))
 }
 
 // Diff renders a unified diff to w: "+"-prefixed lines (other than the
@@ -232,7 +232,7 @@ func Diff(w io.Writer, diffText string) {
 	for i, line := range lines {
 		lines[i] = colorDiffLine(line)
 	}
-	lipgloss.Fprintln(w, strings.Join(lines, "\n"))
+	emit(OutputDiff, w, strings.Join(lines, "\n"))
 }
 
 func colorDiffLine(line string) string {
