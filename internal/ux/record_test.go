@@ -37,7 +37,7 @@ func TestOutputRecorderReportsTheStreamWritten(t *testing.T) {
 	want := []OutputEvent{
 		{OutputError, "stdout", " x failed 1"},
 		{OutputWarn, "stdout", "   ! careful"},
-		{OutputList, "stderr", "  - detail"},
+		{OutputList, "stdout", "  - detail"},
 		{OutputSuccess, "stderr", " + done"},
 		{OutputTable, "stdout", "╭───╮\n│ A │\n├───┤\n│ 1 │\n╰───╯"},
 		{OutputRichTree, "stdout", "root"},
@@ -58,10 +58,10 @@ func TestOutputRecorderReportsTheStreamWritten(t *testing.T) {
 	if _, err := errOut.ReadFrom(errRead); err != nil {
 		t.Fatal(err)
 	}
-	if want := " x failed 1\n   ! careful\n╭───╮\n│ A │\n├───┤\n│ 1 │\n╰───╯\nroot\n i not recorded\n"; out.String() != want {
+	if want := " x failed 1\n   ! careful\n  - detail\n╭───╮\n│ A │\n├───┤\n│ 1 │\n╰───╯\nroot\n i not recorded\n"; out.String() != want {
 		t.Errorf("stdout = %q, want %q", out.String(), want)
 	}
-	if want := "  - detail\n + done\n"; errOut.String() != want {
+	if want := " + done\n"; errOut.String() != want {
 		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
 }

@@ -27,8 +27,8 @@ Success: a user gets deterministic files, output, and exit codes from one binary
 
 ## Operating Context
 
-- Runs in a terminal; output goes through `internal/ux/`, which auto-detects TTY, `NO_COLOR`, and CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`, `JENKINS_URL`). Non-TTY/CI disables spinners and prompts; `NO_COLOR` disables color but **not** prompting.
-- `ux.Error` / `ux.Warn` always land on stdout.
+- Runs in a terminal; output goes through `internal/ux/`, which auto-detects TTY, `NO_COLOR`, and CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`, `JENKINS_URL`). Non-TTY/CI disables spinners and prompts; `NO_COLOR` with any value that is not empty, `0` included, disables color, in the prompts and frames too, but **not** prompting.
+- `ux.Error`, `ux.Warn` and `ux.List` land on stdout, so an error line, a warning and the list of details under it are on one stream. The exception is `--json` (`pack`, `global list`, `global doctor`, `global group list`): there every status line goes to stderr, and stdout holds the JSON alone (ARCHITECTURE.md §3.3). A usage error is on stderr (see Exit codes).
 - Under CI, `install` defaults to frozen (lockfile-only) mode.
 - A user's `apm.yml` is a hand-edited file; every mutation is a round-trip patch that preserves comments, ordering, and formatting. `apm.lock.yaml` is written whole in the Oracle's layout (issue #50): keys apm-go does not model survive, comments and the quote style of the old file do not.
 - A file mode this file gives (`0600`, `0644`, a umask) is that of Linux and macOS. On Windows Go's `os.Chmod` uses only the owner-write bit, which sets or clears the read-only attribute, so a mode of `0600` does not keep other users out there: who can read a file apm-go writes through a temporary file and a rename is decided by the ACL the file inherits from its directory, and the ACL an existing file had is not kept (measured for `opencode.json`: an ACL that gave the owner alone access was replaced by the directory's on the next `install`).

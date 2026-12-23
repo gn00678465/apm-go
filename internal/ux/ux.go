@@ -31,6 +31,9 @@ var styleEnabled bool
 // and before any goroutine that might call one (e.g. a background worker
 // that reports progress via ux.Info) is started.
 func Init() {
+	if noColorSet() {
+		os.Setenv("NO_COLOR", "1")
+	}
 	richMode = isInteractive() && isStderrInteractive() && !noColorSet() && !isCI()
 	styleEnabled = stdoutIsTTY() && stderrIsTTY() && !noColorSet() && !isCI()
 }

@@ -80,11 +80,8 @@ func errWriter(w io.Writer) io.Writer {
 	return w
 }
 
-// consoleStderr is enabled by pack's JSON mode so logs stay off stdout.
 var consoleStderr bool
 
-// SetConsoleStderr moves status records passed the process stderr writer to
-// stderr, which keeps pack's JSON stdout machine-readable.
 func SetConsoleStderr(on bool) { consoleStderr = on }
 
 // Plain prints a line with no severity symbol, for callers whose content is

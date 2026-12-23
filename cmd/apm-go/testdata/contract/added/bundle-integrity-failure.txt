@@ -1,6 +1,4 @@
 basis: 決定 4B（2026-12-23）、P17 第 8 節：細節和錯誤行一起寫到 stdout
-known: P17
-breaks: 4
 -- exit --
 1
 -- stdout --
@@ -16,9 +14,3 @@ work/b/apm.lock.yaml 8cdb01d28060bca1
 work/b/plugin.json cae6d255e9811b92
 work/b/skills/a/SKILL.md 40d4e33241a5e8e8
 work/p/apm.yml 7c277f2f69edc7f7
--- got-stdout --
- x Bundle integrity check failed:
- x bundle integrity check failed for ../b
--- got-stderr --
-  - Hash mismatch for skills/a/SKILL.md: expected 000000000000..., got 40d4e33241a5...
-  - Missing bundle file: skills/gone/SKILL.md

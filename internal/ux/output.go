@@ -142,6 +142,7 @@ func BulletList(w io.Writer, items []Item) {
 // level, preserving the shape of Oracle logger.progress/tree_item output
 // (utils/console.py STATUS_SYMBOLS and core/command_logger.py:158-160).
 func List(w io.Writer, items []Item) {
+	w = errWriter(w)
 	for _, item := range items {
 		indent := "  " + strings.Repeat("  ", max(item.Level, 0))
 		text := item.Text
