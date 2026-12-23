@@ -291,6 +291,7 @@ var contractScenarios = map[string]contractScenario{
 	"added/bundle-integrity-failure":         {argv: args("install", "../b"), setup: brokenBundle, cd: "p"},
 	"added/bundle-user-files":                {argv: args("install", "../b"), setup: steps(bundleBesideUserFiles, file("p/.claude/skills/a/notes.md", "NOTES.\n")), cd: "p"},
 	"added/bundle-user-files-force":          {argv: args("install", "../b", "--force"), setup: bundleBesideUserFiles, cd: "p"},
+	"added/bundle-user-mcp":                  {argv: args("install", "../b"), setup: bundleBesideUserMCP, cd: "p"},
 	"added/bundle-then-install":              {argv: args("install"), setup: bundledProject, cd: "p"},
 	"added/bundle-then-install-clone":        {argv: args("install"), setup: steps(bundledProject, func(b *contractBox) { b.remove("p/.claude") }), cd: "p"},
 	"added/bundle-then-frozen-clone":         {argv: args("install", "--frozen"), setup: steps(bundledProject, func(b *contractBox) { b.remove("p/.claude") }), cd: "p"},

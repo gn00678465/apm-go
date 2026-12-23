@@ -80,32 +80,28 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 	}
 
 	if len(mcpPrims) > 0 {
-		mcpFilesWritten := 0
+		handled := false
 		for _, target := range targets {
-			adapter, ok := deploy.Adapters[target]
-			if !ok {
+			added, err := deploy.AddMCPServers(projectDir, target, mcpPrims, opts.Force)
+			if added == nil {
 				continue
 			}
-			mcpAdapter, ok := adapter.(deploy.MCPTarget)
-			if !ok {
-				continue
-			}
-			files, _, diags, err := mcpAdapter.WriteMCP(mcpPrims, projectDir)
+			result.Diags = append(result.Diags, added.Diags...)
 			if err != nil {
 				result.Diags = append(result.Diags, fmt.Sprintf("write mcp config for %s failed: %v", target, err))
 				continue
 			}
-			result.Diags = append(result.Diags, diags...)
-			for _, f := range files {
-				mcpFilesWritten++
-				mcpBytes, rerr := projectRW.ReadFile(f)
-				if rerr != nil {
-					return result.sorted(), fmt.Errorf("hash mcp file %s: %w", f, rerr)
-				}
-				result.Hashes[f] = lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
+			handled = true
+			if added.File == "" {
+				continue
 			}
+			mcpBytes, err := projectRW.ReadFile(added.File)
+			if err != nil {
+				return result.sorted(), fmt.Errorf("hash mcp file %s: %w", added.File, err)
+			}
+			result.Hashes[added.File] = lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
 		}
-		if mcpFilesWritten == 0 {
+		if !handled {
 			result.Diags = append(result.Diags, fmt.Sprintf(
 				"bundle .mcp.json declared %d server(s); no MCP config changes for the resolved target(s)", len(mcpPrims)))
 		}

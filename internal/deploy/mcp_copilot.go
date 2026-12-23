@@ -6,8 +6,12 @@ import (
 
 func (a *copilotAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveTranslate }
 
+func (a *copilotAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
+	return buildMCPEntries(prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
+}
+
 func (a *copilotAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
-	entries, diags := buildMCPEntries(prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
+	entries, diags := a.mcpEntries(prims)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}

@@ -6,8 +6,12 @@ import (
 
 func (a *antigravityAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
+func (a *antigravityAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
+	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake, antigravityMCPEntry)
+}
+
 func (a *antigravityAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake, antigravityMCPEntry)
+	entries, diags := a.mcpEntries(prims)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}

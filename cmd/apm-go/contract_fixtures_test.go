@@ -207,6 +207,14 @@ var bundleBesideUserFiles = steps(
 	file("b/skills/a/SKILL.md", "---\nname: a\ndescription: a\n---\nA.\n"),
 )
 
+var bundleBesideUserMCP = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
+	file("p/.mcp.json", "{\"mcpServers\": {\"db\": {\"type\": \"stdio\", \"command\": \"mine\", \"args\": [\"-m\"]}}}\n"),
+	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
+	file("b/commands/do.md", "DO.\n"),
+	file("b/.mcp.json", "{\"mcpServers\": {\"db\": {\"type\": \"stdio\", \"command\": \"theirs\"}}}\n"),
+)
+
 var bundledProject = steps(
 	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
 	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),

@@ -8,14 +8,15 @@ import (
 
 func (a *codexAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
+func (a *codexAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
+	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, codexMCPEntry)
+}
+
 // WriteMCP writes .codex/config.toml table mcp_servers (url plus the header
 // fields for remote transports; SSE is not supported and skipped with a
 // diagnostic).
 func (a *codexAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
-	// Headers keep ${VAR} verbatim (envMode bakes env dict as before); the
-	// entry builder re-encodes header placeholders into Codex's own
-	// bearer_token_env_var / env_http_headers fields (M8).
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, codexMCPEntry)
+	entries, diags := a.mcpEntries(prims)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}
