@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -55,12 +56,83 @@ func TestContractRecordRefusals(t *testing.T) {
 		{"a clean scenario breaks a rule", "basis: b\nbreaks: 1\n-- exit --\n0\n", "may break a rule"},
 		{"a misspelt section", "basis: b\n-- stdot --\n", "unknown section"},
 		{"a misspelt header", "bases: b\n", "unknown header"},
+		{"any-order without a basis", "basis: b\nany-order: a, b\n-- stdout --\n│ a │\n│ b │\n", "need each other"},
+		{"any-order-basis alone", "basis: b\nany-order-basis: o\n-- stdout --\n│ a │\n│ b │\n", "need each other"},
+		{"any-order with one row", "basis: b\nany-order: a\nany-order-basis: o\n-- stdout --\n│ a │\n│ b │\n", "two or more rows"},
+		{"any-order with a row that is not there", "basis: b\nany-order: a, c\nany-order-basis: o\n-- stdout --\n│ a │\n│ b │\n", "two or more rows"},
+		{"any-order with a row between", "basis: b\nany-order: a, c\nany-order-basis: o\n-- stdout --\n│ a │\n│ b │\n│ c │\n", "two or more rows"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := parseContractRecord(tc.record); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestContractAnyOrder(t *testing.T) {
+	const orphan = " ! 1 orphaned package(s) found (not in resolved dependency graph):\n !   - acme/stray\n"
+	for _, id := range []string{"deps/list/warning", "added/deps-list-dot-apm", "added/deps-list-dot-github-and-dot-apm"} {
+		r, err := loadContractRecord(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.anyOrder) != 2 {
+			t.Fatalf("%s: any-order = %q, want two rows", id, r.anyOrder)
+		}
+		lines := strings.SplitAfter(r.want["stdout"], "\n")
+		first, _ := tableRows(lines, r.anyOrder)
+		one, two := lines[first], lines[first+1]
+		accepted := ""
+		if r.known != nil {
+			accepted = "looks fixed; remove the known marker"
+		}
+		for _, tc := range []struct {
+			name     string
+			old, new string
+			accept   bool
+		}{
+			{"as recorded", "", "", true},
+			{"the other order", one + two, two + one, true},
+			{"a row missing", one + two, two, false},
+			{"a row twice", one + two, two + one + one, false},
+			{"one row in place of the other", one + two, two + two, false},
+			{"a row too many", one + two, two + one + strings.Replace(one, "acme/", "acmf/", 1), false},
+			{"a changed cell", one + two, two + strings.Replace(one, " - ", " 9 ", 1), false},
+			{"a row above the header", lines[1] + lines[2] + lines[3] + one + two, one + lines[1] + lines[2] + lines[3] + two, false},
+			{"the title changed", "APM Dependencies", "APM dependencies", false},
+			{"the orphan lines before the table", "", orphan, false},
+		} {
+			t.Run(id+"/"+tc.name, func(t *testing.T) {
+				actual := maps.Clone(r.want)
+				text := actual["stdout"]
+				switch {
+				case tc.new == orphan:
+					text = orphan + strings.Replace(text, orphan, "", 1)
+				case tc.old != "":
+					text = strings.Replace(text, tc.old, tc.new, 1)
+					if text == actual["stdout"] {
+						t.Fatal("the case changes nothing")
+					}
+				}
+				actual["stdout"] = text
+				want := "-- stdout --"
+				if tc.accept {
+					want = accepted
+				}
+				err := r.verdict(actual)
+				if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+					t.Errorf("verdict = %v, want %q", err, want)
+				}
+			})
+		}
+	}
+	unmarked, err := parseContractRecord("basis: b\n-- stdout --\n│ a │\n│ b │\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unmarked.verdict(map[string]string{"stdout": "│ b │\n│ a │\n"}); err == nil {
+		t.Error("a scenario with no any-order passes with its rows in another order")
 	}
 }
 

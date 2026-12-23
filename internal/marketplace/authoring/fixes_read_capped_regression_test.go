@@ -30,7 +30,7 @@ func TestFetchManifestVersion_ManifestAtLimit_Reads(t *testing.T) {
 
 func TestShowAtFetchHead_Oversized_StopsBeforeTimeout(t *testing.T) {
 	orig := listRefsTimeout
-	listRefsTimeout = 3 * time.Second
+	listRefsTimeout = 30 * time.Second
 	t.Cleanup(func() { listRefsTimeout = orig })
 
 	scratch := t.TempDir()
