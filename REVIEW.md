@@ -22,7 +22,7 @@
 
 | 等級 | 適用範圍 | 必經關卡 |
 |---|---|---|
-| **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules 與 `LESSONS.md`）。 |
+| **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules）。 |
 | **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`）、`install.sh`、`tools/*`、`.github/workflows/*`，以及「原則」列出的判定規則檔案。這些檔案的改動不得列為 T0、不能跳過 G2。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
 | **T2** | 安全邊界、憑證／機密、狀態機、併發／去重／鎖定、解析器、檔案系統封限、依賴解析與鎖檔、遠端 Git 操作。 | G0 → G1 ＋ 變異閘門（按需／夜間）＋ 特種挖蟲機（按需）→ G2（必附呼叫端上下文，最多 2 輪）→ 人類審查。 |
 
@@ -101,15 +101,14 @@
   - `<刻意不處理的輸入、平台或延後項目>`
 - **T2 Context Files**（僅 T2 必填）:
   - `<受本次介面或資料結構變更影響的呼叫端檔案清單>`
-- **Promoted rules & lessons**:
+- **Promoted rules**:
   - [ ] Promoted 1：本機能跑的檢查都跑過；列在 Not verified 的項目附上失敗的命令
   - [ ] Promoted 2：既有使用者升級後看得到的改變，已寫進下一版 release-notes issue
   - [ ] Promoted 3：寫到 Oracle 的行為都實跑過 Oracle 0.33.0 或引用 file:line；寫到 PRODUCT.md 都引用原文
   - [ ] Promoted 4：修補缺陷或回應審查時，已列出共用同一前提的所有路徑並一起修完（新功能第一次開 PR 標 N/A）
-  - [ ] LESSONS.md：每條適用的 lesson 都寫明怎麼處理
 ```
 
-只改文件的 PR 不填 Laws、Limits 與 T2 Context Files，但仍須勾選 Promoted rules & lessons。
+只改文件的 PR 不填 Laws、Limits 與 T2 Context Files，但仍須勾選 Promoted rules。
 
 落在 Limits 裡的邊界，審查者不開 P0、P1、P2。審查者認為某條 Limit 不合理時，標成 `design-decision` 交給人決定，不擋這一輪。Limits 有兩個例外：
 
@@ -217,7 +216,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 2. 測試與獨立模型是否誠實（未偷弱化斷言、未縮窄輸入範圍、未讓 model 偷匯入或重算 production 邏輯）。
 3. 命中的可靠性項目，實作者的驗證結果是否成立。
 4. 回歸測試是否有效（暫時拿掉修正會失敗）。
-5. `AGENTS.md` 的強制規則（No code comments、Promoted rules 1–4、Git、YAML、UX 規則）與 `LESSONS.md`。
+5. `AGENTS.md` 的強制規則（No code comments、Promoted rules 1–4、Git、YAML、UX 規則）。
 
 **性質測試：不能被打破的約束**
 
@@ -318,7 +317,7 @@ Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，
 - 每條 P0–P2 必同時具備「Authority」（檔名與章節或條目）與「見證」（重播指令、失敗測試、或 file:line 契約違反路徑）；缺 Authority 而需人決定的標 design-decision，其餘缺要件者一律記 P3。
 - 安全審查只報信心 8 以上且有具體攻擊路徑的問題；罕見理論邊界記 P3。
 - 命名、可讀性和風格類的 P3 最多列 2 條；改動前就存在的問題標 `Pre-existing`。
-- 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4、Git 與 YAML 規則，以及 LESSONS.md。
+- 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4，以及 Git 與 YAML 規則。
 - 只輸出一張表（編號 | 嚴重度 | 類別 | 位置 | Authority | 見證 | 最小修正 | 信心分數）和結論（APPROVED / CHANGES_REQUESTED）。
 ```
 
@@ -352,7 +351,7 @@ Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，
 
 ## 可靠性項目
 
-每一項皆來自 `LESSONS.md` 中真實復發過的事故。工具或實作者依「路徑」與「新增行」比對 diff，兩者皆命中才觸發（無「新增行」條件時，路徑命中即觸發）。沒有真實事故或 commit 來源的不加入，過時的項目刪除。
+每一項皆來自真實復發過的事故。工具或實作者依「路徑」與「新增行」比對 diff，兩者皆命中才觸發（無「新增行」條件時，路徑命中即觸發）。沒有真實事故或 commit 來源的不加入，過時的項目刪除。
 
 | 編號 | 路徑 | 新增行 | 檢查 | 來源 |
 |---|---|---|---|---|
