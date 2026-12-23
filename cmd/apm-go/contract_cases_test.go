@@ -280,6 +280,7 @@ var contractScenarios = map[string]contractScenario{
 		"acme/plug/skills/a/SKILL.md":          "---\nname: a\ndescription: a\n---\nA.\n",
 		"acme/plug/skills/b/SKILL.md":          "---\nname: b\ndescription: b\n---\nB.\n",
 	}), cd: "p"},
+	"added/compile-own-agents-md":            {argv: args("compile"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [codex]\n"), file("p/.apm/instructions/a.instructions.md", "Rule.\n"), file("p/AGENTS.md", "# my own notes\n")), cd: "p"},
 	"added/deps-list-dot-apm":                {argv: args("deps", "list"), setup: modules("    - acme/.apm\n    - acme/foo\n", map[string]string{"acme/.apm/apm.yml": manifestOf("dotapm"), "acme/foo/apm.yml": manifestOf("foo")}), cd: "p"},
 	"added/deps-list-dot-github-and-dot-apm": {argv: args("deps", "list"), setup: modules("    - acme/.github\n    - acme/.apm\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub"), "acme/.apm/apm.yml": manifestOf("dotapm")}), cd: "p"},
 	"added/deps-list-dot-github":             {argv: args("deps", "list"), setup: modules("    - acme/.github\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub")}), cd: "p"},

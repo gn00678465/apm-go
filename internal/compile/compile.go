@@ -275,6 +275,7 @@ type Result struct {
 	// Skipped are the instructions left out for their frontmatter, for the
 	// command to report.
 	Skipped []SkippedInstruction
+	Kept    *KeptFile
 }
 
 // sourcePaths projects the compiled instructions down to their
@@ -295,9 +296,9 @@ func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
 		return nil, err
 	}
 	content := StabilizeBuildID(RenderAgentsMD(instructions))
-	wrote, err := WriteAGENTSMD(projectDir, content)
+	wrote, kept, err := WriteAGENTSMD(projectDir, content)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Wrote: wrote, InstructionCount: len(instructions), Path: "AGENTS.md", Sources: sourcePaths(instructions), Skipped: skipped}, nil
+	return &Result{Wrote: wrote, Kept: kept, InstructionCount: len(instructions), Path: "AGENTS.md", Sources: sourcePaths(instructions), Skipped: skipped}, nil
 }

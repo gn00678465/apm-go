@@ -45,27 +45,22 @@ func defaultAtomicWrite(path, content string) error {
 	return nil
 }
 
-// WriteAGENTSMD writes content to projectDir/AGENTS.md. If the file already
-// exists with byte-identical content, it is left completely untouched
-// (wrote=false) -- design.md §6's idempotency contract, mirroring the
-// oracle's "No changes detected; preserving existing AGENTS.md for
-// idempotency" observable behavior. Otherwise the write is atomic
-// (temp file + rename), so a mid-write failure can never leave a
-// pre-existing AGENTS.md partially overwritten.
-func WriteAGENTSMD(projectDir, content string) (wrote bool, err error) {
-	path := filepath.Join(projectDir, "AGENTS.md")
-
-	existing, readErr := os.ReadFile(path)
-	if readErr == nil {
+func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, err error) {
+	const name = "AGENTS.md"
+	existing, exists, kept := readRootFile(projectDir, name)
+	if kept != nil {
+		return false, kept, nil
+	}
+	if exists {
 		if string(existing) == content {
-			return false, nil
+			return false, nil, nil
 		}
-	} else if !os.IsNotExist(readErr) {
-		return false, readErr
+		if !hasGeneratedMarker(existing) {
+			return false, &KeptFile{Name: name, Reason: KeptNoMarker}, nil
+		}
 	}
-
-	if err := atomicWrite(path, content); err != nil {
-		return false, err
+	if err := atomicWrite(filepath.Join(projectDir, name), content); err != nil {
+		return false, nil, err
 	}
-	return true, nil
+	return true, nil, nil
 }

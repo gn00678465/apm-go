@@ -412,7 +412,7 @@ func TestRun_ProjectDirWithoutContent(t *testing.T) {
 func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	dir := t.TempDir()
 	agentsPath := filepath.Join(dir, "AGENTS.md")
-	const existingContent = "EXISTING HAND-WRITTEN CONTENT\n"
+	const existingContent = v044AgentsMD
 	if err := os.WriteFile(agentsPath, []byte(existingContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 	defer func() { atomicWrite = original }()
 
-	wrote, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
+	wrote, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
 	if err == nil {
 		t.Fatal("expected an error from a simulated atomic-write failure")
 	}
