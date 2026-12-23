@@ -22,13 +22,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// marketplaceDocsURL is the docs anchor renderMarketplaceCatalog points at,
-// copied verbatim from the Oracle's MARKETPLACE_DOCS_URL (pack.py:21-23).
-// The Oracle deliberately never names a vendor CLI inline here -- APM is
-// vendor-agnostic and the install command varies by AI assistant -- so this
-// single link stands in for every per-assistant install recipe.
-const marketplaceDocsURL = "https://microsoft.github.io/apm/producer/publish-to-a-marketplace/#consume-from-any-assistant"
-
 // packCmd implements `apm pack`'s three independent, non-exclusive
 // producers (Phase 2-5, research/pack-parity-findings.md §1.3): a
 // dependencies: block builds a plugin-native bundle under ./build/
@@ -66,19 +59,6 @@ func packCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pack",
 		Short: "Build marketplace.json, a plugin bundle, and/or a standalone plugin.json from apm.yml",
-		// Ticket 17 phase 1: this is the Oracle's own _PACK_HELP docstring
-		// (commands/pack.py:25-66) verbatim, "apm" -> "apm-go" (folded back
-		// by the parity runner's rewrite_binary_name normalization for
-		// comparison) -- replacing apm-go's previously self-authored
-		// three-bullet summary. help_semantic only compares the first
-		// paragraph ("Pack distributable artifacts..."), but the ticket
-		// asks for the whole docstring (examples, exit-code table) for
-		// genuine --help parity, not just to satisfy that narrow check.
-		// The docstring references --archive/--check-versions/--check-clean,
-		// which this phase does not implement yet (ticket 17's later
-		// phases) -- textually accurate to the Oracle regardless of what
-		// apm-go has actually wired up so far, same as the Oracle's own
-		// docstring is unconditional on nothing else in the file.
 		Long: `Pack distributable artifacts from your APM project.
 
 Reads apm.yml to decide what to produce:
@@ -95,8 +75,6 @@ Examples:
 
   # Bundle only (most common -- just dependencies: in apm.yml):
   apm-go pack                              # Legacy Claude plugin bundle (current default)
-  apm-go pack --format agent-plugin        # Portable Agent Plugins v1 bundle
-  apm-go pack --format apm -o ./dist       # Legacy APM bundle layout
 
   # Marketplace only (marketplace: in apm.yml, no dependencies:):
   apm-go pack
@@ -1330,7 +1308,6 @@ func renderMarketplaceCatalog(w io.Writer, renders []marketplaceRender) {
 		ux.Info(w, "  [%-*s] %s", labelWidth, r.format, r.absPath)
 	}
 	ux.Info(w, "How consumers install from this marketplace varies by AI assistant.")
-	ux.Info(w, "See: %s", marketplaceDocsURL)
 }
 
 // composeMarketplaceDocument dispatches to the mkt-050/052/053 mapper for
@@ -1613,7 +1590,7 @@ func emitDriftRecipe(w io.Writer, outPath, outputFormat, outputOverride string) 
 	ux.Info(w, "      git commit -m 'chore(marketplace): regen'")
 	ux.Info(w, "")
 	ux.Info(w, "    Why this exists: marketplace.json is checked in (lockfile pattern)")
-	ux.Info(w, "    so consumers can resolve packages without running 'apm pack'. CI")
+	ux.Info(w, "    so consumers can resolve packages without running 'apm-go pack'. CI")
 	ux.Info(w, "    enforces that the checked-in copy matches the apm.yml source of truth.")
 }
 

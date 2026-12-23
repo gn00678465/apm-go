@@ -134,7 +134,7 @@ func marketplaceNotRegisteredErr(verb, name string) error {
 func marketplaceCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "marketplace",
-		Short: "Manage marketplace sources (add/list/browse/update/remove/validate)",
+		Short: "Register, browse and author plugin marketplaces",
 	}
 	cmd.AddCommand(marketplaceAddCmd())
 	cmd.AddCommand(marketplaceListCmd())

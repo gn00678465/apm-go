@@ -1,6 +1,5 @@
 basis: 決定 4A 的範圍不含根命令：結束碼 0、stdout（Router 裁定 #394，待主人驗證）
 basis: P36、P39 第 8 節：頂層說明的 doctor 和 marketplace 兩行
-known: P36 P39
 -- exit --
 0
 -- stdout --
@@ -40,35 +39,3 @@ Use "apm-go [command] --help" for more information about a command.
 home/
 tmp/
 work/
--- got-stdout --
-Agent Package Manager (Go)
-
-Usage:
-  apm-go [command]
-
-Available Commands:
-  audit        Re-verify deployed-file integrity against apm.lock.yaml
-  compile      Compile installed instructions into a project AGENTS.md
-  completion   Generate the autocompletion script for the specified shell
-  deps         Manage APM package dependencies
-  doctor       Run environment diagnostics (git, network, auth, marketplace config). Reports a pass/fail table and exits non-zero if a critical check fails.
-  experimental Manage experimental feature flags
-  global       Manage skills installed for every project under ~/.apm/global
-  help         Help about any command
-  init         Initialize a new APM project
-  install      Install dependencies from apm.yml or by URL/shorthand
-  marketplace  Manage marketplace sources (add/list/browse/update/remove/validate)
-  normalize    Parse and re-emit a YAML file (round-trip)
-  pack         Build marketplace.json, a plugin bundle, and/or a standalone plugin.json from apm.yml
-  plugin       Commands for authoring APM plugins
-  search       Search plugins in a marketplace (QUERY@MARKETPLACE)
-  self-update  Update apm-go to the latest release
-  uninstall    Remove APM packages, their integrated files, and apm.yml entries
-  update       Re-resolve dependencies to their newest matching version
-  validate     Validate a YAML file against the OpenAPM safe subset and manifest schema
-
-Flags:
-  -h, --help      help for apm-go
-  -v, --version   version for apm-go
-
-Use "apm-go [command] --help" for more information about a command.

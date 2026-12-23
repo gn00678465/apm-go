@@ -33,7 +33,7 @@ work/
 -- got-exit --
 0
 -- got-stdout --
-Manage marketplace sources (add/list/browse/update/remove/validate)
+Register, browse and author plugin marketplaces
 
 Usage:
   apm-go marketplace [command]

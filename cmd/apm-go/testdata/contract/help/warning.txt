@@ -24,13 +24,13 @@ Available Commands:
   compile      Compile installed instructions into a project AGENTS.md
   completion   Generate the autocompletion script for the specified shell
   deps         Manage APM package dependencies
-  doctor       Run environment diagnostics (git, network, auth, marketplace config). Reports a pass/fail table and exits non-zero if a critical check fails.
+  doctor       Check git, network, auth and marketplace config
   experimental Manage experimental feature flags
   global       Manage skills installed for every project under ~/.apm/global
   help         Help about any command
   init         Initialize a new APM project
   install      Install dependencies from apm.yml or by URL/shorthand
-  marketplace  Manage marketplace sources (add/list/browse/update/remove/validate)
+  marketplace  Register, browse and author plugin marketplaces
   normalize    Parse and re-emit a YAML file (round-trip)
   pack         Build marketplace.json, a plugin bundle, and/or a standalone plugin.json from apm.yml
   plugin       Commands for authoring APM plugins

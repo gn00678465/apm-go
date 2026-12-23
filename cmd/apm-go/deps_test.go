@@ -272,7 +272,7 @@ dependencies:
 	if err != nil {
 		t.Fatalf("deps tree: %v", err)
 	}
-	want := depsGolden(t, "unresolved-tree.stdout")
+	want := strings.ReplaceAll(depsGolden(t, "unresolved-tree.stdout"), "run apm install", "run apm-go install")
 	if out != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
 	}

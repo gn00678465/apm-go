@@ -146,8 +146,7 @@ func runMarketplaceAudit(cmd *cobra.Command, name string, strict, verbose bool) 
 		// Upstream audit.py:106-113's closing explainer.
 		fmt.Fprintln(w)
 		ux.Info(w, "Marketplace refs (name@marketplace) pin transitive deps through the catalogue "+
-			"so consumers get the same versions you tested. See: "+
-			"https://microsoft.github.io/apm/reference/cli/marketplace/#apm-marketplace-audit-name")
+			"so consumers get the same versions you tested.")
 	}
 
 	// v0.28.0 --strict tightening (audit.py:117-138): an audit that

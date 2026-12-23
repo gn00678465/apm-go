@@ -36,7 +36,7 @@ Flags:
       --mcp string                        add an MCP server entry to apm.yml and deploy it (mutually exclusive with positional packages and --skill)
       --mcp-version string                pin the MCP registry entry to a specific version (requires --mcp)
       --no-provenance                     omit apm_version from lockfile
-      --registry string                   MCP registry URL for resolving --mcp NAME (requires --mcp; not valid with --url or a stdio command)
+      --registry string                   MCP registry URL for resolving --mcp NAME (default: $MCP_REGISTRY_URL, then https://api.mcp.github.com; requires --mcp; not valid with --url or a stdio command)
       --skill stringArray                 install only named skills from the package (repeatable)
   -t, --target string                     explicit target(s) for deployment; use commas for multiple targets; repeating the flag keeps only the last value (use commas instead); overrides auto-detection
       --transport string                  MCP transport: stdio, http, sse, streamable-http (requires --mcp)

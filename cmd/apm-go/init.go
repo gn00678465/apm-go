@@ -55,7 +55,6 @@ var consumerMode = initMode{
 	successTitle:  "APM project initialized successfully!",
 	nextSteps: []string{
 		"Install a package:               apm-go install <owner>/<repo>",
-		"Run a script:                    apm-go run <script>",
 		"Build a plugin? Scaffold one:    apm-go plugin init",
 		"Publishing a marketplace?:       apm-go marketplace init",
 	},
@@ -88,11 +87,8 @@ var agentPluginMode = initMode{
 	nextSteps:    pluginNextSteps,
 }
 
-// pluginNextSteps is shared by both plugin modes (commands/init.py:322-327),
-// apm-go spelled in place of apm.
 var pluginNextSteps = []string{
 	"Add dev dependencies:    apm-go install --dev <owner>/<repo>",
-	"Pack as Agent Plugins v1:             apm-go pack --format agent-plugin",
 	"Pack as Claude plugin:                apm-go pack --format claude-plugin",
 }
 

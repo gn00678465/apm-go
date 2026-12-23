@@ -233,8 +233,7 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, proj
 	if firstSeg == "instructions" && !routing.HasInstructions {
 		result.Diags = append(result.Diags, fmt.Sprintf(
 			"target %q has no native instructions surface; skipped bundle file %s "+
-				"(Python stages these under apm_modules/<slug>/.apm/instructions/ for "+
-				"'apm compile' -- local-bundle compile-staging is a documented deviation, not yet ported)",
+				"('apm-go compile' does not read the instructions of a local bundle)",
 			target, rel))
 		return "", false, nil
 	}
