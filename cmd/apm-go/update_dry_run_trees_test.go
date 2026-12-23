@@ -113,7 +113,7 @@ func TestCopyCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, dst, outside := filepath.Join(base, "src"), filepath.Join(base, "dst"), t.TempDir()
+	src, dst, outside := filepath.Join(base, "src"), filepath.Join(base, "deeper", "dst"), t.TempDir()
 	writeTestFile(t, filepath.Join(src, "sub", "f"), "1")
 	if err := os.Chmod(filepath.Join(src, "sub", "f"), 0o444); err != nil {
 		t.Fatal(err)

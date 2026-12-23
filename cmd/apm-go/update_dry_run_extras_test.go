@@ -87,6 +87,14 @@ func TestUpdateDryRun_ExtraEntriesInAPackage(t *testing.T) {
 			}{
 				{"bytecode", file("__pycache__/x.pyc"), false},
 				{"pin", file(".apm-pin"), false},
+				{"git directory", func() (string, bool) {
+					at := filepath.Join(module, ".git")
+					if _, err := os.Lstat(at); err == nil {
+						return at, false
+					}
+					writeTestFile(t, filepath.Join(at, "extra"), "extra\n")
+					return at, true
+				}, false},
 				{"empty directory", func() (string, bool) {
 					at := filepath.Join(module, "hollow")
 					return at, os.Mkdir(at, 0o755) == nil
@@ -142,6 +150,17 @@ func TestUpdateDryRun_DeployedFilesAreComparedByteForByte(t *testing.T) {
 	writeTestFile(t, agent, strings.ReplaceAll(string(data), "\n", "\r\n"))
 	p.dryRun(0, dryRunPlan(" ~ .claude/agents/own.md (would be rewritten)"))
 	p.agreesWithUpdate()
+
+	for _, gone := range []struct{ dir, row string }{
+		{".claude/skills/s", " ~ .claude/skills/s (would be rewritten)"},
+		{".claude/agents", " ~ .claude/agents/a.md (would be rewritten)\n ~ .claude/agents/own.md (would be rewritten)"},
+	} {
+		if err := os.RemoveAll(filepath.Join(p.dir, filepath.FromSlash(gone.dir))); err != nil {
+			t.Fatal(err)
+		}
+		p.dryRun(0, dryRunPlan(gone.row))
+		p.agreesWithUpdate()
+	}
 
 	notes := filepath.Join(p.dir, ".claude", "skills", "s", "notes.md")
 	mine := filepath.Join(p.dir, ".claude", "skills", "s", "mine.md")
