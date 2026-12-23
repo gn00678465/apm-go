@@ -80,6 +80,7 @@ func Table(w io.Writer, headers []string, rows [][]string) {
 // w is consulted only for the terminal-width cap. The returned string
 // carries lipgloss styling; the caller's own writer downsamples it.
 func TableString(w io.Writer, headers []string, rows [][]string) string {
+	rows = cleanRows(rows)
 	t := table.New().
 		Border(lipgloss.RoundedBorder()).
 		BorderStyle(mutedStyle).
@@ -213,13 +214,13 @@ func toLipglossTree(n TreeNode) *tree.Tree {
 
 // Section renders a section heading to w.
 func Section(w io.Writer, title string) {
-	emit(OutputSection, w, headingStyle.Render(title))
+	emit(OutputSection, w, headingStyle.Render(clean(title)))
 }
 
 // Box renders title and body (one entry per line) inside a bordered box to
 // w, used for a final confirmation summary (e.g. init's "About to create").
 func Box(w io.Writer, title string, body []string) {
-	lines := append([]string{headingStyle.Render(title)}, body...)
+	lines := append([]string{headingStyle.Render(clean(title))}, cleanAll(body)...)
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
 	emit(OutputBox, w, boxStyle.Render(content))
 }
@@ -229,7 +230,7 @@ func Box(w io.Writer, title string, body []string) {
 // "--- ...") red; every other line (context, "@@ ... @@" hunk headers, file
 // headers) is printed as-is.
 func Diff(w io.Writer, diffText string) {
-	lines := strings.Split(strings.TrimRight(diffText, "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(clean(diffText), "\n"), "\n")
 	for i, line := range lines {
 		lines[i] = colorDiffLine(line)
 	}

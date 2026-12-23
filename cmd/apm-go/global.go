@@ -9,6 +9,7 @@ import (
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
@@ -93,8 +94,8 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 
 func parseGlobalTargets(csv string) ([]projector.TargetKey, error) {
 	var out []projector.TargetKey
-	for _, raw := range strings.Split(csv, ",") {
-		name := strings.ToLower(strings.TrimSpace(raw))
+	for _, raw := range manifest.SplitList(csv) {
+		name := strings.ToLower(raw)
 		if name == "" {
 			continue
 		}

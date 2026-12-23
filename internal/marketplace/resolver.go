@@ -170,7 +170,7 @@ func resolveGitHubSource(pluginName string, src map[string]any) (string, error) 
 		repo = stringField(src, "repository")
 	}
 	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid github source: 'repo' (or 'repository') field must be 'owner/repo', got %q", pluginName, repo)
+		return "", fmt.Errorf("plugin %q has invalid github source: 'repo' (or 'repository') field must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
 	}
 	ref := stringField(src, "ref")
 	path := strings.Trim(stringField(src, "path"), "/")
@@ -201,7 +201,7 @@ func resolveURLSource(pluginName string, src map[string]any) (string, error) {
 	}
 	dep, err := manifest.ParseDepString(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("plugin %q: cannot resolve url source %q: %w", pluginName, rawURL, err)
+		return "", fmt.Errorf("plugin %q: cannot resolve url source %q: %w", pluginName, manifest.SafeSource(rawURL), err)
 	}
 	if dep.IsLocal {
 		return "", fmt.Errorf("plugin %q: url source %q resolves to a local path, not a git coordinate", pluginName, rawURL)
@@ -223,10 +223,10 @@ func resolveGitSubdirSource(pluginName string, src map[string]any) (string, erro
 		repo = stringField(src, "url")
 	}
 	if strings.Contains(repo, "://") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: expected 'owner/repo' but got a URL %q; use source type 'url' for full URL references", pluginName, repo)
+		return "", fmt.Errorf("plugin %q has invalid git-subdir source: expected 'owner/repo' but got a URL %q; use source type 'url' for full URL references", pluginName, manifest.SafeSource(repo))
 	}
 	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: 'repo' (or 'url') must be 'owner/repo', got %q", pluginName, repo)
+		return "", fmt.Errorf("plugin %q has invalid git-subdir source: 'repo' (or 'url') must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
 	}
 	ref := stringField(src, "ref")
 	subdir := stringField(src, "subdir")

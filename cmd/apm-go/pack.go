@@ -1311,8 +1311,7 @@ func parseMarketplaceFilter(value string) (filter map[string]bool, buildAll bool
 	}
 
 	filter = map[string]bool{}
-	for _, f := range strings.Split(trimmed, ",") {
-		f = strings.TrimSpace(f)
+	for _, f := range manifest.SplitList(trimmed) {
 		if f == "" {
 			continue
 		}

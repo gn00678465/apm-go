@@ -61,7 +61,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 // RemoveMCPServersFromTargets, lockfile.RemoveKeys) into the actual command.
 // Split into prepareUninstallPlan (pure computation, safe to reuse for both
 // --dry-run and the real run) and applyUninstallPlan (every actual write).
-func runUninstall(args []string, opts uninstallOptions) error {
+func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 	data, node, m, err := readUninstallManifest()
 	if err != nil {
 		return err
@@ -70,6 +70,7 @@ func runUninstall(args []string, opts uninstallOptions) error {
 	if err != nil {
 		return err
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, lock) }()
 
 	// The transcript of the Oracle (commands/uninstall/cli.py:285-288,
 	// engine.py:676-681), issue #50 ruling R10.
@@ -984,7 +985,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 	if len(plan.orphans) > 0 {
 		ux.Info(os.Stdout, "  Transitive dependencies that would be removed:")
 		for _, k := range sortedStringSet(plan.orphans) {
-			ux.Info(os.Stdout, "    - %s", k)
+			ux.Info(os.Stdout, "    - %s", manifest.SafeSource(k))
 		}
 	}
 	ux.Success(os.Stdout, "Dry run complete - no changes made")
@@ -1018,11 +1019,11 @@ func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs map[s
 	}
 	for _, k := range sortedStringSet(orphans) {
 		if removedModuleDirs[k] {
-			ux.Info(os.Stdout, "Removed transitive dependency %s from apm_modules/", k)
+			ux.Info(os.Stdout, "Removed transitive dependency %s from apm_modules/", manifest.SafeSource(k))
 		}
 	}
 	for _, c := range cleaned {
-		ux.Info(os.Stdout, "Cleaned %d stale %s from %s", c.files, pluralWord(c.files, "file", "files"), c.owner)
+		ux.Info(os.Stdout, "Cleaned %d stale %s from %s", c.files, pluralWord(c.files, "file", "files"), manifest.SafeSource(c.owner))
 	}
 	if len(keptFiles) > 0 {
 		ux.Warn(os.Stdout, "Kept %d deployed file(s) that were modified or are shared", len(keptFiles))

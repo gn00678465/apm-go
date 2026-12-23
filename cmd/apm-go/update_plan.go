@@ -53,7 +53,7 @@ func planName(dep *lockfile.LockedDep) string {
 	if dep.Source == "local" && dep.LocalPath != "" {
 		return dep.LocalPath
 	}
-	return dep.UniqueKey()
+	return dep.Label()
 }
 
 func lockedVersion(dep *lockfile.LockedDep) string {

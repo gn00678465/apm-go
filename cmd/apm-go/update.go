@@ -74,7 +74,7 @@ the skill named, or every global skill when none is.`,
 	return cmd
 }
 
-func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) error {
+func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) (runErr error) {
 	frozenFlag := frozen
 	if noFrozen {
 		frozen = false
@@ -167,6 +167,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	case !os.IsNotExist(err):
 		return fmt.Errorf("read apm.lock.yaml: %w", err)
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 	// With no package to update and only MCP servers, the Oracle's update
 	// configures them and ends there, with no .gitignore and its own lines
 	// (commands/update.py:322-379,644), also when it is given a package. A

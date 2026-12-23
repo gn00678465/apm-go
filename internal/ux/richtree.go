@@ -25,7 +25,7 @@ func RenderRichTree(w io.Writer, root RichNode) {
 	var out []string
 	var walk func(n RichNode, ancestors, fork, rest string)
 	walk = func(n RichNode, ancestors, fork, rest string) {
-		for i, line := range strings.Split(n.Label, "\n") {
+		for i, line := range strings.Split(clean(n.Label), "\n") {
 			guide := fork
 			if i > 0 {
 				guide = rest

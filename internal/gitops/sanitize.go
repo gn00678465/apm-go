@@ -3,6 +3,8 @@ package gitops
 import (
 	"regexp"
 	"strings"
+
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 const hiddenURL = "[REDACTED]"
@@ -12,9 +14,10 @@ var (
 	nextURLRe     = regexp.MustCompile("['\"`][\\s,]+['\"`][A-Za-z][A-Za-z0-9+.-]*://")
 	plainHostRe   = regexp.MustCompile(`^(\[[0-9A-Fa-f:.%]*\]|[^:\[\]@]*)(:[0-9]*)?$`)
 	scpUserRe     = regexp.MustCompile("(^|[\\s'\"`(<=])([^\\s'\"`()<>=@/\\\\:]+(?::[^\\s'\"`]*)?)@([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.%]+\\]):([^\\s'\"`]*)")
-	scpURLRe      = regexp.MustCompile(`^([^\s@/\\:]+(?::.*)?)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.%]+\]):(.*)$`)
+	scpURLRe      = regexp.MustCompile(`^([^\s@/\\:]+)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.%]+\]):(.*)$`)
 	noSchemeRe    = regexp.MustCompile("(^|[\\s'\"`(<=])([^\\s'\"`()<>=@/\\\\:]+:[^\\s'\"`]+)@([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.%]+\\])([:/][^\\s'\"`])")
 	notPasswordRe = regexp.MustCompile(`^([A-Za-z]:[\\/]|[^:]+:[0-9]+/)`)
+	digestRe      = regexp.MustCompile(`^sha[0-9]+:[0-9A-Fa-f]$`)
 	quotedPathRe  = regexp.MustCompile("(['\"`])/[^'\"`?\\n]*\\?[^\\n]*=")
 	closingQuotes = map[byte]*regexp.Regexp{
 		'\'': regexp.MustCompile(`'(?:[\s:;,.)\]]|$)`),
@@ -23,10 +26,12 @@ var (
 	}
 )
 
-func SanitizeGitOutput(s string) string { return sanitizeLines(s, sanitizeText, safeURLRest) }
+func SanitizeGitOutput(s string) string {
+	return sanitizeLines(withoutArgumentCredentials(s), sanitizeText, safeURLRest)
+}
 
 func SanitizeMessage(s string) string {
-	return sanitizeLines(s, dropNoSchemePassword, func(url string) string {
+	return sanitizeLines(withoutArgumentCredentials(s), dropNoSchemePassword, func(url string) string {
 		safe := safeURLRest(url)
 		if end := strings.IndexAny(url, "?#"); safe != hiddenURL && end >= 0 && url[end] == '#' {
 			safe += url[end:]
@@ -50,6 +55,10 @@ func SafeURL(raw string) string {
 	if at := urlSchemeRe.FindStringIndex(raw); at != nil && !strings.ContainsAny(raw[:at[0]], "/?#@") {
 		return raw[:at[1]] + safeURLRest(raw[at[1]:])
 	}
+	if manifest.NoSchemeCredentials(raw) != "" {
+		safe, _, _ := strings.Cut(manifest.SafeSource(raw), "?")
+		return safe
+	}
 	m := scpURLRe.FindStringSubmatch(raw)
 	if m == nil {
 		return dropNoSchemePassword(raw)
@@ -60,7 +69,7 @@ func SafeURL(raw string) string {
 func dropNoSchemePassword(text string) string {
 	return noSchemeRe.ReplaceAllStringFunc(text, func(found string) string {
 		m := noSchemeRe.FindStringSubmatch(found)
-		if notPasswordRe.MatchString(m[2]) {
+		if notPasswordRe.MatchString(m[2]) || digestRe.MatchString(m[3]+m[4]) {
 			return found
 		}
 		return m[1] + m[3] + m[4]

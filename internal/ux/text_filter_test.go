@@ -20,6 +20,24 @@ func TestSetTextFilter_AppliesToEveryLinePrinter(t *testing.T) {
 		"List":     func(w io.Writer) { List(w, []Item{{Text: "a SECRET"}}) },
 		"Bullets":  func(w io.Writer) { BulletList(w, []Item{{Text: "a SECRET"}}) },
 		"Tree":     func(w io.Writer) { Tree(w, TreeNode{Text: "a SECRET", Children: []TreeNode{{Text: "b SECRET"}}}) },
+		"Table":    func(w io.Writer) { Table(w, []string{"H"}, [][]string{{"a SECRET"}}) },
+		"Section":  func(w io.Writer) { Section(w, "a SECRET") },
+		"Box":      func(w io.Writer) { Box(w, "a SECRET", []string{"b SECRET"}) },
+		"Diff":     func(w io.Writer) { Diff(w, "a SECRET\n+b SECRET") },
+		"Panel":    func(w io.Writer) { Panel(w, "t", []string{"a SECRET"}) },
+		"RichTable": func(w io.Writer) {
+			RenderRichTable(w, RichTable{Columns: []RichColumn{{Header: "H"}}, Rows: [][]string{{"a SECRET"}}}, 80)
+		},
+		"RichTree": func(w io.Writer) {
+			RenderRichTree(w, RichNode{Label: "a SECRET", Children: []RichNode{{Label: "b SECRET"}}})
+		},
+		"Clack.Detail": func(w io.Writer) { NewClack(w).Detail("a SECRET") },
+		"Clack.Line":   func(w io.Writer) { NewClack(w).Line("a SECRET") },
+		"Clack.Embed":  func(w io.Writer) { NewClack(w).Embed("a SECRET\nb SECRET") },
+		"Clack.Warn":   func(w io.Writer) { NewClack(w).Warn("%s", "a SECRET") },
+		"Clack.Step":   func(w io.Writer) { NewClack(w).Step("q", "a SECRET") },
+		"Clack.Note":   func(w io.Writer) { NewClack(w).Note("t", []string{"a SECRET"}) },
+		"Spinner":      func(w io.Writer) { (&Spin{w: w, text: "a SECRET"}).render("-") },
 	}
 	for name, printTo := range print {
 		var buf bytes.Buffer

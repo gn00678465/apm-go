@@ -56,7 +56,7 @@ func collectPluginPrimitives(t sourceTree, m *pluginManifest) (prims []Primitive
 	}
 
 	depKey, modulePath := t.depKey, t.dir
-	source := "dependency:" + depKey
+	source := t.source()
 
 	for _, rel := range decodeStringOrList(m.Skills) {
 		abs, ok := resolvePluginPath(modulePath, rel)

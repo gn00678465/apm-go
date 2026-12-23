@@ -92,7 +92,7 @@ var confirmWith = func(theme huh.Theme, prompt string, def bool) (bool, error) {
 
 	val := def
 	field := huh.NewConfirm().
-		Title(prompt).
+		Title(clean(prompt)).
 		Value(&val).
 		// huh defaults buttonAlignment to lipgloss.Center and renders the
 		// button row in a box as wide as max(titleWidth, buttonsWidth), so any
@@ -116,7 +116,7 @@ func InputText(label, def string) (string, error) {
 
 	val := def
 	field := huh.NewInput().
-		Title(label).
+		Title(clean(label)).
 		Value(&val).
 		WithTheme(Theme())
 	err := runField(field)
@@ -132,7 +132,7 @@ func Password(label string) (string, error) {
 
 	var val string
 	field := huh.NewInput().
-		Title(label).
+		Title(clean(label)).
 		EchoMode(huh.EchoModePassword).
 		Value(&val).
 		WithTheme(Theme())
@@ -164,7 +164,7 @@ var multiSelectWith = func(theme huh.Theme, title, description string, showHelp 
 
 	huhOpts := make([]huh.Option[string], len(opts))
 	for i, o := range opts {
-		huhOpts[i] = huh.NewOption(o.Label, o.Value).Selected(o.Selected)
+		huhOpts[i] = huh.NewOption(clean(o.Label), o.Value).Selected(o.Selected)
 	}
 
 	var selected []string
@@ -174,11 +174,11 @@ var multiSelectWith = func(theme huh.Theme, title, description string, showHelp 
 	// (R19).
 	height := len(opts) + 1
 	field := huh.NewMultiSelect[string]().
-		Title(title).
+		Title(clean(title)).
 		Options(huhOpts...).
 		Value(&selected)
 	if description != "" {
-		field = field.Description(description)
+		field = field.Description(clean(description))
 		height++
 	}
 	err := runMultiSelectField(field.Height(height).WithTheme(theme), showHelp)
@@ -215,7 +215,7 @@ var inputFormWith = func(theme huh.Theme, title string, showHelp bool, fields []
 		holders[i] = &val
 
 		input := huh.NewInput().
-			Title(f.Label).
+			Title(clean(f.Label)).
 			EchoMode(echoMode(f.Password)).
 			Value(&val)
 		if f.Validate != nil {
@@ -226,7 +226,7 @@ var inputFormWith = func(theme huh.Theme, title string, showHelp bool, fields []
 
 	group := huh.NewGroup(huhFields...)
 	if title != "" {
-		group = group.Title(title)
+		group = group.Title(clean(title))
 	}
 	form := huh.NewForm(group).WithTheme(theme).WithShowHelp(showHelp).WithOutput(os.Stderr)
 	if err := runForm(form); err != nil {

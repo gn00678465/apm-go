@@ -100,6 +100,7 @@ func onOneLine(s string) string {
 func main() {
 	ux.Init()
 	ux.SetTextFilter(gitops.SanitizeMessage)
+	gitops.RememberArguments(append(os.Args[1:], os.Getenv("MCP_REGISTRY_URL"))...)
 	root := buildRootCmd()
 	cmd, err := executeRoot(root, os.Args[1:])
 	if err != nil {

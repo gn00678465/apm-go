@@ -261,7 +261,7 @@ func parseTargetField(val *yaml.Node) ([]string, error) {
 		if raw == "" {
 			return nil, nil
 		}
-		return validateTargetTokens(strings.Split(raw, ","))
+		return validateTargetTokens(SplitList(raw))
 	case yaml.SequenceNode:
 		tokens := make([]string, len(val.Content))
 		for i, item := range val.Content {

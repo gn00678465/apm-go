@@ -288,7 +288,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			if err != nil {
 				// The Oracle never forwards the error, which names the
 				// absolute apm.yml path (cli.py:418-424).
-				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", display)
+				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", manifest.SafeSource(display))
 				continue
 			}
 			version = m.Version
@@ -296,7 +296,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			version = v
 		}
 		if orphaned {
-			orphans = append(orphans, display)
+			orphans = append(orphans, manifest.SafeSource(display))
 		}
 		source := "orphaned"
 		if !orphaned {
@@ -308,10 +308,10 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		insec, isInsecure := insecureDeps[logical]
 		origin := "direct"
 		if isInsecure && insec.ResolvedBy != "" {
-			origin = "via " + insec.ResolvedBy
+			origin = "via " + manifest.SafeSource(insec.ResolvedBy)
 		}
 		rows = append(rows, depsRow{
-			name: display, version: version, source: source, origin: origin,
+			name: manifest.SafeSource(display), version: version, source: source, origin: origin,
 			counts: countPrimitives(c.dir, c.rel), insecure: isInsecure,
 		})
 	}
