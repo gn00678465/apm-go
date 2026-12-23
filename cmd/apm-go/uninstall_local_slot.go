@@ -222,7 +222,6 @@ func (r *localRefreshes) rollback() {
 	r.discard()
 }
 
-// commit drops the backups once the uninstall has written apm.yml.
 func (r *localRefreshes) commit() {
 	if r == nil {
 		return

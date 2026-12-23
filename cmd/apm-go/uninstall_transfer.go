@@ -66,17 +66,7 @@ type uninstallHandover struct {
 	recorded   map[string]bool
 }
 
-// planUninstallHandover deploys the packages that stay into a temporary
-// directory, with the apm.yml already written without the removed ones, and
-// keeps each removed lock path that one of them deploys; for a skill, the
-// whole directory that one of them deploys. For a package in refreshed, whose
-// directory below apm_modules the uninstall gave its own copy, the disk and
-// the lock become what the next install gives them: each path it recorded,
-// and each path its new copy deploys to the install's targets, goes to the
-// bucket the trial gives it, and a recorded path the trial gives to no bucket
-// is removed. It returns nil when the removed packages and the refreshed ones
-// recorded no path that a target governs.
-func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
+func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
 		return nil, nil
@@ -106,10 +96,6 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 	}
 	sort.Strings(targets)
 
-	_, _, m, err := readUninstallManifest()
-	if err != nil {
-		return nil, err
-	}
 	// install hands deploy.Run the manifest with each local dependency under
 	// its apm_modules key, the one a lock from before issue #50 names when it
 	// has it; without that a local package loses its declaration order and its

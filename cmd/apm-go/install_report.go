@@ -640,6 +640,9 @@ func lockIsCanonical(lock *lockfile.Lockfile, node *yamllib.Node) bool {
 // writeLockfileBytes replaces apm.lock.yaml through a temporary file in the
 // same directory. The mode is 0600, the Oracle's.
 func writeLockfileBytes(data []byte) error {
+	if err := beforeProjectWrite("apm.lock.yaml"); err != nil {
+		return fmt.Errorf("write apm.lock.yaml: %w", err)
+	}
 	rw, err := rootfs.OpenRootWriter(".")
 	if err == nil {
 		defer rw.Close()
