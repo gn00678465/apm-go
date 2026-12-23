@@ -43,7 +43,7 @@ func Panel(w io.Writer, title string, body []string) {
 		out = append(out, bar+" "+row+" "+bar)
 	}
 	out = append(out, panelBorderStyle.Render("╰"+strings.Repeat("─", total-2)+"╯"))
-	lipgloss.Fprintln(w, strings.Join(out, "\n"))
+	emit(OutputPanel, w, strings.Join(out, "\n"))
 }
 
 // panelWidth is the console width rule of rich.console.Console.size: a

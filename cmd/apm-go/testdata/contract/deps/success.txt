@@ -1,0 +1,23 @@
+basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸出和 Oracle 0.33.0 對照過：tools/parity/cases/deps-*
+-- exit --
+0
+-- stdout --
+Manage APM package dependencies
+
+Usage:
+  apm-go deps [flags]
+  apm-go deps [command]
+
+Available Commands:
+  list        List installed APM dependencies and their primitives
+  tree        Show the full dependency tree
+
+Flags:
+  -h, --help   help for deps
+
+Use "apm-go deps [command] --help" for more information about a command.
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

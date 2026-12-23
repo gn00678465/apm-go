@@ -1,0 +1,21 @@
+basis: Router 裁定 #394 併進 P47：工作開始前的行是 progress，PRODUCT.md「Status symbols」的 progress 是 ` > `（待確認）
+basis: P20 第 8 節：任何一個來源失敗就是結束碼 1，最後一行印失敗數量
+known: P20 P47
+breaks: 1
+-- exit --
+1
+-- stdout --
+ > Refreshing 1 marketplace(s)...
+ x failed to refresh marketplace "mk": no marketplace manifest found under "{S//}{//}work{//}mk" (tried marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)
+ x 1 of 1 marketplaces failed to refresh
+-- stderr --
+-- tree --
+home/.apm/marketplaces.json 7fcf3f6368775163 (masked: sandbox)
+tmp/
+work/
+-- got-exit --
+0
+-- got-stdout --
+ + Refreshing 1 marketplace(s)...
+ x failed to refresh marketplace "mk": no marketplace manifest found under "{S//}{//}work{//}mk" (tried marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)
+ + Marketplace cache refreshed

@@ -1,0 +1,77 @@
+basis: P14 第 8 節：不印用法說明，拿掉 Pass --target 那一行，結束碼 2
+basis: P34 第 8 節：列出 10 個能部署的偵測依據，順序照 HarnessSignals
+known: P14 P34
+exit-2: PRODUCT.md「Target selection」：找不到 target 是結束碼 2
+keeps-copies: 全體規則 5 只管解析或複製失敗；這裡解析已經成功，之後才因為沒有 target 結束
+-- exit --
+2
+-- stdout --
+Update plan for apm.yml
+  - + _local/hello@ (new)
+ x no deployment target detected                                               
+                                                                            
+Scanned for these harness markers (none found):                             
+  - .claude/                                                                
+  - CLAUDE.md                                                               
+  - .github/copilot-instructions.md                                         
+  - .github/mcp.json                                                        
+  - .github/instructions/                                                   
+  - .github/agents/                                                         
+  - .github/prompts/                                                        
+  - .github/hooks/                                                          
+  - .codex/                                                                 
+  - .opencode/                                                              
+                                                                            
+To fix, do one of the following:                                            
+  1. Add a targets: field to apm.yml, e.g.:                                 
+       targets:                                                             
+         - claude                                                           
+  2. Create one of the marker paths above so apm-go can auto-detect a target
+                                                                            
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/apm.yml 7f9afaf7a8a47c87
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b
+-- got-stdout --
+Update plan for apm.yml
+  - + _local/hello@ (new)
+ x no deployment target detected                                               
+                                                                            
+Scanned for these harness markers (none found):                             
+  - .claude/                                                                
+  - CLAUDE.md                                                               
+  - .github/copilot-instructions.md                                         
+  - .codex/                                                                 
+  - .opencode/                                                              
+                                                                            
+To fix, do one of the following:                                            
+  1. Pass --target <name> (e.g. --target claude)                            
+  2. Add a targets: field to apm.yml, e.g.:                                 
+       targets:                                                             
+         - claude                                                           
+  3. Create one of the marker paths above so apm-go can auto-detect a target
+                                                                            
+-- got-stderr --
+Usage:
+  apm-go update [package] [flags]
+
+Flags:
+      --dry-run     preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy
+      --force       overwrite files apm.lock.yaml does not record where a primitive deploys
+      --frozen      refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI
+  -g, --global      upgrade global skills, as apm-go global upgrade does (every one when no skill is named) (deprecated: use 'apm-go global ...')
+  -h, --help        help for update
+      --no-frozen   override CI auto-frozen detection to allow a scoped update
+

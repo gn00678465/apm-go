@@ -1,0 +1,45 @@
+basis: P28 第 8 節：Next Steps 拿掉 pack --format agent-plugin
+known: P28
+-- exit --
+0
+-- stdout --
+ > Created project directory: plug
+ > Initializing APM project: plug
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+│ *    │ plugin.json │
+╰──────┴─────────────╯
+
+╭────────────────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                                 │
+│ * Add dev dependencies:    apm-go install --dev <owner>/<repo>             │
+│ * Pack as Claude plugin:                apm-go pack --format claude-plugin │
+╰────────────────────────────────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/
+tmp/
+work/plug/apm.yml 0c88f5074e3662df
+work/plug/plugin.json 26b859ac9fffcc52
+-- got-stdout --
+ > Created project directory: plug
+ > Initializing APM project: plug
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+│ *    │ plugin.json │
+╰──────┴─────────────╯
+
+╭────────────────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                                 │
+│ * Add dev dependencies:    apm-go install --dev <owner>/<repo>             │
+│ * Pack as Agent Plugins v1:             apm-go pack --format agent-plugin  │
+│ * Pack as Claude plugin:                apm-go pack --format claude-plugin │
+╰────────────────────────────────────────────────────────────────────────────╯

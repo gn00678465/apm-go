@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Release version」：本機建置回報 dev；tools/parity/cases/version
+-- exit --
+0
+-- stdout --
+apm-go version dev
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

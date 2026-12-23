@@ -1,0 +1,16 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go install [packages...] [flags]
+Try 'apm-go install --help' for help.
+
+Error: --skill cannot be used with --global; --global/-g is deprecated, run 'apm-go global install ./skills --skill notes' instead
+-- tree --
+home/.claude/
+home/.codex/
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

@@ -1,0 +1,48 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P13
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go update [package] [flags]
+Try 'apm-go update --help' for help.
+
+Error: accepts at most 1 arg(s), received 2
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.claude/agents/reviewer.md 9dd1546b480af23d
+work/demo/.claude/commands/fix.md f7f37e6189453f66
+work/demo/.claude/rules/go-style.md a2a8d75b58153b41
+work/demo/.claude/rules/tests.md 4282113bd092e642
+work/demo/.claude/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/apm.lock.yaml 974743aa96680374
+work/demo/apm.yml 90d34a1e8c9b07b4
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b
+-- got-exit --
+1
+-- got-stdout --
+ x accepts at most 1 arg(s), received 2
+-- got-stderr --
+Usage:
+  apm-go update [package] [flags]
+
+Flags:
+      --dry-run     preview the update plan without applying it: no apm.lock.yaml write, no apm_modules/ mutation, no target deploy
+      --force       overwrite files apm.lock.yaml does not record where a primitive deploys
+      --frozen      refuse a scoped update against a frozen install (req-rs-012); auto-enabled in CI
+  -g, --global      upgrade global skills, as apm-go global upgrade does (every one when no skill is named) (deprecated: use 'apm-go global ...')
+  -h, --help        help for update
+      --no-frozen   override CI auto-frozen detection to allow a scoped update
+

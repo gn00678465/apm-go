@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Skill groups of apm-go global」
+-- exit --
+0
+-- stdout --
+ i No skill groups
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

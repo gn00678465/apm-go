@@ -1,0 +1,23 @@
+basis: PRODUCT.md「install, uninstall and install --mcp print the Oracle success transcript」和「install --mcp <name>」：名稱重複又不能提問時是用法錯誤
+-- exit --
+0
+-- stdout --
++- MCP Servers (1)
+ i Targeting declared target from apm.yml: claude
+|   >  fs (self-defined, stdio)
+|     +- Configuring for Claude...
+Successfully configured MCP server 'fs' for Claude Code
+  + fs
+|   +  fs -> Claude (configured)
+ + Configured 1 server
+ + Added MCP server 'fs'
+  transport: stdio
+  apm.yml: {S}{/}work{/}mcp{/}apm.yml
+-- stderr --
+-- tree --
+home/
+tmp/
+work/mcp/.claude/
+work/mcp/.mcp.json 872cd64dfe09b7ea
+work/mcp/apm.lock.yaml 1e210faa60f04115
+work/mcp/apm.yml ca6a2090b89af401

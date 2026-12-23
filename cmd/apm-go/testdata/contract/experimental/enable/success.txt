@@ -1,0 +1,15 @@
+basis: P25 第 8 節：拿掉 Oracle 的文件網址，保留前面的說明文字
+known: P25
+-- exit --
+0
+-- stdout --
+ + Enabled experimental feature: registries
+ i Use registries: in apm.yml.
+-- stderr --
+-- tree --
+home/.apm/config.json 38f92d52ae7b8cb0
+tmp/
+work/
+-- got-stdout --
+ + Enabled experimental feature: registries
+ i Use registries: in apm.yml. See https://microsoft.github.io/apm/guides/registries/

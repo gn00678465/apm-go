@@ -65,7 +65,7 @@ Call sites never choose a glyph; they call the `ux` printer for the class (`ux.S
 
 ## Capabilities and Constraints
 
-Command surface (`apm-go --help`): `audit`, `compile`, `completion`, `deps` (list/tree), `doctor`, `experimental`, `global` (install/upgrade/rollback/enable/disable/group/uninstall/list/doctor/gc), `init`, `install`, `marketplace` (add/list/browse/update/remove/validate/init/package/audit), `normalize`, `pack`, `plugin` (init/validate), `search`, `self-update`, `uninstall`, `update`, `validate`.
+Command surface (`apm-go --help`): `audit`, `compile`, `completion`, `deps` (list/tree), `doctor`, `experimental` (list/enable/disable), `global` (install/upgrade/rollback/enable/disable/group/uninstall/list/doctor/gc), `init`, `install`, `marketplace` (add/list/browse/update/remove/validate/build/init/check/outdated/package/audit/migrate), `normalize`, `pack`, `plugin` (init/validate), `search`, `self-update`, `uninstall`, `update`, `validate`.
 
 Constraints future work must preserve:
 

@@ -1,0 +1,16 @@
+basis: PRODUCT.md「install, uninstall and install --mcp print the Oracle success transcript」和「install --mcp <name>」：名稱重複又不能提問時是用法錯誤
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go install [packages...] [flags]
+Try 'apm-go install --help' for help.
+
+Error: MCP server 'fs' already exists in {S}{/}work{/}mcp{/}apm.yml. Use --force to replace (non-interactive).
+-- tree --
+home/
+tmp/
+work/mcp/.claude/
+work/mcp/.mcp.json 872cd64dfe09b7ea
+work/mcp/apm.lock.yaml 1e210faa60f04115
+work/mcp/apm.yml ca6a2090b89af401

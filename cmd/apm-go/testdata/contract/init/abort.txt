@@ -1,0 +1,71 @@
+basis: P23 第 8 節：Next Steps 拿掉 Run a script 那一行，其他三行不變
+known: P23
+-- exit --
+0
+-- stdout --
+ > Created project directory: tui
+ > Initializing APM project: tui
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
+-- stderr --
+-- tree --
+home/
+tmp/
+work/tui/apm.yml bddd659f784bc575
+-- terminal-exit --
+1
+-- terminal-screen --
+{windows}[#8b949e]T[/]  [#8aa0ff bold]Setting up your APM project[/]
+{windows}[#8b949e]|  Press ^C at any time to quit.[/]
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]|[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tui[/]
+{unix} [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+{unix}[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+{unix}[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+{unix}[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+{unix}[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+{unix}[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+{unix}
+{unix}[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM project[/]
+{unix}[#8b949e]│  Press ^C at any time to quit.[/]
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tui[/]
+ [#f85149 bold]x[/] [#f85149]read project metadata: user aborted[/]
+-- terminal-streams --
+stdout error | x read project metadata: user aborted
+-- terminal-tree --
+home/
+tmp/
+work/tui/
+-- got-stdout --
+ > Created project directory: tui
+ > Initializing APM project: tui
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Run a script:                    apm-go run <script>           │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc

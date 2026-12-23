@@ -1,0 +1,164 @@
+basis: P23 第 8 節：Next Steps 拿掉 Run a script 那一行，其他三行不變
+known: P23
+-- exit --
+0
+-- stdout --
+ > Created project directory: tui
+ > Initializing APM project: tui
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
+-- stderr --
+-- tree --
+home/
+tmp/
+work/tui/apm.yml bddd659f784bc575
+-- terminal-exit --
+0
+-- terminal-screen --
+ [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+
+[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM project[/]
+[#8b949e]│  Press ^C at any time to quit.[/]
+[#8b949e]│[/]
+[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tui[/]
+[#2dd4bf]◇[/]  Project metadata
+[#8b949e]│[/]  Project name: tui
+[#8b949e]│[/]  Version: 1.0.0
+[#8b949e]│[/]  Description: APM project for tui
+[#8b949e]│[/]  Author: Developer
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  Select targets for this project
+[#8b949e]│[/]  claude
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  [#8aa0ff bold]About to create[/] [#8b949e]──────────────────╮[/]
+[#8b949e]│[/]  name:        tui                  [#8b949e]│[/]
+[#8b949e]│[/]  version:     1.0.0                [#8b949e]│[/]
+[#8b949e]│[/]  description: APM project for tui  [#8b949e]│[/]
+[#8b949e]│[/]  author:      Developer            [#8b949e]│[/]
+[#8b949e]│[/]  targets:     claude               [#8b949e]│[/]
+[#8b949e]├────────────────────────────────────╯[/]
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  Is this OK?
+[#8b949e]│[/]  Yes
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  [#8aa0ff bold]Initializing[/] [#8b949e]────────────────────────────────────────────────────────────────────╮[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   Initializing APM project: tui                                                   [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   APM project initialized successfully!                                           [#8b949e]│[/]
+[#8b949e]│[/]   Created Files                                                                   [#8b949e]│[/]
+[#8b949e]│  ╭──────┬─────────────╮                                                           │[/]
+[#8b949e]│  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                           │[/]
+[#8b949e]│  ├──────┼─────────────┤                                                           │[/]
+[#8b949e]│  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                           │[/]
+[#8b949e]│  ╰──────┴─────────────╯                                                           │[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   Next Steps                                                                      [#8b949e]│[/]
+[#8b949e]│[/]   * Install a package:               apm-go install <owner>/<repo>                [#8b949e]│[/]
+[#8b949e]│[/]   * Build a plugin? Scaffold one:    apm-go plugin init                           [#8b949e]│[/]
+[#8b949e]│[/]   * Publishing a marketplace?:       apm-go marketplace init                      [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   [#2dd4bf bold]i[/] [#2dd4bf]Tip: Use agentrc to generate tailored agent instructions from your codebase.[/]  [#8b949e]│[/]
+[#8b949e]│[/]     [#2dd4bf]https://github.com/microsoft/agentrc[/]                                          [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]├───────────────────────────────────────────────────────────────────────────────────╯[/]
+[#8b949e]│[/]
+[#8b949e]└[/]  Done!
+-- terminal-streams --
+-- terminal-tree --
+home/
+tmp/
+work/tui/apm.yml 0cb5519a81cb2668
+-- got-stdout --
+ > Created project directory: tui
+ > Initializing APM project: tui
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Run a script:                    apm-go run <script>           │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
+-- got-terminal-screen --
+ [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+
+[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM project[/]
+[#8b949e]│  Press ^C at any time to quit.[/]
+[#8b949e]│[/]
+[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tui[/]
+[#2dd4bf]◇[/]  Project metadata
+[#8b949e]│[/]  Project name: tui
+[#8b949e]│[/]  Version: 1.0.0
+[#8b949e]│[/]  Description: APM project for tui
+[#8b949e]│[/]  Author: Developer
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  Select targets for this project
+[#8b949e]│[/]  claude
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  [#8aa0ff bold]About to create[/] [#8b949e]──────────────────╮[/]
+[#8b949e]│[/]  name:        tui                  [#8b949e]│[/]
+[#8b949e]│[/]  version:     1.0.0                [#8b949e]│[/]
+[#8b949e]│[/]  description: APM project for tui  [#8b949e]│[/]
+[#8b949e]│[/]  author:      Developer            [#8b949e]│[/]
+[#8b949e]│[/]  targets:     claude               [#8b949e]│[/]
+[#8b949e]├────────────────────────────────────╯[/]
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  Is this OK?
+[#8b949e]│[/]  Yes
+[#8b949e]│[/]
+[#2dd4bf]◇[/]  [#8aa0ff bold]Initializing[/] [#8b949e]────────────────────────────────────────────────────────────────────╮[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   Initializing APM project: tui                                                   [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   APM project initialized successfully!                                           [#8b949e]│[/]
+[#8b949e]│[/]   Created Files                                                                   [#8b949e]│[/]
+[#8b949e]│  ╭──────┬─────────────╮                                                           │[/]
+[#8b949e]│  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                           │[/]
+[#8b949e]│  ├──────┼─────────────┤                                                           │[/]
+[#8b949e]│  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                           │[/]
+[#8b949e]│  ╰──────┴─────────────╯                                                           │[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   Next Steps                                                                      [#8b949e]│[/]
+[#8b949e]│[/]   * Install a package:               apm-go install <owner>/<repo>                [#8b949e]│[/]
+[#8b949e]│[/]   * Run a script:                    apm-go run <script>                          [#8b949e]│[/]
+[#8b949e]│[/]   * Build a plugin? Scaffold one:    apm-go plugin init                           [#8b949e]│[/]
+[#8b949e]│[/]   * Publishing a marketplace?:       apm-go marketplace init                      [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]│[/]   [#2dd4bf bold]i[/] [#2dd4bf]Tip: Use agentrc to generate tailored agent instructions from your codebase.[/]  [#8b949e]│[/]
+[#8b949e]│[/]     [#2dd4bf]https://github.com/microsoft/agentrc[/]                                          [#8b949e]│[/]
+[#8b949e]│                                                                                   │[/]
+[#8b949e]├───────────────────────────────────────────────────────────────────────────────────╯[/]
+[#8b949e]│[/]
+[#8b949e]└[/]  Done!

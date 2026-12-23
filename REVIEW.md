@@ -147,13 +147,11 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
   其餘步驟全 `ok` 且重跑通過時，G1 算通過，兩次結果一併貼進 PR 描述。
 - 接著核對 `triage.log` 列出之 diff 命中的「可靠性項目」（見本檔最後一節），實作者逐項驗證並附結果。
 
-### 修補 PR 的本機範圍（主人 2026-12-20 決定）
+### 修補 PR 的本機範圍（2026-12-20 核准，2026-12-23 修改）
 
-修補 PR 不在本機跑完整 `tools/check.sh`。本機只跑：
+修補 PR 不在本機跑完整 `tools/check.sh`。本機只跑改到的套件：`go test -count=1 -race <改到的套件>`。
 
-- 改到的套件：`go test -count=1 -race <改到的套件>`。
-- Windows 專屬測試（`*_windows_test.go`）：CI 的 `g1-gate` 只在 Linux 跑，跑不到它們。
-- 247 情境比較：筆記庫證據目錄（`D:\Projects\documents\apm-go-evidence\`）的 `root-cause/_tools/run_all.sh`，PR head 和 `main` 各跑一次再比對，差異寫進 PR 描述。
+發現契約測試沒有涵蓋的錯誤時，把它加進情境。
 
 完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。上一節的逾時重跑例外不適用於這兩次 run：一次失敗時，重跑那次 run 到 SUCCESS 為止。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。
 

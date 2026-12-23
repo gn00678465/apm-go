@@ -1,0 +1,12 @@
+basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸出和 Oracle 0.33.0 對照過：tools/parity/cases/deps-*
+-- exit --
+0
+-- stdout --
+ i No APM dependencies installed (Project scope)
+
+ i No APM dependencies installed (Global scope)
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

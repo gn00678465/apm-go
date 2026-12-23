@@ -1,0 +1,21 @@
+basis: PRODUCT.md「self-update」（issue #131 item c53-1）：沒有終端機時四行，終端機原地重畫
+-- exit --
+0
+-- stdout --
+ i Checking for updates...
+ + Update available: v0.1.0 -> v0.4.3
+-- stderr --
+-- tree --
+home/bin/apm-go 1e765c747d19d5d2
+tmp/
+work/
+-- terminal-exit --
+0
+-- terminal-screen --
+ [#3fb950 bold]+[/] [#3fb950]Update available: v0.1.0 -> v0.4.3[/]
+-- terminal-streams --
+stdout success | + Update available: v0.1.0 -> v0.4.3
+-- terminal-tree --
+home/bin/apm-go 1e765c747d19d5d2
+tmp/
+work/

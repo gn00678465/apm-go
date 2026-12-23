@@ -1,0 +1,20 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+0
+-- stdout --
+ + Installed single (03ee91a48ae5) for claude, codex
+   + claude:single -> {S}{/}home{/}.claude{/}skills{/}single (symlink)
+   + codex:single -> {S}{/}home{/}.codex{/}skills{/}single (symlink)
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 3430111cc48686aa (masked: sandbox)
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 3e6207adec5fb906
+home/.apm/global/staging/
+home/.apm/global/state.json 326c12e8a36f48c6 (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+home/.codex/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

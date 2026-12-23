@@ -1,0 +1,15 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+1
+-- stdout --
+ x skill revlink is a local-link skill and has no revisions
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 70d3babed93e4d50 (masked: sandbox)
+home/.apm/global/state.json 9356e176061cf9fc (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/revlink -> {S}/work/skills/review
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

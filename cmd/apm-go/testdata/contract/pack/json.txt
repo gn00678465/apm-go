@@ -1,0 +1,34 @@
+basis: PRODUCT.md「pack plugin manifests」（issue #131）：--json 不印 license 警告，沒有 --json 照印；ARCHITECTURE.md §3.3
+-- exit --
+0
+-- stdout --
+{
+  "ok": true,
+  "dry_run": true,
+  "warnings": [],
+  "errors": [],
+  "metadata_enrichment": {
+    "certifiable": true,
+    "outcomes": []
+  },
+  "marketplace": {
+    "outputs": []
+  },
+  "bundle": null,
+  "plugin_manifests": {
+    "written": [],
+    "skipped": [],
+    "dry_run": [
+      "{S//}{//}work{//}plug{//}.claude-plugin{//}plugin.json"
+    ]
+  },
+  "version_alignment": null,
+  "drift": null
+}
+-- stderr --
+ i Would write plugin manifest to {S}{/}work{/}plug{/}.claude-plugin{/}plugin.json
+-- tree --
+home/
+tmp/
+work/plug/apm.yml bbd41fec6bf84240
+work/plug/plugin.json 26b859ac9fffcc52

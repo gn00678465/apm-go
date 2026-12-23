@@ -1,0 +1,18 @@
+basis: P47 第 8 節：抓取前改印 ` > Registering marketplace ...`
+known: P47
+warnings-only: yes
+-- exit --
+0
+-- stdout --
+ > Registering marketplace 'awesome-copilot'...
+ ! Pin this git marketplace with a #ref (e.g. SOURCE#v1.2.3) to avoid silently tracking a moving branch
+ + Marketplace 'awesome-copilot' registered (2 plugins)
+-- stderr --
+-- tree --
+home/.apm/marketplaces.json cdb482fdf6df0b6d
+tmp/
+work/
+-- got-stdout --
+ + Registering marketplace 'awesome-copilot'...
+ ! Pin this git marketplace with a #ref (e.g. SOURCE#v1.2.3) to avoid silently tracking a moving branch
+ + Marketplace 'awesome-copilot' registered (2 plugins)

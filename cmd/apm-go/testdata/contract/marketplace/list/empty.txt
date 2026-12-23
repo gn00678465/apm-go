@@ -1,0 +1,10 @@
+basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+0
+-- stdout --
+ i No marketplaces registered. Use 'apm-go marketplace add SOURCE' to register one (OWNER/REPO, HTTPS URL, SSH URL, or local path).
+-- stderr --
+-- tree --
+home/.apm/marketplaces.json 13e812b6536489bc
+tmp/
+work/

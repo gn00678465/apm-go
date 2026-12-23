@@ -1,0 +1,19 @@
+basis: ARCHITECTURE.md §4「Exit codes」：doctor 印完表格後用 withSilentExitCode 結束；tools/parity/cases/doctor-*
+-- exit --
+1
+-- stdout --
+
+Environment Diagnostics
+╭────────────────────┬────────┬──────────────────────────────────────────────────────╮
+│ Check              │ Status │ Detail                                               │
+├────────────────────┼────────┼──────────────────────────────────────────────────────┤
+│ git                │ x      │ git not found on PATH                                │
+│ network            │ x      │ git not found; cannot test network                   │
+│ auth               │ i      │ No token; unauthenticated rate limits apply          │
+│ marketplace config │ i      │ No marketplace authoring config in current directory │
+╰────────────────────┴────────┴──────────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

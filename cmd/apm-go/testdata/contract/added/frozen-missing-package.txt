@@ -1,0 +1,22 @@
+basis: 決定 6(a)、P04 第 8 節：失敗時清掉本輪新建的副本
+known: P04
+issue: 222
+breaks: 5
+-- exit --
+1
+-- stdout --
+ x frozen install: copy local package ./pkg: Local package path does not exist: ./pkg
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.lock.yaml 9c0d9b7d1e80048e
+work/p/apm.yml 86256a9288e0511f
+work/p/ok/apm.yml 08ba97e28e41d304
+-- got-tree --
+home/
+tmp/
+work/p/apm.lock.yaml 9c0d9b7d1e80048e
+work/p/apm.yml 86256a9288e0511f
+work/p/apm_modules/_local/ok/apm.yml 08ba97e28e41d304
+work/p/ok/apm.yml 08ba97e28e41d304

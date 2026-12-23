@@ -1,0 +1,18 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+0
+-- stdout --
+ + Removed single revision 03ee91a48ae5
+ + Removed single revision 472380eef821
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 6a3025630b6af8b2 (masked: sandbox)
+home/.apm/global/objects/single/sha256-b86ac4b9744d72c6bbcc5f775b52ab04b452b5d70d6255b2b9903d8dddc04fc3/SKILL.md c928c1d01ef929cf
+home/.apm/global/staging/
+home/.apm/global/state.json 4e24e0930d17e74b (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-b86ac4b9744d72c6bbcc5f775b52ab04b452b5d70d6255b2b9903d8dddc04fc3
+tmp/
+work/single/SKILL.md c928c1d01ef929cf
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

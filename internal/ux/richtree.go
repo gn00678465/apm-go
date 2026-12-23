@@ -41,5 +41,5 @@ func RenderRichTree(w io.Writer, root RichNode) {
 		}
 	}
 	walk(root, "", "", "")
-	lipgloss.Fprintln(w, strings.Join(out, "\n"))
+	emit(OutputRichTree, w, strings.Join(out, "\n"))
 }

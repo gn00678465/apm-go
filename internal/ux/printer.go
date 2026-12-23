@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Status styles for the message severities. Each uses the shared narrow ASCII
@@ -19,53 +20,53 @@ var (
 
 // Success prints a centered width-3 success record to w.
 func Success(w io.Writer, format string, a ...any) {
-	printLine(w, successStyle, SymbolSuccess, format, a...)
+	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
 // Progress prints a centered width-3 progress record to w.
 func Progress(w io.Writer, format string, a ...any) {
-	printLine(w, infoStyle, SymbolProgress, format, a...)
+	printLine(OutputProgress, w, infoStyle, SymbolProgress, format, a...)
 }
 
 // Hint prints a centered width-3 informational record to w.
 func Hint(w io.Writer, format string, a ...any) {
-	printLine(w, infoStyle, SymbolInfo, format, a...)
+	printLine(OutputInfo, w, infoStyle, SymbolInfo, format, a...)
 }
 
 // Sparkle prints a success record. It remains a semantic alias for callers
 // whose source operation is a completion event.
 func Sparkle(w io.Writer, format string, a ...any) {
-	printLine(w, successStyle, SymbolSuccess, format, a...)
+	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
 // Gear prints a success record for a preparation/configuration step.
 func Gear(w io.Writer, format string, a ...any) {
-	printLine(w, successStyle, SymbolSuccess, format, a...)
+	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
 // Check prints a success record for a completed check.
 func Check(w io.Writer, format string, a ...any) {
-	printLine(w, successStyle, SymbolSuccess, format, a...)
+	printLine(OutputSuccess, w, successStyle, SymbolSuccess, format, a...)
 }
 
 // Info prints a centered width-3 informational record to w.
 func Info(w io.Writer, format string, a ...any) {
-	printLine(w, infoStyle, SymbolInfo, format, a...)
+	printLine(OutputInfo, w, infoStyle, SymbolInfo, format, a...)
 }
 
 // Running prints a centered width-3 progress record to w.
 func Running(w io.Writer, format string, a ...any) {
-	printLine(w, infoStyle, SymbolProgress, format, a...)
+	printLine(OutputProgress, w, infoStyle, SymbolProgress, format, a...)
 }
 
 // Warn prints a centered width-3 warning record to w.
 func Warn(w io.Writer, format string, a ...any) {
-	printLine(w, warnStyle, SymbolWarn, format, a...)
+	printLine(OutputWarn, w, warnStyle, SymbolWarn, format, a...)
 }
 
 // Error prints a centered width-3 error record to w.
 func Error(w io.Writer, format string, a ...any) {
-	printLine(w, errorStyle, SymbolError, format, a...)
+	printLine(OutputError, w, errorStyle, SymbolError, format, a...)
 }
 
 // errWriter is the single point where apm-go's error/warning channel is
@@ -90,7 +91,7 @@ func SetConsoleStderr(on bool) { consoleStderr = on }
 // already a complete table or message row. Routed through lipgloss.Fprintln
 // like every other printer so the per-writer colour/TTY policy still applies.
 func Plain(w io.Writer, format string, a ...any) {
-	lipgloss.Fprintln(w, fmt.Sprintf(format, a...))
+	emit(OutputPlain, w, fmt.Sprintf(format, a...))
 }
 
 // printLine renders "<symbol><message>" with the symbol centered in a
@@ -99,8 +100,8 @@ func Plain(w io.Writer, format string, a ...any) {
 // gap before msg -- no separate " " is added), then writes it via
 // lipgloss.Fprintln after applying the channel policy. The writer-specific
 // color profile strips colors for pipes and buffers.
-func printLine(w io.Writer, style lipgloss.Style, symbol, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), symbolLine(style, symbol, format, a...))
+func printLine(kind OutputKind, w io.Writer, style lipgloss.Style, symbol, format string, a ...any) {
+	emit(kind, errWriter(w), symbolLine(style, symbol, format, a...))
 }
 
 // symbolLine is printLine's rendering step: "<symbol><message>" with the
@@ -134,25 +135,65 @@ func HintText(format string, a ...any) string {
 // inside another block: an indented package header of the install summary
 // ("  "), or a row of the MCP server frame ("|  ").
 func SuccessAt(w io.Writer, prefix, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), prefix+symbolLine(successStyle, SymbolSuccess, format, a...))
+	emit(OutputSuccess, errWriter(w), prefix+symbolLine(successStyle, SymbolSuccess, format, a...))
 }
 
 // ProgressAt is SuccessAt for a progress record.
 func ProgressAt(w io.Writer, prefix, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), prefix+symbolLine(infoStyle, SymbolProgress, format, a...))
+	emit(OutputProgress, errWriter(w), prefix+symbolLine(infoStyle, SymbolProgress, format, a...))
 }
 
 // InfoAt is SuccessAt for an informational record.
 func InfoAt(w io.Writer, prefix, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), prefix+symbolLine(infoStyle, SymbolInfo, format, a...))
+	emit(OutputInfo, errWriter(w), prefix+symbolLine(infoStyle, SymbolInfo, format, a...))
 }
 
 // WarnAt is SuccessAt for a warning record.
 func WarnAt(w io.Writer, prefix, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), prefix+symbolLine(warnStyle, SymbolWarn, format, a...))
+	emit(OutputWarn, errWriter(w), prefix+symbolLine(warnStyle, SymbolWarn, format, a...))
 }
 
 // ErrorAt is SuccessAt for an error record.
 func ErrorAt(w io.Writer, prefix, format string, a ...any) {
-	lipgloss.Fprintln(errWriter(w), prefix+symbolLine(errorStyle, SymbolError, format, a...))
+	emit(OutputError, errWriter(w), prefix+symbolLine(errorStyle, SymbolError, format, a...))
+}
+
+type OutputKind string
+
+const (
+	OutputSuccess    OutputKind = "success"
+	OutputInfo       OutputKind = "info"
+	OutputProgress   OutputKind = "progress"
+	OutputWarn       OutputKind = "warn"
+	OutputError      OutputKind = "error"
+	OutputPlain      OutputKind = "plain"
+	OutputTable      OutputKind = "table"
+	OutputBulletList OutputKind = "bullet-list"
+	OutputList       OutputKind = "list"
+	OutputTree       OutputKind = "tree"
+	OutputSection    OutputKind = "section"
+	OutputBox        OutputKind = "box"
+	OutputDiff       OutputKind = "diff"
+	OutputPanel      OutputKind = "panel"
+	OutputRichTable  OutputKind = "rich-table"
+	OutputRichTree   OutputKind = "rich-tree"
+)
+
+var outputRecorder func(OutputEvent)
+
+func emit(kind OutputKind, w io.Writer, text string) {
+	lipgloss.Fprintln(w, text)
+	if outputRecorder != nil {
+		outputRecorder(OutputEvent{Kind: kind, Stream: streamOf(w), Text: ansi.Strip(text)})
+	}
+}
+
+func streamOf(w io.Writer) string {
+	switch w {
+	case io.Writer(os.Stdout):
+		return "stdout"
+	case io.Writer(os.Stderr):
+		return "stderr"
+	}
+	return "other"
 }

@@ -1,0 +1,30 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+0
+-- stdout --
+╭────────┬────────┬────────────┬──────────────┬────────────┬─────────────────────────────────────────────────╮
+│ ID     │ Name   │ Source     │ Active       │ Update     │ Targets                                         │
+├────────┼────────┼────────────┼──────────────┼────────────┼─────────────────────────────────────────────────┤
+│ notes  │ notes  │ local-copy │ a63397bf9fec │ up_to_date │ claude:symlink (direct), codex:symlink (direct) │
+│ review │ review │ local-copy │ 535d19570beb │ up_to_date │ claude:symlink (direct), codex:symlink (direct) │
+│ single │ single │ local-copy │ 03ee91a48ae5 │ up_to_date │ claude:symlink (direct), codex:symlink (direct) │
+╰────────┴────────┴────────────┴──────────────┴────────────┴─────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 66ef5efc956b2a56 (masked: sandbox)
+home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f/SKILL.md 097adb3da89e156c
+home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503/SKILL.md 8d84d606a6b3f13d
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 3e6207adec5fb906
+home/.apm/global/staging/
+home/.apm/global/state.json d332884257118672 (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/notes -> {S}/home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f
+home/.claude/skills/review -> {S}/home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+home/.codex/skills/notes -> {S}/home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f
+home/.codex/skills/review -> {S}/home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503
+home/.codex/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

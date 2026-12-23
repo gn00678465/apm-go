@@ -1,0 +1,13 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go global group remove <group> <skill>... [flags]
+Try 'apm-go global group remove --help' for help.
+
+Error: unknown flag: --bogus
+-- tree --
+home/
+tmp/
+work/

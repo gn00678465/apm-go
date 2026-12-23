@@ -1,0 +1,18 @@
+basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸出和 Oracle 0.33.0 對照過：tools/parity/cases/deps-*
+-- exit --
+0
+-- stdout --
+                             APM Dependencies (Project)                            
+┏━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━┓
+┃ Package   ┃ Version ┃ Source ┃ Prompts ┃ Instructions ┃ Agents ┃ Skills ┃ Hooks ┃
+┡━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━┩
+│ acme/plug │ unknown │ github │    -    │      -       │   -    │   -    │   -   │
+└───────────┴─────────┴────────┴─────────┴──────────────┴────────┴────────┴───────┘
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml f708008a967ebe98
+work/p/apm_modules/acme/plug/.claude-plugin/plugin.json 17e501be7e14dc74
+work/p/apm_modules/acme/plug/skills/a/SKILL.md 40d4e33241a5e8e8
+work/p/apm_modules/acme/plug/skills/b/SKILL.md 1e1b26c10f1c7cde

@@ -1,0 +1,21 @@
+basis: PRODUCT.md「plugin validate」：輸出合約由 tools/realexec.sh 釘住
+warnings-only: yes
+-- exit --
+0
+-- stdout --
+ > Validating plugin 'plug/plugin.json'...
+
+ i Validation Results:
+ + Structure: passed
+ ! Name: 'name' is not kebab-case
+ + Fields: passed
+ + Paths: passed
+ + Unrecognized: passed
+
+ i Summary: 4 passed, 1 warnings, 0 errors
+-- stderr --
+-- tree --
+home/
+tmp/
+work/plug/apm.yml 0c88f5074e3662df
+work/plug/plugin.json be7b6f4ad981b7a4

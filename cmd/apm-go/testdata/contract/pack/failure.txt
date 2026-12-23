@@ -1,0 +1,14 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go pack [flags]
+Try 'apm-go pack --help' for help.
+
+Error: Invalid value for '--format': 'nope' is not one of 'plugin', 'agent-plugin', 'claude', 'claude-plugin', 'apm'.
+-- tree --
+home/
+tmp/
+work/plug/apm.yml bbd41fec6bf84240
+work/plug/plugin.json 26b859ac9fffcc52

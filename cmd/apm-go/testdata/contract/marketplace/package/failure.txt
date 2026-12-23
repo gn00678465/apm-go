@@ -1,0 +1,33 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P18
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go marketplace package [flags]
+Try 'apm-go marketplace package --help' for help.
+
+Error: unknown command "nope" for "apm-go marketplace package"
+-- tree --
+home/
+tmp/
+work/
+-- got-exit --
+0
+-- got-stdout --
+Manage packages in the marketplace authoring config
+
+Usage:
+  apm-go marketplace package [command]
+
+Available Commands:
+  add         Add a package to the marketplace authoring config
+  remove      Remove a package from the marketplace authoring config
+  set         Update a package entry in the marketplace authoring config
+  update      Upgrade SHA-pinned packages to what 'marketplace outdated' reports
+
+Flags:
+  -h, --help   help for package
+
+Use "apm-go marketplace package [command] --help" for more information about a command.
+-- got-stderr --

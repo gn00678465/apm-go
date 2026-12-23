@@ -1,0 +1,15 @@
+basis: PRODUCT.md「pack plugin manifests」（issue #131）：--json 不印 license 警告，沒有 --json 照印；ARCHITECTURE.md §3.3
+warnings-only: yes
+-- exit --
+0
+-- stdout --
+ ! No 'license:' field in apm.yml; the SBOM will record NOASSERTION for this package. Add a 'license:' field to apm.yml (an SPDX expression such as MIT or Apache-2.0, or UNLICENSED) to declare it.
+ i Would write plugin manifest to {S}{/}work{/}plug{/}.claude-plugin{/}plugin.json
+dry-run: Would pack 1 file(s) -> {S}{/}work{/}plug{/}build{/}plug-0.1.0
+  - plugin.json
+-- stderr --
+-- tree --
+home/
+tmp/
+work/plug/apm.yml 0c88f5074e3662df
+work/plug/plugin.json 26b859ac9fffcc52
