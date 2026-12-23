@@ -198,3 +198,7 @@ var brokenBundle = steps(
 )
 
 func selfUpdateBinary(b *contractBox) { b.write("~/bin/apm-go", "apm-go 0.1.0\n") }
+
+func ruleProject(targets string) func(*contractBox) {
+	return steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"+targets), file("p/.apm/instructions/a.instructions.md", "Rule.\n"))
+}

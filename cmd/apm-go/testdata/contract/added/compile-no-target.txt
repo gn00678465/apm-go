@@ -1,0 +1,17 @@
+basis: P35 第 8 節：沒有指定 target 時仍是結束碼 2，改成列出可用的名稱（文字待主人驗證）
+exit-2: P35 第 8 節：沒有指定 target 是結束碼 2；決定 4A 和 #394：找不到 target 不是用法錯誤
+-- exit --
+2
+-- stdout --
+ x no target to compile for; pass --target <name> or add a targets: field to apm.yml, with one of antigravity, claude, codex, copilot, opencode
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/.apm/instructions/a.instructions.md {file}
+work/p/apm.yml {file}
+-- file work/p/.apm/instructions/a.instructions.md --
+Rule.
+-- file work/p/apm.yml --
+name: p
+version: 1.0.0

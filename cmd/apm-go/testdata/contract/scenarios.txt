@@ -246,7 +246,10 @@ survey validate/noarg
 survey validate/success
 survey validate/warning
 added added/bundle-integrity-failure
+added added/compile-no-target
 added added/compile-own-agents-md
+added added/compile-own-claude-md
+added added/compile-target-without-output
 added added/deps-list-dot-apm
 added added/deps-list-dot-github
 added added/deps-list-dot-github-and-dot-apm

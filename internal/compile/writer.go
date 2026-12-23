@@ -46,8 +46,7 @@ func defaultAtomicWrite(path, content string) error {
 }
 
 func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, err error) {
-	const name = "AGENTS.md"
-	existing, exists, kept := readRootFile(projectDir, name)
+	existing, exists, kept := readRootFile(projectDir, agentsMDName)
 	if kept != nil {
 		return false, kept, nil
 	}
@@ -56,10 +55,10 @@ func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, err 
 			return false, nil, nil
 		}
 		if !hasGeneratedMarker(existing) {
-			return false, &KeptFile{Name: name, Reason: KeptNoMarker}, nil
+			return false, &KeptFile{Name: agentsMDName, Reason: KeptNoMarker}, nil
 		}
 	}
-	if err := atomicWrite(filepath.Join(projectDir, name), content); err != nil {
+	if err := atomicWrite(filepath.Join(projectDir, agentsMDName), content); err != nil {
 		return false, nil, err
 	}
 	return true, nil, nil

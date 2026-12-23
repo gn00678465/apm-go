@@ -1,8 +1,3 @@
-// Package compile implements apm-go's minimal agents-family subset of the
-// Python oracle's `apm compile`: it reads local + dependency
-// *.instructions.md primitives and compiles them into a single project-root
-// AGENTS.md, for targets whose Python compile_family is "agents"
-// (antigravity, codex, opencode).
 package compile
 
 import (
@@ -11,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -20,21 +16,28 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// agentsFamilyTargets is apm-go compile's v1 target vocabulary -- the three
-// adapters that mirror Python's compile_family="agents" routing
-// (design.md §1/§2; research/findings.md section C).
 var agentsFamilyTargets = map[string]bool{
 	"antigravity": true,
 	"codex":       true,
 	"opencode":    true,
 }
 
-// FilterAgentsFamily returns the subset of targets compile supports,
-// preserving input order.
 func FilterAgentsFamily(targets []string) []string {
 	var out []string
 	for _, t := range targets {
 		if agentsFamilyTargets[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var TargetNames = []string{"antigravity", "claude", "codex", "copilot", "opencode"}
+
+func FilterTargets(targets []string) []string {
+	var out []string
+	for _, t := range targets {
+		if slices.Contains(TargetNames, t) {
 			out = append(out, t)
 		}
 	}
@@ -300,5 +303,5 @@ func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Wrote: wrote, Kept: kept, InstructionCount: len(instructions), Path: "AGENTS.md", Sources: sourcePaths(instructions), Skipped: skipped}, nil
+	return &Result{Wrote: wrote, Kept: kept, InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
 }

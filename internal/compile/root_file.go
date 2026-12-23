@@ -21,6 +21,8 @@ type KeptFile struct {
 	Err    error
 }
 
+var errNotRegular = errors.New("not a regular file")
+
 const markerLines = 5
 
 var generatedMarkers = []string{
@@ -56,7 +58,7 @@ func readRootFile(projectDir, name string) (data []byte, exists bool, kept *Kept
 	case info.Mode()&os.ModeSymlink != 0:
 		return nil, true, &KeptFile{name, KeptSymlink, nil}
 	case !info.Mode().IsRegular():
-		return nil, true, &KeptFile{name, KeptUnreadable, errors.New("not a regular file")}
+		return nil, true, &KeptFile{name, KeptUnreadable, errNotRegular}
 	}
 	if data, err = os.ReadFile(path); err != nil {
 		return nil, true, &KeptFile{name, KeptUnreadable, err}

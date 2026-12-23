@@ -200,7 +200,7 @@ func TestContractFlagUsageErrors(t *testing.T) {
 		{args("install", "./x", "--frozen", "--skill", "s"), project, "--skill is not supported with a frozen install"},
 		{args("update", "--frozen", "--no-frozen"), project, "[frozen no-frozen]"},
 		{args("update", "x", "--frozen"), project, "cannot update in frozen install mode"},
-		{args("compile", "--target", "nope"), instruction, "compile for target(s) none not implemented"},
+		{args("compile", "--target", "nope"), instruction, `--target "nope": unknown target "nope"; compile takes antigravity, claude, codex, copilot, opencode`},
 		{args("init", "y", "--yes", "--target", "claude,nope"), nil, `target "nope" is not supported by init`},
 		{args("plugin", "init", "y", "--yes", "--format"), nil, "Option '--format' requires an argument."},
 		{args("pack", "--format"), project, "Option '--format' requires an argument."},
