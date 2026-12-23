@@ -1,0 +1,26 @@
+basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+0
+-- stdout --
+Dry run -- the following changes would be applied to apm.yml:
+--- apm.yml (current)
++++ apm.yml (after migrate)
+@@ -1,2 +1,11 @@
+ name: legacy
+ version: 1.0.0
++marketplace:
++  name: legacymk
++  description: Legacy marketplace
++  owner:
++    name: me
++  packages:
++    - name: demo
++      source: ./packages/demo
++      version: 1.0.0
+-- stderr --
+-- tree --
+home/
+tmp/
+work/legacy/apm.yml 238573430b72373b
+work/legacy/marketplace.yml c1d4553991b11f74
+work/legacy/packages/demo/apm.yml e725ef49d4fed5bb

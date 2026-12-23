@@ -1,0 +1,43 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P11 P12
+issue: 212
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go marketplace [flags]
+Try 'apm-go marketplace --help' for help.
+
+Error: unknown flag: --bogus
+-- tree --
+home/
+tmp/
+work/
+-- got-exit --
+1
+-- got-stdout --
+ x unknown flag: --bogus
+-- got-stderr --
+Usage:
+  apm-go marketplace [command]
+
+Available Commands:
+  add         Register a marketplace source
+  audit       Check that a registered marketplace's plugins resolve their dependencies through the marketplace
+  browse      Force-refresh and list the plugins in a registered marketplace
+  build       Removed: use 'apm-go pack' instead
+  check       Verify every marketplace package's pinned ref/version exists on its remote
+  init        Add a 'marketplace:' block to apm.yml (scaffolds apm.yml if missing)
+  list        List every registered marketplace
+  migrate     Fold marketplace.yml into apm.yml's 'marketplace:' block
+  outdated    Show marketplace packages with available upgrades
+  package     Manage packages in the marketplace authoring config
+  remove      Unregister a marketplace
+  update      Refresh one or every registered marketplace
+  validate    Validate marketplace structure and plugin schema
+
+Flags:
+  -h, --help   help for marketplace
+
+Use "apm-go marketplace [command] --help" for more information about a command.
+

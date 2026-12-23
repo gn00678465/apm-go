@@ -1,0 +1,13 @@
+basis: PRODUCT.md「Conflicts of apm-go global」：衝突下面印可以貼上的指令，結束碼 1；install 多個 skill 的拒絕文字在「apm-go global」
+-- exit --
+1
+-- stdout --
+ x the package has 2 skills: notes, review; pick one or more with --skill (for example --skill notes); nothing was changed
+-- stderr --
+-- tree --
+home/.claude/
+home/.codex/
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

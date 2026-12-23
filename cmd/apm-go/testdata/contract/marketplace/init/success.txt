@@ -1,0 +1,17 @@
+basis: PRODUCT.md「marketplace init」；tools/parity/cases/marketplace-init
+-- exit --
+0
+-- stdout --
+ + Added 'marketplace:' block to apm.yml
+╭────────────────────────────────  Next Steps ─────────────────────────────────╮
+│   1. Edit the 'marketplace:' block in apm.yml to add your packages           │
+│   2. Run 'apm-go pack' to generate .claude-plugin/marketplace.json           │
+│   3. Add 'codex' to marketplace.outputs to also generate                     │
+│ .agents/plugins/marketplace.json                                             │
+│   4. Commit apm.yml and the generated marketplace file(s)                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/
+tmp/
+work/apm.yml 002d5c5dd85365fd

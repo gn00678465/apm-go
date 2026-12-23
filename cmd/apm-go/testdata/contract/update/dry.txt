@@ -1,0 +1,30 @@
+basis: P22 第 8 節：沒有變更時印 ` i Already up to date`
+known: P22
+-- exit --
+0
+-- stdout --
+ i Already up to date
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.claude/agents/reviewer.md 9dd1546b480af23d
+work/demo/.claude/commands/fix.md f7f37e6189453f66
+work/demo/.claude/rules/go-style.md a2a8d75b58153b41
+work/demo/.claude/rules/tests.md 4282113bd092e642
+work/demo/.claude/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/apm.lock.yaml 974743aa96680374
+work/demo/apm.yml 90d34a1e8c9b07b4
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b
+-- got-stdout --

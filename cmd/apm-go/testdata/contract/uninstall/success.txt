@@ -1,0 +1,26 @@
+basis: PRODUCT.md「uninstall」；tools/parity/cases/uninstall-*
+-- exit --
+0
+-- stdout --
+ > Uninstalling 1 package(s)...
+ + _local/hello - found in apm.yml
+ i Removed _local/hello from apm_modules/
+ i Cleaned 5 stale files from ../pkgs/hello
+ i Removed _local/hello from dependencies.apm in apm.yml
+ + Updated {S}{/}work{/}demo{/}apm.yml (removed 1 package(s))
+ + Uninstall complete: Removed 1 package(s) from apm.yml, Removed 1 package(s) from apm_modules/
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.claude/rules/tests.md 4282113bd092e642
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/apm.lock.yaml 4b55cba6ad46742f
+work/demo/apm.yml 57bf6890b7cd4bd9
+work/demo/apm_modules/
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b

@@ -1,0 +1,40 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P12
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go global [flags]
+Try 'apm-go global --help' for help.
+
+Error: unknown flag: --bogus
+-- tree --
+home/
+tmp/
+work/
+-- got-stderr --
+Usage:
+  apm-go global [flags]
+  apm-go global [command]
+
+Available Commands:
+  disable     Take a skill, or a group, out of some targets; the store keeps the skills
+  doctor      Check the global skills against the disk, and repair what is safe to repair
+  enable      Project an installed skill, or the skills of a group, into more targets
+  gc          Delete revisions from the store that nothing uses
+  group       Manage groups of global skills
+  install     Install a skill from a git repository, a registry or a local directory
+  list        List the installed global skills and where each is projected
+  rollback    Project an earlier revision of a skill again, from the store
+  uninstall   Remove a skill from every target and from config.yaml
+  upgrade     Fetch the newest revision of skills and project it
+
+Flags:
+  -h, --help   help for global
+
+Use "apm-go global [command] --help" for more information about a command.
+
+Usage: apm-go global [flags]
+Try 'apm-go global --help' for help.
+
+Error: unknown flag: --bogus

@@ -1,0 +1,14 @@
+basis: PRODUCT.md「Capabilities and Constraints」列出 experimental；tools/parity/cases/experimental-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+0
+-- stdout --
+╭────────────┬──────────┬──────────────────────────────────────────────────────╮
+│ FEATURE    │ STATUS   │ DESCRIPTION                                          │
+├────────────┼──────────┼──────────────────────────────────────────────────────┤
+│ registries │ disabled │ Enable REST-based APM package registries in apm.yml. │
+╰────────────┴──────────┴──────────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

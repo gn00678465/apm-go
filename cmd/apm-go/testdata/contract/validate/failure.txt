@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+1
+-- stdout --
+ x bad.yml: YAML anchors are not allowed (line 1)
+-- stderr --
+-- tree --
+home/
+tmp/
+work/bad.yml dc45426fc66fb473

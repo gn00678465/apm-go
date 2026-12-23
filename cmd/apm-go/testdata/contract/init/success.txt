@@ -1,0 +1,46 @@
+basis: P23 第 8 節：Next Steps 拿掉 Run a script 那一行，其他三行不變
+known: P23
+-- exit --
+0
+-- stdout --
+ > Created project directory: myproj
+ > Initializing APM project: myproj
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc
+-- stderr --
+-- tree --
+home/
+tmp/
+work/myproj/apm.yml 0edf60fba3e1b7b4
+-- got-stdout --
+ > Created project directory: myproj
+ > Initializing APM project: myproj
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+╰──────┴─────────────╯
+
+╭──────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                       │
+│ * Install a package:               apm-go install <owner>/<repo> │
+│ * Run a script:                    apm-go run <script>           │
+│ * Build a plugin? Scaffold one:    apm-go plugin init            │
+│ * Publishing a marketplace?:       apm-go marketplace init       │
+╰──────────────────────────────────────────────────────────────────╯
+ i Tip: Use agentrc to generate tailored agent instructions from your codebase. https://github.com/microsoft/agentrc

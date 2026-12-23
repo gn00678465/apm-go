@@ -1,0 +1,89 @@
+basis: PRODUCT.md「install, uninstall and install --mcp print the Oracle success transcript」（issue #122）
+-- exit --
+0
+-- stdout --
+ > Installing dependencies from apm.yml...
+ > Resolving ../pkgs/hello...
+ i Targets: claude  (source: apm.yml)
+   + ../pkgs/hello (local)
+  |-- 1 agents integrated -> .claude/agents/
+  |-- 1 commands integrated -> .claude/commands/
+  |-- 1 rule(s) integrated -> .claude/rules/
+  |-- 1 skill(s) integrated -> .claude/skills/
+   + <project root> (local)
+  |-- 1 rule(s) integrated -> .claude/rules/
+ i Added apm_modules/ to .gitignore
+ + Installed 2 APM dependencies in {T}s.
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.claude/agents/reviewer.md 9dd1546b480af23d
+work/demo/.claude/commands/fix.md f7f37e6189453f66
+work/demo/.claude/rules/go-style.md a2a8d75b58153b41
+work/demo/.claude/rules/tests.md 4282113bd092e642
+work/demo/.claude/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/apm.lock.yaml 974743aa96680374
+work/demo/apm.yml 90d34a1e8c9b07b4
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b
+-- terminal-exit --
+0
+-- terminal-screen --
+ [#2dd4bf bold]>[/] [#2dd4bf]Installing dependencies from apm.yml...[/]
+ [#2dd4bf bold]>[/] [#2dd4bf]Resolving ../pkgs/hello...[/]
+ [#2dd4bf bold]i[/] [#2dd4bf]Targets: claude  (source: apm.yml)[/]
+   [#3fb950 bold]+[/] [#3fb950]../pkgs/hello (local)[/]
+  |-- 1 agents integrated -> .claude/agents/
+  |-- 1 commands integrated -> .claude/commands/
+  |-- 1 rule(s) integrated -> .claude/rules/
+  |-- 1 skill(s) integrated -> .claude/skills/
+   [#3fb950 bold]+[/] [#3fb950]<project root> (local)[/]
+  |-- 1 rule(s) integrated -> .claude/rules/
+ [#2dd4bf bold]i[/] [#2dd4bf]Added apm_modules/ to .gitignore[/]
+ [#3fb950 bold]+[/] [#3fb950]Installed 2 APM dependencies in {T}s.[/]
+-- terminal-streams --
+stdout progress | > Installing dependencies from apm.yml...
+stdout progress | > Resolving ../pkgs/hello...
+stdout info | i Targets: claude  (source: apm.yml)
+stdout success |   + ../pkgs/hello (local)
+stdout plain |  |-- 1 agents integrated -> .claude/agents/
+stdout plain |  |-- 1 commands integrated -> .claude/commands/
+stdout plain |  |-- 1 rule(s) integrated -> .claude/rules/
+stdout plain |  |-- 1 skill(s) integrated -> .claude/skills/
+stdout success |   + <project root> (local)
+stdout plain |  |-- 1 rule(s) integrated -> .claude/rules/
+stdout info | i Added apm_modules/ to .gitignore
+stdout success | + Installed 2 APM dependencies in {T}s.
+-- terminal-tree --
+home/
+tmp/
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.claude/agents/reviewer.md 9dd1546b480af23d
+work/demo/.claude/commands/fix.md f7f37e6189453f66
+work/demo/.claude/rules/go-style.md a2a8d75b58153b41
+work/demo/.claude/rules/tests.md 4282113bd092e642
+work/demo/.claude/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/apm.lock.yaml 974743aa96680374
+work/demo/apm.yml 90d34a1e8c9b07b4
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b

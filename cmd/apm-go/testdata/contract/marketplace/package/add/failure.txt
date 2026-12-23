@@ -1,0 +1,13 @@
+undecided: 結束碼 2 不是用法錯誤，PRODUCT.md 也沒有列；ARCHITECTURE.md §4「Exit codes」寫 marketplace package 編輯失敗是 2
+breaks: 2
+-- got-exit --
+2
+-- got-stdout --
+ x package "demo" already exists
+-- got-stderr --
+-- got-tree --
+home/
+tmp/
+work/author/apm.yml 1af6cce2c6898592
+work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
+work/author/packages/demo/apm.yml 5ba5b0e702a5bd15

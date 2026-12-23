@@ -1,0 +1,32 @@
+basis: Router 裁定 #394 併進 P47：工作開始前的行是 progress，PRODUCT.md「Status symbols」的 progress 是 ` > `（待主人驗證）
+known: P47
+-- exit --
+0
+-- stdout --
+ > Validating marketplace 'mk'...
+ i Found 1 plugins
+
+ i Validation Results:
+ +   Structure: passed
+ +   Schema: passed
+ +   Names: passed
+
+ i Summary: 3 passed, 0 warnings, 0 errors
+-- stderr --
+-- tree --
+home/.apm/marketplaces.json 7fcf3f6368775163 (masked: sandbox)
+tmp/
+work/mk/.claude-plugin/marketplace.json 3a0b18d73fdad905
+work/mk/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
+work/mk/packages/demo/apm.yml 979447fc3228df17
+work/mk/packages/demo/plugin.json 417f62a186e016c5
+-- got-stdout --
+ + Validating marketplace 'mk'...
+ i Found 1 plugins
+
+ i Validation Results:
+ +   Structure: passed
+ +   Schema: passed
+ +   Names: passed
+
+ i Summary: 3 passed, 0 warnings, 0 errors

@@ -1,0 +1,10 @@
+basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+1
+-- stdout --
+ x marketplace.yml not found -- nothing to migrate
+-- stderr --
+-- tree --
+home/
+tmp/
+work/apm.yml 61fa5a78cf18296c

@@ -1,0 +1,11 @@
+basis: PRODUCT.md「self-update」（issue #131 item c53-1）：沒有終端機時四行，終端機原地重畫
+-- exit --
+1
+-- stdout --
+ i Checking for updates...
+ x Update check failed: self-update is not available for development builds; use install.sh or install.ps1
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

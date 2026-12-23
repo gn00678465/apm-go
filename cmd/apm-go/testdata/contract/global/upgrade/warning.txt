@@ -1,0 +1,18 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+1
+-- stdout --
+{windows} x single: fetch skill single: local source {S}{/}work{/}single: open {S}{/}work{/}single: The system cannot find the file specified.
+{unix} x single: fetch skill single: local source {S}{/}work{/}single: open {S}{/}work{/}single: no such file or directory
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 6a3025630b6af8b2 (masked: sandbox)
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 3e6207adec5fb906
+home/.apm/global/staging/
+{windows}home/.apm/global/state.json 448604a8b4ddc266 (masked: time,sandbox)
+{unix}home/.apm/global/state.json f90cc0e870651d2d (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+tmp/
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

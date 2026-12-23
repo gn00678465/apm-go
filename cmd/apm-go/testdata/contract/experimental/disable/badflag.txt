@@ -1,0 +1,20 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P11 P12
+issue: 212
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go experimental disable <feature> [flags]
+Try 'apm-go experimental disable --help' for help.
+
+Error: unknown flag: --bogus
+-- tree --
+home/
+tmp/
+work/
+-- got-exit --
+1
+-- got-stdout --
+ x unknown flag: --bogus
+-- got-stderr --

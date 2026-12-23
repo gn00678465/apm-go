@@ -1,0 +1,21 @@
+basis: PRODUCT.md「Conflicts of apm-go global」：衝突下面印可以貼上的指令，結束碼 1；install 多個 skill 的拒絕文字在「apm-go global」
+-- exit --
+1
+-- stdout --
+ + Installed single (03ee91a48ae5) for claude
+   ! claude:single conflict at {S}{/}home{/}.claude{/}skills{/}single: {S}{/}home{/}.claude{/}skills{/}single is a real directory; no-clobber refuses to replace it: it was not made by apm-go
+   i to replace what is there for claude:single, losing any local changes in it, run:
+      apm-go global install ./single --force
+ x 1 target(s) were not updated; follow the steps above
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 6a3025630b6af8b2 (masked: sandbox)
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 3e6207adec5fb906
+home/.apm/global/staging/
+home/.apm/global/state.json 455c27a087b7cf93 (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single/SKILL.md dbf81f98f8feac44
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

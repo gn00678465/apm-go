@@ -1,0 +1,251 @@
+basis: P28 第 8 節：Next Steps 拿掉 pack --format agent-plugin
+known: P28
+-- exit --
+0
+-- stdout --
+ > Created project directory: tplug
+ > Initializing APM project: tplug
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+│ *    │ plugin.json │
+╰──────┴─────────────╯
+
+╭────────────────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                                 │
+│ * Add dev dependencies:    apm-go install --dev <owner>/<repo>             │
+│ * Pack as Claude plugin:                apm-go pack --format claude-plugin │
+╰────────────────────────────────────────────────────────────────────────────╯
+-- stderr --
+-- tree --
+home/
+tmp/
+work/tplug/apm.yml 018835a6e8974c63
+work/tplug/plugin.json c2c914b65b8ed7f4
+-- terminal-exit --
+0
+-- terminal-screen --
+{windows}[#8b949e]T[/]  [#8aa0ff bold]Setting up your APM plugin project[/]
+{windows}[#8b949e]|  Press ^C at any time to quit.[/]
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]|[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tplug[/]
+{windows}[#2dd4bf]o[/]  Project metadata
+{windows}[#8b949e]|[/]  Project name: tplug
+{windows}[#8b949e]|[/]  Version: 1.0.0
+{windows}[#8b949e]|[/]  Description: APM project for tplug
+{windows}[#8b949e]|[/]  Author: Developer
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  Select targets for this project
+{windows}[#8b949e]|[/]  claude
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  [#8aa0ff bold]About to create[/] [#8b949e]--------------------+[/]
+{windows}[#8b949e]|[/]  name:        tplug                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  version:     1.0.0                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  description: APM project for tplug  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  author:      Developer              [#8b949e]|[/]
+{windows}[#8b949e]|[/]  targets:     claude                 [#8b949e]|[/]
+{windows}[#8b949e]+--------------------------------------+[/]
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  Is this OK?
+{windows}[#8b949e]|[/]  Yes
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  [#8aa0ff bold]Initializing[/] [#8b949e]----------------------------------------------------------------+[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   Initializing APM project: tplug                                             [#8b949e]|[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   APM project initialized successfully!                                       [#8b949e]|[/]
+{windows}[#8b949e]|[/]   Created Files                                                               [#8b949e]|[/]
+{windows}[#8b949e]|  ╭──────┬─────────────╮                                                       |[/]
+{windows}[#8b949e]|  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  ├──────┼─────────────┤                                                       |[/]
+{windows}[#8b949e]|  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  │[/] *    [#8b949e]│[/] plugin.json [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  ╰──────┴─────────────╯                                                       |[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   Next Steps                                                                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]   * Add dev dependencies:    apm-go install --dev <owner>/<repo>              [#8b949e]|[/]
+{windows}[#8b949e]|[/]   * Pack as Claude plugin:                apm-go pack --format claude-plugin  [#8b949e]|[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]+-------------------------------------------------------------------------------+[/]
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]-[/]  Done!
+{unix} [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+{unix}[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+{unix}[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+{unix}[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+{unix}[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+{unix}[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+{unix}
+{unix}[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM plugin project[/]
+{unix}[#8b949e]│  Press ^C at any time to quit.[/]
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tplug[/]
+{unix}[#2dd4bf]◇[/]  Project metadata
+{unix}[#8b949e]│[/]  Project name: tplug
+{unix}[#8b949e]│[/]  Version: 1.0.0
+{unix}[#8b949e]│[/]  Description: APM project for tplug
+{unix}[#8b949e]│[/]  Author: Developer
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  Select targets for this project
+{unix}[#8b949e]│[/]  claude
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  [#8aa0ff bold]About to create[/] [#8b949e]────────────────────╮[/]
+{unix}[#8b949e]│[/]  name:        tplug                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  version:     1.0.0                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  description: APM project for tplug  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  author:      Developer              [#8b949e]│[/]
+{unix}[#8b949e]│[/]  targets:     claude                 [#8b949e]│[/]
+{unix}[#8b949e]├──────────────────────────────────────╯[/]
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  Is this OK?
+{unix}[#8b949e]│[/]  Yes
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  [#8aa0ff bold]Initializing[/] [#8b949e]────────────────────────────────────────────────────────────────╮[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   Initializing APM project: tplug                                             [#8b949e]│[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   APM project initialized successfully!                                       [#8b949e]│[/]
+{unix}[#8b949e]│[/]   Created Files                                                               [#8b949e]│[/]
+{unix}[#8b949e]│  ╭──────┬─────────────╮                                                       │[/]
+{unix}[#8b949e]│  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  ├──────┼─────────────┤                                                       │[/]
+{unix}[#8b949e]│  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  │[/] *    [#8b949e]│[/] plugin.json [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  ╰──────┴─────────────╯                                                       │[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   Next Steps                                                                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]   * Add dev dependencies:    apm-go install --dev <owner>/<repo>              [#8b949e]│[/]
+{unix}[#8b949e]│[/]   * Pack as Claude plugin:                apm-go pack --format claude-plugin  [#8b949e]│[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]├───────────────────────────────────────────────────────────────────────────────╯[/]
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]└[/]  Done!
+-- terminal-streams --
+-- terminal-tree --
+home/
+tmp/
+work/tplug/apm.yml 5bab375ce925c90a
+work/tplug/plugin.json a746f658124e75b0
+-- got-stdout --
+ > Created project directory: tplug
+ > Initializing APM project: tplug
+ + APM project initialized successfully!
+    Created Files
+╭──────┬─────────────╮
+│ File │ Description │
+├──────┼─────────────┤
+│ *    │ apm.yml     │
+│ *    │ plugin.json │
+╰──────┴─────────────╯
+
+╭────────────────────────────────────────────────────────────────────────────╮
+│ Next Steps                                                                 │
+│ * Add dev dependencies:    apm-go install --dev <owner>/<repo>             │
+│ * Pack as Agent Plugins v1:             apm-go pack --format agent-plugin  │
+│ * Pack as Claude plugin:                apm-go pack --format claude-plugin │
+╰────────────────────────────────────────────────────────────────────────────╯
+-- got-terminal-screen --
+{windows}[#8b949e]T[/]  [#8aa0ff bold]Setting up your APM plugin project[/]
+{windows}[#8b949e]|  Press ^C at any time to quit.[/]
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]|[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tplug[/]
+{windows}[#2dd4bf]o[/]  Project metadata
+{windows}[#8b949e]|[/]  Project name: tplug
+{windows}[#8b949e]|[/]  Version: 1.0.0
+{windows}[#8b949e]|[/]  Description: APM project for tplug
+{windows}[#8b949e]|[/]  Author: Developer
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  Select targets for this project
+{windows}[#8b949e]|[/]  claude
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  [#8aa0ff bold]About to create[/] [#8b949e]--------------------+[/]
+{windows}[#8b949e]|[/]  name:        tplug                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  version:     1.0.0                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  description: APM project for tplug  [#8b949e]|[/]
+{windows}[#8b949e]|[/]  author:      Developer              [#8b949e]|[/]
+{windows}[#8b949e]|[/]  targets:     claude                 [#8b949e]|[/]
+{windows}[#8b949e]+--------------------------------------+[/]
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  Is this OK?
+{windows}[#8b949e]|[/]  Yes
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  [#8aa0ff bold]Initializing[/] [#8b949e]----------------------------------------------------------------+[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   Initializing APM project: tplug                                             [#8b949e]|[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   APM project initialized successfully!                                       [#8b949e]|[/]
+{windows}[#8b949e]|[/]   Created Files                                                               [#8b949e]|[/]
+{windows}[#8b949e]|  ╭──────┬─────────────╮                                                       |[/]
+{windows}[#8b949e]|  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  ├──────┼─────────────┤                                                       |[/]
+{windows}[#8b949e]|  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  │[/] *    [#8b949e]│[/] plugin.json [#8b949e]│                                                       |[/]
+{windows}[#8b949e]|  ╰──────┴─────────────╯                                                       |[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|[/]   Next Steps                                                                  [#8b949e]|[/]
+{windows}[#8b949e]|[/]   * Add dev dependencies:    apm-go install --dev <owner>/<repo>              [#8b949e]|[/]
+{windows}[#8b949e]|[/]   * Pack as Agent Plugins v1:             apm-go pack --format agent-plugin   [#8b949e]|[/]
+{windows}[#8b949e]|[/]   * Pack as Claude plugin:                apm-go pack --format claude-plugin  [#8b949e]|[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]|                                                                               |[/]
+{windows}[#8b949e]+-------------------------------------------------------------------------------+[/]
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]-[/]  Done!
+{unix} [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+{unix}[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+{unix}[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+{unix}[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+{unix}[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+{unix}[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+{unix}
+{unix}[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM plugin project[/]
+{unix}[#8b949e]│  Press ^C at any time to quit.[/]
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tplug[/]
+{unix}[#2dd4bf]◇[/]  Project metadata
+{unix}[#8b949e]│[/]  Project name: tplug
+{unix}[#8b949e]│[/]  Version: 1.0.0
+{unix}[#8b949e]│[/]  Description: APM project for tplug
+{unix}[#8b949e]│[/]  Author: Developer
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  Select targets for this project
+{unix}[#8b949e]│[/]  claude
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  [#8aa0ff bold]About to create[/] [#8b949e]────────────────────╮[/]
+{unix}[#8b949e]│[/]  name:        tplug                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  version:     1.0.0                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  description: APM project for tplug  [#8b949e]│[/]
+{unix}[#8b949e]│[/]  author:      Developer              [#8b949e]│[/]
+{unix}[#8b949e]│[/]  targets:     claude                 [#8b949e]│[/]
+{unix}[#8b949e]├──────────────────────────────────────╯[/]
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  Is this OK?
+{unix}[#8b949e]│[/]  Yes
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  [#8aa0ff bold]Initializing[/] [#8b949e]────────────────────────────────────────────────────────────────╮[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   Initializing APM project: tplug                                             [#8b949e]│[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   APM project initialized successfully!                                       [#8b949e]│[/]
+{unix}[#8b949e]│[/]   Created Files                                                               [#8b949e]│[/]
+{unix}[#8b949e]│  ╭──────┬─────────────╮                                                       │[/]
+{unix}[#8b949e]│  │[/] [#2dd4bf bold]File[/] [#8b949e]│[/] [#2dd4bf bold]Description[/] [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  ├──────┼─────────────┤                                                       │[/]
+{unix}[#8b949e]│  │[/] *    [#8b949e]│[/] apm.yml     [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  │[/] *    [#8b949e]│[/] plugin.json [#8b949e]│                                                       │[/]
+{unix}[#8b949e]│  ╰──────┴─────────────╯                                                       │[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│[/]   Next Steps                                                                  [#8b949e]│[/]
+{unix}[#8b949e]│[/]   * Add dev dependencies:    apm-go install --dev <owner>/<repo>              [#8b949e]│[/]
+{unix}[#8b949e]│[/]   * Pack as Agent Plugins v1:             apm-go pack --format agent-plugin   [#8b949e]│[/]
+{unix}[#8b949e]│[/]   * Pack as Claude plugin:                apm-go pack --format claude-plugin  [#8b949e]│[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]│                                                                               │[/]
+{unix}[#8b949e]├───────────────────────────────────────────────────────────────────────────────╯[/]
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]└[/]  Done!

@@ -1,0 +1,21 @@
+basis: PRODUCT.md「Instruction applyTo」：compile 用 ` ! Skipping <path>: frontmatter: <reason>` 跳過讀不懂的檔案，其他照常編譯
+warnings-only: yes
+-- exit --
+0
+-- stdout --
+ ! Skipping .apm/instructions/broken.instructions.md: frontmatter: YAML parse error: yaml: line 1: unknown anchor '*/*.go' referenced
+  - .apm/instructions/tests.instructions.md
+ + Compiled 1 instruction(s) to AGENTS.md
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.apm/instructions/broken.instructions.md 2fbdb7e056944262
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/AGENTS.md aa244a0298911a66
+work/demo/apm.yml bec7f46df110e20c
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b

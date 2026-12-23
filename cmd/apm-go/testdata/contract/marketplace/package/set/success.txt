@@ -1,0 +1,12 @@
+basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+0
+-- stdout --
+ + Updated package 'demo'
+-- stderr --
+-- tree --
+home/
+tmp/
+work/author/apm.yml 115cdd9ffd834cea
+work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
+work/author/packages/demo/apm.yml 5ba5b0e702a5bd15

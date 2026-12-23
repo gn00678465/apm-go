@@ -1,0 +1,39 @@
+basis: PRODUCT.md「Interactive init / plugin init」；tools/parity/cases/init-*
+-- exit --
+1
+-- stdout --
+ x apm.yml already exists; use --yes to overwrite
+-- stderr --
+-- tree --
+home/
+tmp/
+work/apm.yml ce7d8813ea1621fe
+-- terminal-exit --
+0
+-- terminal-screen --
+{windows}[#8b949e]T[/]  [#8aa0ff bold]Setting up your APM project[/]
+{windows}[#8b949e]|  Press ^C at any time to quit.[/]
+{windows}[#8b949e]|[/]
+{windows}[#2dd4bf]o[/]  apm.yml already exists. Continue and overwrite?
+{windows}[#8b949e]|[/]  No
+{windows}[#8b949e]|[/]
+{windows}[#8b949e]-[/]  Initialization cancelled.
+{unix} [#2dd4bf]█████╗ ██████╗ ███╗   ███╗       ██████╗  ██████╗[/]
+{unix}[#2dd4bf]██╔══██╗██╔══██╗████╗ ████║      ██╔════╝ ██╔═══██╗[/]
+{unix}[#2dd4bf]███████║██████╔╝██╔████╔██║█████╗██║  ███╗██║   ██║[/]
+{unix}[#2dd4bf]██╔══██║██╔═══╝ ██║╚██╔╝██║╚════╝██║   ██║██║   ██║[/]
+{unix}[#2dd4bf]██║  ██║██║     ██║ ╚═╝ ██║      ╚██████╔╝╚██████╔╝[/]
+{unix}[#2dd4bf]╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝       ╚═════╝  ╚═════╝[/]
+{unix}
+{unix}[#8b949e]┌[/]  [#8aa0ff bold]Setting up your APM project[/]
+{unix}[#8b949e]│  Press ^C at any time to quit.[/]
+{unix}[#8b949e]│[/]
+{unix}[#2dd4bf]◇[/]  apm.yml already exists. Continue and overwrite?
+{unix}[#8b949e]│[/]  No
+{unix}[#8b949e]│[/]
+{unix}[#8b949e]└[/]  Initialization cancelled.
+-- terminal-streams --
+-- terminal-tree --
+home/
+tmp/
+work/apm.yml ce7d8813ea1621fe

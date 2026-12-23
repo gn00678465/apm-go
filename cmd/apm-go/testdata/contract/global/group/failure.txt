@@ -1,0 +1,35 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+known: P18
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go global group [flags]
+Try 'apm-go global group --help' for help.
+
+Error: unknown command "nope" for "apm-go global group"
+-- tree --
+home/
+tmp/
+work/
+-- got-stderr --
+Usage:
+  apm-go global group [flags]
+  apm-go global group [command]
+
+Available Commands:
+  add         Add installed skills to a group and deploy them where it is enabled
+  create      Create a group, empty or with installed skills
+  delete      Delete a group that no target has enabled
+  list        List the groups, their skills and the targets that have them enabled
+  remove      Remove skills from a group, and from the targets where nothing else gives them
+
+Flags:
+  -h, --help   help for group
+
+Use "apm-go global group [command] --help" for more information about a command.
+
+Usage: apm-go global group [flags]
+Try 'apm-go global group --help' for help.
+
+Error: unknown command "nope" for "apm-go global group"

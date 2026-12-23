@@ -1,0 +1,11 @@
+basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒有文件寫出逐字內容，核對過符號、串流、結束碼符合「Status symbols」、「Operating Context」、「Exit codes」
+-- exit --
+1
+-- stdout --
+ x Failed to audit marketplace: Marketplace 'nope' is not registered. Run 'apm-go marketplace add https://github.com/OWNER/REPO' or 'apm-go marketplace add OWNER/REPO' to register it, or 'apm-go marketplace list' to see registered marketplaces.
+ i Run with --verbose for details.
+-- stderr --
+-- tree --
+home/.apm/marketplaces.json 13e812b6536489bc
+tmp/
+work/

@@ -1,0 +1,10 @@
+basis: PRODUCT.md「marketplace init」；tools/parity/cases/marketplace-init
+-- exit --
+1
+-- stdout --
+ x apm.yml already has a 'marketplace:' block. Use --force to overwrite.
+-- stderr --
+-- tree --
+home/
+tmp/
+work/apm.yml 002d5c5dd85365fd

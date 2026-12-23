@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Fields of a dependency entry」：name: 只收 alias 和 name，其他欄位是 Unsupported field(s) for name dependency
+-- exit --
+1
+-- stdout --
+ x apm.yml: dependency entry 0: Unsupported field(s) for name dependency: 'ref'
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml 4b419e129001a3ed

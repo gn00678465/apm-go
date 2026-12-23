@@ -1,0 +1,10 @@
+basis: PRODUCT.md「compile」：只寫根目錄的 AGENTS.md；沒有指示檔時 ` x No instruction files found in .apm/ directory`、結束碼 1
+-- exit --
+1
+-- stdout --
+ x No instruction files found in .apm/ directory
+-- stderr --
+-- tree --
+home/
+tmp/
+work/empty/apm.yml 7e471f63444a6e3b

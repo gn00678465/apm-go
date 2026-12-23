@@ -1,0 +1,14 @@
+basis: ARCHITECTURE.md §3.1 步驟 4（ruling R20）：解析失敗移除本輪新建的 _local 副本；錯誤文字：PRODUCT.md「Local-path packages」
+-- exit --
+1
+-- stdout --
+ > Installing dependencies from apm.yml...
+ > Resolving ./ok...
+ > Resolving ./pkg...
+ x resolve: loading package _local/pkg: Local package path does not exist: ./pkg
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml 86256a9288e0511f
+work/p/ok/apm.yml 08ba97e28e41d304

@@ -1,0 +1,28 @@
+basis: PRODUCT.md「compile」：只寫根目錄的 AGENTS.md；沒有指示檔時 ` x No instruction files found in .apm/ directory`、結束碼 1
+-- exit --
+0
+-- stdout --
+  - .apm/instructions/tests.instructions.md
+  - apm_modules/_local/hello/.apm/instructions/go-style.instructions.md
+ + Compiled 2 instruction(s) to AGENTS.md
+-- stderr --
+-- tree --
+home/
+tmp/
+work/demo/.agents/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/.apm/instructions/tests.instructions.md 523bf16cb6ef3397
+work/demo/.codex/agents/reviewer.toml 5df400cd0e0e6d32
+work/demo/.gitignore 17ee12b053fc529e
+work/demo/AGENTS.md c67d1a22a7b46859
+work/demo/apm.lock.yaml fcfd33bca8b27adf
+work/demo/apm.yml 8d360ebb22e88e65
+work/demo/apm_modules/_local/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/demo/apm_modules/_local/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/demo/apm_modules/_local/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/demo/apm_modules/_local/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/demo/apm_modules/_local/hello/apm.yml 8d8483a9a25ad19b
+work/pkgs/hello/.apm/agents/reviewer.agent.md 9dd1546b480af23d
+work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
+work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
+work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
+work/pkgs/hello/apm.yml 8d8483a9a25ad19b

@@ -1,0 +1,22 @@
+basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
+-- exit --
+1
+-- stdout --
+ + Enabled single for codex
+   ! codex:single conflict at {S}{/}home{/}.codex{/}skills{/}single: {S}{/}home{/}.codex{/}skills{/}single is a real directory; no-clobber refuses to replace it: it was not made by apm-go
+   i to replace what is there for codex:single, losing any local changes in it, run:
+      apm-go global enable single --target codex --force
+ x 1 target(s) were not updated; follow the steps above
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 3430111cc48686aa (masked: sandbox)
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 3e6207adec5fb906
+home/.apm/global/staging/
+home/.apm/global/state.json 4a2b444c352e5968 (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+home/.codex/skills/single/SKILL.md 64e40b39de851e16
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

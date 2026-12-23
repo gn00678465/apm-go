@@ -1,0 +1,39 @@
+basis: 決定 4B（2026-12-23）、P16 第 8 節：差異清單和標題一起寫到 stdout
+known: P16
+breaks: 4
+-- exit --
+2
+-- stdout --
+-- stderr --
+Usage: apm-go install [packages...] [flags]
+Try 'apm-go install --help' for help.
+
+Error: MCP server 'fs' already exists in {S}{/}work{/}mcp{/}apm.yml. Use --force to replace (non-interactive).
+-- tree --
+home/
+tmp/
+work/mcp/.claude/
+work/mcp/.mcp.json 872cd64dfe09b7ea
+work/mcp/apm.lock.yaml 1e210faa60f04115
+work/mcp/apm.yml ca6a2090b89af401
+-- terminal-exit --
+0
+-- terminal-screen --
+ [#d29922 bold]![/] [#d29922]MCP server "fs" already exists. Replacement diff:[/]
+  -   args: [-y server-fs] -> [other]
+ [#2dd4bf bold]i[/] [#2dd4bf]MCP server "fs" unchanged[/]
+-- terminal-streams --
+stdout warn | ! MCP server "fs" already exists. Replacement diff:
+stdout list |  -   args: [-y server-fs] -> [other]
+stdout info | i MCP server "fs" unchanged
+-- terminal-tree --
+home/
+tmp/
+work/mcp/.claude/
+work/mcp/.mcp.json 872cd64dfe09b7ea
+work/mcp/apm.lock.yaml 1e210faa60f04115
+work/mcp/apm.yml ca6a2090b89af401
+-- got-terminal-streams --
+stdout warn | ! MCP server "fs" already exists. Replacement diff:
+stderr list |  -   args: [-y server-fs] -> [other]
+stdout info | i MCP server "fs" unchanged

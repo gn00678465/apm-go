@@ -1,0 +1,10 @@
+basis: PRODUCT.md「apm-go global」
+-- exit --
+0
+-- stdout --
+ i No global skills installed
+-- stderr --
+-- tree --
+home/
+tmp/
+work/

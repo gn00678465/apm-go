@@ -1,0 +1,19 @@
+basis: PRODUCT.md「plugin validate」：輸出合約由 tools/realexec.sh 釘住
+-- exit --
+1
+-- stdout --
+ > Validating plugin 'badplug/plugin.json'...
+
+ i Validation Results:
+ + Structure: passed
+ x Name: 'name' must not contain spaces
+ + Fields: passed
+ + Paths: passed
+ + Unrecognized: passed
+
+ i Summary: 4 passed, 0 warnings, 1 errors
+-- stderr --
+-- tree --
+home/
+tmp/
+work/badplug/plugin.json 8050826f57799411
