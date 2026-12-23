@@ -1,0 +1,18 @@
+basis: PRODUCT.md「Stored content of apm-go global」：內容不符的物件不部署，結束碼 1，並給出修復的指令
+-- exit --
+1
+-- stdout --
+ x the stored content of revision sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939 of skill single changed since apm-go stored it in {S}{/}home{/}.apm{/}global{/}objects{/}single{/}sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939: SKILL.md is missing; nothing was changed; name another revision with --rev, or run 'apm-go global upgrade single' for the newest content of its source
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 6a3025630b6af8b2 (masked: sandbox)
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/
+home/.apm/global/objects/single/sha256-472380eef8212774a804851941eb3185b9aeb33c77299cc2b22f8b3f0b10eec2/SKILL.md a3deb3af9f126e0f
+home/.apm/global/staging/
+home/.apm/global/state.json a802548aa4fa892d (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-472380eef8212774a804851941eb3185b9aeb33c77299cc2b22f8b3f0b10eec2
+tmp/
+work/single/SKILL.md a3deb3af9f126e0f
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

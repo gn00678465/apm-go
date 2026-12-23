@@ -15,6 +15,12 @@ import (
 
 const legacyGlobalNote = "a leftover of apm-go's earlier --global install (it links into ~/.apm/apm_modules); check it and remove it by hand, or take it over with 'apm-go global install --force'"
 
+var objectFaults = map[globalskill.FindingKind]globalskill.ObjectFault{
+	globalskill.FindingMissingObject:    globalskill.ObjectMissing,
+	globalskill.FindingModifiedObject:   globalskill.ObjectModified,
+	globalskill.FindingUnreadableObject: globalskill.ObjectUnreadable,
+}
+
 type globalDoctorFinding struct {
 	Kind    globalskill.FindingKind `json:"kind"`
 	Target  projector.TargetKey     `json:"target,omitempty"`
@@ -52,10 +58,15 @@ func globalDoctorCmd(d globalDeps) *cobra.Command {
 
 It reports dangling links, missing and orphan projections, skills that
 ~/.agents/skills shadows, copy deploys, copies apm-go cannot prove it made,
-and skills in a target's directory that apm-go does not manage. --fix
-repairs the first three kinds and removes apm-go's own leftovers; it never
-removes a directory of the user's. It exits 1 when a finding needs
-attention: one --fix can repair, or a copy apm-go cannot prove it made.`,
+and skills in a target's directory that apm-go does not manage. It also
+hashes the stored content the skills are deployed from, and reports stored
+content that is missing, that was modified since it was stored, or that it
+cannot read; a __pycache__ directory and a .DS_Store file do not count.
+--fix repairs the first three kinds and removes apm-go's own leftovers; it
+never removes a directory of the user's and never replaces stored content:
+'apm-go global upgrade' and 'apm-go global install' do that, and delete the
+changes made inside it. It exits 1 when a finding needs attention: one --fix
+can repair, a copy apm-go cannot prove it made, or damaged stored content.`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -100,6 +111,9 @@ func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorO
 		row := globalDoctorFinding{Kind: f.Kind, Target: f.Key.Target, Skill: f.Key.Skill, Path: f.Path, Detail: f.Detail, Fixable: f.Kind.Fixable()}
 		if f.Kind == globalskill.FindingDiscoveredUnmanaged && linksIntoLegacyModules(f.Path, home) {
 			row.Legacy, row.Note = true, legacyGlobalNote
+		}
+		if fault, ok := objectFaults[f.Kind]; ok {
+			row.Note = objectRepair(f.Key.Skill, fault)
 		}
 		out.Findings = append(out.Findings, row)
 	}
@@ -151,7 +165,10 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 	}
 	for _, f := range out.Findings {
 		where := f.Path
-		if f.Skill != "" || f.Target != "" {
+		switch {
+		case objectFaults[f.Kind] != "":
+			where = fmt.Sprintf("%s %s", f.Skill, f.Path)
+		case f.Skill != "" || f.Target != "":
 			where = fmt.Sprintf("%s:%s %s", f.Target, f.Skill, f.Path)
 		}
 		line := fmt.Sprintf("%s: %s", f.Kind, where)
@@ -193,7 +210,7 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 }
 
 func needsUser(k globalskill.FindingKind) bool {
-	return k == globalskill.FindingUnprovenCopy || k == globalskill.FindingVersionMismatch
+	return k == globalskill.FindingUnprovenCopy || k == globalskill.FindingVersionMismatch || objectFaults[k] != ""
 }
 
 func doctorAttention(out globalDoctorOutput, fix bool) int {

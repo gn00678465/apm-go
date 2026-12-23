@@ -255,3 +255,11 @@ added added/install-missing-package
 added added/search-fetch-failure
 added added/update-missing-package
 added added/validate-name-ref
+added global/doctor/missing-object
+added global/doctor/modified
+added global/doctor/modified-fix
+added global/doctor/modified-json
+added global/enable/modified
+added global/install/replaced
+added global/rollback/modified
+added global/upgrade/replaced

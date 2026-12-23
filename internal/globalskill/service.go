@@ -268,11 +268,12 @@ type InstallRequest struct {
 }
 
 type InstalledSkill struct {
-	ID      SkillID
-	Source  Source
-	Rev     projector.Digest
-	Fetched bool
-	Targets []projector.TargetKey
+	ID       SkillID
+	Source   Source
+	Rev      projector.Digest
+	Fetched  bool
+	Replaced string
+	Targets  []projector.TargetKey
 }
 
 type InstallResult struct {
@@ -503,6 +504,9 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 	}
 	var err error
 	res.Reconcile, res.Held, err = ss.reconcileNamed(targets, ids, req.Force, skip...)
+	res.Reconcile.refresh(ss.st, func(id SkillID) bool {
+		return slices.ContainsFunc(res.Skills, func(sk InstalledSkill) bool { return sk.ID == id && sk.Replaced != "" })
+	})
 	return err
 }
 
@@ -521,18 +525,28 @@ func (ss *session) store(items []installItem, known []bool, res *InstallResult, 
 			res.Skills[i].Rev = ss.st.Skills[it.id].ActiveRev
 			continue
 		}
-		var had map[string]bool
-		if it.src.Type != SourceLocalLink {
-			had = u.before(ss.svc.Paths, it.id)
+		stored = true
+		if it.src.Type == SourceLocalLink {
+			if err := ss.link(it.id, it.src); err != nil {
+				return err
+			}
+			continue
 		}
-		rev, warnings, err := ss.materialize(it.id, it.src, fresh, it.tree)
-		res.Warnings = append(res.Warnings, warnings...)
-		u.after(ss.svc.Paths, it.id, rev, had)
+		got, err := ss.ingest(it.id, *it.tree)
+		res.Warnings = append(res.Warnings, got.warnings...)
+		object := ss.svc.Paths.ObjectDir(it.id, got.rev.Rev)
+		u.add(object, got.did)
 		if err != nil {
 			return err
 		}
-		res.Skills[i].Rev, res.Skills[i].Fetched = rev, it.src.Type != SourceLocalLink
-		stored = true
+		if got.did.Replaced {
+			res.Skills[i].Replaced = object
+		}
+		if fresh {
+			delete(ss.st.Skills, it.id)
+		}
+		ss.activate(it.id, it.src, got, *it.tree)
+		res.Skills[i].Rev, res.Skills[i].Fetched = got.rev.Rev, true
 	}
 	if !stored {
 		return nil
@@ -619,8 +633,12 @@ func (ss *session) needsObject(id SkillID, src Source) (bool, error) {
 	if !ok || sk.ActiveRev == "" || !sk.activeMatches(src.Version) {
 		return true, nil
 	}
-	has, err := NewObjectStore(ss.svc.Paths).Has(id, sk.ActiveRev)
-	return !has, err
+	err := NewObjectStore(ss.svc.Paths).Check(id, sk.ActiveRev)
+	switch objectFault(err) {
+	case ObjectMissing, ObjectModified:
+		return true, nil
+	}
+	return false, err
 }
 
 func (sk SkillState) activeMatches(constraint string) bool {
@@ -676,26 +694,15 @@ func (e *VersionMismatchError) Error() string {
 	return fmt.Sprintf("revision %s of skill %s does not match its source.version %q; run upgrade or install to fetch a version that matches", v, e.Skill, e.Constraint)
 }
 
-func (ss *session) materialize(id SkillID, src Source, fresh bool, tree *FetchResult) (projector.Digest, []error, error) {
-	if src.Type == SourceLocalLink {
-		p, err := NewObjectStore(ss.svc.Paths).ResolveLink(ss.svc.Home, linkRef(src))
-		if err != nil {
-			return "", nil, err
-		}
-		sk := SkillState{SourceRefResolved: p, Status: SkillOK, UpdateStatus: UpdateUnknown, Revisions: []SkillRevision{}}
-		sk.recordSource(src)
-		ss.st.Skills[id] = sk
-		return "", nil, nil
-	}
-	rev, revision, warnings, err := ss.ingest(id, *tree)
+func (ss *session) link(id SkillID, src Source) error {
+	p, err := NewObjectStore(ss.svc.Paths).ResolveLink(ss.svc.Home, linkRef(src))
 	if err != nil {
-		return "", warnings, err
+		return err
 	}
-	if fresh {
-		delete(ss.st.Skills, id)
-	}
-	ss.activate(id, src, rev, revision, *tree)
-	return rev.Rev, warnings, nil
+	sk := SkillState{SourceRefResolved: p, Status: SkillOK, UpdateStatus: UpdateUnknown, Revisions: []SkillRevision{}}
+	sk.recordSource(src)
+	ss.st.Skills[id] = sk
+	return nil
 }
 
 func linkRef(src Source) string {
@@ -705,61 +712,70 @@ func linkRef(src Source) string {
 	return src.Ref + "/" + src.Subpath
 }
 
-func (ss *session) fetch(id SkillID, src Source) (rev SkillRevision, revision string, res FetchResult, warnings []error, err error) {
+type ingested struct {
+	rev      SkillRevision
+	revision string
+	did      Stored
+	warnings []error
+}
+
+func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult, err error) {
 	f, ok := ss.svc.Fetchers[src.Type]
 	if !ok || f == nil {
-		return rev, "", res, nil, fmt.Errorf("no fetcher for source type %s", src.Type)
+		return got, res, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
 	scratch, err := NewObjectStore(ss.svc.Paths).CreateStaging()
 	if err != nil {
-		return rev, "", res, nil, err
+		return got, res, err
 	}
 	defer func() {
 		if rmErr := os.RemoveAll(scratch); rmErr != nil {
-			warnings = append(warnings, &StagingCleanupError{Dir: scratch, Err: rmErr})
+			got.warnings = append(got.warnings, &StagingCleanupError{Dir: scratch, Err: rmErr})
 		}
 	}()
 	res, err = f.Fetch(src, scratch)
 	if err != nil {
-		return rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)
+		return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
 	}
 	if src.Type == SourceLocalCopy {
 		res.Dir = filepath.Join(scratch, "skill")
 		if err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {
-			return rev, "", res, nil, fmt.Errorf("fetch skill %s: %w", id, err)
+			return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
 		}
 	}
-	rev, revision, warnings, err = ss.ingest(id, res)
-	return rev, revision, res, warnings, err
+	got, err = ss.ingest(id, res)
+	return got, res, err
 }
 
-func (ss *session) ingest(id SkillID, res FetchResult) (rev SkillRevision, revision string, warnings []error, err error) {
+func (ss *session) ingest(id SkillID, res FetchResult) (got ingested, err error) {
 	if ss.svc.storeFault != nil {
 		if err := ss.svc.storeFault(id); err != nil {
-			return rev, "", nil, fmt.Errorf("store skill %s: %w", id, err)
+			return got, fmt.Errorf("store skill %s: %w", id, err)
 		}
 	}
-	digest, err := NewObjectStore(ss.svc.Paths).Ingest(id, res.Dir)
+	digest, did, err := NewObjectStore(ss.svc.Paths).Ingest(id, res.Dir)
+	got.did = did
 	if err != nil {
 		var cleanup *StagingCleanupError
 		if digest == "" || !errors.As(err, &cleanup) {
-			return rev, "", nil, fmt.Errorf("store skill %s: %w", id, err)
+			return got, fmt.Errorf("store skill %s: %w", id, err)
 		}
-		warnings = append(warnings, err)
+		got.warnings = append(got.warnings, err)
 	}
-	revision = res.Revision
-	if revision == "" {
-		revision = string(digest)
+	got.revision = res.Revision
+	if got.revision == "" {
+		got.revision = string(digest)
 	}
-	rev = SkillRevision{Rev: digest, ResolvedRef: res.ResolvedRef, Commit: res.Commit, ObjectPath: ObjectPath(id, digest), InstalledAt: ss.svc.now()}
-	return rev, revision, warnings, nil
+	got.rev = SkillRevision{Rev: digest, ResolvedRef: res.ResolvedRef, Commit: res.Commit, ObjectPath: ObjectPath(id, digest), InstalledAt: ss.svc.now()}
+	return got, nil
 }
 
 func (sk *SkillState) recordSource(src Source) {
 	sk.SourceType, sk.SourceRef, sk.SourceSubpath, sk.SourceBranch = src.Type, src.Ref, src.Subpath, src.Branch
 }
 
-func (ss *session) activate(id SkillID, src Source, rev SkillRevision, revision string, res FetchResult) {
+func (ss *session) activate(id SkillID, src Source, got ingested, res FetchResult) {
+	rev, revision := got.rev, got.revision
 	sk := ss.st.Skills[id]
 	sk.recordSource(src)
 	revs := []SkillRevision{rev}
@@ -902,6 +918,7 @@ type SkillUpgrade struct {
 	From         projector.Digest
 	To           projector.Digest
 	Remote       string
+	Replaced     string
 	UpdateStatus UpdateStatus
 	Skipped      string
 	Err          error
@@ -1000,7 +1017,8 @@ func (ss *session) upgrade(id SkillID) (SkillUpgrade, []error, error) {
 		u.Skipped = "a local-link skill follows its directory"
 		return u, nil, nil
 	}
-	rev, revision, res, warnings, err := ss.fetch(id, src)
+	got, res, err := ss.fetch(id, src)
+	warnings := got.warnings
 	var unmatched *NoMatchingVersionError
 	if errors.As(err, &unmatched) {
 		u.Err = err
@@ -1020,12 +1038,16 @@ func (ss *session) upgrade(id SkillID) (SkillUpgrade, []error, error) {
 	if ss.ledgerFromAnother(id, src) {
 		delete(ss.st.Skills, id)
 	}
-	ss.activate(id, src, rev, revision, res)
-	u.To, u.Remote, u.UpdateStatus = rev.Rev, revision, UpdateUpToDate
+	ss.activate(id, src, got, res)
+	u.To, u.Remote, u.UpdateStatus = got.rev.Rev, got.revision, UpdateUpToDate
+	if got.did.Replaced {
+		u.Replaced = ss.svc.Paths.ObjectDir(id, u.To)
+	}
 	if err := ss.saveState(); err != nil {
 		return u, warnings, err
 	}
 	u.Reconcile, err = ss.reconcile(Scope{Skills: []SkillID{id}}, false)
+	u.Reconcile.refresh(ss.st, func(SkillID) bool { return u.Replaced != "" })
 	return u, warnings, err
 }
 
@@ -1093,26 +1115,15 @@ func (ss *session) rollbackTarget(id SkillID, sk SkillState, to projector.Digest
 		if i < 0 {
 			return SkillRevision{}, fmt.Errorf("skill %s has no revision %s", id, to)
 		}
-		has, err := store.Has(id, to)
-		if err != nil {
-			return SkillRevision{}, err
-		}
-		if !has {
-			return SkillRevision{}, fmt.Errorf("revision %s of skill %s is no longer in the object store", to, id)
-		}
-		return sk.Revisions[i], nil
+		return sk.Revisions[i], store.Check(id, to)
 	}
 	start := slices.IndexFunc(sk.Revisions, func(r SkillRevision) bool { return r.Rev == sk.ActiveRev }) + 1
 	for _, r := range sk.Revisions[start:] {
 		if r.Rev == sk.ActiveRev {
 			continue
 		}
-		has, err := store.Has(id, r.Rev)
-		if err != nil {
-			return SkillRevision{}, err
-		}
-		if has {
-			return r, nil
+		if err := store.Check(id, r.Rev); objectFault(err) != ObjectMissing {
+			return r, err
 		}
 	}
 	return SkillRevision{}, fmt.Errorf("skill %s has no earlier revision in the object store", id)

@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
-
-	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
 type storedObjects struct {
@@ -15,47 +12,10 @@ type storedObjects struct {
 	parents []string
 }
 
-func (u *storedObjects) before(p Paths, id SkillID) map[string]bool {
-	if !u.absent(p.ObjectsDir()) && !isRealDir(p.ObjectsDir()) {
-		return nil
-	}
-	parent := p.SkillObjectsDir(id)
-	if u.absent(parent) {
-		return map[string]bool{}
-	}
-	if !isRealDir(parent) {
-		return nil
-	}
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return nil
-	}
-	had := map[string]bool{}
-	for _, e := range entries {
-		had[e.Name()] = true
-	}
-	return had
-}
-
-func (u *storedObjects) absent(dir string) bool {
-	if slices.Contains(u.parents, dir) {
-		return true
-	}
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	u.parents = append(u.parents, dir)
-	return true
-}
-
-func isRealDir(dir string) bool {
-	info, err := os.Lstat(dir)
-	return err == nil && info.Mode().Type() == fs.ModeDir
-}
-
-func (u *storedObjects) after(p Paths, id SkillID, rev projector.Digest, had map[string]bool) {
-	if rev != "" && had != nil && !had[string(rev)] {
-		u.objects = append(u.objects, p.ObjectDir(id, rev))
+func (u *storedObjects) add(object string, did Stored) {
+	u.parents = append(u.parents, did.Dirs...)
+	if did.New {
+		u.objects = append(u.objects, object)
 	}
 }
 

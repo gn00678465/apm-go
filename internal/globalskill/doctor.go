@@ -23,6 +23,9 @@ const (
 	FindingDiscoveredUnmanaged FindingKind = "discovered-unmanaged"
 	FindingUnprovenCopy        FindingKind = "unproven-copy"
 	FindingVersionMismatch     FindingKind = "version-mismatch"
+	FindingMissingObject       FindingKind = "missing-object"
+	FindingModifiedObject      FindingKind = "modified-object"
+	FindingUnreadableObject    FindingKind = "unreadable-object"
 )
 
 func (k FindingKind) Fixable() bool {
@@ -155,6 +158,7 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 			out = append(out, Finding{Kind: FindingVersionMismatch, Key: k, Path: p, Detail: err.Error()})
 		}
 	}
+	out = append(out, ss.damagedObjects()...)
 	var scanned []string
 	for _, t := range projector.TargetKeys() {
 		dirs, err := reg.ScanDirs(t)
@@ -188,6 +192,61 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 		}
 	}
 	return out, nil
+}
+
+func (ss *session) damagedObjects() []Finding {
+	kinds := map[ObjectFault]FindingKind{ObjectMissing: FindingMissingObject, ObjectModified: FindingModifiedObject, ObjectUnreadable: FindingUnreadableObject}
+	store := NewObjectStore(ss.svc.Paths)
+	var out []Finding
+	for _, id := range sortedKeys(ss.cfg.Skills) {
+		active := ss.st.Skills[id].ActiveRev
+		for _, rev := range ss.deployedRevs(id) {
+			err := store.Check(id, rev)
+			var oe *ObjectError
+			if err == nil || errors.As(err, &oe) && oe.Fault == ObjectMissing && rev != active {
+				continue
+			}
+			f := Finding{Kind: FindingUnreadableObject, Key: ProjectionKey{Skill: id}, Path: ss.svc.Paths.ObjectDir(id, rev), Detail: err.Error()}
+			if oe != nil {
+				f.Kind, f.Detail = kinds[oe.Fault], textOfErr(oe.Err)
+			}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (ss *session) deployedRevs(id SkillID) []projector.Digest {
+	var revs []projector.Digest
+	add := func(rev projector.Digest) {
+		if rev != "" && !slices.Contains(revs, rev) {
+			revs = append(revs, rev)
+		}
+	}
+	add(ss.st.Skills[id].ActiveRev)
+	addPath := func(p string) {
+		if rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, p); ok {
+			add(rev)
+		}
+	}
+	for _, k := range sortedProjectionKeys(ss.st.Projections) {
+		if k.Skill != id {
+			continue
+		}
+		rec := ss.st.Projections[k]
+		addPath(rec.SourcePath)
+		if rec.Pending != nil {
+			addPath(rec.Pending.SourcePath)
+		}
+	}
+	return revs
+}
+
+func textOfErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
@@ -233,7 +292,7 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []str
 			}
 		}
 	}
-	staging, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
+	staging, _, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
 	if err != nil || !ok {
 		return owned, unowned, err
 	}

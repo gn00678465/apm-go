@@ -12,6 +12,7 @@ type hintRun struct {
 	name    string
 	files   map[string]string
 	before  [][]string
+	breaks  string
 	prints  []string
 	hint    string
 	between [][]string
@@ -65,6 +66,7 @@ func hintRuns() []hintRun {
 		{name: "a dry run of update -g", files: skill, before: installed, prints: []string{"update", "-g", "--dry-run"}, hint: "apm-go global upgrade --check --all", command: []string{"global", "upgrade", "--check", "--all"}, want: "exit 0"},
 		{name: "install -g", files: skill, prints: []string{"install", "-g", "./demo", "--target", "claude"}, hint: "apm-go global install ./demo", command: []string{"global", "install", "./demo", "--target", "claude"}, want: "exit 0"},
 		{name: "update -g", files: skill, before: installed, prints: []string{"update", "-g"}, hint: "apm-go global upgrade --all", command: []string{"global", "upgrade", "--all"}, want: "exit 0"},
+		{name: "stored content the user changed", files: skill, before: installed, breaks: "home/.apm/global/objects/demo/*/SKILL.md", prints: []string{"global", "doctor"}, hint: "apm-go global upgrade demo", command: []string{"global", "upgrade", "demo"}, want: "exit 0", shows: "stored "},
 		{name: "uninstall -g", files: skill, before: installed, prints: []string{"uninstall", "-g", "demo"}, hint: "apm-go global uninstall demo", between: installed, command: []string{"global", "uninstall", "demo"}, want: "exit 0"},
 	}
 }
@@ -99,6 +101,15 @@ func TestDocs_HintedCommandsWork(t *testing.T) {
 				}
 			}
 			setUp(r.before)
+			if r.breaks != "" {
+				hits, err := filepath.Glob(filepath.Join(base, filepath.FromSlash(r.breaks)))
+				if err != nil || len(hits) != 1 {
+					t.Fatalf("%s matches %q, %v; want one file", r.breaks, hits, err)
+				}
+				if err := os.WriteFile(hits[0], []byte("changed\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			hinting := mustRunChild(t, project, home, nil, r.prints...)
 			if !strings.Contains(hinting.text(), r.hint) {
 				if r.known != nil {

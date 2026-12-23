@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 
 	"github.com/apm-go/apm/internal/globalskill"
@@ -40,6 +42,14 @@ func runGlobalRollback(d globalDeps, id globalskill.SkillID, to projector.Digest
 		return err
 	}
 	res, err := svc.Rollback(id, to)
+	var damaged *globalskill.ObjectError
+	if errors.As(err, &damaged) {
+		way := fmt.Sprintf("name another revision with --rev, or run '%s' for the newest content of its source", upgradeHint([]globalskill.SkillID{id}))
+		if damaged.Fault == globalskill.ObjectUnreadable {
+			way = objectRepair(id, damaged.Fault)
+		}
+		return fmt.Errorf("%w; nothing was changed; %s", err, way)
+	}
 	if err != nil {
 		return err
 	}

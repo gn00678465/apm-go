@@ -14,10 +14,31 @@ import (
 
 type ObjectStore struct {
 	paths     Paths
+	rename    func(from, to string) error
 	removeAll func(string) error
 }
 
-func NewObjectStore(p Paths) ObjectStore { return ObjectStore{paths: p, removeAll: os.RemoveAll} }
+func NewObjectStore(p Paths) ObjectStore {
+	return ObjectStore{paths: p, rename: os.Rename, removeAll: os.RemoveAll}
+}
+
+type Stored struct {
+	New      bool
+	Replaced bool
+	Dirs     []string
+}
+
+type StrandedObjectError struct {
+	Object string
+	Kept   string
+	Err    error
+}
+
+func (e *StrandedObjectError) Error() string {
+	return fmt.Sprintf("replace the content of %s: %v; the old content is in %s", e.Object, e.Err, e.Kept)
+}
+
+func (e *StrandedObjectError) Unwrap() error { return e.Err }
 
 type StoreDirError struct {
 	Path string
@@ -44,7 +65,7 @@ func (e *StagingCleanupError) Error() string {
 func (e *StagingCleanupError) Unwrap() error { return e.Err }
 
 func (s ObjectStore) CreateStaging() (string, error) {
-	staging, _, err := s.realDir(true, "staging")
+	staging, _, _, err := s.realDir(true, "staging")
 	if err != nil {
 		return "", err
 	}
@@ -55,90 +76,118 @@ func (s ObjectStore) CreateStaging() (string, error) {
 	return dir, nil
 }
 
-func (s ObjectStore) realDir(create bool, parts ...string) (string, bool, error) {
-	dir := s.paths.Root()
+func (s ObjectStore) realDir(create bool, parts ...string) (dir string, made []string, ok bool, err error) {
+	dir = s.paths.Root()
 	if create {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", false, fmt.Errorf("create %s: %w", dir, err)
+			return "", nil, false, fmt.Errorf("create %s: %w", dir, err)
 		}
 	}
 	for _, part := range parts {
 		dir = filepath.Join(dir, part)
-		info, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 			if !create {
-				return dir, false, nil
+				return dir, nil, false, nil
 			}
-			if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-				return "", false, fmt.Errorf("create %s: %w", dir, err)
+			err := os.Mkdir(dir, 0o755)
+			if err != nil && !errors.Is(err, fs.ErrExist) {
+				return "", made, false, fmt.Errorf("create %s: %w", dir, err)
 			}
-			info, err = os.Lstat(dir)
+			if err == nil {
+				made = append(made, dir)
+			}
 		}
+		info, err := os.Lstat(dir)
 		if err != nil {
-			return "", false, fmt.Errorf("inspect %s: %w", dir, err)
+			return "", made, false, fmt.Errorf("inspect %s: %w", dir, err)
 		}
 		if info.Mode().Type() != fs.ModeDir {
-			return "", false, &StoreDirError{Path: dir, Type: info.Mode().Type()}
+			return "", made, false, &StoreDirError{Path: dir, Type: info.Mode().Type()}
 		}
 	}
-	return dir, true, nil
+	return dir, made, true, nil
 }
 
-func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, err error) {
+func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, did Stored, err error) {
 	if _, err := ParseSkillID(string(id)); err != nil {
-		return "", err
+		return "", did, err
 	}
 	real, err := s.checkSource(src, true)
 	if err != nil {
-		return "", err
+		return "", did, err
 	}
 	entries, err := projector.ListTree(real)
 	if err != nil {
-		return "", fmt.Errorf("read skill source %s: %w", src, err)
+		return "", did, fmt.Errorf("read skill source %s: %w", src, err)
 	}
 	stage, err := s.CreateStaging()
 	if err != nil {
-		return "", err
+		return "", did, err
 	}
 	defer func() {
+		var stranded *StrandedObjectError
+		if errors.As(err, &stranded) {
+			return
+		}
 		if rmErr := s.removeAll(stage); rmErr != nil {
 			err = errors.Join(err, &StagingCleanupError{Dir: stage, Err: rmErr})
 		}
 	}()
 	tree := filepath.Join(stage, "tree")
 	if err := os.Mkdir(tree, 0o755); err != nil {
-		return "", err
+		return "", did, err
 	}
 	if err := projector.CopyTree(entries, tree); err != nil {
-		return "", fmt.Errorf("stage skill source %s: %w", src, err)
+		return "", did, fmt.Errorf("stage skill source %s: %w", src, err)
 	}
 	rev, err = projector.HashTree(tree)
 	if err != nil {
-		return "", fmt.Errorf("hash staged skill %s: %w", src, err)
+		return "", did, fmt.Errorf("hash staged skill %s: %w", src, err)
 	}
-	if err := s.commit(id, rev, tree); err != nil {
-		return "", err
+	if did, err = s.commit(id, rev, tree); err != nil {
+		return "", did, err
 	}
-	return rev, nil
+	return rev, did, nil
 }
 
-func (s ObjectStore) commit(id SkillID, rev projector.Digest, tree string) error {
-	parent, _, err := s.realDir(true, "objects", string(id))
+func (s ObjectStore) commit(id SkillID, rev projector.Digest, tree string) (did Stored, err error) {
+	parent, made, _, err := s.realDir(true, "objects", string(id))
+	did.Dirs = made
 	if err != nil {
-		return err
+		return did, err
 	}
 	dest := filepath.Join(parent, string(rev))
-	if ok, err := isObjectDir(dest); ok || err != nil {
-		return err
+	err = s.Check(id, rev)
+	switch objectFault(err) {
+	case ObjectMissing:
+		if err := s.rename(tree, dest); err != nil {
+			return did, fmt.Errorf("store %s: %w", dest, err)
+		}
+		did.New = true
+		return did, nil
+	case ObjectModified:
+		if err := s.replace(dest, tree); err != nil {
+			return did, err
+		}
+		did.Replaced = true
+		return did, nil
 	}
-	renameErr := os.Rename(tree, dest)
-	if renameErr == nil {
+	return did, err
+}
+
+func (s ObjectStore) replace(dest, tree string) error {
+	old := filepath.Join(filepath.Dir(tree), "old")
+	if err := s.rename(dest, old); err != nil {
+		return fmt.Errorf("replace the content of %s: %w", dest, err)
+	}
+	err := s.rename(tree, dest)
+	if err == nil {
 		return nil
 	}
-	if ok, err := isObjectDir(dest); ok || err != nil {
-		return err
+	if back := s.rename(old, dest); back != nil {
+		return &StrandedObjectError{Object: dest, Kept: old, Err: errors.Join(err, back)}
 	}
-	return fmt.Errorf("store %s: %w", dest, renameErr)
+	return fmt.Errorf("replace the content of %s: %w", dest, err)
 }
 
 func isObjectDir(dest string) (bool, error) {
@@ -161,7 +210,7 @@ func (s ObjectStore) Has(id SkillID, rev projector.Digest) (bool, error) {
 	if _, err := projector.ParseDigest(string(rev)); err != nil {
 		return false, err
 	}
-	parent, ok, err := s.realDir(false, "objects", string(id))
+	parent, _, ok, err := s.realDir(false, "objects", string(id))
 	if !ok || err != nil {
 		return false, err
 	}

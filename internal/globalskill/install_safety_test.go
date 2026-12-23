@@ -175,7 +175,7 @@ func TestInstall_AFailedStoreTakesBackTheObjectsOfTheCall(t *testing.T) {
 		},
 		"an object of a stays": {
 			setup: func(t *testing.T, e *svcEnv, src Source) {
-				if _, err := NewObjectStore(e.svc.Paths).Ingest("a", filepath.Join(src.Ref, "skills", "a")); err != nil {
+				if _, _, err := NewObjectStore(e.svc.Paths).Ingest("a", filepath.Join(src.Ref, "skills", "a")); err != nil {
 					t.Fatal(err)
 				}
 				e.svc.storeFault = func(id SkillID) error {

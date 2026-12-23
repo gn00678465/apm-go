@@ -88,7 +88,7 @@ func TestInstall_StateWithoutConfigIsFetchedAgain(t *testing.T) {
 			env := newSvcEnv(t, true)
 			a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
 			b := env.skillDir(t, "b", map[string]string{"SKILL.md": "B"})
-			rev, err := NewObjectStore(env.svc.Paths).Ingest("demo", a)
+			rev, _, err := NewObjectStore(env.svc.Paths).Ingest("demo", a)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -38,7 +38,7 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 				if action == "uninstall" {
 					kept = "b"
 				}
-				rev, err := NewObjectStore(e.svc.Paths).Ingest(kept, filepath.Join(src.Ref, "skills", string(kept)))
+				rev, _, err := NewObjectStore(e.svc.Paths).Ingest(kept, filepath.Join(src.Ref, "skills", string(kept)))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -69,12 +69,6 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 				}
 				after := objectTree(e.svc.Paths)
 				if slices.Equal(after, before) {
-					if upper && action == "undo" {
-						t.Error("P08 (issue #206) looks fixed; remove the known marker")
-					}
-					return
-				}
-				if upper && action == "undo" && slices.Equal(after, []string{"./", "a/"}) {
 					return
 				}
 				t.Errorf("INV-7: objects after %s:\n%q\nwant those of before:\n%q", action, after, before)

@@ -137,6 +137,8 @@ func globalSources(detected ...string) func(*contractBox) {
 	)
 }
 
+const globalSingleObject = "~/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939"
+
 var (
 	globalClaude    = globalSources(".claude")
 	globalBase      = globalSources(".claude", ".codex")
@@ -155,6 +157,8 @@ var (
 	globalGroupEnabled = steps(globalGroup, apmStep("global", "group", "add", "writing", "review"),
 		apmStep("global", "enable", "--group", "writing", "--target", "codex"))
 	globalMissing   = steps(globalInstalled, func(b *contractBox) { b.remove("~/.claude/skills/single") })
+	globalModified  = steps(globalInstalled, func(b *contractBox) { b.edit(globalSingleObject+"/SKILL.md", "Use single.", "Use mine.") })
+	globalNoObject  = steps(globalInstalled, func(b *contractBox) { b.remove(globalSingleObject) })
 	globalUnmanaged = steps(globalInstalled, file("~/.claude/skills/handmade/SKILL.md", "---\nname: handmade\ndescription: x\n---\n"))
 )
 

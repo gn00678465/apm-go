@@ -1,6 +1,7 @@
 package globalskill
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,17 @@ const (
 )
 
 func versionCode(src, v int) int { return src*oSourceStep + v }
+
+const (
+	dmgChanged = "SKILL.md is changed"
+	dmgNoSkill = "SKILL.md is deleted"
+	dmgLost    = "another file is deleted"
+	dmgExtra   = "a file is added"
+	dmgUsed    = "a __pycache__ directory and a .DS_Store file are added"
+	dmgGone    = "the whole object is deleted"
+)
+
+var oDamages = []string{dmgChanged, dmgNoSkill, dmgLost, dmgExtra, dmgUsed, dmgGone}
 
 type mKey struct{ t, s string }
 
@@ -37,6 +49,7 @@ type mEntry struct {
 	version  int
 	mode     string
 	userKind string
+	used     bool
 }
 
 type mRec struct {
@@ -102,6 +115,7 @@ type model struct {
 	dir        map[string]int
 	st         map[string]*mSkill
 	objects    map[string]map[int]bool
+	damaged    map[string]map[int]string
 	recs       map[mKey]mRec
 	disk       map[dKey]mEntry
 	src        map[string][]int
@@ -113,7 +127,7 @@ func newModel(windows, canSym bool) *model {
 		windows: windows, canSym: canSym, symOK: true,
 		failing: map[string]bool{}, rmFailing: map[string]bool{}, pjFailing: map[string]bool{}, alias: map[string]bool{}, nested: map[string]bool{}, busy: map[dKey]bool{}, cfg: map[string]bool{}, cfgSrc: map[string]int{}, enabled: map[string]map[string]bool{},
 		tEnabled: map[string]bool{}, dir: map[string]int{},
-		st: map[string]*mSkill{}, objects: map[string]map[int]bool{},
+		st: map[string]*mSkill{}, objects: map[string]map[int]bool{}, damaged: map[string]map[int]string{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
 		discovered: []string{},
 		groups:     map[string][]string{}, tGroups: map[string][]string{}, exclude: map[string]map[string]bool{}, sOff: map[string]bool{}, tOff: map[string]bool{},
@@ -128,6 +142,7 @@ func newModel(windows, canSym bool) *model {
 			m.src[s][i] = 1
 		}
 		m.objects[s] = map[int]bool{}
+		m.damaged[s] = map[int]string{}
 	}
 	return m
 }
@@ -180,10 +195,41 @@ func (m *model) sourceVersion(s string) (int, bool) {
 		return versionCode(m.cfgSrc[s], 1), true
 	}
 	sk, ok := m.st[s]
-	if !ok || sk.active == 0 || !m.objects[s][sk.active] {
+	if !ok || sk.active == 0 || !m.whole(s, sk.active) {
 		return 0, false
 	}
 	return sk.active, true
+}
+
+func (m *model) whole(s string, v int) bool {
+	return m.objects[s][v] && (m.damaged[s][v] == "" || m.damaged[s][v] == dmgUsed)
+}
+
+func (m *model) dangling(k mKey) bool {
+	rec, has := m.recs[k]
+	e := m.disk[dKey{k.t, k.s, rec.dir}]
+	return has && k.s != oLinkSkill && isLinkMode(rec.mode) && e.kind == eOurs && isLinkMode(e.mode) && !m.objects[k.s][e.version]
+}
+
+func (m *model) damage(op oOp) (int, bool) {
+	vs := slices.Sorted(maps.Keys(m.objects[op.Skill]))
+	if len(vs) == 0 {
+		return 0, false
+	}
+	v := vs[op.Keep%len(vs)]
+	if sk, ok := m.st[op.Skill]; ok && op.On && m.objects[op.Skill][sk.active] {
+		v = sk.active
+	}
+	if !m.whole(op.Skill, v) || op.Broken == dmgUsed && m.damaged[op.Skill][v] == dmgUsed {
+		return 0, false
+	}
+	if op.Broken == dmgGone {
+		delete(m.objects[op.Skill], v)
+		delete(m.damaged[op.Skill], v)
+	} else {
+		m.damaged[op.Skill][v] = op.Broken
+	}
+	return v, true
 }
 
 func (m *model) reconcile(in func(mKey) bool, force bool) []mKey {
@@ -272,6 +318,7 @@ func (m *model) place(at dKey, ver int, rec *mRec, force bool) (mEntry, int) {
 	e := m.disk[at]
 	linkHere := e.kind == eOurs && isLinkMode(e.mode) && e.version == ver
 	fresh := mEntry{kind: eOurs, version: ver, mode: m.newMode(at.t)}
+	fresh.used = fresh.mode == "copy" && m.damaged[at.s][ver] == dmgUsed
 	switch {
 	case e.kind == eAbsent:
 		return fresh, pOK
@@ -286,7 +333,7 @@ func (m *model) place(at dKey, ver int, rec *mRec, force bool) (mEntry, int) {
 	case m.busy[at] && e.kind == eOurs && e.mode == "copy" && rec.mode == "copy":
 		return e, pError
 	case e.kind == eOurs && e.mode == "copy" && rec.mode == "copy" && e.version == rec.version:
-		if e.version == ver {
+		if e.version == ver && e.used == (m.damaged[at.s][ver] == dmgUsed) {
 			return e, pOK
 		}
 		return fresh, pOK
@@ -419,6 +466,9 @@ func (m *model) project(k mKey, force bool) {
 func (m *model) fetch(s string, fresh bool) {
 	v := versionCode(m.cfgSrc[s], m.src[s][m.cfgSrc[s]])
 	m.objects[s][v] = true
+	if !m.whole(s, v) {
+		delete(m.damaged[s], v)
+	}
 	sk, ok := m.st[s]
 	if !ok || fresh {
 		sk = &mSkill{}
@@ -469,12 +519,12 @@ func (m *model) register(op oOp) mResult {
 		return r
 	}
 	m.cfgSrc[op.Skill] = op.Src
-	if sk, ok := m.st[op.Skill]; !m.cfg[op.Skill] || !ok || sk.src != op.Src {
-		if op.Skill == oLinkSkill {
-			m.st[op.Skill] = &mSkill{link: true, src: op.Src}
-		} else {
-			m.fetch(op.Skill, true)
-		}
+	sk, ok := m.st[op.Skill]
+	switch fresh := !m.cfg[op.Skill] || !ok || sk.src != op.Src; {
+	case fresh && op.Skill == oLinkSkill:
+		m.st[op.Skill] = &mSkill{link: true, src: op.Src}
+	case fresh, op.Skill != oLinkSkill && !m.whole(op.Skill, sk.active):
+		m.fetch(op.Skill, fresh)
 	}
 	m.cfg[op.Skill] = true
 	return r
@@ -566,7 +616,7 @@ func (m *model) apply(op oOp) mResult {
 		if op.Rev != 0 {
 			found = op.Rev
 		}
-		if found == 0 {
+		if found == 0 || !m.whole(op.Skill, found) {
 			r.err = true
 			return r
 		}
@@ -613,7 +663,7 @@ func (m *model) apply(op oOp) mResult {
 			var flagged []mKey
 			for _, k := range m.allKeys() {
 				_, has := m.recs[k]
-				if (m.desired(k) && m.disk[m.here(k)].kind == eAbsent) || (has && !m.desired(k)) {
+				if (m.desired(k) && m.disk[m.here(k)].kind == eAbsent) || (has && !m.desired(k)) || m.dangling(k) {
 					flagged = append(flagged, k)
 				}
 			}
@@ -628,7 +678,7 @@ func (m *model) apply(op oOp) mResult {
 				rec, has := m.recs[k]
 				managed := has && (rec.dir == m.dir[t] || rec.pend && rec.pdir == m.dir[t])
 				e := m.disk[m.here(k)]
-				if (e.kind == eUser && e.userKind != "file" || e.kind == eOurs) && !managed {
+				if (e.kind == eUser && e.userKind != "file" || e.kind == eOurs && m.shows(s, e)) && !managed {
 					m.discovered = append(m.discovered, t+":"+s)
 				}
 			}
@@ -639,6 +689,10 @@ func (m *model) apply(op oOp) mResult {
 		return m.applyGroup(op)
 	}
 	return r
+}
+
+func (m *model) shows(s string, e mEntry) bool {
+	return !isLinkMode(e.mode) || s == oLinkSkill || m.objects[s][e.version] && m.damaged[s][e.version] != dmgNoSkill
 }
 
 func (m *model) previous(s string) int {
@@ -796,6 +850,7 @@ func (m *model) gc(keep int) {
 				continue
 			}
 			delete(m.objects[s], v)
+			delete(m.damaged[s], v)
 			if sk, ok := m.st[s]; ok {
 				sk.revs = slices.DeleteFunc(sk.revs, func(r int) bool { return r == v })
 			}
@@ -836,6 +891,10 @@ func (m *model) clone() *model {
 	c.objects = map[string]map[int]bool{}
 	for s, set := range m.objects {
 		c.objects[s] = cloneMap(set)
+	}
+	c.damaged = map[string]map[int]string{}
+	for s, set := range m.damaged {
+		c.damaged[s] = cloneMap(set)
 	}
 	c.recs = cloneMap(m.recs)
 	c.disk = cloneMap(m.disk)

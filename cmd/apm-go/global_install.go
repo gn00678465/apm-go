@@ -133,6 +133,9 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 		ux.Warn(os.Stdout, "%s", n)
 	}
 	printGlobalWarnings(res.Warnings)
+	for _, sk := range res.Skills {
+		printReplaced(sk.ID, sk.Replaced)
+	}
 	if err != nil {
 		return err
 	}

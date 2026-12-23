@@ -1,0 +1,27 @@
+basis: PRODUCT.md「Stored content of apm-go global」：內容不符的物件不部署，結束碼 1，並給出修復的指令
+-- exit --
+1
+-- stdout --
+ + Enabled single for codex
+   x codex:single failed at {S}{/}home{/}.codex{/}skills{/}single: the stored content of revision sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939 of skill single changed since apm-go stored it in {S}{/}home{/}.apm{/}global{/}objects{/}single{/}sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939: a file was added, removed or changed
+     i run 'apm-go global upgrade single', or install the skill again, to store its source's content; that deletes every change made inside the stored copy
+ x 1 target(s) were not updated; run 'apm-go global doctor' for details
+-- stderr --
+-- tree --
+home/.apm/global/config.yaml 66ef5efc956b2a56 (masked: sandbox)
+home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f/SKILL.md 097adb3da89e156c
+home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503/SKILL.md 8d84d606a6b3f13d
+home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 22818b186c49176d
+home/.apm/global/staging/
+home/.apm/global/state.json 3c3289e16f361139 (masked: time,sandbox)
+home/.apm/global/state.lock e3b0c44298fc1c14
+home/.claude/skills/notes -> {S}/home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f
+home/.claude/skills/review -> {S}/home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503
+home/.claude/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+home/.codex/skills/notes -> {S}/home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f
+home/.codex/skills/review -> {S}/home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503
+home/.codex/skills/single -> {S}/home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939
+tmp/
+work/single/SKILL.md 3e6207adec5fb906
+work/skills/notes/SKILL.md 097adb3da89e156c
+work/skills/review/SKILL.md 8d84d606a6b3f13d

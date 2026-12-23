@@ -18,8 +18,9 @@ func globalUpgradeCmd(d globalDeps) *cobra.Command {
 		Long: `Fetch the newest revision of skills and project it.
 
 An upgrade stores a new revision next to the old ones, which stay for
-rollback. With --check it only asks the source for its newest revision and
-records it in state.json.`,
+rollback. When the stored content of the revision it fetches was changed on
+disk, it puts the fetched content in its place. With --check it only asks the
+source for its newest revision and records it in state.json.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch {
@@ -81,11 +82,14 @@ func printSkillUpgrade(u globalskill.SkillUpgrade, check bool) int {
 	case check:
 		ux.Success(os.Stdout, "%s: up to date (%s)", u.ID, u.Remote)
 		return 0
+	case u.From == u.To && u.Replaced != "":
+		ux.Success(os.Stdout, "%s: stored %s again", u.ID, shortRev(u.To))
 	case u.From == u.To:
 		ux.Success(os.Stdout, "%s: already at %s", u.ID, shortRev(u.To))
 	default:
 		ux.Success(os.Stdout, "%s: %s -> %s", u.ID, shortRev(u.From), shortRev(u.To))
 	}
+	printReplaced(u.ID, u.Replaced)
 	if n := printReconcile(u.Reconcile); n > 0 {
 		ux.Error(os.Stdout, "%s: %d target(s) were not updated; run 'apm-go global doctor'", u.ID, n)
 		return 1
