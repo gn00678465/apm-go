@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -84,8 +85,9 @@ func runAuditContentScan(out, errOut io.Writer, lock *lockfile.Lockfile) error {
 			counts[security.SeverityCritical], counts[security.SeverityWarning], len(paths)))
 	}
 	if counts[security.SeverityWarning] > 0 {
-		return withExitCode(2, fmt.Errorf("audit --content: %d warning(s) across %d file(s), no critical findings",
-			counts[security.SeverityWarning], len(paths)))
+		ux.Warn(errOut, "audit --content: %d warning(s) across %d file(s), no critical findings",
+			counts[security.SeverityWarning], len(paths))
+		return withSilentExitCode(2, errors.New("audit --content: warnings only"))
 	}
 
 	// Only info-level findings (e.g. a leading BOM) -- not actionable.
