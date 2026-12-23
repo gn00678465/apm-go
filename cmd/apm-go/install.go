@@ -653,6 +653,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return fmt.Errorf("validate apm.lock.yaml: %w", err)
 		}
 	}
+	if !frozen {
+		if err := recoverStoppedUpdate(existingLock); err != nil {
+			return err
+		}
+	}
 
 	// 3. Frozen install (frozen mode was resolved up front, incl. CI default).
 	if frozen {
@@ -3500,7 +3505,9 @@ type remoteChangeLoader struct {
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	if dir := deploy.DepRefDir(ref); dir != "" {
-		l.modules.noteAbsent(filepath.Join("apm_modules", filepath.FromSlash(dir)))
+		if err := l.modules.noteAbsent(filepath.Join("apm_modules", filepath.FromSlash(dir))); err != nil {
+			return nil, err
+		}
 	}
 	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
 		var locked *lockfile.LockedDep

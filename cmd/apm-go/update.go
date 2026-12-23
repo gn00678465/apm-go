@@ -216,6 +216,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return runUpdateDryRun(m, existingLock, deps, pkg, resolverCfg)
 	}
 
+	if err := recoverStoppedUpdate(existingLock); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
 	modules := &replacedModules{}
 	defer modules.rollback()
 

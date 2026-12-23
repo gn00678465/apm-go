@@ -126,7 +126,7 @@ func stageLocalCopy(d *manifest.DependencyReference, cleanup *[]string) (string,
 	if err := os.MkdirAll("apm_modules", 0o755); err != nil {
 		return "", err
 	}
-	root, err := os.MkdirTemp("apm_modules", ".apm-uninstall-refresh-")
+	root, err := os.MkdirTemp("apm_modules", uninstallRefreshPrefix)
 	if err != nil {
 		return "", err
 	}
