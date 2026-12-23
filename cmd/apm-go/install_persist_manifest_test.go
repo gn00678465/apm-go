@@ -72,7 +72,7 @@ func TestPersistPackagesToManifest_FlowStyleNormalization(t *testing.T) {
 				t.Fatalf("SafeLoad: %v", err)
 			}
 
-			if err := persistPackagesToManifest(doc, tt.packages, tt.effectiveSubsets, false); err != nil {
+			if _, err := persistPackagesToManifest(doc, tt.packages, tt.effectiveSubsets, false); err != nil {
 				t.Fatalf("persistPackagesToManifest: %v", err)
 			}
 
@@ -107,7 +107,7 @@ func TestPersistPackagesToManifest_DoesNotTouchMCPBlockSequence(t *testing.T) {
 		t.Fatalf("SafeLoad: %v", err)
 	}
 
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 
@@ -141,7 +141,7 @@ func TestPersistPackagesToManifest_PreservesSiblingEntryFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo#stable"}, map[string][]string{"acme/foo": {"a", "b"}}, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo#stable"}, map[string][]string{"acme/foo": {"a", "b"}}, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -161,7 +161,7 @@ func TestPersistPackagesToManifest_PreservesSiblingEntryFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc2, []string{"acme/foo#stable"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc2, []string{"acme/foo#stable"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest (reset): %v", err)
 	}
 	out2, err := yamlcore.SafeDump(doc2)
@@ -191,7 +191,7 @@ func TestPersistPackagesToManifest_MonorepoPathEntryNotMisHit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, map[string][]string{"acme/foo": {"y"}}, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, map[string][]string{"acme/foo": {"y"}}, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -225,7 +225,7 @@ func persistLocalSubset(t *testing.T, src string, subset []string) string {
 	if len(subset) > 0 {
 		subsets = map[string][]string{canonicalIdentityForDepString("./dep"): subset}
 	}
-	if err := persistPackagesToManifest(doc, []string{"./dep"}, subsets, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"./dep"}, subsets, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)

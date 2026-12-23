@@ -69,12 +69,15 @@ func randomManifest(r *rand.Rand) string {
 		note(in)
 		if r.Intn(5) == 0 {
 			fmt.Fprintf(&b, "%sapm: []%s\n", in, trail())
+		} else if r.Intn(8) == 0 {
+			fmt.Fprintf(&b, "%sapm: [\n%s  %s,\n%s]%s\n", in, in, strings.Join(pkgs, ", "), in, trail())
 		} else {
 			fmt.Fprintf(&b, "%sapm:%s\n", in, trail())
 			at := in + pick("", "  ")
 			for _, p := range pkgs {
 				entry(at, p)
 			}
+			note(at)
 		}
 		note(in)
 		if !first && r.Intn(2) == 0 {
@@ -88,8 +91,10 @@ func randomManifest(r *rand.Rand) string {
 	}
 	section("devDependencies", []string{"acme/dev", "acme/two"}[:1+r.Intn(2)])
 	note("")
-	b.WriteString("scripts:\n     build: \"b\" # odd\n")
-	note("")
+	if r.Intn(3) > 0 {
+		b.WriteString("scripts:\n     build: \"b\" # odd\n")
+		note("")
+	}
 	return b.String()
 }
 
@@ -118,12 +123,15 @@ func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
 			key, _, _ := strings.Cut(text, ":")
 			word, _, _ := strings.Cut(text, " #")
 			if strings.HasPrefix(text, "# note") {
+				if strings.Count(got, text+"\n") > 1 {
+					t.Fatalf("run %d: %v dev=%v %v\n%s\ntwice %q:\n%s", run, c.packages, c.dev, c.subsets, src, line, got)
+				}
 				if !strings.Contains(got, text+"\n") && !dropsDuplicate {
 					t.Fatalf("run %d: %v dev=%v %v\n%s\nlost %q:\n%s", run, c.packages, c.dev, c.subsets, src, line, got)
 				}
 				continue
 			}
-			if text == "" || text == "# of a skill" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
+			if text == "" || text[0] == ']' || text == "# of a skill" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
 				continue
 			}
 			at := -1

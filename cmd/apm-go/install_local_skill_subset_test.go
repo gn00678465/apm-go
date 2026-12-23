@@ -246,8 +246,8 @@ func TestRunInstall_PaddedPathEntryIsTheUnpaddedPackage(t *testing.T) {
 	writeSkill("dep", "b")
 	const head = "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n"
 	const plain = head + "    - './dep '\n"
-	const subset = head + "    - path: './dep'\n      skills:\n        - sk\n"
-	const reset = head + "    - './dep'\n"
+	const subset = head + "    - path: ./dep\n      skills:\n        - sk\n"
+	const reset = head + "    - ./dep\n"
 	if err := os.WriteFile("apm.yml", []byte(plain), 0o644); err != nil {
 		t.Fatal(err)
 	}

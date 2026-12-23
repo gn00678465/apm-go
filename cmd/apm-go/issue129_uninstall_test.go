@@ -290,3 +290,15 @@ func prefixed(prefix string, m map[string]string) map[string]string {
 	}
 	return out
 }
+
+func TestUninstall_EntryWithABlankLineInside(t *testing.T) {
+	root := t.TempDir()
+	setTestHome(t, filepath.Join(root, "home"))
+	const head = "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./dep\n"
+	writeCompileFile(t, root, "apm.yml", head+"    - git: acme/one\n\n      # its ref\n      ref: v1\n\n# the end\nscripts: {}\n")
+	t.Chdir(root)
+	mustRunCLI(t, "uninstall", "acme/one")
+	if got, want := readFileString(t, "apm.yml"), head+"\n# the end\nscripts: {}\n"; got != want {
+		t.Errorf("apm.yml\n%s\nwant\n%s", got, want)
+	}
+}

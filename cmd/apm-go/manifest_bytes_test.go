@@ -62,16 +62,16 @@ func manifestBytesCases() []manifestBytesCase {
 		{name: "a new ref in an object", src: list, packages: []string{"acme/two#v2"},
 			want: annotated(`ref: "v1"`, `ref: "v2"`)},
 		{name: "a ref taken out of an object", src: list, packages: []string{"acme/two"},
-			want: annotated("      ref: \"v1\"\n", "")},
+			want: annotated("    - git: acme/two   # the second\n      # its ref\n      ref: \"v1\"\n\n", "    - git: acme/two # the second\n      # its ref\n")},
 		{name: "a new ref and a new package", src: list, packages: []string{"acme/three#v9", "acme/new"},
 			want: annotated("    -   acme/three\n", "    -   acme/three#v9\n    - acme/new\n")},
 		{name: "skills for a string", src: list, packages: []string{"acme/one#v1"}, subsets: map[string][]string{"acme/one": {"a"}},
-			want: annotated("    - acme/one#v1   # pinned\n", "    - git: acme/one#v1   # pinned\n      skills:\n        - a\n")},
+			want: annotated("    - acme/one#v1   # pinned\n", "    - git: acme/one#v1 # pinned\n      skills:\n        - a\n")},
 		{name: "skills for an object", src: list, packages: []string{"acme/two#v1"}, subsets: map[string][]string{"acme/two": {"a"}},
-			want: annotated("      alias: deux\n", "      alias: deux\n      skills:\n        - a\n")},
+			want: annotated("    - git: acme/two   # the second\n      # its ref\n      ref: \"v1\"\n\n      alias: deux\n", "    - git: acme/two # the second\n      # its ref\n      ref: \"v1\"\n      alias: deux\n      skills:\n        - a\n")},
 		{name: "a package moved to a new dev section", src: list, packages: []string{"acme/one#v1"}, dev: true,
 			want: manifestHead + strings.Replace(annotatedList, "    # about one\n    - acme/one#v1   # pinned\n", "", 1) +
-				manifestTail + "devDependencies:\n  apm:\n    # about one\n    - acme/one#v1   # pinned\n"},
+				manifestTail + "devDependencies:\n  apm:\n    # about one\n    - acme/one#v1 # pinned\n"},
 		{name: "other skills", src: "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n  # mine\n  - git: acme/one # it\n    skills: # these\n    - a # first\n    - b\n    ref: v1 # pin\n\n  - acme/two\n",
 			packages: []string{"acme/one#v1"}, subsets: map[string][]string{"acme/one": {"a", "c"}},
 			want: "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n  # mine\n  - git: acme/one # it\n    skills: # these\n    - a # first\n    - c\n    ref: v1 # pin\n\n  - acme/two\n"},
@@ -82,15 +82,15 @@ func manifestBytesCases() []manifestBytesCase {
 			packages: []string{"acme/one"},
 			want:     "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n  # mine\n  - 'acme/one' # it\n\n  - acme/two\n"},
 		{name: "an empty list with a comment", src: manifestHead + "dependencies:\n  apm: []   # none yet\n  # servers\n  mcp: []\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:\n  apm:   # none yet\n    - acme/new\n  # servers\n  mcp: []\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm: # none yet\n    - acme/new\n  # servers\n  mcp: []\n" + manifestTail},
 		{name: "a list with no value", src: manifestHead + "dependencies:\n  apm:   # none yet\n  mcp: []\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:\n  apm:   # none yet\n    - acme/new\n  mcp: []\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm: # none yet\n    - acme/new\n  mcp: []\n" + manifestTail},
 		{name: "dependencies with no value", src: manifestHead + "dependencies:   # none yet\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:   # none yet\n  apm:\n    - acme/new\n" + manifestTail},
+			want: manifestHead + "dependencies: # none yet\n  apm:\n    - acme/new\n" + manifestTail},
 		{name: "a list on one line", src: manifestHead + "dependencies:\n  apm: [ acme/one, 'acme/two' ]   # both\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:\n  apm:   # both\n    - acme/one\n    - 'acme/two'\n    - acme/new\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm: # both\n    - acme/one\n    - 'acme/two'\n    - acme/new\n" + manifestTail},
 		{name: "an object on one line", src: manifestHead + "dependencies:\n  apm:\n    - {git: acme/one, ref: v1}   # it\n" + manifestTail, packages: []string{"acme/one#v2"},
-			want: manifestHead + "dependencies:\n  apm:\n    - {git: acme/one, ref: v2}   # it\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm:\n    - {git: acme/one, ref: v2} # it\n" + manifestTail},
 		{name: "no dependencies", src: manifestHead + manifestTail, packages: []string{"acme/new"},
 			want: manifestHead + manifestTail + "dependencies:\n  apm:\n    - acme/new\n"},
 		{name: "no apm list", src: manifestHead + "dependencies:\n  # servers\n  mcp: []   # none\n" + manifestTail, packages: []string{"acme/new"},
@@ -101,10 +101,10 @@ func manifestBytesCases() []manifestBytesCase {
 			want: manifestHead + "devDependencies:\n  apm:\n      -   acme/one   # it\n      - acme/new\n" + manifestTail},
 		{name: "a move to dev at another indent", src: manifestHead + "dependencies:\n  apm:\n    # about one\n    - git: acme/one   # it\n      # its ref\n      ref: v1\n    - acme/two\ndevDependencies:\n  apm:\n  - acme/dev   # first\n" + manifestTail,
 			packages: []string{"acme/one#v2"}, dev: true,
-			want: manifestHead + "dependencies:\n  apm:\n    - acme/two\ndevDependencies:\n  apm:\n  - acme/dev   # first\n  # about one\n  - git: acme/one   # it\n    # its ref\n    ref: v2\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm:\n    - acme/two\ndevDependencies:\n  apm:\n  - acme/dev   # first\n  # about one\n  - git: acme/one # it\n    # its ref\n    ref: v2\n" + manifestTail},
 		{name: "a move that empties its list", src: manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\ndevDependencies:\n  apm:   # theirs\n    - acme/one   # it\n" + manifestTail,
 			packages: []string{"acme/one"},
-			want:     manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\n  - acme/one   # it\ndevDependencies:\n  apm: []   # theirs\n" + manifestTail},
+			want:     manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\n  - acme/one # it\ndevDependencies:\n  apm: [] # theirs\n" + manifestTail},
 		{name: "a package in both sections stays in one", src: manifestHead + "dependencies:\n  apm:\n    - acme/one   # it\ndevDependencies:\n  apm:\n    - acme/one   # again\n    - acme/two\n" + manifestTail,
 			packages: []string{"acme/one"},
 			want:     manifestHead + "dependencies:\n  apm:\n    - acme/one   # it\ndevDependencies:\n  apm:\n    - acme/two\n" + manifestTail},
@@ -172,8 +172,8 @@ func TestInstall_KeepsTheLayoutOfTheManifest(t *testing.T) {
 	const tail = "\n# the end\nscripts: {}\n"
 	step(head+"  # first\n  - ./one   # it\n"+tail, "install", "./one")
 	step(head+"  # first\n  - ./one   # it\n  - ./two\n"+tail, "install", "./two")
-	step(head+"  # first\n  - path: ./one   # it\n    skills:\n      - s\n  - ./two\n"+tail, "install", "./one", "--skill", "s")
-	step(head+"  # first\n  - ./one   # it\n  - ./two\n"+tail, "install", "./one", "--skill", "*")
-	step(head+"  - ./two\n"+tail+"devDependencies:\n  apm:\n    # first\n    - ./one   # it\n", "install", "./one", "--dev")
-	step(head+"  - ./two\n  # first\n  - ./one   # it\n"+tail+"devDependencies:\n  apm: []\n", "install", "./one")
+	step(head+"  # first\n  - path: ./one # it\n    skills:\n      - s\n  - ./two\n"+tail, "install", "./one", "--skill", "s")
+	step(head+"  # first\n  - ./one # it\n  - ./two\n"+tail, "install", "./one", "--skill", "*")
+	step(head+"  - ./two\n"+tail+"devDependencies:\n  apm:\n    # first\n    - ./one # it\n", "install", "./one", "--dev")
+	step(head+"  - ./two\n  # first\n  - ./one # it\n"+tail+"devDependencies:\n  apm: []\n", "install", "./one")
 }

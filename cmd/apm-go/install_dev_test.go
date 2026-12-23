@@ -119,7 +119,7 @@ func TestPersistPackagesToManifest_DevSection_InsertsBetweenIncludesAndScripts(t
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"pbakaus/impeccable"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"pbakaus/impeccable"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -154,7 +154,7 @@ func TestPersistPackagesToManifest_DevSection_ReusesExistingKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/new"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/new"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -295,7 +295,7 @@ func TestPersistPackagesToManifest_DevSection_NoIncludesKey_AppendsAtEnd(t *test
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -471,7 +471,7 @@ func TestPersistPackagesToManifest_NameDictEntry_NotDuplicated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -572,7 +572,7 @@ func TestPersistPackagesToManifest_PackageInBothSections_DevInstall_ConvergesToD
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 
@@ -596,7 +596,7 @@ func TestPersistPackagesToManifest_PackageInBothSections_BareInstall_ConvergesTo
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 

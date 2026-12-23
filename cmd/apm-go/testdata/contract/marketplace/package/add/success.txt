@@ -7,7 +7,7 @@ basis: tools/parity/cases/marketplace-*；PRODUCT.md「Output contract」：沒�
 -- tree --
 home/
 tmp/
-work/author/apm.yml 924c70a09a44c34c
+work/author/apm.yml f6ce83eaa35f98f2
 work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
 work/author/packages/demo/apm.yml 5ba5b0e702a5bd15
 work/author/packages/other/apm.yml 7750b5991be8483c

@@ -2601,13 +2601,13 @@ func toLockDeps(deps []resolver.ResolvedDep) []lockfile.LockedDep {
 // by 07-29-targets-init-shape's buildManifestNode (design.md §11 "鍵序約束").
 // A freshly-created dependencies key keeps its prior append-at-end placement
 // unchanged (AC44: the non-dev path must stay byte-identical).
-func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSubsets map[string][]string, dev bool) error {
+func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSubsets map[string][]string, dev bool) ([]manifestEdit, error) {
 	root := doc
 	if root.Kind == yamllib.DocumentNode && len(root.Content) > 0 {
 		root = root.Content[0]
 	}
 	if root.Kind != yamllib.MappingNode {
-		return fmt.Errorf("manifest root is not a mapping")
+		return nil, fmt.Errorf("manifest root is not a mapping")
 	}
 
 	sectionKey := "dependencies"
@@ -2616,53 +2616,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 		sectionKey, otherSectionKey = "devDependencies", "dependencies"
 	}
 
-	// Find or create the target section's mapping node.
-	var depsNode *yamllib.Node
-	for i := 0; i < len(root.Content)-1; i += 2 {
-		if root.Content[i].Value == sectionKey {
-			if root.Content[i+1].ShortTag() == "!!null" {
-				root.Content[i+1] = &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map"}
-			}
-			depsNode = root.Content[i+1]
-			break
-		}
-	}
-	if depsNode == nil {
-		depsNode = &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map"}
-		keyNode := &yamllib.Node{Kind: yamllib.ScalarNode, Value: sectionKey, Tag: "!!str"}
-		if dev {
-			insertAt := len(root.Content)
-			for i := 0; i < len(root.Content)-1; i += 2 {
-				if root.Content[i].Value == "includes" {
-					insertAt = i + 2
-					break
-				}
-			}
-			root.Content = insertKeyValueAt(root.Content, insertAt, keyNode, depsNode)
-		} else {
-			root.Content = append(root.Content, keyNode, depsNode)
-		}
-	}
-
-	var apmSeq *yamllib.Node
-	if depsNode.Kind == yamllib.MappingNode {
-		for i := 0; i < len(depsNode.Content)-1; i += 2 {
-			if depsNode.Content[i].Value == "apm" {
-				if depsNode.Content[i+1].ShortTag() == "!!null" {
-					depsNode.Content[i+1] = &yamllib.Node{Kind: yamllib.SequenceNode, Tag: "!!seq"}
-				}
-				apmSeq = depsNode.Content[i+1]
-				break
-			}
-		}
-	}
-	if apmSeq == nil {
-		apmSeq = &yamllib.Node{Kind: yamllib.SequenceNode, Tag: "!!seq"}
-		depsNode.Content = append(depsNode.Content,
-			&yamllib.Node{Kind: yamllib.ScalarNode, Value: "apm", Tag: "!!str"},
-			apmSeq,
-		)
-	}
+	apmSeq, _ := findOrCreateApmSeq(root, sectionKey)
 
 	// Index existing entries two ways: by canonical identity (codex
 	// C3/H2 -- locates the SAME already-declared dependency even across a
@@ -2714,6 +2668,17 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	// refSet holds the identities whose entry already has this call's ref.
 	refSet := make(map[string]bool)
 	appended := false
+	var edits []manifestEdit
+	takeFromOther := func(pkg, identity string) *yamllib.Node {
+		idx := matchingEntry(otherApmSeq, pkg, identity)
+		if idx < 0 {
+			return nil
+		}
+		entry := otherApmSeq.Content[idx]
+		otherApmSeq.Content = slices.Delete(otherApmSeq.Content, idx, idx+1)
+		edits = append(edits, manifestEdit{yamlcore.SeqTake, otherSectionKey, idx, nil})
+		return entry
+	}
 	for _, pkg := range packages {
 		identity := canonicalIdentityForDepString(pkg)
 
@@ -2725,6 +2690,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 				// Only the first package of a call with this identity sets the
 				// ref; later ones fold onto it (issue #156, Oracle 0.33.0
 				// install/package_resolution.py).
+				before := cloneNode(apmSeq.Content[idx])
 				if !refSet[identity] {
 					refSet[identity] = true
 					if ref, ok := refOfDepString(pkg); ok {
@@ -2732,6 +2698,9 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 					}
 				}
 				setEntrySkillSubset(apmSeq, idx, effectiveSubsets[identity])
+				if !lockfile.NodesEqual(before, apmSeq.Content[idx]) {
+					edits = append(edits, manifestEdit{yamlcore.SeqSet, sectionKey, idx, cloneNode(apmSeq.Content[idx])})
+				}
 				// 2026-07-30 round-5 fix: the package can ALSO be declared in
 				// the OTHER section (a pre-existing polluted apm.yml, or a
 				// prior run that appended before this cleanup existed). The
@@ -2739,18 +2708,18 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 				// cross-section relocation logic further down this loop,
 				// leaving the duplicate in the other section forever --
 				// re-running install never healed it. Clean it up here too.
-				removeMatchingEntry(otherApmSeq, pkg, identity)
+				takeFromOther(pkg, identity)
 				continue
 			}
 		} else if existingPkgs[pkg] {
-			removeMatchingEntry(otherApmSeq, pkg, identity)
+			takeFromOther(pkg, identity)
 			continue
 		}
 
 		// Not declared in the target section. If it's declared in the OTHER
 		// section, relocate it here instead of writing a second, duplicate
 		// entry (external Tier-2 audit finding, scenario A/B).
-		movedEntry := removeMatchingEntry(otherApmSeq, pkg, identity)
+		movedEntry := takeFromOther(pkg, identity)
 
 		subset := effectiveSubsets[identity]
 		switch {
@@ -2787,6 +2756,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 			)
 		}
 		appended = true
+		edits = append(edits, manifestEdit{yamlcore.SeqAdd, sectionKey, len(apmSeq.Content) - 1, cloneNode(apmSeq.Content[len(apmSeq.Content)-1])})
 
 		// BUG-1 (design.md §2): existingByIdentity/existingPkgs are seeded
 		// ONCE from apmSeq before this loop -- without registering the entry
@@ -2812,7 +2782,39 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	if appended {
 		apmSeq.Style &^= yamllib.FlowStyle
 	}
-	return nil
+	return edits, nil
+}
+
+func findOrCreateApmSeq(root *yamllib.Node, sectionKey string) (seq *yamllib.Node, path []string) {
+	at := len(root.Content)
+	for i := 0; i < len(root.Content)-1; i += 2 {
+		if sectionKey == "devDependencies" && root.Content[i].Value == "includes" {
+			at = i + 2
+		}
+	}
+	section, inPlace := childOrNew(root, sectionKey, at, yamllib.MappingNode, "!!map")
+	inPlace = inPlace && section.Style&yamllib.FlowStyle == 0
+	seq, _ = childOrNew(section, "apm", len(section.Content), yamllib.SequenceNode, "!!seq")
+	if inPlace {
+		return seq, []string{sectionKey, "apm"}
+	}
+	return seq, []string{sectionKey}
+}
+
+func childOrNew(parent *yamllib.Node, key string, at int, kind yamllib.Kind, tag string) (child *yamllib.Node, found bool) {
+	for i := 0; i < len(parent.Content)-1; i += 2 {
+		if parent.Content[i].Value != key {
+			continue
+		}
+		if child = parent.Content[i+1]; child.ShortTag() != "!!null" {
+			return child, true
+		}
+		parent.Content[i+1] = &yamllib.Node{Kind: kind, Tag: tag, LineComment: child.LineComment}
+		return parent.Content[i+1], false
+	}
+	child = &yamllib.Node{Kind: kind, Tag: tag}
+	parent.Content = insertKeyValueAt(parent.Content, at, &yamllib.Node{Kind: yamllib.ScalarNode, Value: key, Tag: "!!str"}, child)
+	return child, false
 }
 
 // insertKeyValueAt returns a copy of content (a flat key/value-alternating
@@ -2852,34 +2854,16 @@ func findApmSeq(root *yamllib.Node, sectionKey string) *yamllib.Node {
 	return nil
 }
 
-// removeMatchingEntry removes the FIRST entry in seq matching identity (via
-// entryCanonicalIdentity) or, when identity is "", pkg (via entryDepString
-// literal match). Used by persistPackagesToManifest to relocate an
-// already-declared dependency out of the section this call's --dev flag did
-// NOT target (external Tier-2 audit finding, scenario A/B: this call's flag
-// is the final word on section ownership, npm `npm i [-D] X` parity).
-// Returns the removed entry NODE itself (nil for a nil/non-sequence seq, or
-// when nothing matches) -- not just whether something was removed -- so the
-// caller can transplant its original fields (ref:, alias:, path:, skills:,
-// ...) into the target section instead of rebuilding a fresh entry from just
-// pkg, which would silently drop everything but the git value (2026-07-30
-// Tier-2 finding).
-func removeMatchingEntry(seq *yamllib.Node, pkg, identity string) *yamllib.Node {
+func matchingEntry(seq *yamllib.Node, pkg, identity string) int {
 	if seq == nil || seq.Kind != yamllib.SequenceNode {
-		return nil
+		return -1
 	}
-	for i, entry := range seq.Content {
+	return slices.IndexFunc(seq.Content, func(entry *yamllib.Node) bool {
 		if identity != "" {
-			if entryCanonicalIdentity(entry) != identity {
-				continue
-			}
-		} else if entryDepString(entry) != pkg {
-			continue
+			return entryCanonicalIdentity(entry) == identity
 		}
-		seq.Content = append(seq.Content[:i], seq.Content[i+1:]...)
-		return entry
-	}
-	return nil
+		return entryDepString(entry) == pkg
+	})
 }
 
 // entryDepString returns the dependency string a dependencies.apm sequence
@@ -2994,7 +2978,7 @@ func setEntrySkillSubset(apmSeq *yamllib.Node, idx int, subset []string) {
 		}
 		trimLocalPath()
 		if len(subset) == 0 {
-			entry.Content = append(entry.Content[:j], entry.Content[j+2:]...)
+			dropField(entry, j)
 			// Collapse {git: x} or {path: x} (nothing else left) to the
 			// scalar form, matching how a subset-free dependency is
 			// persisted in the first place; any other surviving key
@@ -3007,6 +2991,7 @@ func setEntrySkillSubset(apmSeq *yamllib.Node, idx int, subset []string) {
 			if key := entry.Content[0].Value; key == "git" || key == "path" {
 				value := *entry.Content[1]
 				value.HeadComment = entry.HeadComment
+				value.FootComment = strings.TrimSpace(entry.Content[0].FootComment + "\n" + value.FootComment)
 				apmSeq.Content[idx] = &value
 			}
 			return
