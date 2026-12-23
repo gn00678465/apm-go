@@ -1,0 +1,70 @@
+lockfile_version: "1"
+generated_at: "2026-12-23T02:34:34Z"
+apm_version: 0.3.0
+local_deployed_files:
+  - .claude/agents/own.md
+  - .github/agents/own.agent.md
+  - .github/mcp-config.json
+  - .mcp.json
+local_deployed_file_hashes:
+  .claude/agents/own.md: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
+  .github/agents/own.agent.md: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
+  .github/mcp-config.json: sha256:bc173033edaaffb393de2ffe9bd730458e08ca66f2efa3f298cc04cfe80bd502
+  .mcp.json: sha256:6cb265ae08c667e196180a9b0a59884c42aae7deeef6941a92010d4569936d95
+mcp_servers:
+  - demo
+dependencies:
+  - repo_url: _local/house-69a568e5
+    source: git
+    depth: 1
+    deployed_files:
+      - .agents/skills/greet/SKILL.md
+      - .claude/agents/host.md
+      - .claude/skills/greet/SKILL.md
+      - .github/agents/host.agent.md
+    deployed_file_hashes:
+      .agents/skills/greet/SKILL.md: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+      .claude/agents/host.md: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+      .claude/skills/greet/SKILL.md: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+      .github/agents/host.agent.md: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+  - repo_url: acme/mono
+    host: github.com
+    source: git
+    virtual_path: skills/alpha
+    depth: 1
+    deployed_files:
+      - .agents/skills/alpha/SKILL.md
+      - .claude/skills/alpha/SKILL.md
+    deployed_file_hashes:
+      .agents/skills/alpha/SKILL.md: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+      .claude/skills/alpha/SKILL.md: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+  - repo_url: acme/tools
+    host: github.com
+    source: git
+    resolved_commit: 5eee66b7d5a7c8d0efad16f56345458912b0dd53
+    resolved_ref: v1.0.0
+    constraint: v1.0.0
+    tree_sha256: sha256:50017d404aa28ed9a8938a9aa8ceff5d67f8e4f66bcd392b5e3ddcb0f2c12e78
+    depth: 1
+    deployed_files:
+      - .agents/skills/lint/SKILL.md
+      - .agents/skills/lint/references/rules.md
+      - .claude/agents/reviewer.md
+      - .claude/rules/style.md
+      - .claude/skills/lint/SKILL.md
+      - .claude/skills/lint/references/rules.md
+      - .github/agents/reviewer.agent.md
+      - .github/hooks/notify.json
+      - .github/instructions/style.instructions.md
+      - .github/prompts/ship.prompt.md
+    deployed_file_hashes:
+      .agents/skills/lint/SKILL.md: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+      .agents/skills/lint/references/rules.md: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+      .claude/agents/reviewer.md: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+      .claude/rules/style.md: sha256:139024883f0798626125ce386682f8826ce2a4ea3063e31319abb64219baccc7
+      .claude/skills/lint/SKILL.md: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+      .claude/skills/lint/references/rules.md: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+      .github/agents/reviewer.agent.md: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+      .github/hooks/notify.json: sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9
+      .github/instructions/style.instructions.md: sha256:4fb268c2dfaeeb14383275e276d9157fdcc1280740fe9799c382151704bcd6ef
+      .github/prompts/ship.prompt.md: sha256:c324630c1ca80ff8655995ba889a87ae6adb7a1a4594457e97cec92147999a3f

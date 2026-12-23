@@ -1,0 +1,319 @@
+lockfile_version: '1'
+apm_version: 0.4.0
+dependencies:
+- repo_url: _local/house
+  name: house
+  version: 1.0.0
+  package_type: apm_package
+  deployed_files:
+  - .agents/skills/greet
+  - .agents/skills/greet/SKILL.md
+  - .claude/agents/host.md
+  - .claude/skills/greet
+  - .claude/skills/greet/SKILL.md
+  - .github/agents/host.agent.md
+  deployed_file_hashes:
+    .agents/skills/greet/SKILL.md: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+    .claude/agents/host.md: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+    .claude/skills/greet/SKILL.md: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+    .github/agents/host.agent.md: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+  source: local
+  local_path: ./packages/house
+- repo_url: acme/mono
+  host: github.com
+  resolved_commit: be4f871cc70785ebc258e89d2cac6632ef6a5350
+  virtual_path: skills/alpha
+  deployed_files:
+  - .agents/skills/alpha
+  - .agents/skills/alpha/SKILL.md
+  - .claude/skills/alpha
+  - .claude/skills/alpha/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/alpha/SKILL.md: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+    .claude/skills/alpha/SKILL.md: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+  source: git
+- repo_url: acme/tools
+  host: github.com
+  resolved_commit: 5eee66b7d5a7c8d0efad16f56345458912b0dd53
+  resolved_ref: v1.0.0
+  deployed_files:
+  - .agents/skills/lint
+  - .agents/skills/lint/SKILL.md
+  - .agents/skills/lint/references/rules.md
+  - .claude/agents/reviewer.md
+  - .claude/rules/style.md
+  - .claude/skills/lint
+  - .claude/skills/lint/SKILL.md
+  - .claude/skills/lint/references/rules.md
+  - .github/agents/reviewer.agent.md
+  - .github/hooks/notify.json
+  - .github/instructions/style.instructions.md
+  - .github/prompts/ship.prompt.md
+  deployed_file_hashes:
+    .agents/skills/lint/SKILL.md: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+    .agents/skills/lint/references/rules.md: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+    .claude/agents/reviewer.md: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+    .claude/rules/style.md: sha256:139024883f0798626125ce386682f8826ce2a4ea3063e31319abb64219baccc7
+    .claude/skills/lint/SKILL.md: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+    .claude/skills/lint/references/rules.md: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+    .github/agents/reviewer.agent.md: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+    .github/hooks/notify.json: sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9
+    .github/instructions/style.instructions.md: sha256:4fb268c2dfaeeb14383275e276d9157fdcc1280740fe9799c382151704bcd6ef
+    .github/prompts/ship.prompt.md: sha256:c324630c1ca80ff8655995ba889a87ae6adb7a1a4594457e97cec92147999a3f
+  source: git
+  constraint: v1.0.0
+  tree_sha256: sha256:50017d404aa28ed9a8938a9aa8ceff5d67f8e4f66bcd392b5e3ddcb0f2c12e78
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/agents/host.md
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+- kind: project-relative
+  target: claude
+  value: .claude/agents/own.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
+- kind: project-relative
+  target: claude
+  value: .claude/agents/reviewer.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+- kind: project-relative
+  target: claude
+  value: .claude/rules/style.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:139024883f0798626125ce386682f8826ce2a4ea3063e31319abb64219baccc7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/alpha
+  runtime: null
+  scope: project
+  owners:
+  - acme/mono/skills/alpha
+  active_owner: acme/mono/skills/alpha
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/alpha/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/mono/skills/alpha
+  active_owner: acme/mono/skills/alpha
+  content_hash: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+- kind: project-relative
+  target: claude
+  value: .claude/skills/greet
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/greet/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint/references/rules.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/alpha
+  runtime: null
+  scope: project
+  owners:
+  - acme/mono/skills/alpha
+  active_owner: acme/mono/skills/alpha
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/alpha/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/mono/skills/alpha
+  active_owner: acme/mono/skills/alpha
+  content_hash: sha256:00bdc20814a7e99ec1794654f117e4c160fa59cb9cb5e8c1d649446f0eec69ae
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/greet
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/greet/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: sha256:d65076e44d0a20360f05922ca179dcf195ceaeb4373d1acde46bed005d75d017
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/lint
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/lint/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:2afe74b3f1c28b33edf23d7115656d8a386c7837f79a1d1f41bc2b8182dfc9fa
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/lint/references/rules.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b
+- kind: project-relative
+  target: copilot
+  value: .github/agents/host.agent.md
+  runtime: null
+  scope: project
+  owners:
+  - ./packages/house
+  active_owner: ./packages/house
+  content_hash: sha256:5893767f443025293e3da84eae3c335d8b3eeef3b6e44873650f6974aba73595
+- kind: project-relative
+  target: copilot
+  value: .github/agents/own.agent.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
+- kind: project-relative
+  target: copilot
+  value: .github/agents/reviewer.agent.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:c377fb9b81e060ffcd6acdef863d3524c232569622020456259e9252dd942093
+- kind: project-relative
+  target: copilot
+  value: .github/hooks/notify.json
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9
+- kind: project-relative
+  target: copilot
+  value: .github/instructions/style.instructions.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:4fb268c2dfaeeb14383275e276d9157fdcc1280740fe9799c382151704bcd6ef
+- kind: project-relative
+  target: copilot
+  value: .github/prompts/ship.prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - acme/tools
+  active_owner: acme/tools
+  content_hash: sha256:c324630c1ca80ff8655995ba889a87ae6adb7a1a4594457e97cec92147999a3f
+- kind: uri
+  target: mcp
+  value: demo
+  runtime: claude
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: uri
+  target: mcp
+  value: demo
+  runtime: copilot
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+mcp_servers:
+- demo
+mcp_configs:
+  demo:
+    name: demo
+    transport: stdio
+    registry: false
+    command: demo-server
+mcp_target_servers:
+  claude:
+  - demo
+  copilot:
+  - demo
+local_deployed_files:
+- .claude/agents/own.md
+- .github/agents/own.agent.md
+local_deployed_file_hashes:
+  .claude/agents/own.md: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
+  .github/agents/own.agent.md: sha256:4630e0113525297f6a49890179a11ed88578d3e0f041e2e4bba857a0759ffb54
