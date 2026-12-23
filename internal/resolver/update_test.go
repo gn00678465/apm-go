@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -153,5 +154,19 @@ func TestPlanScopedUpdate_DevDependencyFound(t *testing.T) {
 	}
 	if bDep.ResolvedTag != "v1.9.0" {
 		t.Errorf("dev dep acme/b should be re-resolved to v1.9.0, got %q", bDep.ResolvedTag)
+	}
+}
+
+func TestLockedSubtree_FollowsResolvedByAndNothingElse(t *testing.T) {
+	lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{
+		{RepoURL: "o/leaf", ResolvedBy: "o/mid"},
+		{RepoURL: "o/mid", ResolvedBy: "o/root"},
+		{RepoURL: "o/root"},
+		{RepoURL: "o/other"},
+		{RepoURL: "o/under-other", ResolvedBy: "o/other"},
+	}}
+	want := map[string]bool{"o/root": true, "o/mid": true, "o/leaf": true}
+	if got := LockedSubtree(lock, "o/root"); !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

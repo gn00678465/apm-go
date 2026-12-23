@@ -177,9 +177,6 @@ func scanModules(modules string, accept func(path string, d fs.DirEntry, parts [
 	var found []pkgCandidate
 	for _, dir := range starts {
 		for _, e := range readDirInOrder(dir) {
-			if dir == modules && isModulesScratch(e.Name()) {
-				continue
-			}
 			path := filepath.Join(dir, e.Name())
 			rel, err := filepath.Rel(modules, path)
 			if err != nil {

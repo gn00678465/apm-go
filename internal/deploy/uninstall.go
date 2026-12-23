@@ -144,7 +144,7 @@ func UnremovedFiles(projectDir string, kept []string, hashes map[string]string) 
 			continue
 		}
 		same, err := lockfile.DeployedFileMatches(filepath.Join(projectDir, filepath.FromSlash(f)), expected)
-		if same || (err != nil && !os.IsNotExist(err)) {
+		if same || err != nil && !errors.Is(err, os.ErrNotExist) {
 			out = append(out, f)
 		}
 	}

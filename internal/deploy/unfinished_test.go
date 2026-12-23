@@ -31,13 +31,14 @@ func TestRun_FailureAfterTheFirstWriteReportsTheFilesWritten(t *testing.T) {
 	dep := func(name string) *manifest.DependencyReference {
 		return &manifest.DependencyReference{RepoURL: "_local/" + name, IsLocal: true, LocalPath: "./" + name, Source: "local"}
 	}
-	m := &manifest.Manifest{Name: "p", Version: "1.0.0", ParsedDeps: []*manifest.DependencyReference{dep("a"), dep("b")}}
+	m := &manifest.Manifest{Name: "p", Version: "1.0.0", ParsedDeps: []*manifest.DependencyReference{dep("a"), dep("b")},
+		MCPServers: []*manifest.MCPDependency{{Name: "srv", Registry: false, Transport: "stdio", Command: "echo"}}}
 	result := &resolver.ResolutionResult{Deps: []resolver.ResolvedDep{{Key: "_local/a", RepoURL: "_local/a"}, {Key: "_local/b", RepoURL: "_local/b"}}}
 
 	got, err := Run([]string{"antigravity"}, ".", m, result, nil, "", nil)
 
-	if err != nil || got == nil || got.Unfinished == nil {
-		t.Fatalf("Run = %+v, %v, want a result with Unfinished set", got, err)
+	if err != nil || got == nil || got.Unfinished == nil || got.MCPFailure != nil {
+		t.Fatalf("Run = %+v, %v, want a result with Unfinished alone set", got, err)
 	}
 	for key, want := range map[string][]string{
 		"_local/a": {".agents/plugins/a/agents/one/agent.md", ".agents/plugins/a/plugin.json"},
@@ -49,5 +50,8 @@ func TestRun_FailureAfterTheFirstWriteReportsTheFilesWritten(t *testing.T) {
 	}
 	if !got.FailedBuckets["_local/b"] || got.FailedBuckets["_local/a"] {
 		t.Errorf("FailedBuckets = %v, want the package with no plugin.json alone", got.FailedBuckets)
+	}
+	if _, err := os.Stat(".agents/mcp_config.json"); !os.IsNotExist(err) {
+		t.Errorf("the MCP config was written after the deploy failed (stat: %v)", err)
 	}
 }

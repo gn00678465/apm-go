@@ -207,6 +207,30 @@ func TestReusable_HeadNamesTheCommitATagHasNow(t *testing.T) {
 	}
 }
 
+func TestLatestPin_AsksOverHTTPOnlyWhenApproved(t *testing.T) {
+	for _, tc := range []struct {
+		url, want string
+		approved  bool
+	}{
+		{"http://127.0.0.1/o/p.git", "https:ssh:git", false},
+		{"http://127.0.0.1/o/p.git", "https:ssh:git:http", true},
+		{"https://127.0.0.1/o/p.git", "https:ssh:git", true},
+	} {
+		ref, err := manifest.ParseDepString(tc.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref.HTTPApproved = tc.approved
+		lines := recordGit(t)
+		if _, err := (&RealPackageLoader{}).atLatest(t.TempDir(), ref, "main"); err == nil {
+			t.Fatal("the recording git fails every command")
+		}
+		if got := lines(); len(got) != 2 || !strings.HasPrefix(got[1], tc.want+" ls-remote ") {
+			t.Errorf("%s, approved %v: git calls %q, want GIT_ALLOW_PROTOCOL=%s", tc.url, tc.approved, got, tc.want)
+		}
+	}
+}
+
 func TestLatestCommit_HTTPOnlyWhenApproved(t *testing.T) {
 	for url, want := range map[string]string{"http://127.0.0.1/o/p.git": "https:ssh:git:http", "https://127.0.0.1/o/p.git": "https:ssh:git"} {
 		lines := recordGit(t)

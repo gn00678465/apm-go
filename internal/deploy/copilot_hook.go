@@ -78,7 +78,7 @@ func copilotHookDocument(src []byte) (*orderedObject, error) {
 		return nil, errors.New("not valid UTF-8")
 	}
 	val, err := decodeOrderedJSON(src)
-	if err != nil || !json.Valid(src) {
+	if err != nil {
 		return nil, errors.New("not valid JSON")
 	}
 	doc, ok := pythonNumbers(val).(*orderedObject)
