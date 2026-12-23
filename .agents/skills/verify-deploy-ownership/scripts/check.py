@@ -9,15 +9,20 @@ CACHE = pathlib.Path(os.environ.get('XDG_CACHE_HOME') or pathlib.Path.home() / '
 WINDOWS = os.name == 'nt'
 
 HOLDS, KNOWN, CAUGHT = 'holds', 'known finding', 'caught'
+LOCK_LOST = 'the lock write fails or the run is killed'
 CHECKS = [
-    ('runs-that-finish', 'never', 'none', ['UserFileKept', 'NothingAbandoned'], HOLDS),
-    ('installed-is-declared', 'never', 'none', ['InstalledIsDeclared'], KNOWN),
-    ('stopped-user-file', 'between steps', 'none', ['UserFileKept'], KNOWN),
-    ('stopped-abandoned', 'between steps', 'none', ['NothingAbandoned'], KNOWN),
-    ('stopped-inside-a-write', 'anywhere', 'none', ['NothingAbandoned'], KNOWN),
+    ('runs-that-finish', 'never', 'none', ['UserFileKept', 'NothingAbandoned', 'InstalledIsDeclared'], HOLDS),
+    ('a-step-fails-and-the-lock-is-written', 'a step fails', 'none', ['UserFileKept', 'NothingAbandoned', 'InstalledIsDeclared'], HOLDS),
+    ('lock-write-fails-or-killed-declared', LOCK_LOST, 'none', ['InstalledIsDeclared'], HOLDS),
+    ('lock-write-fails-or-killed-user-file', LOCK_LOST, 'none', ['UserFileKept'], KNOWN),
+    ('lock-write-fails-or-killed-abandoned', LOCK_LOST, 'none', ['NothingAbandoned'], KNOWN),
+    ('killed-inside-a-write', 'anywhere', 'none', ['NothingAbandoned'], KNOWN),
     ('broken-guard', 'never', 'placeFile always writes', ['UserFileKept'], CAUGHT),
     ('broken-hash', 'never', 'RemoveDeployedFiles skips the hash', ['UserFileKept'], CAUGHT),
     ('broken-record', 'never', 'install does not record what it writes', ['NothingAbandoned'], CAUGHT),
+    ('broken-manifest', 'never', 'install leaves apm.yml when the lock is unchanged', ['InstalledIsDeclared'], CAUGHT),
+    ('broken-uninstall-order', 'a step fails', 'uninstall writes apm.yml first', ['UserFileKept'], CAUGHT),
+    ('broken-failed-install', 'a step fails', 'a failed install does not write the lock', ['NothingAbandoned'], CAUGHT),
 ]
 
 failures = []
@@ -56,7 +61,9 @@ def jar():
 
 def tlc(out, name, module, config):
     (out / f'{name}.cfg').write_text(config, encoding='utf-8')
-    cmd = [JAVA, '-XX:+UseParallelGC', '-cp', str(JAR), 'tlc2.TLC', '-config', f'{name}.cfg',
+    temp = out / f'tmp-{name}'
+    temp.mkdir()
+    cmd = [JAVA, '-XX:+UseParallelGC', f'-Djava.io.tmpdir={temp}', '-cp', str(JAR), 'tlc2.TLC', '-config', f'{name}.cfg',
            '-metadir', str(out / f'meta-{name}'), '-workers', '1', '-deadlock', f'{module}.tla']
     r = subprocess.run(cmd, cwd=out, capture_output=True, text=True, encoding='utf-8', errors='replace')
     log = r.stdout + r.stderr
@@ -90,6 +97,8 @@ def check_model(out, check):
 AGENT = '---\nname: ag\ndescription: d\n---\nagent text {}\n'
 FILES = {'verbatim': '.claude/agents/ag.md', 'converted': '.codex/agents/ag.toml'}
 KEEP = '.claude/rules/keep.md'
+MCP_CLEANUP_FAILS = 'install, MCP cleanup fails'
+MCP_CONFIGS = {'verbatim': '.mcp.json', 'converted': '.codex/config.toml'}
 MANIFEST = 'name: p\nversion: 1.0.0\ntargets:\n  - {}\ndependencies:\n  apm: []\n'
 TARGETS = {'verbatim': 'claude', 'converted': 'codex'}
 
@@ -158,7 +167,15 @@ def drive(work, refs, number, row):
     contents = {'v1': refs['v1']['file'], 'v2': refs['v2']['file'], 'user': b'the user wrote this\n', 'cut off': refs['v1']['file'][:20]}
     if disk != 'absent':
         write(project / file, contents[disk])
-    args = [op] + (['./dep'] if named == 'TRUE' else []) + (['--force'] if force == 'TRUE' else [])
+    if op == MCP_CLEANUP_FAILS:
+        write(project / MCP_CONFIGS[kind], 'not a config {')
+        lock_file = project / 'apm.lock.yaml'
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        with lock_file.open('ab') as f:
+            f.write((b'' if lock != 'no entry' else b"lockfile_version: '1'\ndependencies: []\n")
+                    + f'mcp_servers:\n- gone\nmcp_target_servers:\n  {TARGETS[kind]}:\n  - gone\n'.encode())
+    args = ['install'] if op == MCP_CLEANUP_FAILS else op.split()
+    args = args + (['./dep'] if named == 'TRUE' else []) + (['--force'] if force == 'TRUE' else [])
     r = apm(project, *args)
     data, lock_text = read(project / file), read(project / 'apm.lock.yaml') or b''
     h = recorded(lock_text, file)
@@ -169,14 +186,23 @@ def drive(work, refs, number, row):
         else 'no path' if b'local_path: ./dep' in lock_text else 'no entry')
 
 
+def exit_code_fits(row, end, r):
+    op, lock = row[1], row[7]
+    if op == MCP_CLEANUP_FAILS:
+        return r.returncode == 1 and 'MCP cleanup failed' in r.stdout
+    if op == 'install --frozen':
+        return r.returncode == (0 if lock == 'no path' or end[1] == lock else 1)
+    return r.returncode == 0
+
+
 def check_conformance(out, work):
     log = tlc(out, 'conformance', 'Conformance', 'SPECIFICATION Spec\n' + constants('never', 'none'))
     rows = {}
     for line in re.findall(r'ROW\|([^"\n]+)', log):
         fields = tuple(line.split('|'))
         rows[fields[:8]] = fields[8:]
-    if len(rows) != 1200:
-        return report(False, f'conformance: the model printed {len(rows)} runs, not 1200; read {out / "conformance.log"}')
+    if len(rows) != 1920:
+        return report(False, f'conformance: the model printed {len(rows)} runs, not 1920; read {out / "conformance.log"}')
     refs = {kind: references(work, kind) for kind in FILES}
     wrong = []
     with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as pool:
@@ -184,7 +210,7 @@ def check_conformance(out, work):
         for future in concurrent.futures.as_completed(futures):
             row = futures[future]
             args, r, got = future.result()
-            if got != rows[row] or r.returncode:
+            if got != rows[row] or not exit_code_fits(row, rows[row], r):
                 wrong.append(f'{FILES[row[0]]}: manifest {row[4]}, package {row[5]}, disk {row[6]}, lock {row[7]};'
                              f' apm-go {" ".join(args)} (rc {r.returncode}): model {rows[row]}, apm-go {got}')
     (out / 'conformance-differences.txt').write_text('\n'.join(sorted(wrong)), encoding='utf-8')
@@ -219,8 +245,8 @@ def check_order(work):
     for number, (name, installed, edited, args, items) in enumerate((
             ('install writes the file, then the lock, then apm.yml', [], None, ['install', './dep'], [file, lock, manifest]),
             ('install removes an orphan file, then writes the lock', ['./dep', './other'], other, ['install'], [file, lock]),
-            ('uninstall writes apm.yml, removes the file, removes the module, then writes the lock', ['./dep', './other'], None,
-             ['uninstall', './dep'], [manifest, file, ('apm_modules/_local', 'dep'), lock]))):
+            ('uninstall removes the file, writes the lock, writes apm.yml, then removes the module', ['./dep', './other'], None,
+             ['uninstall', './dep'], [file, lock, manifest, ('apm_modules/_local', 'dep')]))):
         shown, reverse = set(), set()
         for attempt in range(10):
             p = work / f'order-{number}-{attempt}'
