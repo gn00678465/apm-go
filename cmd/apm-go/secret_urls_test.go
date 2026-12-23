@@ -413,3 +413,29 @@ func TestLargeInputEndsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestFrozenInstall_ErrorHoldsNoPasswordOfTheLock(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, home := t.TempDir(), t.TempDir()
+	url := "bob:" + urlSecret + "'2 " + urlSecretTail + "@127.0.0.1/foo/bar"
+	for name, text := range map[string]string{
+		"apm.yml":       "name: p\nversion: 1.0.0\ntargets: [claude]\n",
+		"apm.lock.yaml": "lockfile_version: '1'\ndependencies:\n- repo_url: " + inYAML(url) + "\n  resolved_ref: bbbbbbb\n  resolved_commit: " + strings.Repeat("a", 40) + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argv := args("install", "--frozen")
+	res, err := runTestExe(exe, dir, isolatedEnv(home, childProcessEnv+"="+childAsShipped), argv...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSecretIn(t, argv, res.text())
+	if want := "Cannot resolve 127.0.0.1/foo/bar: incompatible immutable requirements."; res.code != 1 || !strings.Contains(res.text(), want) {
+		t.Errorf("exit %d, want 1 and %q:\n%s", res.code, want, res.text())
+	}
+}
