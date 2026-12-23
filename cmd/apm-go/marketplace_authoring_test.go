@@ -1024,9 +1024,6 @@ func TestMarketplaceOutdated_NoAuthoringConfig_PropagatesLoadError(t *testing.T)
 	}
 }
 
-// TestMarketplaceOutdated_UpgradablePackage_ExitsNonZero covers mkt-042's
-// "exit 1 僅由 upgradable 計數驅動": a real remote package with a newer
-// in-range tag than its declared version must fail the command.
 func TestMarketplaceOutdated_UpgradablePackage_ExitsNonZero(t *testing.T) {
 	// Arrange
 	chdirTemp(t)

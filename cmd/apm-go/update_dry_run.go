@@ -282,10 +282,8 @@ func shortCommit(commit string) string {
 	return commit[:min(8, len(commit))]
 }
 
-var mcpConfigPaths = []string{".mcp.json", ".codex/config.toml", ".github/mcp-config.json", ".agents/mcp_config.json", "opencode.json"}
-
 func (r *updateDryRun) copyDeployed() {
-	paths := slices.Clone(mcpConfigPaths)
+	paths := deploy.MCPConfigPaths()
 	for f := range managedPaths(r.existingLock) {
 		if archive.ContainedKey(".", f) && !deploy.TakenOver(".", f) {
 			paths = append(paths, f)
@@ -437,5 +435,13 @@ func projectPathsError(err error, scratch string) error {
 	if text == err.Error() {
 		return err
 	}
-	return errors.New(text)
+	return &projectPathError{text: text, err: err}
 }
+
+type projectPathError struct {
+	text string
+	err  error
+}
+
+func (e *projectPathError) Error() string { return e.text }
+func (e *projectPathError) Unwrap() error { return e.err }

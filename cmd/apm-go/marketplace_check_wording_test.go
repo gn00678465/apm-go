@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// SPEC marketplace-check-outdated SC-B10/B11 at the command layer: the
-// Oracle's verbose lines (check.py:138-139, 158-159), Detail cells, summary
-// lines and silent exit 1 (check.py:255-262), plus the SHA probe and
-// manifest comparison wired through the CLI's default seams.
-
 func writeCheckFixture(t *testing.T, packages string) {
 	t.Helper()
 	apmYML := "name: demo\nversion: 1.0.0\nmarketplace:\n" +

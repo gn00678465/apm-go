@@ -1037,7 +1037,6 @@ func TestParseRefsOutput_Empty(t *testing.T) {
 //	[!] range 內有可升級(計入 exit 1)-- 同圖示也用於「no matching tags」(不計入)
 //	[*] latest overall != latest in range (range 外任何更新,不限 major)
 //	[i] 已 pin ref 或無 range,略過
-//	[x] 遠端抓取失敗,不影響 exit code
 //
 // "current" is whatever a prior `apm pack` run last published a package at
 // (see OutdatedPackages's doc comment); these tests supply it directly via
@@ -1215,7 +1214,7 @@ func TestOutdatedPackages_IconX_FetchFailure_DoesNotCountTowardExit1(t *testing.
 		t.Fatalf("rows = %+v, want a single [x] row", rows)
 	}
 	if rows[0].Upgradable {
-		t.Error("Upgradable = true, want false: mkt-042's [x] must not affect exit code")
+		t.Error("Upgradable = true, want false: a row that could not be checked has no upgrade")
 	}
 }
 
@@ -1234,7 +1233,7 @@ func TestOutdatedPackages_Offline_NeverTouchesNetworkAndReportsIconX(t *testing.
 		t.Fatalf("rows = %+v, want a single [x] row", rows)
 	}
 	if rows[0].Upgradable {
-		t.Error("Upgradable = true, want false: --offline's [x] must not affect exit code")
+		t.Error("Upgradable = true, want false: a row that could not be checked has no upgrade")
 	}
 }
 

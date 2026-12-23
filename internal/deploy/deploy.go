@@ -251,6 +251,14 @@ func WithModulesDir(dir string) RunOption {
 	return func(o *runOptions) { o.modulesDir = dir }
 }
 
+func MCPConfigPaths() []string {
+	paths := make([]string, 0, len(mcpRemoveTargets))
+	for _, t := range mcpRemoveTargets {
+		paths = append(paths, t.relPath)
+	}
+	return paths
+}
+
 func WithForce() RunOption {
 	return func(o *runOptions) { o.force = true }
 }

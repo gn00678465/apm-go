@@ -2405,7 +2405,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
-			ux.Info(os.Stdout, "Already up to date")
+			ux.Info(os.Stdout, upToDate)
 		}
 		return nil
 	}

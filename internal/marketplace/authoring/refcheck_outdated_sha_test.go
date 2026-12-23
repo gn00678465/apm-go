@@ -8,10 +8,6 @@ import (
 	"github.com/apm-go/apm/internal/semver"
 )
 
-// SPEC marketplace-check-outdated §C: `outdated` on SHA pins (SC-C1..C6,
-// C10, C11), named-ref pins still skipped (SC-C7), tag-pattern inference
-// (SC-C8) and the Oracle's Note wording (SC-C9).
-
 var (
 	shaA = strings.Repeat("a", 40)
 	shaB = strings.Repeat("b", 40)

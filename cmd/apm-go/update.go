@@ -187,7 +187,6 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		}
 		pkg = ""
 	}
-	// oldLock is what the plan compares with: nothing when there is no lock.
 	oldLock := existingLock
 	if oldLock == nil {
 		oldLock = &lockfile.Lockfile{}

@@ -243,20 +243,10 @@ func newProbeFetchCmd(ctx context.Context, dir, cloneURL, ref string) *exec.Cmd 
 // after a context-killed git exits.
 const subprocessWaitDelay = 2 * time.Second
 
-// pinGitLocale forces the C locale on a scratch git subprocess: this file
-// classifies outcomes on git's English messages ("not our ref", "does not
-// exist in"), and a translated message would turn a clean "not found" into
-// a transport error (SPEC marketplace-check-outdated SC-B20). Applied after
-// the gitops env helpers so it wins over an inherited LANG/LC_ALL.
 func pinGitLocale(cmd *exec.Cmd) {
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C")
 }
 
-// fetchRefIntoScratch fetches ref (a SHA, tag, branch, or full ref name)
-// from source into a fresh bare scratch repository whose FETCH_HEAD then
-// names the commit. cleanup is always safe to call. Errors: errRefNotOnRemote
-// when the remote rejected the ref, a "timed out" error past
-// listRefsTimeout, otherwise the sanitized git stderr.
 func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err error) {
 	cleanup = func() {}
 	cloneURL, err := resolveCloneURL(source)
@@ -320,9 +310,6 @@ func fetchTimedOut(ctx context.Context, safeURL string) (bool, error) {
 	return true, &RemoteError{fmt.Errorf("git fetch %s: timed out after %s", safeURL, listRefsTimeout)}
 }
 
-// gitFailureText is the text a failed git subprocess is reported with: its
-// trimmed stderr, or the exec error when git printed nothing (a killed
-// process, a missing binary).
 func gitFailureText(stderr string, err error) string {
 	if msg := strings.TrimSpace(stderr); msg != "" {
 		return msg

@@ -1051,10 +1051,6 @@ func outdatedForPackage(cfg *AuthoringConfig, pkg PackageEntry, deps OutdatedDep
 		row.Current = current
 	}
 
-	// Note texts are the Oracle's own (outdated.py:53, 68, 101) except the
-	// apm-go-only local skip: the Oracle runs ls-remote against a local
-	// path and reports [x]; never touching the network for a "./" source is
-	// mkt-046's rule applied here.
 	switch {
 	case isLocalPackageSource(pkg.Source):
 		row.Status, row.Note = "[i]", "local package; skipped"
@@ -1191,10 +1187,6 @@ func outdatedShaAgainstTip(row OutdatedRow, pkg PackageEntry, refs []semver.TagI
 	return row
 }
 
-// subdirUnchanged reports whether pkg.Subdir has the same git object id at
-// the pinned commit and at tip. Subdir is
-// validated here because LoadAuthoringConfig does not: a hand-written
-// "../x" would otherwise reach git.
 func subdirUnchanged(pkg PackageEntry, tip string, objects SubdirObjectReader) (bool, error) {
 	if err := validateSubdir(pkg.Subdir); err != nil {
 		return false, err

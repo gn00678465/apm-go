@@ -205,8 +205,7 @@ must_grep mk-list-empty "No marketplaces registered"
 # --- marketplace check / outdated: the network-free contract ------------------
 # SPEC specs/marketplace-check-outdated SC-D1..D3. No step here can reach the
 # network: a schema error and --offline both return before any git
-# subprocess, and a local ("./") package never touches git. Expected texts are
-# the Oracle's own (yml_schema.py, check.py, outdated.py, errors.py).
+# subprocess, and a local ("./") package never touches git.
 mkdir mktchk && cd mktchk
 mkt_yml() { printf 'name: mktchk\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: me\n  packages:\n%s' "$1" > apm.yml; }
 mkt_yml '    - source: owner/repo
