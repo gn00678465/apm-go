@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -301,6 +302,259 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
 			t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
 		}
+	}
+}
+
+func triageLine(triage, key string) string {
+	for _, line := range strings.Split(triage, "\n") {
+		if strings.HasPrefix(line, key+":") {
+			return line
+		}
+	}
+	return ""
+}
+
+func assertFileLine(t *testing.T, triage, key string, want []string) {
+	t.Helper()
+	line := triageLine(triage, key)
+	rest := line
+	for _, w := range want {
+		if !strings.Contains(rest, " "+w) {
+			t.Fatalf("%s lacks %s:\n%s", key, w, triage)
+		}
+		rest = strings.Replace(rest, " "+w, "", 1)
+	}
+	if rest != key+":" {
+		t.Fatalf("%s holds %q besides the changed files:\n%s", key, strings.TrimPrefix(rest, key+":"), triage)
+	}
+}
+
+func setupQuotepathRepo(t *testing.T, fakeGo string) (string, string, []string) {
+	t.Helper()
+	repo, fakeBin, _, env := setupFakeCheckRepo(t, "main", fakeGo)
+	runGit(t, repo, env, "config", "core.quotepath", "true")
+	return repo, fakeBin, env
+}
+
+var changeSources = []string{"committed", "unstaged", "staged", "untracked"}
+
+func changeFrom(t *testing.T, repo string, env []string, source, rel, content string) {
+	t.Helper()
+	full := filepath.Join(repo, filepath.FromSlash(rel))
+	pathspec := ":(literal)" + rel
+	if source == "unstaged" {
+		writeTextFile(t, full, "before\n", 0o644)
+		runGit(t, repo, env, "checkout", "-q", "main")
+		runGit(t, repo, env, "add", "--", pathspec)
+		runGit(t, repo, env, "commit", "-q", "-m", "base", "--", pathspec)
+		runGit(t, repo, env, "checkout", "-q", "feat")
+		runGit(t, repo, env, "merge", "-q", "--no-edit", "main")
+	}
+	writeTextFile(t, full, content, 0o644)
+	if source == "committed" || source == "staged" {
+		runGit(t, repo, env, "add", "--", pathspec)
+	}
+	if source == "committed" {
+		runGit(t, repo, env, "commit", "-q", "-m", "change", "--", pathspec)
+	}
+}
+
+func shQuoted(rel string) string {
+	if strings.ContainsAny(rel, " \t\"'\\") {
+		return "'" + strings.ReplaceAll(rel, "'", `'\''`) + "'"
+	}
+	return rel
+}
+
+var ruleDirs = []string{
+	".apm/skills/verify-deploy-ownership/model/",
+	".agents/skills/verify-deploy-ownership/model/",
+	".claude/skills/verify-deploy-ownership/model/",
+	"spec/conformance/",
+}
+
+func changeEveryRuleDir(t *testing.T, repo string, env []string, namesIn func(dir string) []string) []string {
+	t.Helper()
+	var want []string
+	for _, source := range []string{"unstaged", "committed", "staged", "untracked"} {
+		for i, dir := range ruleDirs {
+			for j, name := range namesIn(dir) {
+				if changeSources[(i+j)%len(changeSources)] == source {
+					changeFrom(t, repo, env, source, dir+name, "changed\n")
+					want = append(want, shQuoted(dir+name))
+				}
+			}
+		}
+	}
+	return want
+}
+
+func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
+	shPath := requireSH(t)
+	names := []string{"模型.tla", "two words.tla", "[DM]eployOwnership.tla", "規格 [a].md"}
+	for i, source := range changeSources {
+		repo, _, env := setupQuotepathRepo(t, "")
+		rel := ruleDirs[i] + names[i]
+		changeFrom(t, repo, env, source, rel, "changed\n")
+		_, out, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		if triageLine(triage, "risk_tier") != "risk_tier: T1" {
+			t.Errorf("%s %s alone got triage:\n%s", source, rel, triage)
+			continue
+		}
+		want := "rule_files_require_human_decision: " + shQuoted(rel)
+		if got := triageLine(triage, "rule_files_require_human_decision"); got != want {
+			t.Errorf("%s: got %q, want %q", source, got, want)
+		}
+		if note := "note  rule-governing files changed (human decision required): " + shQuoted(rel) + "\n"; !strings.Contains(out, note) {
+			t.Errorf("%s: output lacks %q:\n%s", source, note, out)
+		}
+	}
+}
+
+func TestCheckSH_TriageListsEveryRuleFileName(t *testing.T) {
+	shPath := requireSH(t)
+	repo, _, env := setupQuotepathRepo(t, "")
+	want := changeEveryRuleDir(t, repo, env, func(dir string) []string {
+		glob := "[DM]eployOwnership.tla"
+		if dir == "spec/conformance/" {
+			glob = "[a].md"
+		}
+		return []string{"模型.tla", "two  words.tla", glob, "it's.tla"}
+	})
+	_, _, outDir := runCheckSH(t, shPath, repo, env)
+	assertFileLine(t, readFileOrEmpty(filepath.Join(outDir, "triage.log")), "rule_files_require_human_decision", want)
+}
+
+func TestCheckSH_TriageKeepsNamesALocaleSortsAsEqual(t *testing.T) {
+	shPath := requireSH(t)
+	repo, _, env := setupQuotepathRepo(t, "")
+	var want []string
+	for _, name := range []string{"model.tla", "mo\u00addel.tla"} {
+		changeFrom(t, repo, env, "untracked", ruleDirs[0]+name, "changed\n")
+		want = append(want, ruleDirs[0]+name)
+	}
+	_, _, outDir := runCheckSH(t, shPath, repo, append(env, "LC_ALL=en_US.UTF-8"))
+	assertFileLine(t, readFileOrEmpty(filepath.Join(outDir, "triage.log")), "rule_files_require_human_decision", want)
+}
+
+func TestCheckSH_TriageNamesWindowsCannotHold(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(`Windows file names cannot hold *, ", \, a tab or a line break`)
+	}
+	shPath := requireSH(t)
+	repo, _, env := setupQuotepathRepo(t, "")
+	want := changeEveryRuleDir(t, repo, env, func(string) []string {
+		return []string{"*", `say"hi".tla`, `back\cslash.tla`, "tab\there.tla"}
+	})
+	_, _, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	assertFileLine(t, triage, "rule_files_require_human_decision", want)
+	if !strings.Contains(triage, "\nreliability_hit: none\n") {
+		t.Fatalf("triage.log is cut short:\n%s", triage)
+	}
+
+	repo, _, env = setupQuotepathRepo(t, "")
+	changeFrom(t, repo, env, "untracked", ruleDirs[0]+"line\nbreak.tla", "changed\n")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	if triage := readFileOrEmpty(filepath.Join(outDir, "triage.log")); rc == 0 || !strings.Contains(out, "FAIL  triage") || !strings.Contains(triage, "risk_tier: unknown") {
+		t.Fatalf("a file name with a line break: rc=%d, triage:\n%s\noutput:\n%s", rc, triage, out)
+	}
+}
+
+func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
+	shPath := requireSH(t)
+	const hit = "package archive\n\nvar _ = filepath.Join\n"
+	for i, rel := range []string{"internal/archive/路徑.go", "internal/archive/路徑 二.go", "internal/archive/路徑.go", "internal/archive/[c]lean.go"} {
+		repo, _, env := setupQuotepathRepo(t, "")
+		changeFrom(t, repo, env, changeSources[i], rel, hit)
+		_, _, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		if !strings.Contains(triage, "reliability_hit: R-01 ("+rel+")\n") {
+			t.Errorf("%s %s did not trigger R-01:\n%s", changeSources[i], rel, triage)
+		}
+	}
+
+	repo, _, env := setupQuotepathRepo(t, "")
+	changeFrom(t, repo, env, "staged", "internal/archive/[c]lean.go", "package archive\n")
+	changeFrom(t, repo, env, "staged", "internal/archive/clean.go", hit)
+	_, _, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if !strings.Contains(triage, "reliability_hit: R-01 (internal/archive/clean.go)\n") {
+		t.Errorf("R-01 does not name internal/archive/clean.go, the one file with the hit:\n%s", triage)
+	}
+
+	repo, _, env = setupQuotepathRepo(t, "")
+	lock := "internal/lockfile/鎖定 檔.go"
+	changeFrom(t, repo, env, "staged", lock, "package lockfile\n")
+	_, _, outDir = runCheckSH(t, shPath, repo, env)
+	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	for _, line := range []string{"risk_tier: T2", "t2_paths: '" + lock + "'", "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
+		if !strings.Contains(triage, line+"\n") {
+			t.Errorf("triage lacks %q:\n%s", line, triage)
+		}
+	}
+}
+
+func TestCheckSH_TriageFailsWhenAFileListFails(t *testing.T) {
+	shPath := requireSH(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, pattern := range map[string]string{
+		"committed": `"diff "*...HEAD`,
+		"unstaged":  `"diff --no-renames --name-only"|"diff --no-renames --name-only -z"`,
+		"staged":    `"diff "*--cached*`,
+		"untracked": `"ls-files --others"*`,
+	} {
+		repo, fakeBin, env := setupQuotepathRepo(t, "")
+		writeTextFile(t, filepath.Join(fakeBin, "git"), "#!/bin/sh\ncase \"$*\" in "+pattern+") exit 9 ;; esac\nexec \""+filepath.ToSlash(realGit)+"\" \"$@\"\n", 0o755)
+		rc, out, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		if rc == 0 || !strings.Contains(out, "FAIL  triage") || !strings.Contains(triage, "risk_tier: unknown") {
+			t.Errorf("the %s list fails: rc=%d, triage:\n%s\noutput:\n%s", source, rc, triage, out)
+		}
+	}
+}
+
+func TestCheckSH_GofmtReadsEveryTrackedGoFile(t *testing.T) {
+	shPath := requireSH(t)
+	repo, fakeBin, env := setupQuotepathRepo(t, "")
+	seen := filepath.Join(t.TempDir(), "seen.txt")
+	writeTextFile(t, filepath.Join(fakeBin, "gofmt"), `#!/bin/sh
+shift
+for f in "$@"; do
+  [ -f "$f" ] || { echo "no such file: $f"; exit 2; }
+  printf '%s\n' "$f" >> "`+filepath.ToSlash(seen)+`"
+  if grep -q BAD "$f"; then printf '%s\n' "$f"; fi
+done
+`, 0o755)
+	names := []string{"a.go", "internal/archive/clean.go", "internal/rootfs/a.go", "中文.go", "two words.go", "[a].go"}
+	for _, name := range names[3:] {
+		changeFrom(t, repo, env, "committed", name, "package fake\n")
+	}
+	_, out, outDir := runCheckSH(t, shPath, repo, env)
+	if !strings.Contains(out, "ok    gofmt\n") {
+		t.Fatalf("gofmt step failed:\n%s", readFileOrEmpty(filepath.Join(outDir, "gofmt.log")))
+	}
+	got := strings.Split(strings.TrimSpace(readFileOrEmpty(seen)), "\n")
+	sort.Strings(got)
+	sort.Strings(names)
+	if strings.Join(got, "|") != strings.Join(names, "|") {
+		t.Fatalf("gofmt read %q, want %q", got, names)
+	}
+
+	changeFrom(t, repo, env, "committed", "中文.go", "BAD\n")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	if rc != 1 || !strings.Contains(out, "FAIL  gofmt") || !strings.Contains(readFileOrEmpty(filepath.Join(outDir, "gofmt.log")), "中文.go") {
+		t.Fatalf("unformatted 中文.go: rc=%d\n%s", rc, out)
+	}
+
+	runGit(t, repo, env, "rm", "-q", "-r", "--", "*.go")
+	rc, out, _ = runCheckSH(t, shPath, repo, env)
+	if rc != 1 || !strings.Contains(out, "FAIL  gofmt (rc=2)") || !strings.Contains(out, "no .go file listed") {
+		t.Fatalf("no tracked .go file: rc=%d\n%s", rc, out)
 	}
 }
 
