@@ -16,7 +16,6 @@ import (
 	"github.com/apm-go/apm/internal/rootfs"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
-	"github.com/apm-go/apm/internal/yamlcore"
 	yamllib "go.yaml.in/yaml/v4"
 )
 
@@ -30,11 +29,8 @@ type installRun struct {
 	localDeclared map[string]string
 	targetFlag    string
 	noProvenance  bool
-	// manifestCreated: this run created apm.yml, which then has to get the
-	// packages also when the lock does not change (a lock left from an
-	// earlier install), as in the Oracle.
-	manifestCreated bool
-	verbose         bool
+	newPackages   int
+	verbose       bool
 	// manifestTargets: apm.yml declares targets, for which the Oracle's
 	// lockfile reconciliation has two info diagnostics whenever a package or
 	// the project's own content is integrated (install/manifest_reconcile.py:
@@ -403,7 +399,6 @@ type installOutcome struct {
 	packages                    []string
 	effectiveSubsets            map[string][]string
 	dev                         bool
-	manifestChanged             bool
 	result                      *resolver.ResolutionResult
 	targets                     []string
 	newLock, existingLock       *lockfile.Lockfile
@@ -424,6 +419,10 @@ type installOutcome struct {
 
 // finish writes the lock and apm.yml of an install and prints its last lines.
 func (r *installRun) finish(o installOutcome) error {
+	manifestBytes, err := o.manifestToWrite()
+	if err != nil {
+		return err
+	}
 	lock := o.newLock
 	existingVersion := ""
 	if o.existingLock != nil {
@@ -434,7 +433,7 @@ func (r *installRun) finish(o installOutcome) error {
 
 	// With nothing to record and no lock yet, the Oracle writes no file.
 	empty := len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0
-	unchanged := o.existingLock != nil && lockfile.IsSemanticEqual(o.existingLock, lock) && !o.manifestChanged &&
+	unchanged := o.existingLock != nil && lockfile.IsSemanticEqual(o.existingLock, lock) &&
 		lockIsCanonical(o.existingLock, o.existingNode)
 	lockCurrent := unchanged && hasVersion == wantsAPMVersion(lock, hasVersion, r.noProvenance)
 	if !lockCurrent && !(o.existingLock == nil && empty) {
@@ -447,17 +446,11 @@ func (r *installRun) finish(o installOutcome) error {
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
 	}
-	if len(o.packages) > 0 && (!unchanged || r.manifestCreated) {
-		if err := persistPackagesToManifest(o.node, o.packages, o.effectiveSubsets, o.dev); err != nil {
-			return fmt.Errorf("update apm.yml: %w", err)
+	if manifestBytes != nil {
+		if err := writeProjectManifest(manifestBytes); err != nil {
+			return err
 		}
-		manifestBytes, err := yamlcore.SafeDump(o.node)
-		if err != nil {
-			return fmt.Errorf("serialize apm.yml: %w", err)
-		}
-		if err := os.WriteFile("apm.yml", manifestBytes, 0644); err != nil {
-			return fmt.Errorf("write apm.yml: %w", err)
-		}
+		r.printManifestUpdated()
 	}
 
 	if o.mcpFailure != nil {

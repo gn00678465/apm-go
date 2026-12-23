@@ -359,16 +359,6 @@ func TestRunInstall_Dev_CrossSectionMove_PreservesEntryMetadata(t *testing.T) {
 	}
 }
 
-// TestRunInstall_Dev_MoveOutOfDevWithLegacyLock_StillPersistsManifestMove is
-// the 2026-07-30 Tier-2 regression for the OTHER half of the same finding:
-// deployAndFinalize's no-op check (lockfile.IsSemanticEqual alone) can be
-// fooled by a LEGACY lockfile whose package_type was never populated by an
-// apm-go build predating R9.4 -- moving a dependency OUT of devDependencies
-// recomputes package_type as "", which happens to equal the legacy lock's
-// (incorrectly blank) existing value too, so IsSemanticEqual reports "no
-// change" even though the manifest section move genuinely needs to be
-// written. manifestChanged must gate the no-op check independently of
-// lockfile equality.
 func TestRunInstall_Dev_MoveOutOfDevWithLegacyLock_StillPersistsManifestMove(t *testing.T) {
 	dir := t.TempDir()
 	origDir, _ := os.Getwd()

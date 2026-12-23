@@ -203,8 +203,8 @@ func TestInstall_DeclaredRef_Rewrites(t *testing.T) {
 			if !strings.Contains(out, " + "+tc.pkg+" (updated ref in apm.yml)\n") {
 				t.Errorf("missing the updated line for %q in:\n%s", tc.pkg, out)
 			}
-			if !strings.Contains(out, " + Updated apm.yml dependency entries\n") {
-				t.Errorf("missing the dependency entries line in:\n%s", out)
+			if said := strings.Contains(out, " + Updated apm.yml dependency entries\n"); said != (tc.wantYML != tc.before) {
+				t.Errorf("the dependency entries line is printed: %v, apm.yml is to change: %v\n%s", said, tc.wantYML != tc.before, out)
 			}
 			for _, bad := range []string{"conflicts with already-declared", "No new packages to add", "(already in apm.yml)"} {
 				if strings.Contains(out, bad) {
@@ -268,8 +268,8 @@ func TestInstall_DeclaredRef_LocalPackageReinstall(t *testing.T) {
 	declaredRefInstall(t, nil, "./a")
 	before := readFileT(t, "apm.yml")
 	out := declaredRefInstall(t, nil, "./a")
-	if !strings.Contains(out, " + ./a (updated ref in apm.yml)\n") || !strings.Contains(out, " + Updated apm.yml dependency entries\n") {
-		t.Errorf("a local package reinstall reads as the Oracle's:\n%s", out)
+	if !strings.Contains(out, " + ./a (updated ref in apm.yml)\n") || strings.Contains(out, "Updated apm.yml") {
+		t.Errorf("a reinstall that writes nothing into apm.yml:\n%s", out)
 	}
 	if got := readFileT(t, "apm.yml"); got != before {
 		t.Errorf("apm.yml changed:\n%s", got)

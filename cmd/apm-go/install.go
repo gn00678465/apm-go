@@ -267,12 +267,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	if err == nil {
 		manifestBefore = data
 	}
-	manifestCreated := false
 	if !frozen && len(packages) > 0 && os.IsNotExist(err) {
 		if data, err = createInstallManifest(targetFlag); err != nil {
 			return err
 		}
-		manifestCreated = true
 		defer func() {
 			if runErr != nil {
 				removeCreatedManifest()
@@ -408,31 +406,13 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// this same call (BUG-1) is still recognized as a duplicate and skipped,
 	// without marking the first, genuinely-new occurrence as pre-existing.
 	appendedThisCall := make(map[string]bool)
-	// manifestChanged is set whenever apm.yml's entries change THIS call:
-	// moveDependencyBetweenSections below relocates an already-declared
-	// dependency between dependencies.apm/devDependencies.apm, or an
-	// already-declared dependency gets another ref. It must gate the
-	// no-op check in deployAndFinalize alongside lockfile.IsSemanticEqual:
-	// a section move can leave the LOCKFILE content unchanged (e.g. a
-	// legacy lock entry whose package_type was never populated by an
-	// earlier version of apm-go reads as "" both before and after moving
-	// the dependency OUT of devDependencies.apm, since the post-move value
-	// is also ""), in which case IsSemanticEqual alone would report a false
-	// no-op and persistPackagesToManifest -- the only place the actual
-	// apm.yml section move gets written -- would never run (2026-07-30
-	// Tier-2 finding).
-	manifestChanged := false
 	// The lines the Oracle prints while it validates positional packages
 	// (core/command_logger.py:276-295, install/manifest_helpers.py:40). A
 	// frozen install keeps its own output.
 	announce := !frozen && len(packages) > 0
 	newPackages := 0
 	updatedEntries := 0
-	// heldLines are the lines from "Updated apm.yml" to the last "Resolving",
-	// printed once the resolve has returned. apm.yml is written at the end of
-	// the run, so "Updated apm.yml" is true only when the run gets there: a
-	// run that fails up to and in the resolve does not print it.
-	var heldLines []heldLine
+	var heldLines []func()
 	invalid := 0
 	if announce {
 		ux.Success(os.Stdout, "Validating %d %s...", len(packages), pluralWord(len(packages), "package", "packages"))
@@ -560,9 +540,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				// stale, scenario B) and never duplicated into both sections
 				// (scenario A).
 				if existingIsDev[key] != deps.dev {
-					if moveDependencyBetweenSections(m, key, deps.dev) {
-						manifestChanged = true
-					}
+					moveDependencyBetweenSections(m, key, deps.dev)
 					existingIsDev[key] = deps.dev
 				}
 				appendedThisCall[key] = true
@@ -583,7 +561,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				}
 				if declaredRefRewritable(winner) && winner.Reference != ref.Reference {
 					winner.Reference = ref.Reference
-					manifestChanged = true
 				}
 				updatedEntries++
 				if announce {
@@ -625,17 +602,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if invalid > 0 {
 			ux.Warn(os.Stdout, "%d %s failed validation and will be skipped.", invalid, pluralWord(invalid, "package", "packages"))
 		}
-		// apm.yml itself is written at the end of the run, with the lock.
-		if newPackages > 0 {
-			heldLines = append(heldLines, heldLine{onlyOnSuccess: true, print: func() {
-				ux.Success(os.Stdout, "Updated apm.yml with %d new package(s)", newPackages)
-			}})
-		} else if updatedEntries > 0 {
-			// package_resolution.py:476.
-			heldLines = append(heldLines, heldLine{onlyOnSuccess: true, print: func() {
-				ux.Success(os.Stdout, "Updated apm.yml dependency entries")
-			}})
-		} else {
+		if newPackages+updatedEntries == 0 {
 			ux.Progress(os.Stdout, "No new packages to add")
 		}
 	}
@@ -949,15 +916,15 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	var regLoader *registry.Loader
 	var fetched *fetchedDirsLoader
 	// core/command_logger.py:319-347.
-	heldLines = append(heldLines, heldLine{print: func() {
+	heldLines = append(heldLines, func() {
 		if len(packages) > 0 {
 			ux.Progress(os.Stdout, "Installing %d new %s...", len(packages), pluralWord(len(packages), "package", "packages"))
 		} else {
 			ux.Progress(os.Stdout, "Installing dependencies from apm.yml...")
 		}
-	}})
+	})
 	if !hasAnyDeps {
-		printHeldLines(heldLines, true)
+		printHeldLines(heldLines)
 		result = &resolver.ResolutionResult{}
 	} else {
 		// No target ends the install before any package is fetched or copied:
@@ -966,10 +933,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		// written apm.yml by then and puts it back, so it says so
 		// (install/transaction.py:61-70; measured, issue #125 item c47-3).
 		if len(targets) == 0 {
-			printHeldLines(heldLines, true)
-			if manifestBefore != nil && (newPackages > 0 || manifestChanged) {
-				ux.Info(os.Stdout, "apm.yml restored to its previous state.")
-			}
+			printHeldLines(heldLines)
 			for _, d := range targetDiags {
 				ux.Error(os.Stderr, "%s", d)
 			}
@@ -981,7 +945,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		for _, d := range allDirectDeps(m) {
 			if d.Source == "registry" {
 				if err := experimental.RequireEnabled("registries"); err != nil {
-					printHeldLines(heldLines, false)
+					printHeldLines(heldLines)
 					return err
 				}
 				break
@@ -1005,7 +969,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			policy: newInsecurePolicy(allDirectDeps(m), deps.allowInsecure, deps.allowInsecureHosts, m.DefaultHost)}
 		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{},
 			announce: func(name string) {
-				heldLines = append(heldLines, heldLine{print: func() { ux.Progress(os.Stdout, "Resolving %s...", name) }})
+				heldLines = append(heldLines, func() { ux.Progress(os.Stdout, "Resolving %s...", name) })
 			}}
 		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 			fetched.pin = pinner.PinCheckout
@@ -1013,7 +977,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
 			MarketplaceResolve: newMarketplaceResolveFunc(),
 		})
-		printHeldLines(heldLines, err == nil)
+		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
 		}
@@ -1090,9 +1054,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	}
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
-	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, manifestChanged, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
+	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
-			manifestCreated: manifestCreated, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
+			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, virtualBranch: virtualBranchOf(regLoader)})
 }
 
@@ -1987,7 +1951,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, manifestChanged, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun) error {
 	detectRoot := "."
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -2285,22 +2249,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// run has to clean it.
 	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
 
-	// 7. No-op check. manifestChanged must gate this alongside lockfile
-	// equality (2026-07-30 Tier-2 finding): a dependencies.apm/
-	// devDependencies.apm section move can leave the lockfile's own
-	// comparison fields unchanged -- notably PackageType, which reads "" on
-	// BOTH sides of a move-out-of-dev when the pre-move lock predates the
-	// package_type feature and was never marked -- while the manifest still
-	// genuinely needs the write that only happens below/in
-	// persistPackagesToManifest. Without this, IsSemanticEqual alone would
-	// report a false "Already up to date" and the section move's apm.yml
-	// write would silently never happen, despite the "moved from ..."
-	// info message already printed above.
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	if run != nil {
 		return run.finish(installOutcome{
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
-			manifestChanged: manifestChanged, result: result, targets: targets,
+			result: result, targets: targets,
 			newLock: newLock, existingLock: existingLock, existingNode: existingNode,
 			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpFailure: mcpFailure,
 			skippedDeps: skippedDeps, commandNotes: commandNotes, shadowed: shadowed, unmanaged: unmanaged,
@@ -2308,7 +2261,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		})
 	}
 
-	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) && !manifestChanged {
+	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) {
 		if mcpFailure != nil {
 			return mcpFailure
 		}
@@ -2336,19 +2289,6 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		return mcpFailure
 	}
 
-	// 9. Persist positional packages to apm.yml
-	if len(packages) > 0 {
-		if err := persistPackagesToManifest(node, packages, effectiveSubsets, dev); err != nil {
-			return fmt.Errorf("update apm.yml: %w", err)
-		}
-		manifestBytes, err := yamlcore.SafeDump(node)
-		if err != nil {
-			return fmt.Errorf("serialize apm.yml: %w", err)
-		}
-		if err := os.WriteFile("apm.yml", manifestBytes, 0644); err != nil {
-			return fmt.Errorf("write apm.yml: %w", err)
-		}
-	}
 	if !serviceOnly {
 		updateGitignoreForApmModules()
 	}
@@ -3244,40 +3184,24 @@ func localPathForManifest(abs string) string {
 	return rel
 }
 
-// moveDependencyBetweenSections relocates the ALREADY-DECLARED dependency
-// identified by key from its current section (m.ParsedDeps or
-// m.ParsedDevDeps -- whichever is NOT what toDev names) into the section
-// this call's --dev flag requested, and tells the user about it (never
-// silent). This is the fix for the external Tier-2 audit's scenario A/B
-// finding: a positional re-install of an already-declared dependency,
-// targeting the OTHER section than where it's currently declared, must MOVE
-// it there -- mirroring npm's `npm i [-D] X` behavior of relocating an
-// already-declared dependency between sections -- instead of leaving a
-// duplicate entry behind in both. A no-op (returns false, changing nothing)
-// if key isn't actually found in the expected source section. The returned
-// bool tells the caller whether a move actually happened, so it can force a
-// write even when the resulting lockfile happens to compare equal to the
-// existing one (manifestChanged, install.go's runInstall -- see its
-// declaration for why lockfile equality alone isn't sufficient).
-func moveDependencyBetweenSections(m *manifest.Manifest, key string, toDev bool) bool {
+func moveDependencyBetweenSections(m *manifest.Manifest, key string, toDev bool) {
 	if toDev {
 		ref, rest := extractDepByKey(m.ParsedDeps, key)
 		if ref == nil {
-			return false
+			return
 		}
 		m.ParsedDeps = rest
 		m.ParsedDevDeps = append(m.ParsedDevDeps, ref)
 		ux.Info(os.Stdout, "%s: moved from dependencies.apm to devDependencies.apm (--dev)", key)
-		return true
+		return
 	}
 	ref, rest := extractDepByKey(m.ParsedDevDeps, key)
 	if ref == nil {
-		return false
+		return
 	}
 	m.ParsedDevDeps = rest
 	m.ParsedDeps = append(m.ParsedDeps, ref)
 	ux.Info(os.Stdout, "%s: moved from devDependencies.apm to dependencies.apm", key)
-	return true
 }
 
 // extractDepByKey removes and returns the FIRST dependency reference in refs
@@ -3413,19 +3337,9 @@ func legacyLocalModulesKey(abs string) string {
 	return localModulesKeyPrefix + base + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// heldLine is one stdout line of install whose printing waits for the resolve.
-type heldLine struct {
-	// onlyOnSuccess marks a line that states something the run does only when
-	// it succeeds.
-	onlyOnSuccess bool
-	print         func()
-}
-
-func printHeldLines(lines []heldLine, succeeded bool) {
-	for _, l := range lines {
-		if succeeded || !l.onlyOnSuccess {
-			l.print()
-		}
+func printHeldLines(lines []func()) {
+	for _, line := range lines {
+		line()
 	}
 }
 
