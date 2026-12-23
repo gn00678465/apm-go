@@ -78,7 +78,11 @@ func TestReplacedModules_BackupThatCannotBePutBackStays(t *testing.T) {
 func TestModuleStep_UndoWithoutItsContentKeepsTheEntry(t *testing.T) {
 	chdirTemp(t)
 	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/0/replaced": "acme/a\n"})
-	step := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))[0]
+	steps, err := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := steps[0]
 	if err := step.undo(); err == nil {
 		t.Error("undo put back a directory it has no content of")
 	}
@@ -96,7 +100,11 @@ func TestLeftSteps(t *testing.T) {
 		for path, text := range files {
 			writeTestFile(t, filepath.Join(store, filepath.FromSlash(path)), text)
 		}
-		for _, s := range leftSteps(store) {
+		left, err := leftSteps(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range left {
 			steps[name] = append(steps[name], append([]string{filepath.ToSlash(s.dir), s.kind(), filepath.Base(s.entry)}, s.parents...))
 		}
 	}
@@ -104,6 +112,7 @@ func TestLeftSteps(t *testing.T) {
 		{"apm_modules/acme/a", "replaced", "1", filepath.Join("apm_modules", "acme")},
 		{"apm_modules/other/x/b", "created", "2", filepath.Join("apm_modules", "other", "x"), filepath.Join("apm_modules", "other")},
 		{"apm_modules/acme/b", "replaced", "4", filepath.Join("apm_modules", "acme")},
+		{"apm_modules/acme/after-a-gap", "replaced", "9", filepath.Join("apm_modules", "acme")},
 	}}
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("leftSteps = %q, want %q", steps, want)
@@ -183,16 +192,16 @@ func TestModuleStep_Undoes(t *testing.T) {
 			}
 			for replaced, want := range map[bool]bool{true: tc.replaced, false: tc.created} {
 				step := moduleStep{dir: filepath.Join("apm_modules", "acme", "a", "s"), entry: entry, replaced: replaced}
-				if got := step.undoes(tc.current, lock); got != want {
-					t.Errorf("undoes with replaced=%v = %v, want %v", replaced, got, want)
+				if got, err := step.undoes(tc.current, lock); got != want || err != nil {
+					t.Errorf("undoes with replaced=%v = %v, %v, want %v", replaced, got, err, want)
 				}
 			}
 		})
 	}
 	t.Run("git, the backup is no checkout but the project is one", func(t *testing.T) {
 		project := subdirGitRepo(t, ".", map[string]string{"apm.yml": "name: p\nversion: 1.0.0\n"})
-		if backsUpLocked(filepath.Join("entry", "content"), git(project)) {
-			t.Error("a directory with no .git backs up the commit of the project it is in")
+		if backsUp, err := backsUpLocked(filepath.Join("entry", "content"), git(project)); backsUp || err != nil {
+			t.Error(err, "a directory with no .git backs up the commit of the project it is in")
 		}
 	})
 }

@@ -157,13 +157,18 @@ type pkgCandidate struct {
 // deps list keeps that order, as the Oracle's rglob scan does (cli.py:333);
 // deps tree sorts it. A directory that cannot be read is skipped, as
 // Path.walk skips it.
-func scanModules(modules string, accept func(path string, d fs.DirEntry, parts []string) bool) []pkgCandidate {
+func scanModules(modules string, declared map[string]bool, accept func(path string, d fs.DirEntry, parts []string) bool) []pkgCandidate {
 	starts := []string{modules}
 	var descend func(dir string)
 	descend = func(dir string) {
 		var sub []string
 		for _, e := range readDirInOrder(dir) {
-			if e.IsDir() && !(dir == modules && isModulesScratch(e.Name())) {
+			if dir == modules {
+				if own, err := isOwnScratch(modules, e, declared); own || err != nil {
+					continue
+				}
+			}
+			if e.IsDir() {
 				sub = append(sub, filepath.Join(dir, e.Name()))
 			}
 		}

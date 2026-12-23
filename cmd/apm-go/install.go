@@ -652,10 +652,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if err != nil {
 			return fmt.Errorf("validate apm.lock.yaml: %w", err)
 		}
+	} else if !os.IsNotExist(lockErr) {
+		return fmt.Errorf("read apm.lock.yaml: %w", lockErr)
 	}
 	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 	if !frozen {
-		if err := recoverStoppedUpdate(existingLock); err != nil {
+		if err := recoverStoppedUpdate(m, existingLock); err != nil {
 			return err
 		}
 	}

@@ -126,7 +126,7 @@ func stageLocalCopy(d *manifest.DependencyReference, cleanup *[]string) (string,
 	if err := os.MkdirAll("apm_modules", 0o755); err != nil {
 		return "", err
 	}
-	root, err := os.MkdirTemp("apm_modules", uninstallRefreshPrefix)
+	root, err := newScratch(uninstallRefreshPrefix)
 	if err != nil {
 		return "", err
 	}
@@ -240,7 +240,7 @@ func (r *localRefreshes) discard() {
 		return
 	}
 	for _, root := range r.cleanup {
-		_ = os.RemoveAll(root)
+		_ = dropScratch(root)
 	}
 	r.cleanup = nil
 	removeEmpty(r.parents)

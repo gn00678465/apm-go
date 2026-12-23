@@ -146,7 +146,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		oldLock = r.existingLock
 	}
 	var err error
-	if r.left, err = leftByStoppedUpdate(r.existingLock); err != nil {
+	if r.left, err = leftByStoppedUpdate(r.m, r.existingLock); err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
 	}
 	gitLoader := newGitPackageLoader(r.modulesDir)

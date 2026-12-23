@@ -223,7 +223,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		}
 	}
 
-	candidates := scanModules(modules, func(path string, d fs.DirEntry, parts []string) bool {
+	candidates := scanModules(modules, roots, func(path string, d fs.DirEntry, parts []string) bool {
 		if d.Type()&fs.ModeSymlink != 0 || !d.IsDir() {
 			return false
 		}

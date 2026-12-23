@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,16 +19,6 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 )
-
-const (
-	updateBackupPrefix     = ".apm-update-backup-"
-	updateBackupDone       = ".done"
-	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
-)
-
-func isModulesScratch(name string) bool {
-	return strings.HasPrefix(name, updateBackupPrefix) || strings.HasPrefix(name, uninstallRefreshPrefix)
-}
 
 type replacedModules struct {
 	store   string
@@ -51,14 +45,18 @@ func (r *replacedModules) noteAbsent(dir string) error {
 	if r == nil {
 		return nil
 	}
-	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-		return nil
+	if there, err := present(dir); there || err != nil {
+		return err
 	}
 	return r.record(moduleStep{dir: dir, parents: absentParents(dir)})
 }
 
 func (r *replacedModules) replace(dir string) error {
-	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+	there, err := present(dir)
+	if err != nil {
+		return err
+	}
+	if !there {
 		return r.noteAbsent(dir)
 	}
 	if err := r.record(moduleStep{dir: dir, replaced: true}); err != nil {
@@ -74,7 +72,7 @@ func (r *replacedModules) record(step moduleStep) error {
 		if err := os.MkdirAll("apm_modules", 0o755); err != nil {
 			return err
 		}
-		if r.store, err = os.MkdirTemp("apm_modules", updateBackupPrefix); err != nil {
+		if r.store, err = newScratch(updateBackupPrefix); err != nil {
 			return err
 		}
 	}
@@ -104,7 +102,7 @@ func (r *replacedModules) commit() {
 func (r *replacedModules) rollback() {
 	restored := true
 	for _, step := range slices.Backward(r.steps) {
-		if step.replaced && !pathExists(step.content()) {
+		if there, err := present(step.content()); step.replaced && !there && err == nil {
 			continue
 		}
 		if err := step.undo(); err != nil {
@@ -126,13 +124,22 @@ func (r *replacedModules) rollback() {
 	}
 }
 
-func (s moduleStep) undo() error {
+func (s moduleStep) check() error {
 	rel, err := filepath.Rel("apm_modules", s.dir)
 	if err != nil {
 		return err
 	}
-	if err := deploy.CheckModuleDir(".", filepath.ToSlash(rel)); err != nil {
+	return deploy.CheckModuleDir(".", filepath.ToSlash(rel))
+}
+
+func (s moduleStep) undo() error {
+	if err := s.check(); err != nil {
 		return err
+	}
+	if s.replaced {
+		if _, err := os.Lstat(s.content()); err != nil {
+			return err
+		}
 	}
 	if err := os.RemoveAll(s.dir); err != nil {
 		return err
@@ -153,43 +160,36 @@ func (r *replacedModules) dropStore() {
 	if r.store == "" {
 		return
 	}
-	if done := r.store + updateBackupDone; os.Rename(r.store, done) == nil {
+	if done := strings.TrimSuffix(r.store, updateBackupDone) + updateBackupDone; os.Rename(r.store, done) == nil {
 		r.store = done
 	}
-	if err := os.RemoveAll(r.store); err != nil {
+	if err := dropScratch(r.store); err != nil {
 		ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(r.store), err)
 	}
 	r.store = ""
 }
 
-func recoverStoppedUpdate(lock *lockfile.Lockfile) error {
-	stores, err := leftStores()
+func recoverStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) error {
+	left, err := leftByStoppedUpdate(m, lock)
 	if err != nil {
 		return err
 	}
-	for _, store := range stores {
-		for _, step := range slices.Backward(leftSteps(store)) {
-			if err := step.recover(lock); err != nil {
-				return fmt.Errorf("restore %s, which a stopped update replaced: %w", filepath.ToSlash(step.dir), err)
-			}
+	for _, step := range left.undone {
+		if err := step.undo(); err != nil {
+			return restoreError(step, err)
 		}
+		if step.replaced {
+			ux.Info(os.Stdout, "Restored %s, which a stopped update had replaced", filepath.ToSlash(step.dir))
+		}
+	}
+	for _, store := range left.stores {
 		(&replacedModules{store: store}).dropStore()
 	}
 	return nil
 }
 
-func leftStores() ([]string, error) {
-	entries, err := os.ReadDir("apm_modules")
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	var stores []string
-	for _, e := range entries {
-		if e.IsDir() && isModulesScratch(e.Name()) {
-			stores = append(stores, filepath.Join("apm_modules", e.Name()))
-		}
-	}
-	return stores, nil
+func restoreError(step moduleStep, err error) error {
+	return fmt.Errorf("restore %s, which a stopped update replaced: %w", filepath.ToSlash(step.dir), err)
 }
 
 type leftModules struct {
@@ -197,13 +197,24 @@ type leftModules struct {
 	undone []moduleStep
 }
 
-func leftByStoppedUpdate(lock *lockfile.Lockfile) (left leftModules, err error) {
-	if left.stores, err = leftStores(); err != nil {
+func leftByStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) (left leftModules, err error) {
+	if left.stores, err = leftScratch("apm_modules", declaredModuleDirs(m, lock)); err != nil {
 		return leftModules{}, err
 	}
 	for _, store := range left.stores {
-		for _, step := range slices.Backward(leftSteps(store)) {
-			if step.undoes(left.at(step.dir), lock) {
+		steps, err := leftSteps(store)
+		if err != nil {
+			return leftModules{}, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(store), err)
+		}
+		for _, step := range slices.Backward(steps) {
+			undoes, err := step.undoes(left.at(step.dir), lock)
+			if undoes && err == nil {
+				err = step.check()
+			}
+			if err != nil {
+				return leftModules{}, restoreError(step, err)
+			}
+			if undoes {
 				left.undone = append(left.undone, step)
 			}
 		}
@@ -225,50 +236,63 @@ func (l leftModules) at(dir string) string {
 	return dir
 }
 
-func leftSteps(store string) []moduleStep {
+func leftSteps(store string) ([]moduleStep, error) {
 	if name := filepath.Base(store); !strings.HasPrefix(name, updateBackupPrefix) || strings.HasSuffix(name, updateBackupDone) {
-		return nil
+		return nil, nil
 	}
+	entries, err := os.ReadDir(store)
+	if err != nil {
+		return nil, err
+	}
+	var numbers []int
+	for _, e := range entries {
+		if n, ok := entryNumber(e.Name()); ok {
+			numbers = append(numbers, n)
+		}
+	}
+	slices.Sort(numbers)
 	var steps []moduleStep
-	for n := 0; ; n++ {
-		entry := filepath.Join(store, strconv.Itoa(n))
+	for _, n := range numbers {
 		for _, replaced := range []bool{true, false} {
-			step := moduleStep{entry: entry, replaced: replaced}
-			data, err := os.ReadFile(filepath.Join(entry, step.kind()))
-			if rel, whole := strings.CutSuffix(string(data), "\n"); err == nil && whole && rel != "" {
-				step.dir = filepath.Join("apm_modules", filepath.FromSlash(rel))
-				for dir := filepath.Dir(step.dir); archive.Contained("apm_modules", dir) && dir != "apm_modules"; dir = filepath.Dir(dir) {
-					step.parents = append(step.parents, dir)
-				}
-				steps = append(steps, step)
+			step := moduleStep{entry: filepath.Join(store, strconv.Itoa(n)), replaced: replaced}
+			data, err := os.ReadFile(filepath.Join(step.entry, step.kind()))
+			if os.IsNotExist(err) {
+				continue
 			}
-		}
-		if !pathExists(entry) && !pathExists(filepath.Join(store, strconv.Itoa(n+1))) {
-			return steps
+			if err != nil {
+				return nil, err
+			}
+			rel, whole := strings.CutSuffix(string(data), "\n")
+			if !whole || rel == "" {
+				continue
+			}
+			step.dir = filepath.Join("apm_modules", filepath.FromSlash(rel))
+			for dir := filepath.Dir(step.dir); archive.Contained("apm_modules", dir) && dir != "apm_modules"; dir = filepath.Dir(dir) {
+				step.parents = append(step.parents, dir)
+			}
+			steps = append(steps, step)
 		}
 	}
+	return steps, nil
 }
 
-func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) bool {
+func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error) {
 	locked := lockedAt(lock, s.dir)
-	if locked != nil && (locked.Source == "local" || current != "" && holdsLocked(current, locked)) {
-		return false
+	if locked == nil {
+		return !s.replaced, nil
 	}
-	return !s.replaced || locked != nil && backsUpLocked(s.content(), locked)
-}
-
-func (s moduleStep) recover(lock *lockfile.Lockfile) error {
-	if !s.undoes(s.dir, lock) {
-		return nil
+	if locked.Source == "local" {
+		return false, nil
 	}
-	if err := s.undo(); err != nil {
-		return err
+	if current != "" {
+		if holds, err := holdsLocked(current, locked); holds || err != nil {
+			return false, err
+		}
 	}
 	if !s.replaced {
-		return nil
+		return true, nil
 	}
-	ux.Info(os.Stdout, "Restored %s, which a stopped update had replaced", filepath.ToSlash(s.dir))
-	return nil
+	return backsUpLocked(s.content(), locked)
 }
 
 func lockedAt(lock *lockfile.Lockfile, dir string) *lockfile.LockedDep {
@@ -283,27 +307,77 @@ func lockedAt(lock *lockfile.Lockfile, dir string) *lockfile.LockedDep {
 	return nil
 }
 
-func hashesToLocked(dir string, locked *lockfile.LockedDep) bool {
+func hashesToLocked(dir string, locked *lockfile.LockedDep) (bool, error) {
+	if there, err := present(dir); !there || locked.ContentHash == "" {
+		return false, err
+	}
 	hash, err := lockfile.ComputePackageHash(dir)
-	return err == nil && locked.ContentHash != "" && hash == locked.ContentHash
+	return err == nil && hash == locked.ContentHash, err
 }
 
-func holdsLocked(dir string, locked *lockfile.LockedDep) bool {
+func holdsLocked(dir string, locked *lockfile.LockedDep) (bool, error) {
 	if locked.Source == "registry" || locked.VirtualPath != "" {
 		return hashesToLocked(dir, locked)
 	}
-	return gitops.Reusable(dir, &manifest.DependencyReference{}, locked.ResolvedRef, gitops.Pin{Commit: locked.ResolvedCommit, Head: locked.ResolvedCommit})
+	if there, err := present(dir); !there {
+		return false, err
+	}
+	if gitops.Reusable(dir, &manifest.DependencyReference{}, locked.ResolvedRef, gitops.Pin{Commit: locked.ResolvedCommit, Head: locked.ResolvedCommit}) {
+		return true, nil
+	}
+	var refused *exec.ExitError
+	if _, err := gitops.ResolveCommit(dir); err != nil && !errors.As(err, &refused) {
+		return false, err
+	}
+	return false, readable(dir)
 }
 
-func backsUpLocked(dir string, locked *lockfile.LockedDep) bool {
+func backsUpLocked(dir string, locked *lockfile.LockedDep) (bool, error) {
 	if locked.Source == "registry" || locked.VirtualPath != "" {
 		return hashesToLocked(dir, locked)
 	}
-	if locked.ResolvedCommit == "" || !pathExists(filepath.Join(dir, ".git")) {
-		return false
+	if locked.ResolvedCommit == "" {
+		return false, nil
+	}
+	git := filepath.Join(dir, ".git")
+	for _, path := range []string{dir, git, filepath.Join(git, "HEAD")} {
+		if there, err := present(path); !there {
+			return false, err
+		}
+	}
+	if err := readable(git); err != nil {
+		return false, err
 	}
 	head, err := gitops.ResolveCommit(dir)
-	return err == nil && head == locked.ResolvedCommit
+	var refused *exec.ExitError
+	if errors.As(err, &refused) {
+		return false, fmt.Errorf("read the commit of %s: %s", filepath.ToSlash(dir), gitops.GitFailureReason(string(refused.Stderr)))
+	}
+	return err == nil && head == locked.ResolvedCommit, err
+}
+
+func readable(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			var f *os.File
+			if f, err = os.Open(path); err == nil {
+				_, err = io.Copy(io.Discard, f)
+				f.Close()
+			}
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	})
+}
+
+func present(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func absentParents(path string) []string {

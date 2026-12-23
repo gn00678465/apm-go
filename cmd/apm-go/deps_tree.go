@@ -98,7 +98,7 @@ func buildDepsTree(dir string) ux.RichNode {
 		pkg := filepath.Join(modules, filepath.FromSlash(p.dir))
 		roots[p.dir] = pathExists(filepath.Join(pkg, "apm.yml")) || pathExists(filepath.Join(pkg, "SKILL.md"))
 	}
-	pkgs := scanModules(modules, func(path string, d fs.DirEntry, parts []string) bool {
+	pkgs := scanModules(modules, roots, func(path string, d fs.DirEntry, parts []string) bool {
 		declared := roots[strings.Join(parts, "/")]
 		if !isDir(path) || strings.HasPrefix(d.Name(), ".") && !declared {
 			return false
