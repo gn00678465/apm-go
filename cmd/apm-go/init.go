@@ -401,8 +401,8 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 	}
 
 	if !mode.plugin {
-		if err := os.WriteFile("apm.yml", out, 0644); err != nil {
-			return fmt.Errorf("write apm.yml: %w", err)
+		if err := writeProjectManifest(out); err != nil {
+			return err
 		}
 	} else if err := writePluginScaffold(cwd, mode, out, name, version, description, author); err != nil {
 		return err

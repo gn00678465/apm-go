@@ -436,8 +436,10 @@ func TestInstallMCP_LockNotWritable_Fails(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	dir := chdirTemp(t)
-	writeCompileFile(t, dir, "apm.yml", "name: proj\nversion: 1.0.0\n")
-	// Codex's config is written inside .codex, which stays writable.
+	writeCompileFile(t, dir, "shared/apm.yml", "name: proj\nversion: 1.0.0\n")
+	if err := os.Symlink(filepath.Join("shared", "apm.yml"), "apm.yml"); err != nil {
+		t.Skip(err)
+	}
 	if err := os.Mkdir(".codex", 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -760,7 +760,7 @@ func TestApplyPackageUpdates_DryRun_ValidPlan_NothingWritten(t *testing.T) {
 func TestWriteConfigKeepingModeAndOwner_Failures_LeaveNoTempFile(t *testing.T) {
 	t.Run("the target does not exist", func(t *testing.T) {
 		dir := t.TempDir()
-		err := writeConfigKeepingModeAndOwner(filepath.Join(dir, "apm.yml"), []byte("x"))
+		err := WriteFileKeepingModeAndOwner(filepath.Join(dir, "apm.yml"), []byte("x"))
 		if err == nil || !strings.HasPrefix(err.Error(), "stat ") {
 			t.Fatalf("error = %v, want a stat error", err)
 		}
@@ -772,7 +772,7 @@ func TestWriteConfigKeepingModeAndOwner_Failures_LeaveNoTempFile(t *testing.T) {
 		dir := t.TempDir()
 		name := strings.Repeat("n", 250)
 		writeFile(t, dir, name, "old")
-		err := writeConfigKeepingModeAndOwner(filepath.Join(dir, name), []byte("new"))
+		err := WriteFileKeepingModeAndOwner(filepath.Join(dir, name), []byte("new"))
 		if err == nil || !strings.HasPrefix(err.Error(), "create temp file for ") {
 			t.Fatalf("error = %v, want a create-temp error", err)
 		}
@@ -786,7 +786,7 @@ func TestWriteConfigKeepingModeAndOwner_Failures_LeaveNoTempFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFile(t, target, "keep", "x")
-		err := writeConfigKeepingModeAndOwner(target, []byte("new"))
+		err := WriteFileKeepingModeAndOwner(target, []byte("new"))
 		if err == nil || !strings.HasPrefix(err.Error(), "commit write to ") {
 			t.Fatalf("error = %v, want a commit error", err)
 		}

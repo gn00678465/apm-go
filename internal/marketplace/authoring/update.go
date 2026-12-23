@@ -122,7 +122,7 @@ func PlanPackageUpdatesWith(cfg *AuthoringConfig, names []string, includePrerele
 // The write is one rename of a temp file over the config file, and a rename
 // replaces the whole file, not its content. The contract that makes the
 // result equal to an edit in place is closed:
-//   - kept: owner, group and permission bits (writeConfigKeepingModeAndOwner);
+//   - kept: owner, group and permission bits (WriteFileKeepingModeAndOwner);
 //   - refused before anything is replaced: a config file that is a symbolic
 //     link or another non-regular file, that has a second hard link, or that
 //     the process cannot open for writing (checkReplaceableByRename);
@@ -209,7 +209,12 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 	if dryRun {
 		return nil
 	}
-	return writeConfigKeepingModeAndOwner(path, out)
+	return WriteFileKeepingModeAndOwner(path, out)
+}
+
+var writeTemp = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
 }
 
 // checkReplaceableByRename reports why a rename over path would not leave
@@ -239,7 +244,7 @@ func checkReplaceableByRename(path string) error {
 	return nil
 }
 
-// writeConfigKeepingModeAndOwner replaces path's content the way
+// WriteFileKeepingModeAndOwner replaces path's content the way
 // atomicWriteFile does (temp file in the same directory, fsync, rename),
 // with path's owner, group and permission bits put on the temp file before
 // the rename; when one of them cannot be kept, nothing is written. It is
@@ -247,7 +252,7 @@ func checkReplaceableByRename(path string) error {
 // atomicWriteFile leaves the file with CreateTemp's 0600 and the process's
 // own group, and changing that function for `package add/set/remove` needs
 // an owner ruling.
-func writeConfigKeepingModeAndOwner(path string, data []byte) error {
+func WriteFileKeepingModeAndOwner(path string, data []byte) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("stat %s: %w", path, err)
@@ -257,7 +262,7 @@ func writeConfigKeepingModeAndOwner(path string, data []byte) error {
 		return fmt.Errorf("create temp file for %s: %w", path, err)
 	}
 	step := "write temp file for"
-	_, err = tmp.Write(data)
+	err = writeTemp(tmp, data)
 	if err == nil {
 		// Before the chmod: a chown clears the setuid and setgid bits.
 		step, err = "keep owner and group of", keepOwner(tmp, info)

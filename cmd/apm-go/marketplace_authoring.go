@@ -90,8 +90,8 @@ func marketplaceInitCmd() *cobra.Command {
 				return err
 			}
 
-			if err := os.WriteFile("apm.yml", out, 0o644); err != nil {
-				return fmt.Errorf("write apm.yml: %w", err)
+			if err := writeProjectManifest(out); err != nil {
+				return err
 			}
 
 			if scaffoldedApmYML {
