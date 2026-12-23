@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1170,6 +1171,10 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		ux.Warn(os.Stderr, "%s", warning)
 	}
 
+	existingLock, existingNode, err := readUninstallLockfile()
+	if err != nil {
+		return err
+	}
 	var packMeta *bundle.PackMetadata
 	if info.HasPackMeta {
 		packMeta = &info.PackMeta
@@ -1187,7 +1192,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return nil
 	}
 
-	if err := persistLocalBundleDeployment(result); err != nil {
+	if err := persistLocalBundleDeployment(result, existingLock, existingNode); err != nil {
 		return err
 	}
 
@@ -1210,22 +1215,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 // (a local bundle install is additive, never replacing a project's own
 // local .apm/ primitive deployments or a PRIOR bundle install's files), and
 // never touches apm.yml.
-func persistLocalBundleDeployment(result *localbundle.IntegrateResult) error {
-	var existingLock *lockfile.Lockfile
-	var existingNode *yamllib.Node
-	lockData, lockErr := os.ReadFile("apm.lock.yaml")
-	if lockErr == nil {
-		lockNode, err := yamlcore.SafeLoad(lockData)
-		if err != nil {
-			return fmt.Errorf("parse apm.lock.yaml: %w", err)
-		}
-		existingNode = lockNode
-		existingLock, err = lockfile.ParseLockfile(lockNode)
-		if err != nil {
-			return fmt.Errorf("validate apm.lock.yaml: %w", err)
-		}
-	}
-
+func persistLocalBundleDeployment(result *localbundle.IntegrateResult, existingLock *lockfile.Lockfile, existingNode *yamllib.Node) error {
 	lf := existingLock
 	if lf == nil {
 		lf = &lockfile.Lockfile{Version: "1"}
@@ -1973,6 +1963,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// mcpFailure: the MCP registry refused or did not answer, so no MCP
 	// config was written and the install ends with exit 1 once the lock is.
 	var mcpFailure error
+	var unfinished error
 	// apmPhase: a dependency or the project's own content was deployed.
 	var apmPhase bool
 	var failedBuckets, refused map[string]bool
@@ -2044,6 +2035,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 		if err != nil {
 			return fmt.Errorf("deploy: %w", err)
+		}
+		if deployResult.Unfinished != nil {
+			unfinished = fmt.Errorf("deploy: %w", deployResult.Unfinished)
 		}
 		// A path left to the user is content the Oracle integrated too.
 		apmPhase = len(result.Deps) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
@@ -2132,6 +2126,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				printMCPHeader(len(deployResult.DeclaredMCPServers), orderedTargets(mcpTargetSet(targets), targets),
 					targetFlag != "", len(m.Target) > 0)
 			}
+		} else if unfinished != nil {
+			keepMCPState(newLock, existingLock)
 		} else if len(deployResult.MCPProvenance) > 0 {
 			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
 			declaredMCP := manifestMCPByName(m)
@@ -2230,9 +2226,10 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// The lock below no longer records a server that is no longer
 		// declared, so its entry has to leave the config files first. A
 		// frozen install writes no lock and does not come here.
-		if mcpFailure == nil {
+		if mcpFailure == nil && unfinished == nil {
 			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
-				return err
+				keepMCPState(newLock, existingLock)
+				unfinished = err
 			}
 		}
 	}
@@ -2255,15 +2252,16 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
 			result: result, targets: targets,
 			newLock: newLock, existingLock: existingLock, existingNode: existingNode,
-			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpFailure: mcpFailure,
+			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpFailure: mcpFailure, unfinished: unfinished,
 			skippedDeps: skippedDeps, commandNotes: commandNotes, shadowed: shadowed, unmanaged: unmanaged,
 			listed: listedDeps(result, requestedKeys, scoped),
 		})
 	}
 
+	failure := cmp.Or(mcpFailure, unfinished)
 	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) {
-		if mcpFailure != nil {
-			return mcpFailure
+		if failure != nil {
+			return failure
 		}
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
@@ -2285,8 +2283,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
-	if mcpFailure != nil {
-		return mcpFailure
+	if failure != nil {
+		return failure
 	}
 
 	if !serviceOnly {

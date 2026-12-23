@@ -57,7 +57,7 @@ func TestUninstall_ModulesFileOpenInAnotherProgram(t *testing.T) {
 	uninstallOrderProject(t)
 	holdOpen(t, "apm_modules/_local/dep/apm.yml")
 	stdout, stderr, code := runCompileCLI(t, "uninstall", "./dep")
-	if code != 0 || stderr != "" || !strings.Contains(stdout, " ! Could not remove apm_modules/_local/dep: ") {
+	if code != 0 || stderr != "" || !strings.Contains(stdout, " ! Could not remove apm_modules/_local/dep: ") || strings.Contains(stdout, ".. The") {
 		t.Errorf("exit %d, stderr %q, want 0 and a warning that names the directory\n%s", code, stderr, stdout)
 	}
 	if _, err := os.Stat("apm_modules/_local/dep/apm.yml"); err != nil {

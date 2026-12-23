@@ -63,16 +63,20 @@ func (p *uninstallPlan) finishWith() string {
 	return "retry the same uninstall command"
 }
 
+func withoutPeriod(err error) string {
+	return strings.TrimSuffix(err.Error(), ".")
+}
+
 func uninstallFilesError(err error) error {
-	return fmt.Errorf("Uninstall incomplete: %w. apm.yml and apm.lock.yaml still record the packages; some package files may already have been removed. Resolve the filesystem error and retry the same uninstall command to finish it.", err)
+	return fmt.Errorf("Uninstall incomplete: %s. apm.yml and apm.lock.yaml still record the packages; some package files may already have been removed. Resolve the filesystem error and retry the same uninstall command to finish it.", withoutPeriod(err))
 }
 
 func uninstallLockError(err error) error {
-	return fmt.Errorf("Uninstall incomplete: %w. The deployed files are already removed; apm.yml and apm.lock.yaml still record the packages. Resolve the filesystem error and retry the same uninstall command to finish it.", err)
+	return fmt.Errorf("Uninstall incomplete: %s. The deployed files are already removed; apm.yml and apm.lock.yaml still record the packages. Resolve the filesystem error and retry the same uninstall command to finish it.", withoutPeriod(err))
 }
 
 func (p *uninstallPlan) manifestError(err error) error {
-	return fmt.Errorf("Uninstall incomplete: %w. The deployed files are already removed and apm.lock.yaml no longer records the packages; apm.yml still declares them. Resolve the filesystem error and %s to finish it.", err, p.finishWith())
+	return fmt.Errorf("Uninstall incomplete: %s. The deployed files are already removed and apm.lock.yaml no longer records the packages; apm.yml still declares them. Resolve the filesystem error and %s to finish it.", withoutPeriod(err), p.finishWith())
 }
 
 type moduleRemoval struct {
@@ -116,7 +120,7 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 		if err != nil {
 			stuck = append(stuck, r.dir)
 			left[r.key] = true
-			ux.Warn(os.Stderr, "Could not remove apm_modules/%s: %v. The package is uninstalled; delete that directory by hand.", r.dir, err)
+			ux.Warn(os.Stderr, "Could not remove apm_modules/%s: %v. The package is uninstalled; delete that directory by hand.", r.dir, withoutPeriod(err))
 		} else if gone {
 			removed[r.key] = true
 		}

@@ -339,7 +339,7 @@ func TestInstall_StaleMCP_LegacyLockAllRemovedCleansNothing(t *testing.T) {
 	}
 }
 
-func TestInstall_StaleMCP_InvalidConfigFailsWithoutLockWrite(t *testing.T) {
+func TestInstall_StaleMCP_InvalidConfigFailsAndTheLockKeepsItsMCPRecord(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	chdirTemp(t)
 	writeStaleMCPFile(t, "apm.yml", staleMCPManifest("claude, codex", "foo-mcp"))

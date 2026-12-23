@@ -406,6 +406,7 @@ type installOutcome struct {
 	apmInstalled, mcpConfigured int
 	// mcpFailure is the MCP registry failure that ends the install.
 	mcpFailure error
+	unfinished error
 	// apmPhase: a dependency or the project's own content was integrated.
 	apmPhase     bool
 	skippedDeps  []deploy.SkippedDep
@@ -419,9 +420,9 @@ type installOutcome struct {
 
 // finish writes the lock and apm.yml of an install and prints its last lines.
 func (r *installRun) finish(o installOutcome) error {
-	manifestBytes, err := o.manifestToWrite()
-	if err != nil {
-		return err
+	var manifestBytes []byte
+	if o.unfinished == nil {
+		manifestBytes, o.unfinished = o.manifestToWrite()
 	}
 	lock := o.newLock
 	existingVersion := ""
@@ -445,6 +446,9 @@ func (r *installRun) finish(o installOutcome) error {
 			return err
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
+	}
+	if o.unfinished != nil {
+		return o.unfinished
 	}
 	if manifestBytes != nil {
 		if err := writeProjectManifest(manifestBytes); err != nil {

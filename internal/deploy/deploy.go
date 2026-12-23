@@ -107,6 +107,7 @@ type DeployResult struct {
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
 	MCPFailure error
+	Unfinished error
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a
@@ -787,7 +788,8 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				for _, f := range files {
 					hash, err := activeDeployMode.unmanaged.hash(deployDir, f)
 					if err != nil {
-						return nil, fmt.Errorf("hash deployed file %s: %w", f, err)
+						result.unfinished(fmt.Errorf("hash deployed file %s: %w", f, err), p.DepKey)
+						continue
 					}
 					depResult.Hashes[f] = hash
 				}
@@ -835,7 +837,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		filesByDep, err := bundleAdapter.FinalizeBundles(depKeys, deployDir)
 		if err != nil {
-			return nil, fmt.Errorf("finalize %s bundles: %w", target, err)
+			var left []string
+			for _, key := range depKeys {
+				if _, ok := filesByDep[key]; !ok {
+					left = append(left, key)
+				}
+			}
+			result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, err), left...)
 		}
 		for depKey, files := range filesByDep {
 			depResult := result.PerDep[depKey]
@@ -845,10 +853,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			for _, f := range files {
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
-				if err != nil {
-					return nil, fmt.Errorf("hash bundle manifest %s: %w", f, err)
-				}
 				depResult.Files = append(depResult.Files, f)
+				if err != nil {
+					result.unfinished(fmt.Errorf("hash bundle manifest %s: %w", f, err), depKey)
+					continue
+				}
 				depResult.Hashes[f] = hash
 			}
 		}
@@ -862,7 +871,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			mcpSourceByName[p.Name] = p.Source
 		}
 	}
-	if len(mcpWinners) > 0 && mcpFailure == nil {
+	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
 			adapter, ok := Adapters[target]
 			if !ok {
@@ -884,7 +893,8 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			for _, f := range files {
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
 				if err != nil {
-					return nil, fmt.Errorf("hash mcp file %s: %w", f, err)
+					result.unfinished(fmt.Errorf("hash mcp file %s: %w", f, err))
+					continue
 				}
 				if result.MCPFiles == nil {
 					result.MCPFiles = map[string]string{}
@@ -916,6 +926,18 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	slices.SortStableFunc(result.CommandNotes, func(a, b CommandNote) int { return a.phase - b.phase })
 
 	return result, nil
+}
+
+func (r *DeployResult) unfinished(err error, buckets ...string) {
+	if r.Unfinished == nil {
+		r.Unfinished = err
+	}
+	for _, key := range buckets {
+		if r.FailedBuckets == nil {
+			r.FailedBuckets = make(map[string]bool)
+		}
+		r.FailedBuckets[key] = true
+	}
 }
 
 // checkInstructions runs, before the first write, the check each target's

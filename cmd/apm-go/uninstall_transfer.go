@@ -138,6 +138,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 	}
 	h.order = append(h.order, "")
 	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, lockManaged(lock, "."))
+	if err == nil {
+		err = trial.Unfinished
+	}
 	if err != nil {
 		h.close()
 		return nil, err

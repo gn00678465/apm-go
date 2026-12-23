@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -157,6 +158,9 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			opts = append(opts, deploy.WithForce())
 		}
 		deployed, err := deploy.Run(targets, ".", r.m, result, filter, r.root, lockManaged(r.existingLock, "."), opts...)
+		if err == nil {
+			err = deployed.Unfinished
+		}
 		if err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
@@ -176,8 +180,13 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			kept = cleanup.orphans.kept
 		}
 		if out.mcpFailure == nil {
-			if err := removeStaleMCPServers(r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
-				return nil, err
+			err := removeStaleMCPServers(r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {})
+			for _, stale := range staleMCPRemovals(targets, deployed.DeclaredMCPServers, r.existingLock) {
+				err = cmp.Or(deploy.RefuseSymlinkedMCPConfig(".", stale.target), err)
+			}
+			if err != nil {
+				out.mcpFailure = err
+				keepMCPState(newLock, r.existingLock)
 			}
 		}
 		if out.rewritten, err = r.rewritten(refused); err != nil {

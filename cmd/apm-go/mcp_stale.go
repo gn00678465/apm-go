@@ -39,6 +39,9 @@ type staleMCPRemoval struct {
 // full name, so the Oracle's extra removal of the part after the last "/"
 // would only reach an entry apm-go did not write.
 func staleMCPRemovals(targets, declared []string, existingLock *lockfile.Lockfile) []staleMCPRemoval {
+	if existingLock == nil {
+		return nil
+	}
 	var active []string
 	isActive := map[string]bool{}
 	for _, t := range targets {
@@ -103,8 +106,6 @@ func stringSet(names []string) map[string]bool {
 
 // cleanStaleMCPServers removes from the MCP config files under root the
 // servers staleMCPRemovals lists, and prints a line for each server removed.
-// The lock that follows does not record them, so a failure is the install's
-// failure and the lock is not written.
 //
 // Deviation: the Oracle cleans .mcp.json only when .claude/ is a directory
 // and opencode.json only when .opencode/ is one; apm-go writes
@@ -122,9 +123,6 @@ func cleanStaleMCPServers(root string, targets, declared []string, existingLock 
 }
 
 func removeStaleMCPServers(root string, targets, declared []string, existingLock *lockfile.Lockfile, removed func(target, name string)) error {
-	if existingLock == nil {
-		return nil
-	}
 	for _, r := range staleMCPRemovals(targets, declared, existingLock) {
 		names, err := deploy.RemoveStaleMCPServers(root, r.target, r.names)
 		if err != nil {
