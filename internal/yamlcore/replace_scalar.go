@@ -24,12 +24,24 @@ import (
 // same SafeLoad can be replaced one after the other as long as no two of
 // them share a line.
 func ReplaceScalarValue(src []byte, node *yaml.Node, value string) (out []byte, ok bool) {
-	if node == nil || node.Kind != yaml.ScalarNode {
-		return nil, false
-	}
-	start, ok := nodeOffset(src, node)
+	start, width, rendered, ok := scalarEdit(src, node, value)
 	if !ok {
 		return nil, false
+	}
+	out = make([]byte, 0, len(src)-width+len(rendered))
+	out = append(out, src[:start]...)
+	out = append(out, rendered...)
+	out = append(out, src[start+width:]...)
+	return out, true
+}
+
+func scalarEdit(src []byte, node *yaml.Node, value string) (start, width int, rendered []byte, ok bool) {
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return 0, 0, nil, false
+	}
+	start, ok = nodeOffset(src, node)
+	if !ok {
+		return 0, 0, nil, false
 	}
 	lineEnd := len(src)
 	if i := bytes.IndexByte(src[start:], '\n'); i >= 0 {
@@ -37,34 +49,28 @@ func ReplaceScalarValue(src []byte, node *yaml.Node, value string) (out []byte, 
 	}
 	line := src[start:lineEnd]
 
-	var width int
 	switch node.Style {
 	case 0:
 		// A plain scalar that continues on the next line has a longer
 		// Value than its first line, so it fails this prefix test.
 		width = len(node.Value)
 		if !bytes.HasPrefix(line, []byte(node.Value)) {
-			return nil, false
+			return 0, 0, nil, false
 		}
 	case yaml.SingleQuotedStyle, yaml.DoubleQuotedStyle:
 		width = quotedWidth(line)
 	default:
-		return nil, false
+		return 0, 0, nil, false
 	}
 	if width == 0 || !onlyCommentFollows(line[width:]) {
-		return nil, false
+		return 0, 0, nil, false
 	}
 	rendered, err := yaml.Marshal(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: node.Style, Value: value})
 	rendered = bytes.TrimRight(rendered, "\n")
 	if err != nil || bytes.IndexByte(rendered, '\n') >= 0 {
-		return nil, false
+		return 0, 0, nil, false
 	}
-
-	out = make([]byte, 0, len(src)-width+len(rendered))
-	out = append(out, src[:start]...)
-	out = append(out, rendered...)
-	out = append(out, src[start+width:]...)
-	return out, true
+	return start, width, rendered, true
 }
 
 // nodeOffset turns node's 1-based line and column (counted in characters)

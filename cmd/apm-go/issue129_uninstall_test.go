@@ -275,7 +275,7 @@ func TestUninstall_LocalMarketplacePlugin(t *testing.T) {
 	if got != want {
 		t.Errorf("uninstall:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := readFileString(t, "apm.yml"), "name: repro\nversion: 1.0.0\ndependencies:\n  apm:\n    - ./dep\n"; got != want {
+	if got, want := readFileString(t, "apm.yml"), "name: repro\nversion: 1.0.0\ndependencies:\n  apm:\n  - ./dep\n"; got != want {
 		t.Errorf("apm.yml:\n%s\nwant:\n%s", got, want)
 	}
 }

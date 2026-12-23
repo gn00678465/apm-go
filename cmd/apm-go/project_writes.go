@@ -45,7 +45,7 @@ func replaceManifestFile(content []byte) error {
 	return authoring.WriteFileKeepingModeAndOwner(path, content)
 }
 
-func (o installOutcome) manifestToWrite() ([]byte, error) {
+func (o installOutcome) manifestToWrite(source []byte) ([]byte, error) {
 	if len(o.packages) == 0 {
 		return nil, nil
 	}
@@ -56,7 +56,7 @@ func (o installOutcome) manifestToWrite() ([]byte, error) {
 	if lockfile.NodesEqual(before, o.node) {
 		return nil, nil
 	}
-	content, err := yamlcore.SafeDump(o.node)
+	content, err := yamlcore.ApplyTree(source, before, o.node)
 	if err != nil {
 		return nil, fmt.Errorf("serialize apm.yml: %w", err)
 	}

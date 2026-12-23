@@ -40,9 +40,10 @@ type installRun struct {
 	// (fetchedDirsLoader); every other one is cached.
 	fetched map[string]bool
 	// diagnosed: a warning the Oracle collects as a diagnostic was printed.
-	diagnosed     bool
-	force         bool
-	virtualBranch func(dir string) string
+	diagnosed      bool
+	force          bool
+	manifestSource []byte
+	virtualBranch  func(dir string) string
 }
 
 func (r *installRun) noteDiagnostic() {
@@ -422,7 +423,7 @@ type installOutcome struct {
 func (r *installRun) finish(o installOutcome) error {
 	var manifestBytes []byte
 	if o.unfinished == nil {
-		manifestBytes, o.unfinished = o.manifestToWrite()
+		manifestBytes, o.unfinished = o.manifestToWrite(r.manifestSource)
 	}
 	lock := o.newLock
 	existingVersion := ""

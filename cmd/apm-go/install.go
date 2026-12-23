@@ -264,9 +264,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// 1. Parse apm.yml — optional in frozen mode.
 	var m *manifest.Manifest
 	var node *yamllib.Node
+	var manifestSource []byte
 	data, err := os.ReadFile("apm.yml")
 	if err == nil {
 		manifestBefore = data
+		manifestSource = data
 	}
 	if !frozen && len(packages) > 0 && os.IsNotExist(err) {
 		if data, err = createInstallManifest(targetFlag); err != nil {
@@ -1053,7 +1055,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), force: deps.force, virtualBranch: virtualBranchOf(regLoader)}, nil)
+			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
 }
 
 // printFrozenVerifiedDeps lists every dependency a successful --frozen
@@ -2618,6 +2620,9 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	var depsNode *yamllib.Node
 	for i := 0; i < len(root.Content)-1; i += 2 {
 		if root.Content[i].Value == sectionKey {
+			if root.Content[i+1].ShortTag() == "!!null" {
+				root.Content[i+1] = &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map"}
+			}
 			depsNode = root.Content[i+1]
 			break
 		}
@@ -2643,6 +2648,9 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	if depsNode.Kind == yamllib.MappingNode {
 		for i := 0; i < len(depsNode.Content)-1; i += 2 {
 			if depsNode.Content[i].Value == "apm" {
+				if depsNode.Content[i+1].ShortTag() == "!!null" {
+					depsNode.Content[i+1] = &yamllib.Node{Kind: yamllib.SequenceNode, Tag: "!!seq"}
+				}
 				apmSeq = depsNode.Content[i+1]
 				break
 			}
@@ -2706,7 +2714,6 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	// refSet holds the identities whose entry already has this call's ref.
 	refSet := make(map[string]bool)
 	appended := false
-	movedOut := false
 	for _, pkg := range packages {
 		identity := canonicalIdentityForDepString(pkg)
 
@@ -2725,7 +2732,6 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 					}
 				}
 				setEntrySkillSubset(apmSeq, idx, effectiveSubsets[identity])
-				appended = true
 				// 2026-07-30 round-5 fix: the package can ALSO be declared in
 				// the OTHER section (a pre-existing polluted apm.yml, or a
 				// prior run that appended before this cleanup existed). The
@@ -2733,15 +2739,11 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 				// cross-section relocation logic further down this loop,
 				// leaving the duplicate in the other section forever --
 				// re-running install never healed it. Clean it up here too.
-				if removeMatchingEntry(otherApmSeq, pkg, identity) != nil {
-					movedOut = true
-				}
+				removeMatchingEntry(otherApmSeq, pkg, identity)
 				continue
 			}
 		} else if existingPkgs[pkg] {
-			if removeMatchingEntry(otherApmSeq, pkg, identity) != nil {
-				movedOut = true
-			}
+			removeMatchingEntry(otherApmSeq, pkg, identity)
 			continue
 		}
 
@@ -2749,9 +2751,6 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 		// section, relocate it here instead of writing a second, duplicate
 		// entry (external Tier-2 audit finding, scenario A/B).
 		movedEntry := removeMatchingEntry(otherApmSeq, pkg, identity)
-		if movedEntry != nil {
-			movedOut = true
-		}
 
 		subset := effectiveSubsets[identity]
 		switch {
@@ -2813,14 +2812,6 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	if appended {
 		apmSeq.Style &^= yamllib.FlowStyle
 	}
-	// A relocated-out other-section sequence emptying to zero entries stays
-	// a normal `apm: []` skeleton (2026-07-30 decision) -- no special
-	// handling needed here beyond keeping its style normalized, matching
-	// apmSeq's own treatment above.
-	if movedOut && otherApmSeq != nil {
-		otherApmSeq.Style &^= yamllib.FlowStyle
-	}
-
 	return nil
 }
 
@@ -2979,7 +2970,7 @@ func setEntrySkillSubset(apmSeq *yamllib.Node, idx int, subset []string) {
 		if len(subset) == 0 {
 			return // scalar form already means "no subset"
 		}
-		apmSeq.Content[idx] = newGitSkillEntry(entry.Value, subset)
+		apmSeq.Content[idx] = scalarWithSubset(entry, subset)
 		return
 	}
 	if entry.Kind != yamllib.MappingNode {
@@ -3014,7 +3005,9 @@ func setEntrySkillSubset(apmSeq *yamllib.Node, idx int, subset []string) {
 				return
 			}
 			if key := entry.Content[0].Value; key == "git" || key == "path" {
-				apmSeq.Content[idx] = &yamllib.Node{Kind: yamllib.ScalarNode, Value: entry.Content[1].Value, Tag: "!!str"}
+				value := *entry.Content[1]
+				value.HeadComment = entry.HeadComment
+				apmSeq.Content[idx] = &value
 			}
 			return
 		}
@@ -3028,6 +3021,17 @@ func setEntrySkillSubset(apmSeq *yamllib.Node, idx int, subset []string) {
 			newSkillSeqNode(subset),
 		)
 	}
+}
+
+func scalarWithSubset(scalar *yamllib.Node, subset []string) *yamllib.Node {
+	entry := newGitSkillEntry(scalar.Value, subset)
+	value := *scalar
+	if git := entry.Content[1].Value; value.Value != git {
+		value.Value, value.Style = git, 0
+	}
+	value.HeadComment = ""
+	entry.HeadComment, entry.Content[1] = scalar.HeadComment, &value
+	return entry
 }
 
 // newGitSkillEntry builds the object-form dependencies.apm entry

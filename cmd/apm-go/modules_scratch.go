@@ -33,7 +33,7 @@ func newScratch(prefix string) (string, error) {
 }
 
 func markScratch(dir string) error {
-	return os.WriteFile(filepath.Join(dir, scratchMarker), []byte("apm-go made this directory and removes it\n"), 0o644)
+	return os.WriteFile(filepath.Join(dir, scratchMarker), []byte("This directory belongs to apm-go, which removes it\n"), 0o644)
 }
 
 func dropScratch(dir string) error {
