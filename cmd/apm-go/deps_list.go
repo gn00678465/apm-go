@@ -197,7 +197,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 	lockKeys := map[string]bool{}
 	lockVersion := map[string]string{}
 	for _, e := range lock {
-		key := e.canonicalString()
+		key := placedKey(e.canonicalString())
 		physical := key
 		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
 			key = e.ModuleDir()
@@ -219,6 +219,9 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			insecureDeps[key] = e
 		}
 		if k := e.uniqueKey(); k != "" {
+			if e.Source != "local" {
+				k = placedKey(k)
+			}
 			lockKeys[k] = true
 		}
 	}

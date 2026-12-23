@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -13,7 +14,7 @@ func manifestPlacements(scope string) []declaredPlacement {
 		return nil
 	}
 	var placements []declaredPlacement
-	for _, dep := range m.ParsedDeps {
+	for _, dep := range allDirectDeps(m) {
 		ref := *dep
 		normalizeLocalDep(&ref)
 		local := ref.LocalSourcePath != "" || ref.IsLocal
@@ -24,16 +25,23 @@ func manifestPlacements(scope string) []declaredPlacement {
 			case local && ref.LocalDeclaredPath != "":
 				key = ref.LocalDeclaredPath
 			case ref.VirtualPath != "":
-				key += "/" + ref.VirtualPath
+				key = placedKey(key + "/" + ref.VirtualPath)
 			}
 			placements = append(placements, declaredPlacement{alias, key, source})
 			continue
 		}
-		if key := manifestDeclaredKey(&ref); key != "" {
+		if key := placedKey(manifestDeclaredKey(&ref)); key != "" {
 			placements = append(placements, declaredPlacement{key, key, source})
 		}
 	}
 	return placements
+}
+
+func placedKey(key string) string {
+	if key == "" || slices.Contains(strings.Split(filepath.ToSlash(key), "/"), "..") {
+		return key
+	}
+	return filepath.ToSlash(filepath.Clean(key))
 }
 
 func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {

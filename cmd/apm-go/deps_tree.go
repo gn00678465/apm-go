@@ -190,7 +190,7 @@ func treeChildren(parentKey string, children map[string][]lockEntry) []ux.RichNo
 
 // depDisplayName is _dep_display_name (cli.py:113-140).
 func depDisplayName(d lockEntry) string {
-	key := d.uniqueKey()
+	key := placedKey(d.uniqueKey())
 	if d.Source == "local" {
 		switch {
 		case d.LocalPath != "" && !isAbsoluteLocalPath(d.LocalPath):
