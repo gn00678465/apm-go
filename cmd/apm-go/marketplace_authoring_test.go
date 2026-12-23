@@ -1082,37 +1082,6 @@ func TestMarketplaceOutdated_NoMatchingTags_DoesNotExitNonZero(t *testing.T) {
 	}
 }
 
-// TestMarketplaceOutdated_FetchFailure_DoesNotExitNonZero covers mkt-042's
-// "[x] 不影響 exit code".
-func TestMarketplaceOutdated_FetchFailure_DoesNotExitNonZero(t *testing.T) {
-	// Arrange
-	chdirTemp(t)
-	dir := t.TempDir()
-	notARepo := filepath.Join(dir, "not-a-repo")
-	if err := os.MkdirAll(notARepo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	withFixtureRemoteLister(t, notARepo)
-	apmYML := "name: demo\nversion: 1.0.0\nmarketplace:\n" +
-		"  owner:\n    name: acme\n" +
-		"  packages:\n" +
-		"    - name: tool\n      source: owner/repo\n      version: \"^1.0.0\"\n"
-	if err := os.WriteFile("apm.yml", []byte(apmYML), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Act
-	out, err := runMarketplaceCmd(t, "outdated")
-
-	// Assert
-	if err != nil {
-		t.Fatalf("marketplace outdated returned error for a fetch failure: %v (output: %s), want exit 0 (mkt-042's [x] must not affect exit code)", err, out)
-	}
-	if !strings.Contains(out, "tool") || !strings.Contains(out, ux.SymbolError) {
-		t.Errorf("output = %q, want a %s row naming the package", out, ux.SymbolError)
-	}
-}
-
 // TestMarketplaceOutdated_PinnedRefPackage_SkippedIconI covers mkt-042's
 // [i] icon end to end through the CLI.
 func TestMarketplaceOutdated_PinnedRefPackage_SkippedIconI(t *testing.T) {

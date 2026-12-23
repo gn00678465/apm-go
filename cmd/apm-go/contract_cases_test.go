@@ -214,6 +214,7 @@ var contractScenarios = map[string]contractScenario{
 	"marketplace/check/issues":           {argv: args("marketplace", "check", "--offline"), setup: authorExample, cd: "author"},
 	"marketplace/check/failure":          {argv: args("marketplace", "check")},
 	"marketplace/outdated/success":       {argv: args("marketplace", "outdated", "--offline"), setup: author, cd: "author"},
+	"added/marketplace-outdated-offline": {argv: args("marketplace", "outdated", "--offline"), setup: authorExample, cd: "author"},
 	"marketplace/outdated/failure":       {argv: args("marketplace", "outdated")},
 	"marketplace/migrate/success":        {argv: args("marketplace", "migrate"), setup: authorLegacy, cd: "legacy"},
 	"marketplace/migrate/dry":            {argv: args("marketplace", "migrate", "--dry-run"), setup: authorLegacy, cd: "legacy"},

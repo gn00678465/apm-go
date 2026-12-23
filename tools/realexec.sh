@@ -256,9 +256,9 @@ mkt_yml '    - name: tool
 step mkt-check-offline 1 "$BIN" marketplace check --offline
 must_grep mkt-check-offline "No cached refs (offline)"
 must_grep mkt-check-offline "1 entries have issues"
-step mkt-outdated-offline 0 "$BIN" marketplace outdated --offline
+step mkt-outdated-offline 1 "$BIN" marketplace outdated --offline
 must_grep mkt-outdated-offline "Offline mode: no cached refs for 'owner/repo' (package 'tool"
-must_grep mkt-outdated-offline "All packages are up to date"
+must_grep mkt-outdated-offline "1 package(s) could not be checked"
 mkdir -p pkgs/a
 mkt_yml '    - name: local-a
       source: ./pkgs/a

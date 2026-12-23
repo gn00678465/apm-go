@@ -61,9 +61,6 @@ func (gitRefLister) ListRefs(source string) ([]semver.TagInfo, error) {
 	}
 	safeURL := gitops.SanitizeGitOutput(cloneURL)
 
-	// Returned bare: `check` and `outdated` cut this text to 60 characters,
-	// as the Oracle cuts str(exc) (commands/marketplace/check.py:244-252,
-	// outdated.py:73-84).
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
 		return nil, err
 	}
@@ -78,7 +75,7 @@ func (gitRefLister) ListRefs(source string) ([]semver.TagInfo, error) {
 			return nil, fmt.Errorf("git ls-remote %s: timed out after %s", safeURL, listRefsTimeout)
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("git ls-remote %s: %s", safeURL, gitops.SanitizeGitOutput(strings.TrimSpace(string(ee.Stderr))))
+			return nil, fmt.Errorf("git ls-remote %s: %s", safeURL, gitFailureReason(string(ee.Stderr), err, ""))
 		}
 		return nil, fmt.Errorf("git ls-remote %s: %w", safeURL, err)
 	}
@@ -102,6 +99,7 @@ func (gitRefLister) ListRefs(source string) ([]semver.TagInfo, error) {
 func newListRefsCmd(ctx context.Context, cloneURL string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--", cloneURL, "HEAD", "refs/tags/*", "refs/heads/*")
 	gitops.ApplyCloneEnv(cmd, cloneURL)
+	pinGitLocale(cmd)
 	return cmd
 }
 
@@ -836,16 +834,13 @@ func checkPackage(dir string, cfg *AuthoringConfig, pkg PackageEntry, deps Check
 	if pkg.Ref == "" && pkg.Version == "" {
 		return pass
 	}
-	// Every error text below is the Oracle's own Detail cell (check.py:
-	// 183, 195, 206) unless marked apm-go-only; the cmd layer prints
-	// Err.Error() verbatim.
 	if offline {
 		return fail(false, false, errors.New("No cached refs (offline)"))
 	}
 
 	refs, err := deps.Lister.ListRefs(pkg.Source)
 	if err != nil {
-		return fail(false, false, err)
+		return fail(false, false, &RemoteError{err})
 	}
 
 	if pkg.Ref != "" {
@@ -865,7 +860,7 @@ func checkPackage(dir string, cfg *AuthoringConfig, pkg PackageEntry, deps Check
 			// for the object itself before calling it missing.
 			found, err := deps.Prober.HasCommit(pkg.Source, pkg.Ref)
 			if err != nil {
-				return fail(false, false, err)
+				return fail(false, false, &RemoteError{err})
 			}
 			if !found {
 				return fail(true, false, fmt.Errorf("Ref '%s' not found", pkg.Ref))
@@ -982,14 +977,7 @@ type OutdatedRow struct {
 	LatestOverall string // "--" when no tag matches the tag pattern at all
 	Status        string // "[+]" / "[!]" / "[*]" / "[i]" / "[x]"
 	Note          string
-	// Upgradable is this row's contribution to mkt-042's exit-1 decision.
-	// It is set only by the [+]/[!] branch *before* the later "latest
-	// overall != latest in range" check can visually override Status to
-	// "[*]" -- mirroring Python outdated.py:116-128, where that override
-	// never touches the upgradable/up_to_date counters it already
-	// incremented. Exit 1 must be driven exclusively by counting this
-	// field across every row, never by comparing Status strings (mkt-042's
-	// "exit 1 僅由 upgradable 計數驅動").
+	Err           error
 	Upgradable bool
 	// TargetVersion and TargetRef are what `marketplace package update`
 	// (apm-go-only, issue #25) writes back for an Upgradable SHA pin: the
@@ -998,6 +986,19 @@ type OutdatedRow struct {
 	// at. Both stay "" on every other row.
 	TargetVersion string
 	TargetRef     string
+}
+
+const UnreachableNote = "cannot reach the remote"
+
+type RemoteError struct{ Err error }
+
+func (e *RemoteError) Error() string { return e.Err.Error() }
+
+func (e *RemoteError) Unwrap() error { return e.Err }
+
+func (r OutdatedRow) failed(note string, err error) OutdatedRow {
+	r.Status, r.Note, r.Err = "[x]", note, err
+	return r
 }
 
 // OutdatedPackages implements mkt-042 修訂版: for every package in cfg,
@@ -1067,17 +1068,13 @@ func outdatedForPackage(cfg *AuthoringConfig, pkg PackageEntry, deps OutdatedDep
 	}
 
 	if offline {
-		// OfflineMissError's text (marketplace/errors.py:119-120), cut to
-		// 60 like every exception text outdated.py:73-84 puts in a row.
-		row.Status = "[x]"
-		row.Note = truncateRunes(fmt.Sprintf("Offline mode: no cached refs for '%s' (package '%s'). Run a build online first.", pkg.Source, pkg.Name), 60)
-		return row
+		return row.failed("No cached refs (offline)",
+			fmt.Errorf("Offline mode: no cached refs for '%s' (package '%s'). Run the command without --offline.", pkg.Source, pkg.Name))
 	}
 
 	refs, err := deps.Lister.ListRefs(pkg.Source)
 	if err != nil {
-		row.Status, row.Note = "[x]", truncateRunes(err.Error(), 60)
-		return row
+		return row.failed(UnreachableNote, &RemoteError{err})
 	}
 
 	if shaPin && version == "" {
@@ -1130,8 +1127,7 @@ func outdatedForPackage(cfg *AuthoringConfig, pkg PackageEntry, deps OutdatedDep
 	}
 	winner, ok, err := semver.MaxSatisfying(rangeTags, pkg.Version)
 	if err != nil {
-		row.Status, row.Note = "[x]", err.Error()
-		return row
+		return row.failed(err.Error(), err)
 	}
 	if ok {
 		row.LatestInRange = versionToTag[winner.Name]
@@ -1168,8 +1164,7 @@ func outdatedShaAgainstTip(row OutdatedRow, pkg PackageEntry, refs []semver.TagI
 		}
 	}
 	if tip == "" {
-		row.Status, row.Note = "[x]", "Remote advertised no HEAD"
-		return row
+		return row.failed("Remote advertised no HEAD", errors.New("Remote advertised no HEAD"))
 	}
 	row.Current = pkg.Ref[:12]
 	row.LatestOverall = tip[:12]
@@ -1180,8 +1175,11 @@ func outdatedShaAgainstTip(row OutdatedRow, pkg PackageEntry, refs []semver.TagI
 	if pkg.Subdir != "" {
 		unchanged, err := subdirUnchanged(pkg, tip, objects)
 		if err != nil {
-			row.Status, row.Note = "[x]", truncateRunes(err.Error(), 60)
-			return row
+			var remote *RemoteError
+			if errors.As(err, &remote) {
+				return row.failed(UnreachableNote, err)
+			}
+			return row.failed(err.Error(), err)
 		}
 		if unchanged {
 			row.Status, row.Note = "[+]", fmt.Sprintf("Tip moved; '%s' unchanged", pkg.Subdir)
@@ -1194,7 +1192,7 @@ func outdatedShaAgainstTip(row OutdatedRow, pkg PackageEntry, refs []semver.TagI
 }
 
 // subdirUnchanged reports whether pkg.Subdir has the same git object id at
-// the pinned commit and at tip. The error text is the row's Note. Subdir is
+// the pinned commit and at tip. Subdir is
 // validated here because LoadAuthoringConfig does not: a hand-written
 // "../x" would otherwise reach git.
 func subdirUnchanged(pkg PackageEntry, tip string, objects SubdirObjectReader) (bool, error) {
@@ -1308,15 +1306,4 @@ func versionTagCandidatesWithPattern(refs []semver.TagInfo, pattern, name string
 		}
 	}
 	return out, pattern
-}
-
-// truncateRunes mirrors Python's str[:n] on a note or error text: the
-// Oracle's outdated.py and check.py cap every exception text at 60 code
-// points before it lands in a table cell.
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
 }

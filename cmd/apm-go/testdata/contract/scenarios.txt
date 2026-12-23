@@ -252,6 +252,7 @@ added added/deps-list-dot-github-and-dot-apm
 added added/deps-list-plugin
 added added/frozen-missing-package
 added added/install-missing-package
+added added/marketplace-outdated-offline
 added added/search-fetch-failure
 added added/update-missing-package
 added added/validate-name-ref

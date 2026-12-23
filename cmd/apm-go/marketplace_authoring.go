@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -293,11 +294,11 @@ func marketplaceCheckCmd() *cobra.Command {
 				// after the loop, so every line precedes the table.
 				for _, p := range cfg.Packages {
 					if strings.HasPrefix(p.Source, "./") {
-						ux.Plain(w, "Skipping %s -- local path, no network check", p.Name)
+						ux.Info(w, "Skipping %s -- local path, no network check", p.Name)
 						continue
 					}
 					host, label := resolvingLabel(p.Source)
-					ux.Plain(w, "Resolving %s via %s: %s", p.Name, host, label)
+					ux.Progress(w, "Resolving %s via %s: %s", p.Name, host, label)
 				}
 			}
 
@@ -311,16 +312,16 @@ func marketplaceCheckCmd() *cobra.Command {
 			// one row per entry -- passing entries included -- with the
 			// Reachable/Version Found/Ref OK classification columns.
 			tableRows := make([][]string, len(results))
+			var reasons []string
 			for i, r := range results {
 				detail := "OK"
 				if r.Err != nil {
 					failed++
 					detail = r.Err.Error()
-					// check.py:220-233 renders a transport failure as
-					// exc.summary_text[:60] / str(exc)[:60]; a ref or range
-					// verdict (check.py:183, 195) is never truncated.
-					if !r.Reachable {
-						detail = truncate(detail, 60)
+					var remote *authoring.RemoteError
+					if errors.As(r.Err, &remote) {
+						reasons = append(reasons, r.Package.Name+": "+detail)
+						detail = authoring.UnreachableNote
 					}
 				}
 				tableRows[i] = []string{
@@ -330,6 +331,9 @@ func marketplaceCheckCmd() *cobra.Command {
 				}
 			}
 			ux.Table(w, []string{"STATUS", "PACKAGE", "REACHABLE", "VERSION FOUND", "REF OK", "DETAIL"}, tableRows)
+			for _, reason := range reasons {
+				ux.Error(w, "%s", reason)
+			}
 			if failed > 0 {
 				// check.py:257-259: logger.error("<N> entries have issues")
 				// then a bare sys.exit(1) -- nothing else is printed.
@@ -385,15 +389,6 @@ func checkBoolSymbol(ok bool) string {
 	return ux.SymbolError
 }
 
-// marketplaceOutdatedCmd implements mkt-042 修訂版: report every package's
-// upgrade status against real git tags (authoring.OutdatedPackages/
-// authoring.DefaultRefLister), printing one line per package with its
-// status icon, and returning a non-nil error (exit 1) only when at least
-// one row's Upgradable field is set -- never by inspecting which icon was
-// displayed, since a [*] row's exit-code contribution depends on which
-// icon it would have been before being overridden (see OutdatedRow's own
-// doc comment).
-//
 // The Current column comes from ./marketplace.json in the working directory
 // (loadCurrentMarketplaceVersions), mirroring upstream's
 // _load_current_versions (__init__.py:1139-1154, pin b75a02b1): a missing or unparsable
@@ -421,7 +416,8 @@ func marketplaceOutdatedCmd() *cobra.Command {
 			}, offline, includePrerelease, loadCurrentMarketplaceVersions())
 
 			w := cmd.OutOrStdout()
-			upgradable := 0
+			upgradable, failed := 0, 0
+			var reasons []string
 			tableRows := make([][]string, len(rows))
 			for i, r := range rows {
 				rangeSpec := r.Package.Version
@@ -434,12 +430,21 @@ func marketplaceOutdatedCmd() *cobra.Command {
 				if r.Upgradable {
 					upgradable++
 				}
+				if r.Err != nil {
+					failed++
+					if r.Err.Error() != r.Note {
+						reasons = append(reasons, r.Package.Name+": "+r.Err.Error())
+					}
+				}
 			}
 			ux.Table(w, []string{"STATUS", "NAME", "CURRENT", "RANGE", "LATEST-IN-RANGE", "LATEST", "NOTE"}, tableRows)
+			for _, reason := range reasons {
+				ux.Error(w, "%s", reason)
+			}
 
 			if upgradable > 0 {
 				ux.Info(w, "%d package(s) can be updated", upgradable)
-			} else {
+			} else if failed == 0 {
 				ux.Info(w, "All packages are up to date")
 			}
 			if verbose {
@@ -448,6 +453,10 @@ func marketplaceOutdatedCmd() *cobra.Command {
 				ux.Plain(w, "    %d upgradable entries", upgradable)
 			}
 
+			if failed > 0 {
+				ux.Error(w, "%d package(s) could not be checked", failed)
+				return withSilentExitCode(1, fmt.Errorf("%d package(s) could not be checked", failed))
+			}
 			if upgradable > 0 {
 				// outdated.py:155-156: a bare sys.exit(1) after the summary.
 				return withSilentExitCode(1, fmt.Errorf("%d package(s) can be updated", upgradable))

@@ -41,9 +41,9 @@ func TestMarketplaceCheck_Verbose_PrintsResolvingLines(t *testing.T) {
 		t.Fatalf("check -v returned error: %v (output: %s)", err, out)
 	}
 	for _, want := range []string{
-		"Resolving tool via default host: owner/repo",
-		"Skipping local-a -- local path, no network check",
-		"Resolving hosted via github.com: https://github.com/owner/hosted.git",
+		" > Resolving tool via default host: owner/repo",
+		" i Skipping local-a -- local path, no network check",
+		" > Resolving hosted via github.com: https://github.com/owner/hosted.git",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks verbose line %q:\n%s", want, out)
@@ -75,24 +75,6 @@ func TestMarketplaceCheck_Wording_MatchesOracle(t *testing.T) {
 	}
 	if got := exitCodeOf(err); got != 1 || !isSilentExit(err) {
 		t.Errorf("exit = %d silent=%v, want a silent exit 1", got, isSilentExit(err))
-	}
-}
-
-func TestMarketplaceCheck_UnreachableDetail_TruncatedTo60(t *testing.T) {
-	chdirTemp(t)
-	withFixtureRemoteLister(t, filepath.Join(t.TempDir(), "definitely-not-a-repository-with-a-long-name"))
-	writeCheckFixture(t, "    - name: tool\n      source: owner/repo\n      ref: v1.0.0\n")
-
-	out, _ := runMarketplaceCmd(t, "check")
-
-	// check.py:220-224 renders a transport failure as exc.summary_text[:60];
-	// the fixture lister's error names the long repo path, so the untruncated
-	// text can never fit in 60 characters.
-	if strings.Contains(out, "definitely-not-a-repository-with-a-long-name") {
-		t.Errorf("unreachable detail was not truncated to 60 characters:\n%s", out)
-	}
-	if !strings.Contains(out, "git ls-remote") {
-		t.Errorf("unreachable detail missing entirely:\n%s", out)
 	}
 }
 
