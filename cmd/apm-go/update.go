@@ -252,16 +252,17 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	}
 
 	insecure := updateInsecureLoader(m, regLoader)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock}
+	tags := newTagCommits(deps.tags)
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
 	newLocalCopies := absentLocalCopies(m)
 	var result *resolver.ResolutionResult
 	if pkg == "" {
-		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, loader, resolverCfg)
+		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
 	} else {
-		result, err = resolver.PlanScopedUpdate(m, oldLock, deps.tags, loader, resolverCfg, pkg, frozen)
+		result, err = resolver.PlanScopedUpdate(m, oldLock, tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
 		removeNewLocalCopies(newLocalCopies)

@@ -1,0 +1,22 @@
+basis: 主人 2026-12-23 對 UPD-1 的決定：「update 遇到 ref 是分支或沒寫 ref 的套件時，向遠端查最新 commit，不同才重抓」；PRODUCT.md「The plan of `update`」
+-- exit --
+0
+-- stdout --
+ i Targets: claude  (source: apm.yml)
+acme/remote@main
+└── 1 agent -> .claude/agents/
+
+ + Installed 1 dependency
+  - acme/remote@main (depth 1)
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/.claude/agents/a.md 491888c7f61fb255
+work/p/.gitignore 17ee12b053fc529e
+work/p/acme/remote/.apm/agents/a.agent.md 491888c7f61fb255
+work/p/acme/remote/apm.yml ddbb17a31818c562
+work/p/apm.lock.yaml eb071fcce0022123
+work/p/apm.yml 5e133b5bdd630b8c
+work/p/apm_modules/acme/remote/.apm/agents/a.agent.md 491888c7f61fb255
+work/p/apm_modules/acme/remote/apm.yml ddbb17a31818c562
