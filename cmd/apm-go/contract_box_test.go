@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -158,7 +156,7 @@ func (b *contractBox) env(r contractRun) []string {
 		"GIT_CEILING_DIRECTORIES=" + b.root,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
-		contractChildEnv + "=1",
+		childProcessEnv + "=" + childContract,
 		"GORACE=log_path='" + filepath.Join(b.ctl, "race") + "' exitcode=0",
 		contractNetworkEnv + "=" + filepath.Join(b.ctl, "network"),
 		contractStandinEnv + "=" + r.standin,
@@ -179,19 +177,13 @@ func (b *contractBox) dir(r contractRun) string {
 func (b *contractBox) pipe(r contractRun) contractResult {
 	b.t.Helper()
 	events := filepath.Join(b.ctl, "events")
-	cmd := exec.Command(b.exe, r.argv...)
-	cmd.Dir = b.dir(r)
-	cmd.Env = append(b.env(r), "NO_COLOR=1", "TERM=dumb", contractEventsEnv+"="+events)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
+	res, err := runTestExe(b.exe, b.dir(r), append(b.env(r), "NO_COLOR=1", "TERM=dumb", contractEventsEnv+"="+events), r.argv...)
+	if err != nil {
 		b.t.Fatal(err)
 	}
 	b.checkRaces()
 	return contractResult{
-		exit: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String(),
+		exit: res.code, stdout: res.stdout, stderr: res.stderr,
 		events: b.takeEvents(events),
 	}
 }

@@ -23,9 +23,8 @@ var contractSections = []string{"exit", "stdout", "stderr", "tree", "terminal-ex
 
 type contractRecord struct {
 	basis        []string
-	known        []string
+	known        *knownIssue
 	undecided    string
-	issue        string
 	breaks       []string
 	warningsOnly bool
 	exit2        string
@@ -78,11 +77,21 @@ func (r *contractRecord) header(line string) error {
 	case "basis":
 		r.basis = append(r.basis, value)
 	case "known":
-		r.known = strings.Fields(value)
+		if value == "" {
+			return errors.New("known needs an id")
+		}
+		r.known = &knownIssue{id: strings.Join(strings.Fields(value), " and ")}
 	case "undecided":
 		r.undecided = value
 	case "issue":
-		r.issue = value
+		if r.known == nil {
+			return errors.New("issue needs a known line above it")
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return err
+		}
+		r.known.issue = n
 	case "breaks":
 		r.breaks = strings.Fields(value)
 	case "warnings-only":
@@ -99,7 +108,7 @@ func (r *contractRecord) header(line string) error {
 
 func (r *contractRecord) check() error {
 	switch {
-	case len(r.known) > 0 && r.undecided != "":
+	case r.known != nil && r.undecided != "":
 		return errors.New("known and undecided exclude each other")
 	case r.undecided != "" && len(r.want) > 0:
 		return errors.New("an undecided scenario has no want")
@@ -107,11 +116,11 @@ func (r *contractRecord) check() error {
 		return errors.New("an undecided scenario needs got")
 	case r.undecided == "" && len(r.basis) == 0:
 		return errors.New("want needs a basis")
-	case len(r.known) > 0 && len(r.got) == 0:
+	case r.known != nil && len(r.got) == 0:
 		return errors.New("known needs got")
-	case len(r.known) == 0 && r.undecided == "" && len(r.got) > 0:
+	case r.known == nil && r.undecided == "" && len(r.got) > 0:
 		return errors.New("got needs known or undecided")
-	case len(r.known) == 0 && r.undecided == "" && len(r.breaks) > 0:
+	case r.known == nil && r.undecided == "" && len(r.breaks) > 0:
 		return errors.New("only a known or undecided scenario may break a rule")
 	}
 	for section, got := range r.got {
@@ -128,31 +137,16 @@ func (r *contractRecord) current() map[string]string {
 	return out
 }
 
-func (r *contractRecord) label() string {
-	label := strings.Join(r.known, "、")
-	if r.issue != "" {
-		label += "（issue #" + r.issue + "）"
-	}
-	return label
-}
-
 func (r *contractRecord) verdict(actual map[string]string) error {
-	switch {
-	case r.undecided != "":
-		if diff := diffSections(r.got, actual); diff != "" {
+	diff := diffSections(r.current(), actual)
+	if r.undecided != "" {
+		if diff != "" {
 			return fmt.Errorf("%s 還沒有判定，輸出卻變了；先判定該有的輸出，再改這個情境\n%s", r.undecided, diff)
 		}
-	case len(r.known) > 0:
-		if diffSections(r.want, actual) == "" {
-			return fmt.Errorf("%s 看來已修好，請移除 known 標記", r.label())
-		}
-		if diff := diffSections(r.current(), actual); diff != "" {
-			return fmt.Errorf("%s 的輸出既不是 got 也不是 want，行為又變了\n%s", r.label(), diff)
-		}
-	default:
-		if diff := diffSections(r.want, actual); diff != "" {
-			return errors.New("輸出和 want 不同\n" + diff)
-		}
+		return nil
+	}
+	if v := r.known.verdict(diffSections(r.want, actual) == "", diff == "", "輸出和情境檔不同\n"+diff); v != "" {
+		return errors.New(v)
 	}
 	return nil
 }

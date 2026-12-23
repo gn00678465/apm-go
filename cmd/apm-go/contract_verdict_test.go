@@ -22,11 +22,11 @@ func TestContractVerdict(t *testing.T) {
 		want         string
 	}{
 		{"want matches", plain, good, ""},
-		{"another line", plain, bad, "輸出和 want 不同"},
-		{"another stream", plain, moved, "輸出和 want 不同"},
+		{"another line", plain, bad, "輸出和情境檔不同"},
+		{"another stream", plain, moved, "輸出和情境檔不同"},
 		{"known still there", known, bad, ""},
-		{"known is fixed", known, good, "P01（issue #217） 看來已修好，請移除 known 標記"},
-		{"known changed", known, other, "既不是 got 也不是 want"},
+		{"known is fixed", known, good, "P01 (issue #217) looks fixed; remove the known marker"},
+		{"known changed", known, other, "neither the wanted output nor the one recorded for P01 (issue #217)"},
 		{"undecided still there", undecided, good, ""},
 		{"undecided changed", undecided, bad, "還沒有判定，輸出卻變了"},
 	} {
@@ -46,6 +46,8 @@ func TestContractVerdict(t *testing.T) {
 func TestContractRecordRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, record, want string }{
 		{"want without a basis", "-- exit --\n0\n", "want needs a basis"},
+		{"known without an id", "basis: b\nknown: \n", "known needs an id"},
+		{"issue without known", "basis: b\nissue: 217\n", "issue needs a known line"},
 		{"known without got", "basis: b\nknown: P01\n-- exit --\n0\n", "known needs got"},
 		{"got without known", "basis: b\n-- exit --\n0\n-- got-exit --\n1\n", "got needs known or undecided"},
 		{"undecided with want", "undecided: q\n-- exit --\n0\n-- got-exit --\n0\n", "no want"},

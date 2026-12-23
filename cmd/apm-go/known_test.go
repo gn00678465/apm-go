@@ -11,6 +11,20 @@ type knownIssue struct {
 	got   string
 }
 
+func (k *knownIssue) verdict(isWanted, isRecorded bool, detail string) string {
+	switch {
+	case k == nil && isWanted:
+		return ""
+	case k == nil:
+		return detail
+	case isWanted:
+		return fmt.Sprintf("%s looks fixed; remove the known marker", k)
+	case isRecorded:
+		return ""
+	}
+	return fmt.Sprintf("neither the wanted output nor the one recorded for %s\n%s", k, detail)
+}
+
 func (k knownIssue) String() string {
 	if k.issue == 0 {
 		return k.id
@@ -19,19 +33,14 @@ func (k knownIssue) String() string {
 }
 
 func knownVerdict(got, want string, known *knownIssue) string {
-	switch {
-	case known == nil && got == want:
-		return ""
-	case known == nil:
-		return fmt.Sprintf("got:\n%s\nwant:\n%s", got, want)
-	case known.got == want:
-		return fmt.Sprintf("the known value of %s is the wanted one; remove the known marker", known)
-	case got == known.got:
-		return ""
-	case got == want:
-		return fmt.Sprintf("%s looks fixed; remove the known marker", known)
+	detail := fmt.Sprintf("got:\n%s\nwant:\n%s", got, want)
+	if known == nil {
+		return known.verdict(got == want, false, detail)
 	}
-	return fmt.Sprintf("got:\n%s\nwant:\n%s\nor, until %s is fixed:\n%s", got, want, known, known.got)
+	if known.got == want {
+		return fmt.Sprintf("the known value of %s is the wanted one; remove the known marker", known)
+	}
+	return known.verdict(got == want, got == known.got, detail+"\nor, until it is fixed:\n"+known.got)
 }
 
 func checkKnown(t *testing.T, what, got, want string, known *knownIssue) {

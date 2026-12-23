@@ -48,8 +48,8 @@ func setTestHome(t *testing.T, home string) {
 // and update_test already do, and t.Setenv overrides this per-test and
 // restores afterwards.
 func TestMain(m *testing.M) {
-	if isContractChild() {
-		runContractChild()
+	if isChildProcess() {
+		runAsAPM()
 	}
 	for _, key := range ciDetectionEnv {
 		os.Unsetenv(key)

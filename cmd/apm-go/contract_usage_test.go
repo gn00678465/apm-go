@@ -103,36 +103,32 @@ func (r contractResult) got(help string) string {
 	return fmt.Sprintf("%d\t%q\t%q", r.exit, short(r.stdout), short(r.stderr))
 }
 
-func readKnownUsage(t *testing.T) map[string][2]string {
+func readKnownUsage(t *testing.T) map[string]*knownIssue {
 	t.Helper()
 	f, err := os.Open(filepath.Join(contractDir, "usage-known.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	out := map[string][2]string{}
+	out := map[string]*knownIssue{}
 	for sc := bufio.NewScanner(f); sc.Scan(); {
 		name, rest, _ := strings.Cut(sc.Text(), "\t")
 		id, got, ok := strings.Cut(rest, "\t")
 		if !ok {
 			t.Fatalf("usage-known.tsv: %q", sc.Text())
 		}
-		out[name] = [2]string{id, got}
+		out[name] = &knownIssue{id: id, got: got}
 	}
 	return out
 }
 
-func (u usageCase) verdict(r contractResult, known [2]string, isKnown bool, got string) error {
+func (u usageCase) verdict(r contractResult, known *knownIssue, got string) string {
+	detail := ""
 	err := u.matches(r)
-	switch {
-	case !isKnown:
-		return err
-	case err == nil:
-		return fmt.Errorf("%s 看來已修好，請從 usage-known.tsv 移除這一行", known[0])
-	case got != known[1]:
-		return fmt.Errorf("%s 的輸出既不是記下的 got 也不符合規則，行為又變了\n- %s\n+ %s\n%w", known[0], known[1], got, err)
+	if err != nil {
+		detail = fmt.Sprintf("%v\ngot: %s", err, got)
 	}
-	return nil
+	return known.verdict(err == nil, known != nil && got == known.got, detail)
 }
 
 func TestContractUsageErrors(t *testing.T) {
@@ -161,9 +157,8 @@ func TestContractUsageErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			k, isKnown := known[name]
-			if err := u.verdict(r, k, isKnown, got); err != nil {
-				t.Error(err)
+			if v := u.verdict(r, known[name], got); v != "" {
+				t.Errorf("%s (usage-known.tsv)", v)
 			}
 			if after := b.tree(); after != before {
 				t.Errorf("a usage error changed files\n%s", diffLines(before, after))

@@ -14,24 +14,29 @@ import (
 
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/resolver"
-	"github.com/apm-go/apm/internal/ux"
 )
 
-const childProcessEnv = "APM_GO_TEST_CHILD"
+const (
+	childProcessEnv   = "APM_GO_TEST_CHILD"
+	childLocalRemotes = "local-remotes"
+	childContract     = "contract"
+)
 
-func init() {
-	if os.Getenv(childProcessEnv) == "" {
-		return
-	}
+func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
+
+func runAsAPM() {
 	gitops.SetConfigProbeForTest(gitops.EmptyGitConfigProbe)
-	newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
-		return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
+	switch mode := os.Getenv(childProcessEnv); mode {
+	case childLocalRemotes:
+		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
+			return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
+		}
+	case childContract:
+		setUpContractChild()
+	default:
+		panic(childProcessEnv + "=" + mode)
 	}
-	ux.Init()
-	cmd, err := executeRoot(buildRootCmd(), os.Args[1:])
-	if err != nil {
-		os.Exit(renderRootError(cmd, err))
-	}
+	main()
 	os.Exit(0)
 }
 
@@ -63,12 +68,15 @@ func runChild(dir, home string, env []string, args ...string) (childResult, erro
 	if err != nil {
 		return childResult{}, err
 	}
+	return runTestExe(exe, dir, append(isolatedEnv(home, env...), childProcessEnv+"="+childLocalRemotes), args...)
+}
+
+func runTestExe(exe, dir string, env []string, args ...string) (childResult, error) {
 	cmd := exec.Command(exe, args...)
-	cmd.Dir = dir
-	cmd.Env = append(isolatedEnv(home, env...), childProcessEnv+"=1")
+	cmd.Dir, cmd.Env = dir, env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
+	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return childResult{}, err

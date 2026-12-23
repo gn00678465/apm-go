@@ -12,14 +12,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
 )
 
 const (
-	contractChildEnv   = "APM_CONTRACT_CHILD"
 	contractEventsEnv  = "APM_CONTRACT_EVENTS"
 	contractNetworkEnv = "APM_CONTRACT_NETWORK"
 	contractStandinEnv = "APM_CONTRACT_STANDIN"
@@ -31,10 +29,7 @@ const (
 	standinSelfUpdate = "self-update"
 )
 
-func isContractChild() bool { return os.Getenv(contractChildEnv) != "" }
-
-func runContractChild() {
-	gitops.SetConfigProbeForTest(gitops.EmptyGitConfigProbe)
+func setUpContractChild() {
 	http.DefaultTransport = contractTransport{refused: os.Getenv(contractNetworkEnv)}
 	if path := os.Getenv(contractEventsEnv); path != "" {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -54,10 +49,7 @@ func runContractChild() {
 		selfupdate.SetReleasesForTest("https://api.github.com", os.Getenv(contractBinaryEnv))
 	case standinDoctor:
 		runContractDoctor()
-		return
 	}
-	main()
-	os.Exit(0)
 }
 
 func runContractDoctor() {
