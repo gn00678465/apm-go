@@ -276,3 +276,18 @@ func TestUninstall_SharedLocalSlot_ActivationFailureRollsBack(t *testing.T) {
 		t.Errorf("files changed:\nbefore %v\nafter  %v", before, after)
 	}
 }
+
+func TestUninstall_FailedRefreshLeavesNoModulesDirectory(t *testing.T) {
+	t.Parallel()
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml":       "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./a/dep\n    - ./b/dep\n",
+		"a/dep/apm.yml": "name: dep\nversion: 1.0.0\n",
+		"b/dep/x.txt":   "no package\n",
+		"apm.lock.yaml": "lockfile_version: '1'\ndependencies:\n  - repo_url: _local/dep\n    source: local\n    local_path: ./a/dep\n  - repo_url: _local/dep\n    source: local\n    local_path: ./b/dep\n",
+	})
+	before := p.state()
+	if res := p.run("uninstall", "./a/dep"); res.code != 1 {
+		t.Fatalf("exit = %d, want 1\n%s", res.code, res.text())
+	}
+	p.sameState("the refused uninstall", before)
+}

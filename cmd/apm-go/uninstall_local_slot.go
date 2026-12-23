@@ -78,6 +78,7 @@ type localRefreshes struct {
 	cleanup   []string
 	activated []string
 	backups   map[string]string
+	newRoot   bool
 }
 
 // stageLocalRefreshes copies the one declaration that stays in each shared
@@ -86,7 +87,8 @@ type localRefreshes struct {
 // declaration would still share, a copy that fails, or a copy that is no
 // package ends the uninstall with nothing changed.
 func stageLocalRefreshes(plan *uninstallPlan) (*localRefreshes, error) {
-	r := &localRefreshes{staged: map[string]string{}, backups: map[string]string{}}
+	_, statErr := os.Lstat("apm_modules")
+	r := &localRefreshes{staged: map[string]string{}, backups: map[string]string{}, newRoot: os.IsNotExist(statErr)}
 	for _, dir := range sortedStringSet(stringKeys(plan.refresh)) {
 		survivors := plan.refresh[dir]
 		label := plan.refreshLabel(dir)
@@ -234,7 +236,6 @@ func (r *localRefreshes) commit() {
 	r.discard()
 }
 
-// discard removes the staging directories.
 func (r *localRefreshes) discard() {
 	if r == nil {
 		return
@@ -243,6 +244,9 @@ func (r *localRefreshes) discard() {
 		_ = os.RemoveAll(root)
 	}
 	r.cleanup = nil
+	if r.newRoot {
+		_ = os.Remove("apm_modules")
+	}
 }
 
 // refreshedKeys returns the lock keys of the declarations whose directory the
