@@ -197,11 +197,7 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 			return os.Remove(filepath.Join(project, "pkg", "apm.yml"))
 		},
 	}
-	commands := map[string][]string{"install": {"install"}, "update": {"update"}, "frozen install": {"install", "--frozen"}}
-	leftover := map[string]*knownIssue{
-		"update":         {id: "P04", issue: 222, got: "exit 1, _local: ok old"},
-		"frozen install": {id: "P04", issue: 222, got: "exit 1, _local: ok old"},
-	}
+	commands := map[string][]string{"install": {"install"}, "update": {"update"}, "update dry run": {"update", "--dry-run"}, "frozen install": {"install", "--frozen"}}
 	for failure, breakPackage := range failures {
 		for command, args := range commands {
 			t.Run(command+"/"+failure, func(t *testing.T) {
@@ -231,7 +227,7 @@ func TestInvariant_FailedRunLeavesNoNewLocalCopy(t *testing.T) {
 				}
 				res := mustRunChild(t, project, home, nil, args...)
 				got := fmt.Sprintf("exit %d, _local: %s", res.code, localCopies(project))
-				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1, _local: old", leftover[command])
+				checkKnown(t, "INV-3: "+command+" when "+failure, got, "exit 1, _local: old", nil)
 			})
 		}
 	}
@@ -280,6 +276,15 @@ func depsListPackages(t *testing.T, project string) string {
 	return strings.Join(names, " ")
 }
 
+func depsTreePackages(project string) string {
+	var names []string
+	for _, n := range buildDepsTree(project).Children {
+		names = append(names, n.Label)
+	}
+	slices.Sort(names)
+	return strings.Join(names, " ")
+}
+
 func TestInvariant_DepsListNamesEveryDeclaredPackage(t *testing.T) {
 	names := []string{".apm", ".github", ".x", "x"}
 	for mask := 1; mask < 1<<len(names); mask++ {
@@ -311,11 +316,10 @@ func TestInvariant_DepsListNamesEveryDeclaredPackage(t *testing.T) {
 				if declaredBy == "apm.lock.yaml" {
 					writeTestFile(t, filepath.Join(project, "apm.lock.yaml"), lockText)
 				}
-				var known *knownIssue
-				if slices.Contains(declared, "acme/.apm") {
-					known = &knownIssue{id: "P05 and P06", issue: 223, got: ""}
+				checkKnown(t, "INV-5: deps list", depsListPackages(t, project), strings.Join(declared, " "), nil)
+				if declaredBy == "apm.yml" && tc.content == "apm.yml" {
+					checkKnown(t, "INV-5: deps tree", depsTreePackages(project), strings.ReplaceAll(strings.Join(declared, "@1.0.0 ")+"@1.0.0", "acme/", ""), nil)
 				}
-				checkKnown(t, "INV-5: deps list", depsListPackages(t, project), strings.Join(declared, " "), known)
 			})
 		}
 	}
@@ -333,6 +337,54 @@ func TestInvariant_DepsListLeavesOutWhatIsNoPackage(t *testing.T) {
 	}
 	if got := depsListPackages(t, project); got != "acme/x" {
 		t.Errorf("INV-5: deps list names %q, want acme/x alone: a package with no version and one inside another package are not listed", got)
+	}
+}
+
+func TestInvariant_DepsJudgesNestingByPackagesAlone(t *testing.T) {
+	valid := func(name string) string { return "name: " + name + "\nversion: 1.0.0\n" }
+	for _, tc := range []struct {
+		name, declared, list, tree string
+		modules                    map[string]string
+	}{
+		{name: "a repository named apm.yml", declared: "    - acme/apm.yml\n    - acme/foo\n",
+			modules: map[string]string{"acme/apm.yml/apm.yml": valid("yml"), "acme/foo/apm.yml": valid("foo")},
+			list:    "acme/apm.yml acme/foo", tree: "foo@1.0.0 yml@1.0.0"},
+		{name: "an undeclared repository named .apm", declared: "    - acme/foo\n",
+			modules: map[string]string{"acme/.apm/apm.yml": valid("dot"), "acme/foo/apm.yml": valid("foo")},
+			list:    "acme/foo", tree: "foo@1.0.0"},
+		{name: "an orphan beside a declared .apm", declared: "    - acme/.apm\n",
+			modules: map[string]string{"acme/.apm/apm.yml": valid("dot"), "acme/bar/apm.yml": valid("bar")},
+			list:    `acme/.apm acme/bar orphans ["acme/bar"]`, tree: "bar@1.0.0 dot@1.0.0"},
+		{name: "a directory of a repository named .apm", declared: "    - acme/.apm/pkg\n    - acme/foo\n",
+			modules: map[string]string{"acme/.apm/pkg/apm.yml": valid("pkg"), "acme/foo/apm.yml": valid("foo")},
+			list:    "acme/.apm/pkg acme/foo", tree: "foo@1.0.0 pkg@1.0.0"},
+		{name: "a local package named .apm", declared: "    - ./src/.apm\n    - ./src/foo\n",
+			modules: map[string]string{"_local/.apm/apm.yml": valid("dot"), "_local/foo/apm.yml": valid("foo")},
+			list:    "_local/.apm _local/foo", tree: "dot@1.0.0 foo@1.0.0"},
+		{name: "an alias", declared: "    - git: acme/real\n      alias: .apm\n    - acme/foo\n",
+			modules: map[string]string{".apm/apm.yml": valid("dot"), "acme/foo/apm.yml": valid("foo")},
+			list:    "acme/foo acme/real", tree: "dot@1.0.0 foo@1.0.0"},
+		{name: "packages inside a declared package", declared: "    - acme/.apm\n    - acme/foo\n    - acme/foo/sub\n",
+			modules: map[string]string{"acme/.apm/apm.yml": valid("dot"), "acme/.apm/examples/demo/apm.yml": valid("demo"),
+				"acme/foo/apm.yml": valid("foo"), "acme/foo/.apm/skills/s/SKILL.md": "s", "acme/foo/examples/demo/apm.yml": valid("demo"), "acme/foo/sub/apm.yml": valid("sub")},
+			list: "acme/.apm acme/foo", tree: "dot@1.0.0 foo@1.0.0"},
+		{name: "a declared package with no version", declared: "    - acme/.apm\n    - acme/foo\n",
+			modules: map[string]string{"acme/.apm/apm.yml": "name: dot\n", "acme/foo/apm.yml": valid("foo")},
+			list:    "acme/foo", tree: "dot@unknown foo@1.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := t.TempDir()
+			writeTestFile(t, filepath.Join(project, "apm.yml"), "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n"+tc.declared)
+			for rel, content := range tc.modules {
+				writeTestFile(t, filepath.Join(project, "apm_modules", filepath.FromSlash(rel)), content)
+			}
+			if got := depsListPackages(t, project); got != tc.list {
+				t.Errorf("INV-5: deps list names %q, want %q", got, tc.list)
+			}
+			if got := depsTreePackages(project); got != tc.tree {
+				t.Errorf("INV-5: deps tree names %q, want %q", got, tc.tree)
+			}
+		})
 	}
 }
 

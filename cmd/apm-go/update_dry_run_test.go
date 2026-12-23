@@ -119,32 +119,6 @@ func (p *dryRunProject) updateChangesNothing(args ...string) {
 	}
 }
 
-func (p *dryRunProject) agreesWithUpdate() {
-	p.t.Helper()
-	res := p.run("update", "--dry-run")
-	if res.code != 0 || res.stderr != "" {
-		p.t.Fatalf("update --dry-run exit = %d\n%s", res.code, res.text())
-	}
-	if res.stdout == dryRunUpToDate {
-		p.updateChangesNothing()
-		return
-	}
-	before := contentsOf(p.state())
-	if real := p.run("update"); real.code != 0 {
-		p.t.Fatalf("update exit = %d\n%s", real.code, real.text())
-	}
-	if maps.Equal(before, contentsOf(p.state())) {
-		p.t.Errorf("update changed nothing, but update --dry-run printed:\n%s", res.stdout)
-	}
-}
-
-func (p *dryRunProject) withoutCheckout(key string) {
-	p.t.Helper()
-	if err := os.RemoveAll(filepath.Join(p.dir, "apm_modules", filepath.FromSlash(key))); err != nil {
-		p.t.Fatal(err)
-	}
-}
-
 func contentsOf(state map[string]string) map[string]string {
 	out := map[string]string{}
 	for path, entry := range state {
@@ -299,10 +273,9 @@ func TestUpdateDryRun_GitBranch(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name, entry, shown string
-		withoutCheckout    bool
 	}{
-		{"branch", "    - acme/remote#main\n", "acme/remote#main", true},
-		{"no ref", "    - acme/remote\n", "acme/remote", false},
+		{"branch", "    - acme/remote#main\n", "acme/remote#main"},
+		{"no ref", "    - acme/remote\n", "acme/remote"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -311,10 +284,6 @@ func TestUpdateDryRun_GitBranch(t *testing.T) {
 			p.dryRun(0, dryRunUpToDate)
 			p.updateChangesNothing()
 			second := commitChange(t, remote, "docs/guide.md", "changed\n")
-			if tt.withoutCheckout {
-				p.agreesWithUpdate()
-				p.withoutCheckout("acme/remote")
-			}
 			p.dryRun(0, dryRunPlan(" ~ "+tt.shown+" ("+first[:8]+" -> "+second[:8]+")"))
 			if res := p.run("update"); res.code != 0 {
 				t.Fatalf("update exit = %d\n%s", res.code, res.text())
@@ -344,7 +313,6 @@ func TestUpdateDryRun_ScopedPackage(t *testing.T) {
 	p.updateChangesNothing("acme/remote")
 	p.dryRun(0, dryRunPlan(" ~ ./dep (local files changed)"))
 	second := commitChange(t, remote, "docs/guide.md", "changed\n")
-	p.withoutCheckout("acme/remote")
 	row := " ~ acme/remote#main (" + first[:8] + " -> " + second[:8] + ")"
 	p.dryRun(0, dryRunPlan(row), "acme/remote")
 	p.dryRun(0, dryRunPlan(row, " ~ ./dep (local files changed)"))

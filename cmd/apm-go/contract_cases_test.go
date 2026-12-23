@@ -283,6 +283,7 @@ var contractScenarios = map[string]contractScenario{
 	}), cd: "p"},
 	"added/deps-list-dot-apm":                {argv: args("deps", "list"), setup: modules("    - acme/.apm\n    - acme/foo\n", map[string]string{"acme/.apm/apm.yml": manifestOf("dotapm"), "acme/foo/apm.yml": manifestOf("foo")}), cd: "p"},
 	"added/deps-list-dot-github-and-dot-apm": {argv: args("deps", "list"), setup: modules("    - acme/.github\n    - acme/.apm\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub"), "acme/.apm/apm.yml": manifestOf("dotapm")}), cd: "p"},
+	"added/deps-tree-dot-apm":                {argv: args("deps", "tree"), setup: modules("    - acme/.github\n    - acme/.apm\n    - acme/foo\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub"), "acme/.apm/apm.yml": manifestOf("dotapm"), "acme/foo/apm.yml": manifestOf("foo")}), cd: "p"},
 	"added/deps-list-dot-github":             {argv: args("deps", "list"), setup: modules("    - acme/.github\n", map[string]string{"acme/.github/apm.yml": manifestOf("dotgithub")}), cd: "p"},
 	"added/search-fetch-failure":             {argv: args("search", "demo@mk", "-v"), setup: goneMarketplace},
 	"added/bundle-integrity-failure":         {argv: args("install", "../b"), setup: brokenBundle, cd: "p"},
@@ -296,5 +297,7 @@ var contractScenarios = map[string]contractScenario{
 	"added/global-list-json-usage":           {argv: args("global", "list", "--bogus", "--json")},
 	"added/normalize-stdout-flag":            {argv: args("normalize", "a.yml", "--stdout"), setup: file("a.yml", "a: 1\n")},
 	"added/init-target-usage":                {argv: args("init", "x", "--yes", "--target", "nope")},
+	"added/update-branch-moved":              {argv: args("update"), setup: movedBranch, cd: "p"},
+	"added/update-branch-moved-dry-run":      {argv: args("update", "--dry-run"), setup: movedBranch, cd: "p"},
 	"added/update-many-harnesses":            {argv: args("update"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"), file("p/.apm/agents/a.agent.md", "a\n"), file("p/CLAUDE.md", "c\n"), file("p/.codex/x", "x\n")), cd: "p"},
 }

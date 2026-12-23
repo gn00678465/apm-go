@@ -17,10 +17,7 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-const (
-	oldLocksDir      = "testdata/oldlocks"
-	oldLockHookBytes = "{\n  \"hooks\": {}\n}\n"
-)
+const oldLocksDir = "testdata/oldlocks"
 
 var oldLockProducers = []string{
 	"apm-go-v0.3.0", "apm-go-v0.4.0", "apm-go-v0.4.1", "apm-go-v0.4.2", "apm-go-v0.4.3", "apm-go-v0.4.4", "oracle-0.33.0",
@@ -52,12 +49,14 @@ var oldLockFrozenOnCleanClone = map[string]string{
 	"apm-go-v0.3.0": "content-integrity violation: .mcp.json expected sha256:6cb265ae08c667e196180a9b0a59884c42aae7deeef6941a92010d4569936d95, observed <missing>",
 	"apm-go-v0.4.0": "content-integrity violation: .claude/commands/ship.md expected <not in lockfile>",
 	"apm-go-v0.4.1": "content-integrity violation: .github/hooks/tools-notify.json expected <not in lockfile>",
+	"apm-go-v0.4.2": "content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc",
+	"apm-go-v0.4.3": "content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc",
+	"apm-go-v0.4.4": "content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc",
 }
 
 var (
 	movedLegacyLocal = knownIssue{id: "H2B-1", got: "left behind: .agents/skills/greet/SKILL.md\nleft behind: .claude/agents/host.md\nleft behind: .claude/skills/greet/SKILL.md\nleft behind: .github/agents/host.agent.md\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
 	clonedLegacy     = knownIssue{id: "H2B-1", got: "\nlock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools"}
-	oracleHookLock   = knownIssue{id: "H2B-2", got: "exit 1: content-integrity violation: .github/hooks/tools-notify.json"}
 )
 
 type oldLockState struct {
@@ -107,7 +106,6 @@ func loadOldLockFixture(t *testing.T) oldLockFixture {
 			fx.contents[f] = strings.ReplaceAll(content, "\r\n", "\n")
 		}
 	}
-	fx.contents[".github/hooks/tools-notify.json"] = oldLockHookBytes
 	return fx
 }
 
@@ -561,15 +559,6 @@ func (r *oldLockRun) checkFrozen(t *testing.T, fx oldLockFixture) {
 			if r.result.code != 1 || !strings.Contains(r.result.stdout, refusal) {
 				t.Errorf("exit %d, want 1 with %q\n%s", r.result.code, refusal, r.result.text())
 			}
-			return
-		}
-		if r.producer == "oracle-0.33.0" {
-			got := fmt.Sprintf("exit %d", r.result.code)
-			if _, reason, refused := strings.Cut(r.result.stdout, " x frozen install: "); refused {
-				reason, _, _ = strings.Cut(reason, " expected ")
-				got += ": " + reason
-			}
-			checkKnown(t, "a frozen install of an Oracle lock on a clean clone", got, "exit 0", &oracleHookLock)
 			return
 		}
 	}

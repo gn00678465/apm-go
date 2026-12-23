@@ -3487,15 +3487,23 @@ func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) boo
 }
 
 type remoteChangeLoader struct {
-	next resolver.PackageLoader
-	lock *lockfile.Lockfile
-	pin  func(dir string, pin gitops.Pin)
+	next  resolver.PackageLoader
+	lock  *lockfile.Lockfile
+	scope *updateScope
+	tags  *tagCommits
+	pin   func(dir string, pin gitops.Pin)
 }
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if l.pin != nil && l.lock != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" {
-		if locked := l.lock.FindByKey(deploy.DepRefKey(ref)); locked != nil && !resolver.SameRemote(ref, locked) {
+	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
+		var locked *lockfile.LockedDep
+		if l.lock != nil {
+			locked = l.lock.FindByKey(deploy.DepRefKey(ref))
+		}
+		if locked != nil && !resolver.SameRemote(ref, locked) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
+		} else if ref.VirtualPath == "" {
+			l.pin(deploy.DepRefDir(ref), updatePin(ref, resolvedRef, locked, l.scope, l.tags))
 		}
 	}
 	return l.next.LoadPackage(ref, resolvedRef)

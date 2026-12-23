@@ -241,6 +241,9 @@ func parseLockedDep(node *yaml.Node, idx int) (*LockedDep, error) {
 			d.RegistryPrefix = val.Value
 		case "virtual_path":
 			if err := validatePathComponent("dependency virtual_path", val.Value); err != nil {
+				if rel := strings.TrimLeft(val.Value, `/\`); rel != val.Value && validatePathComponent("dependency virtual_path", rel) == nil {
+					return nil, fmt.Errorf("%w. An earlier apm-go wrote it for a 'path:' with a leading separator: change it to %q, or delete apm.lock.yaml, then run 'apm-go install'", err, rel)
+				}
 				return nil, err
 			}
 			d.VirtualPath = val.Value

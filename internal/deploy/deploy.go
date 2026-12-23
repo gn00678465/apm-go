@@ -692,6 +692,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					Text: "Rejected command filename: " + nameErr.Error()})
 				continue
 			}
+			var hookErr *copilotHookError
+			if errors.As(err, &hookErr) {
+				result.CommandNotes = append(result.CommandNotes, CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey],
+					Text: fmt.Sprintf("Skipped copilot hook %s: %v.", filepath.Base(p.origin()), hookErr), phase: phaseHooks})
+				continue
+			}
 			// The Oracle skips such an agent, command or prompt with a
 			// warning, and the user's symlink stays
 			// (integration/agent_integrator.py:204, command_integrator.py:569,

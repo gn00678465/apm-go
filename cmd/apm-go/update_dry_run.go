@@ -62,7 +62,8 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		MaxEntries:      deps.maxEntries,
 	}
 	insecure := updateInsecureLoader(r.m, regLoader)
-	remote := remoteChangeLoader{next: insecure, lock: r.existingLock}
+	tags := newTagCommits(deps.tags)
+	remote := remoteChangeLoader{next: insecure, lock: r.existingLock, scope: newUpdateScope(r.m, r.existingLock, r.pkg), tags: tags}
 	if pinner, ok := gitLoader.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		remote.pin = pinner.PinCheckout
 	}
@@ -71,9 +72,9 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 	var result *resolver.ResolutionResult
 	var err error
 	if r.pkg == "" {
-		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, deps.tags, loader, resolverCfg)
+		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)
 	} else {
-		result, err = resolver.PlanScopedUpdate(r.m, oldLock, deps.tags, loader, resolverCfg, r.pkg, false)
+		result, err = resolver.PlanScopedUpdate(r.m, oldLock, tags, loader, resolverCfg, r.pkg, false)
 	}
 	if err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
@@ -396,7 +397,7 @@ type checkoutCopyLoader struct {
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && resolvedRef != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" && !slices.Contains(l.cleared, dir) {
+	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" && !slices.Contains(l.cleared, dir) {
 		if err := l.copyCheckout(dir, ref.Alias); err != nil {
 			return nil, err
 		}

@@ -1,5 +1,4 @@
 basis: 決定 8(a)、P05 和 P06 第 8 節：宣告過、apm.yml 有效的套件都列出（列的先後照檔案系統，兩個平台都是名稱順序；待確認）
-known: P06
 -- exit --
 0
 -- stdout --
@@ -17,5 +16,3 @@ tmp/
 work/p/apm.yml 4979cc82365f6dc6
 work/p/apm_modules/acme/.apm/apm.yml 47fc3a2d3c515a13
 work/p/apm_modules/acme/.github/apm.yml 8e24db4028a3f661
--- got-stdout --
- i apm_modules/ directory exists but contains no valid packages (Project scope)

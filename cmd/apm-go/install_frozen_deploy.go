@@ -108,6 +108,7 @@ func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath stri
 // (install/phases/resolve.py:580). Only the apm.yml reference carries the
 // source path: a lock entry sent to the loader would be cloned as git.
 func copyMissingLocalPackages(deps *installDeps, m *manifest.Manifest) error {
+	newLocalCopies := absentLocalCopies(m)
 	for _, dep := range allDirectDeps(m) {
 		if dep.LocalSourcePath == "" {
 			continue
@@ -116,6 +117,7 @@ func copyMissingLocalPackages(deps *installDeps, m *manifest.Manifest) error {
 			continue
 		}
 		if _, err := deps.loader.LoadPackage(dep, ""); err != nil {
+			removeNewLocalCopies(newLocalCopies)
 			return fmt.Errorf("frozen install: copy local package %s: %w", dep.LocalDeclaredPath, err)
 		}
 	}

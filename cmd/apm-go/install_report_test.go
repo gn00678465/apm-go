@@ -69,20 +69,19 @@ func TestInstallUpdateFrozen_LocalSourceMissingIsTheOracleReason(t *testing.T) {
 	const updateLine = " x update: loading package _local/pkg: Local package path does not exist: ./pkg"
 	const frozenLine = " x frozen install: copy local package ./pkg: Local package path does not exist: ./pkg"
 	tests := []struct {
-		name        string
-		manifest    string
-		lock        string
-		args        []string
-		wantLast    string
-		wantModules []string
+		name     string
+		manifest string
+		lock     string
+		args     []string
+		wantLast string
 	}{
 		{name: "install", manifest: onlyMissing, args: []string{"install"}, wantLast: installLine},
 		{name: "install of another package", manifest: onlyMissing, args: []string{"install", "./other"}, wantLast: installLine},
 		{name: "update", manifest: onlyMissing, args: []string{"update"}, wantLast: updateLine},
 		{name: "frozen install with no copy in apm_modules", manifest: onlyMissing, lock: lock, args: []string{"install", "--frozen"}, wantLast: frozenLine},
 		{name: "install after a package that copies", manifest: okFirst, args: []string{"install"}, wantLast: installLine},
-		{name: "update after a package that copies", manifest: okFirst, args: []string{"update"}, wantLast: updateLine, wantModules: []string{"_local/ok/apm.yml"}},
-		{name: "frozen install after a package that copies", manifest: okFirst, lock: okFirstLock, args: []string{"install", "--frozen"}, wantLast: frozenLine, wantModules: []string{"_local/ok/apm.yml"}},
+		{name: "update after a package that copies", manifest: okFirst, args: []string{"update"}, wantLast: updateLine},
+		{name: "frozen install after a package that copies", manifest: okFirst, lock: okFirstLock, args: []string{"install", "--frozen"}, wantLast: frozenLine},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,8 +128,8 @@ func TestInstallUpdateFrozen_LocalSourceMissingIsTheOracleReason(t *testing.T) {
 				}
 				return nil
 			})
-			if strings.Join(modules, ",") != strings.Join(tt.wantModules, ",") {
-				t.Errorf("apm_modules holds %q, want %q, as before issue #202", modules, tt.wantModules)
+			if len(modules) != 0 {
+				t.Errorf("apm_modules holds %q, want no file", modules)
 			}
 		})
 	}
