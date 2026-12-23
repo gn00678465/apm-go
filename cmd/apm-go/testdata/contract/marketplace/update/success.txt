@@ -1,4 +1,4 @@
-basis: Router 裁定 #394 併進 P47：工作開始前的行是 progress，PRODUCT.md「Status symbols」的 progress 是 ` > `（待主人驗證）
+basis: Router 裁定 #394 併進 P47：工作開始前的行是 progress，PRODUCT.md「Status symbols」的 progress 是 ` > `（待確認）
 -- exit --
 0
 -- stdout --
