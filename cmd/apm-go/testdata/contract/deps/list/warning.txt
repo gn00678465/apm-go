@@ -1,4 +1,6 @@
 basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸出和 Oracle 0.33.0 對照過：tools/parity/cases/deps-*
+any-order: _local/hello, acme/stray
+any-order-basis: PRODUCT.md「deps list and deps tree」："Rows and `Failed to inspect` lines come in the order the Oracle's `Path.rglob` walks `apm_modules/` (each directory in the order the file system lists it, ... another file system may give another)"
 warnings-only: yes
 -- exit --
 0
