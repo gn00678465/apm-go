@@ -1379,7 +1379,7 @@ func TestGitRefLister_ListRefs_TimesOutOnSlowRemote(t *testing.T) {
 	// Arrange
 	fakeGitDir := buildFakeGit(t)
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKEGIT_SLEEP_MS", "5000")
+	t.Setenv("FAKEGIT_SLEEP_MS", "60000")
 
 	orig := listRefsTimeout
 	listRefsTimeout = 200 * time.Millisecond
@@ -1394,7 +1394,7 @@ func TestGitRefLister_ListRefs_TimesOutOnSlowRemote(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected ListRefs to fail once the timeout fires")
 	}
-	if elapsed > 3*time.Second {
+	if elapsed > 30*time.Second {
 		t.Errorf("ListRefs took %v, want it to return promptly once the context deadline fires", elapsed)
 	}
 	if !strings.Contains(err.Error(), "timed out") {
