@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
 )
@@ -98,8 +97,7 @@ var Adapters = map[string]TargetAdapter{
 // this function must never turn that into a hard error.
 func SplitTargetFlag(flagTarget string) ([]string, error) {
 	var tokens []string
-	for _, part := range strings.Split(flagTarget, ",") {
-		t := strings.TrimSpace(part)
+	for _, t := range manifest.SplitList(flagTarget) {
 		if t == "" {
 			continue
 		}

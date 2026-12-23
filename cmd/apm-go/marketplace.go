@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -262,7 +263,7 @@ func marketplaceAddCmd() *cobra.Command {
 					{Text: fmt.Sprintf("plugins: %d", len(m.Plugins))},
 				}
 				if m.Description != "" {
-					items = append(items, ux.Item{Text: fmt.Sprintf("description: %s", m.Description)})
+					items = append(items, ux.Item{Text: fmt.Sprintf("description: %s", m.Description), Verbatim: true})
 				}
 				ux.List(w, items)
 			}
@@ -446,14 +447,14 @@ func marketplaceListCmd() *cobra.Command {
 			rows := make([][]string, 0, len(sources))
 			for i := range sources {
 				s := &sources[i]
-				ref, host := s.Ref, s.Host
+				ref, host, path := gitops.SanitizeMessage(s.Ref), gitops.SanitizeMessage(s.Host), gitops.SanitizeMessage(s.Path)
 				if s.Kind() == marketplace.KindLocal {
 					ref, host = "-", "-"
 				}
 				if verbose {
-					rows = append(rows, []string{s.Name, displaySource(s), ref, host, s.Path})
+					rows = append(rows, []string{s.Name, displaySource(s), ref, host, path})
 				} else {
-					rows = append(rows, []string{s.Name, displaySource(s), ref, s.Path})
+					rows = append(rows, []string{s.Name, displaySource(s), ref, path})
 				}
 			}
 			// Ticket 26: upstream's table carries a title

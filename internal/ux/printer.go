@@ -188,6 +188,14 @@ func clean(text string) string {
 	return textFilter(text)
 }
 
+func cleanAll(texts []string) []string {
+	out := make([]string, len(texts))
+	for i, text := range texts {
+		out[i] = clean(text)
+	}
+	return out
+}
+
 func emit(kind OutputKind, w io.Writer, text string) {
 	lipgloss.Fprintln(w, text)
 	if outputRecorder != nil {

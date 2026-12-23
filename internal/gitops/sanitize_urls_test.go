@@ -1,10 +1,17 @@
 package gitops
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 func TestSanitizeGitOutput_EveryURL(t *testing.T) {
@@ -63,6 +70,12 @@ func TestSafeURL(t *testing.T) {
 		{"/srv/a b/repo.git", "/srv/a b/repo.git"},
 		{`C:\repos\a@b`, `C:\repos\a@b`},
 		{"C:/repos/a@b", "C:/repos/a@b"},
+		{"bob:TEST_SECRET'2@127.0.0.1/foo/bar", "127.0.0.1/foo/bar"},
+		{`bob:TEST_SECRET"2@127.0.0.1/foo/bar`, "127.0.0.1/foo/bar"},
+		{"bob:TEST SECRET@127.0.0.1:foo/bar", "127.0.0.1:foo/bar"},
+		{"h:5000/img@sha256:abc", "h:5000/img@sha256:abc"},
+		{"img:1.2@sha256:abc", "img:1.2@sha256:abc"},
+		{"bob: S@h/o/r", "h/o/r"},
 		{"", ""},
 	} {
 		if got := SafeURL(tt.in); got != tt.want {
@@ -97,6 +110,115 @@ func TestSanitizeMessage(t *testing.T) {
 	} {
 		if got := SanitizeMessage(tt.in); got != tt.want {
 			t.Errorf("SanitizeMessage(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func rememberOnly(t *testing.T, values ...string) {
+	t.Helper()
+	argumentCredentials = nil
+	t.Cleanup(func() { argumentCredentials = nil })
+	RememberArguments(values...)
+}
+
+var waysToWrite = map[string]func(string) string{
+	"as it is":     func(v string) string { return v },
+	"%q":           func(v string) string { return fmt.Sprintf("%q", v) },
+	"%+q":          func(v string) string { return fmt.Sprintf("%+q", v) },
+	"single quote": func(v string) string { return "'" + v + "'" },
+	"repr":         manifest.PyRepr,
+	"JSON": func(v string) string {
+		data, _ := json.Marshal(v)
+		return string(data)
+	},
+	"printable ASCII": func(v string) string {
+		return strings.Map(func(r rune) rune {
+			if r < ' ' || r > '~' {
+				return '?'
+			}
+			return r
+		}, v)
+	},
+	"path": filepath.FromSlash,
+}
+
+func TestSanitize_NoPasswordOfAKnownValueSurvives(t *testing.T) {
+	alphabet := []rune("abXY019'\"`  (@:/%\\#?&=,;.-_~!$*+[]{}|^<>\u5bc6\u78bc\u00e9\u200b\U0001f600")
+	for r := rune(' '); r < 0x7f; r++ {
+		alphabet = append(alphabet, r)
+	}
+	seed := rand.Int63()
+	r := rand.New(rand.NewSource(seed))
+	for range 300 {
+		middle := make([]rune, 1+r.Intn(10))
+		for i := range middle {
+			middle[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		if strings.Contains(string(middle), "://") {
+			continue
+		}
+		value := "bob:" + []string{"", " ", "12 ", "12/@"}[r.Intn(4)] + "Zqhead" + string(middle) + "tailqZ@h.example" + []string{":o/r.git", "/o/r"}[r.Intn(2)]
+		rememberOnly(t, []string{value, "--flag=" + value, "-t" + value}[r.Intn(3)])
+		texts := map[string]string{"SafeURL": SafeURL(value)}
+		for name, write := range waysToWrite {
+			for _, format := range []string{"%s", "open %s: no such file", "unknown flag: --%s", "\x1b[31m%s\x1b[0m"} {
+				in := fmt.Sprintf(format, write(value))
+				texts["SanitizeMessage of "+name+" "+format] = SanitizeMessage(in)
+				texts["SanitizeGitOutput of "+name+" "+format] = SanitizeGitOutput(in)
+			}
+		}
+		for name, got := range texts {
+			if strings.Contains(got, "Zqhead") || strings.Contains(got, "tailqZ") {
+				t.Fatalf("seed %d: %s keeps the password of %q: %q", seed, name, value, got)
+			}
+		}
+		if got := SafeURL(value); !strings.HasPrefix(got, "h.example") {
+			t.Fatalf("seed %d: SafeURL(%q) = %q", seed, value, got)
+		}
+	}
+}
+
+func TestRememberedTextStaysAsItIs(t *testing.T) {
+	for _, value := range []string{
+		"Ann Lee <ann.lee@mail.example>", "ann.lee@mail.example", "Contact: ann@mail.example", "See https://h/docs. Contact ann@mail.example/x",
+		"ask @bob: he knows a/b", "plugin@market", "x@demo", "name@host:o/r.git", "git@host:o/r.git", "owner/repo#main", "acme/tool@v1",
+		`C:\Users\a b\p@1.2\x`, "D:/p/a@b/c", "localhost:5000/img@sha256:abc", "img:1.2@sha256:abc", "127.0.0.1:4873/@scope/pkg", "npm:@scope/pkg",
+		"--name=x@y", "~1.0.0", "it's a \"note\" at 10:30", "K=v:w", "",
+		"runs at http://localhost:3000 and mail ann@mail.example/x", "see https://h/x -- yes, it works",
+	} {
+		rememberOnly(t, value)
+		for name, write := range waysToWrite {
+			in := "parse " + write(value) + ": bad"
+			if got := SanitizeMessage(in); got != in {
+				t.Errorf("%s: SanitizeMessage(%q) = %q", name, in, got)
+			}
+		}
+	}
+	rememberOnly(t, "bob:p w@h.example/o/r")
+	for _, in := range []string{
+		"bob is the author", "h.example/o/r: not found", "use 'p' or p w", `open C:\bob\p: no`, "ann@h.example: denied", "bob@h.example:o/r",
+	} {
+		if got := SanitizeMessage(in); got != in {
+			t.Errorf("SanitizeMessage(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestLongArgumentsTakeLinearTime(t *testing.T) {
+	for name, value := range map[string]string{
+		"separators":    "x:" + strings.Repeat("a/b ", 250_000) + "@h/x",
+		"at signs":      "x:" + strings.Repeat("a@b:", 250_000) + "@h/x",
+		"scheme":        "https://x:" + strings.Repeat("a b@", 250_000) + "@h/x",
+		"no credential": strings.Repeat("a@b:/ ", 170_000),
+	} {
+		start := time.Now()
+		rememberOnly(t, value, "--flag="+value, "-t"+value)
+		got := SanitizeMessage("parse " + strconv.Quote(value) + ": bad")
+		if name != "no credential" && len(got) > 100 {
+			t.Errorf("%s: %d bytes are left: %.200s", name, len(got), got)
+		}
+		if took := time.Since(start); took > time.Minute {
+			t.Errorf("%s took %s", name, took)
 		}
 	}
 }
@@ -192,6 +314,68 @@ func TestSanitizeGitOutput_NoSecretSurvives(t *testing.T) {
 		}
 		if again := SanitizeGitOutput(got); again != got {
 			t.Fatalf("seed %d: a second pass changes %q to %q", seed, got, again)
+		}
+	}
+}
+
+func TestSanitizeMessage_PasswordWithAnEqualsSign(t *testing.T) {
+	for _, argv := range [][]string{
+		{"-tbob:a b=x:c d@h/x"},
+		{"-gtbob:a b=x:c d@h/x"},
+		{"--target=bob:a b=x:c d@h/x"},
+		{"bob:a b=x:c d@h/x"},
+		{"x:c d@h/x", "bob:a b=x:c d@h/x"},
+	} {
+		rememberOnly(t, argv...)
+		if got := SanitizeMessage("open 'bob:a b=x:c d@h/x': no"); got != "open 'h/x': no" {
+			t.Errorf("%q: %q", argv, got)
+		}
+	}
+}
+
+func TestSanitizeMessage_ArgumentCutAtTheEqualsSignOfAPassword(t *testing.T) {
+	for _, tc := range []struct{ arg, text, want string }{
+		{"--bob:p'w=x@h/x", "unknown flag: --bob:p'w", "unknown flag: "},
+		{"--m=bob:p\"w=x@h/x", `unknown format "bob:p\"w" in --m`, `unknown format "" in --m`},
+		{"--m=https://u:pw=x@h/x", `unknown format "https://u:pw" in --m`, `unknown format "https://" in --m`},
+		{"--bob:/w=x@h/x", "unknown flag: --bob:/w", "unknown flag: "},
+		{"--m=bob:/=x@h/x", `unknown format "bob:/" in --m`, `unknown format "" in --m`},
+		{"--m=bob:pw =x@h/x", `unknown format "bob:pw" in --m`, `unknown format "" in --m`},
+		{"--https://u=v:pw@h/x", "unknown flag: --https://u", "unknown flag: --https://u"},
+		{"--bob:=x@h/x", "unknown flag: --bob:", "unknown flag: --bob:"},
+		{"--m=bob:pw@h/x=y", "unknown flag: --m", "unknown flag: --m"},
+	} {
+		rememberOnly(t, tc.arg)
+		if got := SanitizeMessage(tc.text); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.arg, got, tc.want)
+		}
+	}
+}
+
+func TestRememberArguments_WhereTheSourceStarts(t *testing.T) {
+	for arg, want := range map[string][]string{
+		"bob:p'w@h/x":                {"bob:p'w@"},
+		"--target=bob:p'w@h/x":       {"--target=bob:p'w@", "bob:p'w@"},
+		"-tbob:p'w@h/x":              {"-tbob:p'w@", "bob:p'w@", "ob:p'w@"},
+		"-gtbob:p'w@h/x":             {"-gtbob:p'w@", "tbob:p'w@", "bob:p'w@"},
+		"https://u:p'w@h/x":          {"u:p'w@"},
+		"https://h/x":                nil,
+		"https://u@h/x":              nil,
+		"See https://u:p'w@h/x":      nil,
+		"-":                          nil,
+		"-t":                         nil,
+		"-gt":                        nil,
+		"--":                         nil,
+		"":                           nil,
+		"Use: npm i @scope/pkg":      {"Use: npm i @"},
+		"See https://h/docs. a@h.io": nil,
+	} {
+		rememberOnly(t, arg)
+		got := slices.Clone(argumentCredentials)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(slices.Compact(got), want) {
+			t.Errorf("%q: remembered %q, want %q", arg, got, want)
 		}
 	}
 }

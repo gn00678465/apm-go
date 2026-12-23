@@ -143,8 +143,7 @@ func parseInitTargets(flag string) ([]string, error) {
 		return nil, nil
 	}
 	var targets []string
-	for _, t := range strings.Split(flag, ",") {
-		t = strings.TrimSpace(t)
+	for _, t := range manifest.SplitList(flag) {
 		if !slices.Contains(manifest.SupportedTargets, t) {
 			return nil, usageErrorf("target %q is not supported by init; allowed: %s", t, strings.Join(manifest.SupportedTargets, ", "))
 		}

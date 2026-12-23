@@ -13,6 +13,7 @@ import (
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -327,7 +328,7 @@ func marketplaceCheckCmd() *cobra.Command {
 				tableRows[i] = []string{
 					checkBoolSymbol(r.RefOK), r.Package.Name,
 					checkBoolSymbol(r.Reachable), checkBoolSymbol(r.VersionFound), checkBoolSymbol(r.RefOK),
-					detail,
+					gitops.SanitizeMessage(detail),
 				}
 			}
 			ux.Table(w, []string{"STATUS", "PACKAGE", "REACHABLE", "VERSION FOUND", "REF OK", "DETAIL"}, tableRows)
@@ -425,7 +426,7 @@ func marketplaceOutdatedCmd() *cobra.Command {
 					rangeSpec = "--"
 				}
 				tableRows[i] = []string{
-					outdatedStatusSymbol(r.Status), r.Package.Name, r.Current, rangeSpec, r.LatestInRange, r.LatestOverall, r.Note,
+					outdatedStatusSymbol(r.Status), r.Package.Name, r.Current, rangeSpec, r.LatestInRange, r.LatestOverall, gitops.SanitizeMessage(r.Note),
 				}
 				if r.Upgradable {
 					upgradable++

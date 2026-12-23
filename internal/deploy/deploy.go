@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -317,7 +318,10 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		if rel, err := filepath.Rel(projectDir, f.path); err == nil {
 			shown = filepath.ToSlash(rel)
 		}
-		sourceDiags = append(sourceDiags, fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err))
+		if strings.Contains(key, "://") {
+			shown = "[REDACTED]"
+		}
+		sourceDiags = append(sourceDiags, manifest.RemoveCredentials(fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err), manifest.NoSchemeCredentials(key)))
 	}
 
 	// Local primitives first (req-pr-002: always win).
@@ -444,7 +448,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		noteDeclaredMCP(depServers)
 		mcpDiags = append(mcpDiags, loadDiags...)
-		collectMCP(depServers, "dependency:"+key, key)
+		collectMCP(depServers, "dependency:"+manifest.SafeSource(key), key)
 	}
 
 	// Transitive deps in lockfile sorted order (repo_url, virtual_path)
@@ -1066,7 +1070,7 @@ func collectDependencySources(key, modulePath string, registry bool) ([]Primitiv
 		return nil, nil, nil, "", nil, err
 	} else if m != nil {
 		if err := checkDeclaredComponents(t.dir, m); err != nil {
-			return nil, nil, nil, "", nil, fmt.Errorf("dependency %s: %w", key, err)
+			return nil, nil, nil, "", nil, manifest.WithoutCredentials(fmt.Errorf("dependency %s: %w", key, err), key)
 		}
 	}
 	prims, err := collectDependency(t)

@@ -164,7 +164,7 @@ func (c *Clack) Bar() {
 // context that belongs to the run rather than to any single step (e.g. init's
 // "Press ^C at any time to quit." hint).
 func (c *Clack) Detail(text string) {
-	lipgloss.Fprintln(c.w, mutedStyle.Render(c.sym.Bar)+"  "+mutedStyle.Render(text))
+	lipgloss.Fprintln(c.w, mutedStyle.Render(c.sym.Bar)+"  "+mutedStyle.Render(clean(text)))
 }
 
 // Line hangs one pre-styled line off the connecting line (a status record
@@ -172,7 +172,7 @@ func (c *Clack) Detail(text string) {
 // clack writer, not a buffer, is what lipgloss downsamples against.
 func (c *Clack) Line(text string) {
 	fireClackEvent("Line")
-	lipgloss.Fprintln(c.w, mutedStyle.Render(c.sym.Bar)+"  "+text)
+	lipgloss.Fprintln(c.w, mutedStyle.Render(c.sym.Bar)+"  "+clean(text))
 }
 
 // Embed hangs a pre-rendered block (an Oracle-style status record, a table,
@@ -184,7 +184,7 @@ func (c *Clack) Line(text string) {
 func (c *Clack) Embed(block string) {
 	fireClackEvent("Embed")
 	bar := mutedStyle.Render(c.sym.Bar)
-	for _, line := range strings.Split(strings.TrimSuffix(block, "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(clean(block), "\n"), "\n") {
 		if line == "" {
 			lipgloss.Fprintln(c.w, bar)
 			continue
@@ -201,7 +201,7 @@ func (c *Clack) Embed(block string) {
 func (c *Clack) Warn(format string, a ...any) {
 	// Same severity-color-carries-the-text rule as printer.go's symbolLine
 	// (2026-08-11 ruling); the gutter keeps its own muted color.
-	msg := warnStyle.Bold(true).Render(SymbolWarn) + " " + warnStyle.Render(fmt.Sprintf(format, a...))
+	msg := warnStyle.Bold(true).Render(SymbolWarn) + " " + warnStyle.Render(clean(fmt.Sprintf(format, a...)))
 	lipgloss.Fprintln(c.w, mutedStyle.Render(c.sym.Bar)+"  "+msg)
 }
 

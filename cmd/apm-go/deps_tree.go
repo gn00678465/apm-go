@@ -13,6 +13,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
@@ -210,7 +211,7 @@ func depDisplayName(d lockEntry) string {
 	if version == "" {
 		version = "latest"
 	}
-	return key + "@" + version
+	return manifest.RemoveCredentials(key, manifest.NoSchemeCredentials(d.RepoURL)) + "@" + version
 }
 
 // isAbsoluteLocalPath is _is_absolute_local_path (cli.py:72-84): a path that

@@ -415,7 +415,7 @@ func ValidateMarketplaceSource(source string) error {
 	}
 
 	if !marketplaceSourceRe.MatchString(source) {
-		return fmt.Errorf("marketplace source %q must be one of 'owner/repo', 'host.tld/owner/repo', 'https://host.tld/owner/repo[.git]' (nested paths allowed), or './path'", source)
+		return fmt.Errorf("marketplace source %q must be one of 'owner/repo', 'host.tld/owner/repo', 'https://host.tld/owner/repo[.git]' (nested paths allowed), or './path'", SafeSource(source))
 	}
 
 	// The grammar match above already makes a userinfo ("user@"), a port

@@ -100,7 +100,7 @@ func (t sourceTree) source() string {
 	if t.depKey == "" {
 		return "local"
 	}
-	return "dependency:" + t.depKey
+	return "dependency:" + manifest.SafeSource(t.depKey)
 }
 
 // path returns where rel, slash-separated below the tree, is read from. For a
@@ -112,7 +112,7 @@ func (t sourceTree) path(rel string) (string, error) {
 	}
 	resolved, err := archive.ResolveIn(t.dir, rel)
 	if err != nil {
-		return "", fmt.Errorf("dependency %s: %w", t.depKey, err)
+		return "", fmt.Errorf("dependency %s: %w", manifest.SafeSource(t.depKey), err)
 	}
 	return filepath.Join(t.dir, filepath.FromSlash(resolved)), nil
 }
@@ -157,7 +157,7 @@ func (t sourceTree) checkSkill(rel string) error {
 		return nil
 	}
 	if err := archive.CheckTree(t.dir, rel); err != nil {
-		return fmt.Errorf("dependency %s: %w", t.depKey, err)
+		return fmt.Errorf("dependency %s: %w", manifest.SafeSource(t.depKey), err)
 	}
 	return nil
 }

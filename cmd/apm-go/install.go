@@ -653,6 +653,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return fmt.Errorf("validate apm.lock.yaml: %w", err)
 		}
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 	if !frozen {
 		if err := recoverStoppedUpdate(existingLock); err != nil {
 			return err
@@ -1065,9 +1066,19 @@ func printFrozenVerifiedDeps(w io.Writer, lock *lockfile.Lockfile) {
 	}
 	items := make([]ux.Item, len(lock.Dependencies))
 	for i := range lock.Dependencies {
-		items[i] = ux.Item{Text: lock.Dependencies[i].UniqueKey()}
+		items[i] = ux.Item{Text: lock.Dependencies[i].Label()}
 	}
 	ux.List(w, items)
+}
+
+func withoutLockedCredentials(err error, lock *lockfile.Lockfile) error {
+	if lock == nil {
+		return err
+	}
+	for i := range lock.Dependencies {
+		err = manifest.WithoutCredentials(err, lock.Dependencies[i].RepoURL)
+	}
+	return err
 }
 
 // tryLocalBundleInstall probes bundleArg for a local bundle (a directory,

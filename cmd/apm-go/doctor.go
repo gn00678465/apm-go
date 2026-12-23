@@ -243,9 +243,9 @@ func checkMarketplaceConfig() (doctorCheck, *authoring.AuthoringConfig) {
 		// source LoadAuthoringConfig was actually reading (Round-2 F8).
 		c.passed = false
 		if src == authoring.ConfigSourceLegacy {
-			c.detail = "marketplace.yml has errors: " + truncate(err.Error(), 60)
+			c.detail = "marketplace.yml has errors: " + truncate(gitops.SanitizeMessage(err.Error()), 60)
 		} else {
-			c.detail = "apm.yml marketplace block has errors: " + truncate(err.Error(), 60)
+			c.detail = "apm.yml marketplace block has errors: " + truncate(gitops.SanitizeMessage(err.Error()), 60)
 		}
 	}
 	return c, cfg
@@ -288,7 +288,7 @@ func renderDoctorTable(checks []doctorCheck) {
 	w := os.Stdout
 	rows := make([][]string, 0, len(checks))
 	for _, c := range checks {
-		rows = append(rows, []string{c.name, c.icon(), c.detail})
+		rows = append(rows, []string{c.name, c.icon(), gitops.SanitizeMessage(c.detail)})
 	}
 	ux.Plain(w, "")
 	ux.Section(w, "Environment Diagnostics")

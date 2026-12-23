@@ -2,6 +2,8 @@ package gitops
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,4 +251,25 @@ func TestLatestCommit_HTTPOnlyWhenApproved(t *testing.T) {
 	if got := lines(); len(got) != 2 || !strings.HasPrefix(got[1], "https:ssh:git ls-remote ") || !strings.HasSuffix(got[1], " HEAD") {
 		t.Errorf("git calls %q, want no http without approval", got)
 	}
+}
+
+func TestLatestCommit_ErrorHasNoPassword(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/info/refs") {
+			http.NotFound(w, r)
+		}
+	}))
+	host := strings.TrimPrefix(server.URL, "http://")
+	url, shown := "http://bob:s3cret@"+host+"/r.git", "cannot check http://"+host+"/r.git for a newer commit: "
+	check := func(ref, want string) {
+		t.Helper()
+		_, err := latestCommit(url, ref, true)
+		if err == nil || !strings.HasPrefix(err.Error(), shown+want) || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("ref %q: %v, want %q", ref, err, shown+want)
+		}
+	}
+	check("", "the remote has no HEAD")
+	check("dev", `the remote has no branch or tag "dev"`)
+	server.Close()
+	check("dev", "")
 }

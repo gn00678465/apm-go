@@ -74,7 +74,7 @@ func (s *Spin) render(frame string) {
 	s.mu.Lock()
 	text := s.text
 	s.mu.Unlock()
-	lipgloss.Fprint(s.w, "\r\x1b[K"+frame+" "+text)
+	lipgloss.Fprint(s.w, "\r\x1b[K"+frame+" "+clean(text))
 }
 
 func (s *Spin) clearLine() {
