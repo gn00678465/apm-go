@@ -978,7 +978,7 @@ type OutdatedRow struct {
 	Status        string // "[+]" / "[!]" / "[*]" / "[i]" / "[x]"
 	Note          string
 	Err           error
-	Upgradable bool
+	Upgradable    bool
 	// TargetVersion and TargetRef are what `marketplace package update`
 	// (apm-go-only, issue #25) writes back for an Upgradable SHA pin: the
 	// highest candidate's version (TargetVersion, "" for a pin with no

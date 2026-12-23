@@ -242,8 +242,13 @@ func skillNameInSubset(subset []string, name string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	only  map[string]bool
-	force bool
+	only       map[string]bool
+	force      bool
+	modulesDir string
+}
+
+func WithModulesDir(dir string) RunOption {
+	return func(o *runOptions) { o.modulesDir = dir }
 }
 
 func WithForce() RunOption {
@@ -276,6 +281,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		linkRoot = managed.Root
 	}
 	activeDeployMode.links = newLinkRun(linkRoot, deployDir)
+	modulesDir := filepath.Join(projectDir, "apm_modules")
+	if o.modulesDir != "" {
+		modulesDir = o.modulesDir
+		if activeDeployMode.links != nil {
+			activeDeployMode.links.readModulesFrom(modulesDir)
+		}
+	}
 	defer func() {
 		activeDeployMode.projectDir = ""
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
@@ -406,7 +418,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		directKeys[key] = true
 		depCanonKeys[key] = CanonicalDepKey(dep)
-		modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(DepRefDir(dep)))
+		modulePath := filepath.Join(modulesDir, filepath.FromSlash(DepRefDir(dep)))
 		prims, depServers, loadDiags, name, declared, err := collectDependencySources(key, modulePath, dep.Source == "registry")
 		if err != nil {
 			return nil, err
@@ -434,7 +446,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	if resolved != nil {
 		transitive := sortedTransitiveDeps(resolved.Deps, directKeys)
 		for _, dep := range transitive {
-			modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir()))
+			modulePath := filepath.Join(modulesDir, filepath.FromSlash(dep.ModuleDir()))
 			prims, transitiveServers, loadDiags, name, declared, err := collectDependencySources(dep.Key, modulePath, dep.Kind == resolver.KindRegistry)
 			if err != nil {
 				return nil, err

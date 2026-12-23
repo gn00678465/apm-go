@@ -291,6 +291,7 @@ var hintKindsNotRun = map[string]string{
 	"apm-go marketplace update":                   "printed only when a git rule rewrites the URL of a registered marketplace unsafely",
 	"apm-go pack --marketplace":                   "a comment of the marketplace template",
 	"apm-go uninstall":                            "printed only for a remote marketplace plugin",
+	"apm-go update":                               "names the command that will stop for want of a target, not one to run",
 }
 
 func TestDocs_HintedCommandsExist(t *testing.T) {

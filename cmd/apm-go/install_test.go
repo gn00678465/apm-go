@@ -527,7 +527,7 @@ func TestBuildLockfile_SkillSubsetScopedToRequestedDep(t *testing.T) {
 	requestedKeys := map[string]bool{"acme/foo": true}
 	effectiveSubsets := map[string][]string{"acme/foo": {"x"}}
 
-	lock, err := buildLockfile(result, nil, &registry.Loader{}, effectiveSubsets, []string{"x"}, requestedKeys, true, nil, nil)
+	lock, err := buildLockfile(result, nil, &registry.Loader{}, effectiveSubsets, []string{"x"}, requestedKeys, true, nil, nil, "apm_modules")
 	if err != nil {
 		t.Fatalf("buildLockfile: %v", err)
 	}
@@ -561,7 +561,7 @@ func TestBuildLockfile_SkillSubsetNoMatch_Errors(t *testing.T) {
 		},
 	}
 
-	_, err := buildLockfile(result, nil, &registry.Loader{}, nil, []string{"x"}, map[string]bool{}, true, nil, nil)
+	_, err := buildLockfile(result, nil, &registry.Loader{}, nil, []string{"x"}, map[string]bool{}, true, nil, nil, "apm_modules")
 	if err == nil {
 		t.Fatal("expected an error when --skill's requestedKeys match no resolved dependency")
 	}
@@ -585,7 +585,7 @@ func TestBuildLockfile_SkillSubsetPartialMatch_Errors(t *testing.T) {
 	}
 	requestedKeys := map[string]bool{"acme/good": true, "acme/collided/sub": true}
 
-	_, err := buildLockfile(result, nil, &registry.Loader{}, nil, []string{"x"}, requestedKeys, true, nil, nil)
+	_, err := buildLockfile(result, nil, &registry.Loader{}, nil, []string{"x"}, requestedKeys, true, nil, nil, "apm_modules")
 	if err == nil {
 		t.Fatal("expected an error when one of two requested keys never resolved into the graph")
 	}
@@ -1260,7 +1260,7 @@ func TestBuildLockfile_SkillWildcardDoesNotRecordSubset(t *testing.T) {
 			// dependency's entry entirely (design.md §1.2c rule 3) -- nil
 			// here simulates exactly that outcome, since this test targets
 			// buildLockfile's OWN stamping logic directly.
-			lock, err := buildLockfile(result, nil, &registry.Loader{}, nil, tt.skillSubset, requestedKeys, true, nil, nil)
+			lock, err := buildLockfile(result, nil, &registry.Loader{}, nil, tt.skillSubset, requestedKeys, true, nil, nil, "apm_modules")
 			if err != nil {
 				t.Fatalf("buildLockfile: %v", err)
 			}
