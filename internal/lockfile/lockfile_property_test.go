@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -67,7 +69,19 @@ func randomLockfile(rng *rand.Rand) *Lockfile {
 		deps = append(deps, dep)
 	}
 
+	var staged []string
+	stagedHashes := map[string]string{}
+	for _, n := range rng.Perm(5)[:rng.IntN(4)] {
+		p := fmt.Sprintf("apm_modules/pub%d/.apm/instructions/r%d.instructions.md", rng.IntN(3), n)
+		staged = append(staged, p)
+		stagedHashes[p] = "sha256:" + randomHex(rng, 64)
+	}
+	slices.Sort(staged)
+
 	return &Lockfile{
+		LocalStagedFiles:  staged,
+		LocalStagedHashes: stagedHashes,
+
 		Version:      "1",
 		APMVersion:   "0.4.0",
 		Dependencies: deps,
@@ -102,6 +116,16 @@ func TestWriteParseRoundTripSemanticEqualProperty(t *testing.T) {
 		}
 		if !IsSemanticEqual(lf, parsed) {
 			t.Fatalf("case %d: round-trip lockfile not semantically equal", i)
+		}
+
+		if len(lf.LocalStagedFiles) > 0 {
+			fewer, rehashed := *parsed, *parsed
+			fewer.LocalStagedFiles = parsed.LocalStagedFiles[1:]
+			rehashed.LocalStagedHashes = maps.Clone(parsed.LocalStagedHashes)
+			rehashed.LocalStagedHashes[parsed.LocalStagedFiles[0]] = "sha256:" + randomHex(rng, 64)
+			if IsSemanticEqual(lf, &fewer) || IsSemanticEqual(lf, &rehashed) {
+				t.Fatalf("case %d: a change of the staged files is not a difference", i)
+			}
 		}
 
 		data2, err := WriteLockfile(parsed, nil)
