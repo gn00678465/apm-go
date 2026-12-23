@@ -1,4 +1,4 @@
-basis: P35 第 8 節：compile 支援 claude，產生 AGENTS.md 和只寫 @AGENTS.md 的 CLAUDE.md（輸出文字沿用 codex 的格式，待主人驗證）
+basis: P35 第 8 節：compile 支援 claude，產生 AGENTS.md 和只寫 @AGENTS.md 的 CLAUDE.md（輸出文字沿用 codex 的格式，待確認）
 known: P35
 exit-2: PRODUCT.md「Target selection」：compile 沒有能用的 target 是結束碼 2
 -- exit --
