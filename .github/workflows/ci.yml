@@ -52,4 +52,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Run all tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: go test -count=1 -timeout 60m ./...
