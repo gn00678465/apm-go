@@ -113,9 +113,12 @@ func TestBundleCase_NewVersionOfTheBundle(t *testing.T) {
 func TestBundleCase_StagedInstructions(t *testing.T) {
 	const staged = "apm_modules/bun/.apm/instructions/ts.instructions.md"
 	folds := foldsCase(t)
-	for name, tt := range map[string]struct{ bundle, file, old string }{
-		"file":        {"bun", "TS", "apm_modules/bun/.apm/instructions/TS.instructions.md"},
-		"bundle name": {"BUN", "ts", "apm_modules/BUN/.apm/instructions/ts.instructions.md"},
+	for name, tt := range map[string]struct {
+		bundle, file, old string
+		separate          []string
+	}{
+		"file":        {"bun", "TS", "apm_modules/bun/.apm/instructions/TS.instructions.md", []string{"ONE\n", "TWO\n"}},
+		"bundle name": {"BUN", "ts", "apm_modules/BUN/.apm/instructions/ts.instructions.md", []string{"ONE\n"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -124,17 +127,20 @@ func TestBundleCase_StagedInstructions(t *testing.T) {
 			if out := b.run(t, "install", b.packAs(t, "v2", "bun", map[string]string{"instructions/ts.instructions.md": "TWO\n"})); strings.Contains(out, "keeping") {
 				t.Errorf("output:\n%s", out)
 			}
-			want := []string{staged}
+			want, compiled := []string{staged}, []string{"TWO\n"}
 			if !folds {
-				want = []string{tt.old, staged}
+				want, compiled = []string{tt.old, staged}, tt.separate
 			}
 			lock := b.lock(t)
 			if !slices.Equal(lock.LocalStagedFiles, want) || !slices.Equal(slices.Sorted(maps.Keys(lock.LocalStagedHashes)), want) {
 				t.Errorf("staged %q %v, want %q", lock.LocalStagedFiles, lock.LocalStagedHashes, want)
 			}
 			b.run(t, "compile")
-			if got := b.agentsMD(t); strings.Count(got, "TWO\n") != 1 || folds && strings.Contains(got, "ONE\n") {
-				t.Errorf("AGENTS.md:\n%s", got)
+			got := b.agentsMD(t)
+			for _, body := range []string{"ONE\n", "TWO\n"} {
+				if strings.Contains(got, body) != slices.Contains(compiled, body) {
+					t.Errorf("AGENTS.md, want %q:\n%s", compiled, got)
+				}
 			}
 			b.run(t, "install")
 			b.run(t, "install", "--frozen")

@@ -119,7 +119,10 @@ func TestBundleStaged_DirectoryOfAPackage(t *testing.T) {
 		project = "name: p\nversion: 1.0.0\ntargets: [codex]\n"
 		agent   = ".codex/agents/a.agent.md"
 	)
-	skill := map[string]string{"agents/a.agent.md": summaryAgentFile("a", "a"), "instructions/ts.instructions.md": "RULE\n"}
+	skill := map[string]string{
+		"agents/a.agent.md": summaryAgentFile("a", "a"), "instructions/ts.instructions.md": "RULE\n",
+		"skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\n",
+	}
 	alias := func(name string) string {
 		return project + "dependencies:\n  apm:\n    - {path: ../dep, alias: " + name + "}\n"
 	}
@@ -155,7 +158,7 @@ func TestBundleStaged_DirectoryOfAPackage(t *testing.T) {
 			if _, err := os.Stat(b.path("apm_modules/pub/.apm")); !os.IsNotExist(err) {
 				t.Errorf("the staging directory: %v", err)
 			}
-			if lock := b.lock(t); len(lock.LocalStagedFiles) != 0 || !lock.LocalBundleFiles[agent] {
+			if lock := b.lock(t); len(lock.LocalStagedFiles) != 0 || !lock.LocalBundleFiles[agent] || !lock.LocalBundleFiles[".agents/skills/sk/SKILL.md"] {
 				t.Errorf("staged %q, the bundle's %v", lock.LocalStagedFiles, lock.LocalBundleFiles)
 			}
 		})

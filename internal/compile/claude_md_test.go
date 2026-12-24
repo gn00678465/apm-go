@@ -174,6 +174,13 @@ func TestImportsAgentsMD(t *testing.T) {
 		"1. a\n\n   @AGENTS.md\n":           true,
 		"- a\n\nb\n\n    @AGENTS.md\n":      false,
 		"\uFEFF@AGENTS.md\n":                true,
+		"10. a\n\n    @AGENTS.md\n":         true,
+		"a\n\n    - @AGENTS.md\n":           false,
+
+		"    ```\n\n@AGENTS.md\n":              true,
+		"a\n```\nx\n```\n    @AGENTS.md\n":     false,
+		"a ` b\n```\nx\n```\n@AGENTS.md ` c\n": true,
+		"`@AGENTS.md\n":                        false,
 	} {
 		if got := importsAgentsMD(text); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)

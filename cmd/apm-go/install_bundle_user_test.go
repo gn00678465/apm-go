@@ -292,9 +292,10 @@ func TestBundleUser_SkillWithRecordsOfTheProjectOrAPackage(t *testing.T) {
 						src + "/.apm/skills/sk/own.md":    "OWN TWO\n",
 						src + "/.apm/skills/sk/notes.md":  "THEIRS\n",
 						src + "/.apm/skills/sk/deep/x.md": "THEIRS\n",
+						src + "/.apm/skills/sk/sub/n.md":  "NEW\n",
 					})
 					want := map[string]string{
-						"SKILL.md": skill("OTHER TWO"), "own.md": "OWN TWO\n", "ref/a.md": "REF\n", "notes.md": "MINE\n", "deep": "MINE\n",
+						"SKILL.md": skill("OTHER TWO"), "own.md": "OWN TWO\n", "ref/a.md": "REF\n", "notes.md": "MINE\n", "deep": "MINE\n", "sub/n.md": "NEW\n",
 					}
 					for _, args := range [][]string{{"install"}, {"update"}, {"install", "--frozen"}, {"audit"}, {"install"}} {
 						out := b.run(t, args...)
@@ -318,6 +319,38 @@ func TestBundleUser_SkillWithRecordsOfTheProjectOrAPackage(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestBundleUser_LinksInASkillWithRecordsOfTheProject(t *testing.T) {
+	t.Parallel()
+	const sk = ".claude/skills/sk/"
+	skill := func(text string) string { return "---\nname: sk\ndescription: d\n---\n" + text + "\n" }
+	b := newOwnerBox(t, nil)
+	b.run(t, "install", bundleArg)
+	b.write(t, map[string]string{"proj/.apm/skills/sk/SKILL.md": skill("ONE")})
+	b.run(t, "install")
+
+	b.write(t, map[string]string{
+		"outside/notes.md": "SAME\n", "outside/dir/keep.md": "KEEP\n",
+		"proj/.apm/skills/sk/SKILL.md": skill("TWO"), "proj/.apm/skills/sk/notes.md": "SAME\n", "proj/.apm/skills/sk/deep/x.md": "THEIRS\n",
+	})
+	link86(t, filepath.Join(b.root, "outside", "notes.md"), b.path(sk+"notes.md"))
+	link86(t, filepath.Join(b.root, "outside", "dir"), b.path(sk+"deep"))
+
+	for _, args := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}} {
+		out := b.run(t, args...)
+		if got := b.read(t, sk+"SKILL.md"); got != skill("TWO") || strings.Contains(out, "failed") {
+			t.Errorf("%v: SKILL.md = %q\n%s", args, got, out)
+		}
+		for _, f := range []string{"notes.md", "deep"} {
+			if info, err := os.Lstat(b.path(sk + f)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("%v: %s is no symlink any more (%v)", args, f, err)
+			}
+		}
+		if entries, err := os.ReadDir(filepath.Join(b.root, "outside", "dir")); err != nil || len(entries) != 1 {
+			t.Errorf("%v: outside/dir holds %v (%v)", args, entries, err)
 		}
 	}
 }

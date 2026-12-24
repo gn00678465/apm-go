@@ -19,6 +19,7 @@ func TestSkillPlacementProperty(t *testing.T) {
 		{name: "bundle's", onDisk: true, own: true},
 		{name: "bundle's, deleted", own: true},
 		{name: "project's", onDisk: true, project: true},
+		{name: "project's, deleted", project: true},
 		{name: "user's", onDisk: true},
 		{name: "user's with the same bytes", onDisk: true, same: true},
 	}
@@ -72,14 +73,22 @@ func TestSkillPlacementProperty(t *testing.T) {
 				wantSkipped[rels[i]] = true
 			}
 		}
-		g := newUnmanagedGuard(m)
-		for range 2 {
-			if got := g.skippedFiles("dep", dir, rels, writes); !maps.Equal(got, wantSkipped) {
-				t.Errorf("%sskipped %v, want %v", label, got, wantSkipped)
+		for _, noAdopt := range []bool{false, true} {
+			m.NoAdopt = noAdopt
+			for i, st := range picked {
+				if noAdopt && project && bundled && st.same {
+					wantSkipped[rels[i]] = true
+				}
 			}
-		}
-		if len(g.skipped["dep"]) != len(wantSkipped) {
-			t.Errorf("%sleft to the user %v, want %v", label, g.skipped["dep"], wantSkipped)
+			g := newUnmanagedGuard(m)
+			for range 2 {
+				if got := g.skippedFiles("dep", dir, rels, writes); !maps.Equal(got, wantSkipped) {
+					t.Errorf("%sno adopt %v: skipped %v, want %v", label, noAdopt, got, wantSkipped)
+				}
+			}
+			if len(g.skipped["dep"]) != len(wantSkipped) {
+				t.Errorf("%sno adopt %v: left to the user %v, want %v", label, noAdopt, g.skipped["dep"], wantSkipped)
+			}
 		}
 	}
 }
