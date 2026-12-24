@@ -135,15 +135,13 @@ func setObjectEntryRef(entry *yamllib.Node, ref string) {
 func dropField(entry *yamllib.Node, at int) {
 	comment := strings.TrimSpace(entry.Content[at].HeadComment + "\n" + entry.Content[at].FootComment)
 	entry.Content = slices.Delete(entry.Content, at, at+2)
-	switch {
-	case comment == "" || len(entry.Content) == 0:
-	case at < len(entry.Content):
+	if at < len(entry.Content) {
 		next := entry.Content[at]
 		next.HeadComment = strings.TrimSpace(comment + "\n" + next.HeadComment)
-	default:
-		last := entry.Content[at-2]
-		last.FootComment = strings.TrimSpace(last.FootComment + "\n" + comment)
+		return
 	}
+	last := entry.Content[at-2]
+	last.FootComment = strings.TrimSpace(last.FootComment + "\n" + comment)
 }
 
 // setScalarValue makes n a plain string scalar holding value. manifest.ParseDepDict

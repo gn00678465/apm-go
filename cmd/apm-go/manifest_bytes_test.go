@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/yamlcore"
+	yamllib "go.yaml.in/yaml/v4"
 )
 
 type manifestBytesCase struct {
@@ -150,6 +151,62 @@ func TestManifestToWrite_ChangesOnlyTheEntry(t *testing.T) {
 				t.Errorf("no newline at the end:\n%q\nwant\n%q", got, bare.want)
 			}
 		})
+	}
+}
+
+func TestManifestToWrite_MixedLineEndingsStay(t *testing.T) {
+	c := manifestBytesCase{src: "name:   p\r\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/one   # it\r\n    - acme/two\nz:   1\n", packages: []string{"acme/two#v2"}}
+	if got, want := manifestBytesAfter(t, c), strings.ReplaceAll(c.src, "acme/two", "acme/two#v2"); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+	c = manifestBytesCase{src: "name: p", packages: []string{"acme/one"}}
+	if got, want := manifestBytesAfter(t, c), "name: p\ndependencies:\n  apm:\n    - acme/one\n"; got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestManifestToWrite_WholeFileWhenTheEditsDoNotGiveTheTree(t *testing.T) {
+	for _, src := range []string{
+		"name:   p\ndependencies:\n  apm:\n  - {git: acme/one,\nref: v1, alias: x}\n  - acme/two\n",
+		"{name:   p, dependencies: {apm: [{git: acme/one, ref: v1, alias: x}, acme/two]}}\n",
+	} {
+		c := manifestBytesCase{src: src, packages: []string{"acme/one"}}
+		got, err := yamlcore.SafeLoad([]byte(manifestBytesAfter(t, c)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := yamlcore.SafeLoad([]byte("name: p\ndependencies:\n  apm:\n  - git: acme/one\n    alias: x\n  - acme/two\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameYAML(got, want) {
+			t.Errorf("%s\nbecame\n%s", src, manifestBytesAfter(t, c))
+		}
+	}
+}
+
+func TestSameYAML(t *testing.T) {
+	load := func(s string) *yamllib.Node {
+		n, err := yamlcore.SafeLoad([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"a: [1, x]", "a:\n- 1 # c\n- \"x\"", true},
+		{"a: 1", "a: '1'", false},
+		{"a: 1", "a: 2", false},
+		{"a: []", "a: {}", false},
+		{"a: [1]", "a: [2]", false},
+		{"a: [1]", "a: [1, 2]", false},
+	} {
+		if got := sameYAML(load(c.a), load(c.b)); got != c.want {
+			t.Errorf("%q and %q: %v", c.a, c.b, got)
+		}
 	}
 }
 

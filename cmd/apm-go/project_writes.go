@@ -70,15 +70,12 @@ func (o installOutcome) manifestToWrite(source []byte) ([]byte, error) {
 		return nil, nil
 	}
 	for i, e := range edits {
-		if content == nil {
-			break
-		}
 		if e.op == yamlcore.SeqTake && i+1 < len(edits) && edits[i+1].op == yamlcore.SeqAdd {
 			e.entry = edits[i+1].entry
 		}
 		content = e.apply(content)
 	}
-	if got, err := yamlcore.SafeLoad(content); content == nil || err != nil || !sameYAML(got, o.node) {
+	if got, err := yamlcore.SafeLoad(content); err != nil || !sameYAML(got, o.node) {
 		if content, err = yamlcore.SafeDump(o.node); err != nil {
 			return nil, fmt.Errorf("serialize apm.yml: %w", err)
 		}
@@ -98,7 +95,7 @@ type manifestEdit struct {
 
 func (e manifestEdit) apply(src []byte) []byte {
 	doc, err := yamlcore.SafeLoad(src)
-	if err != nil || doc.Kind != yamllib.DocumentNode || len(doc.Content) == 0 {
+	if err != nil {
 		return nil
 	}
 	root := doc.Content[0]
@@ -134,10 +131,7 @@ func (e manifestEdit) apply(src []byte) []byte {
 	case len(seq.Content) > 0:
 		seq.Content = slices.Delete(seq.Content, e.idx, e.idx+1)
 	}
-	out, ok, err := yamlcore.PatchMappingPath(src, doc, path)
-	if err != nil || !ok {
-		return nil
-	}
+	out, _, _ := yamlcore.PatchMappingPath(src, doc, path)
 	return out
 }
 
