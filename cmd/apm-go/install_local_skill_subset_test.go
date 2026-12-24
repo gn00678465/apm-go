@@ -65,7 +65,7 @@ func TestRunInstall_LocalSkillSubsetSurvivesNextInstall(t *testing.T) {
 	installLocalStep(t, "install", nil, nil)
 	installLocalStep(t, "install ./dep --skill sk", []string{"sk"}, []string{"./dep"})
 
-	const wantManifest = "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n    - path: ./dep\n      skills:\n        - sk\n"
+	const wantManifest = "name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n  - path: ./dep\n    skills:\n      - sk\n"
 	got, err := os.ReadFile("apm.yml")
 	if err != nil {
 		t.Fatal(err)

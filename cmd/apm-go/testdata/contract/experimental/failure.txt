@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P18
 -- exit --
 2
 -- stdout --
@@ -12,21 +11,3 @@ Error: unknown command "nope" for "apm-go experimental"
 home/
 tmp/
 work/
--- got-exit --
-0
--- got-stdout --
-Manage experimental feature flags
-
-Usage:
-  apm-go experimental [command]
-
-Available Commands:
-  disable     Disable an experimental feature
-  enable      Enable an experimental feature
-  list        List experimental features and their status
-
-Flags:
-  -h, --help   help for experimental
-
-Use "apm-go experimental [command] --help" for more information about a command.
--- got-stderr --

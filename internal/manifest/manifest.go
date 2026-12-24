@@ -20,17 +20,6 @@ const (
 	LevelError
 )
 
-// allowExecutablesWarning is P0 #4's full warning text (register §4.1/§5):
-// apm-go does not implement Python's allowExecutables deny-by-default
-// executable-primitives gate (security/executables.py) -- every hook/bin/
-// MCP primitive is still deployed unconditionally. Printed directly by
-// ParseManifest (see the "allowExecutables" case below) rather than only
-// returned as a Diagnostic: install/update/uninstall/mcp-install all parse
-// a manifest through this same function but currently discard its returned
-// diags, so a returned-only Diagnostic would never reach a user running
-// `apm-go install`. This is a prompt, not a gate -- it never changes
-// deployment behavior (P0 #4 is scoped to eliminating the silent failure,
-// not to implementing enforcement; see prd.md Non-Goals).
 const allowExecutablesWarning = "[warn] apm.yml has an allowExecutables: block, but apm-go does not enforce it yet; this block is not effective in apm-go and every executable primitive (hooks, bin, MCP) is still deployed unconditionally"
 
 type Diagnostic struct {
@@ -75,6 +64,20 @@ var semverRegex = regexp.MustCompile(
 )
 
 func ParseManifest(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
+	m, diags, err := ParseManifestQuietly(doc)
+	PrintWarnings(diags)
+	return m, diags, err
+}
+
+func PrintWarnings(diags []Diagnostic) {
+	for _, d := range diags {
+		if d.Message == allowExecutablesWarning {
+			fmt.Fprintln(os.Stderr, d.Message)
+		}
+	}
+}
+
+func ParseManifestQuietly(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return nil, nil, fmt.Errorf("invalid YAML document")
 	}
@@ -181,10 +184,6 @@ func ParseManifest(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 				return nil, nil, err
 			}
 		case "allowExecutables":
-			// P0 #4: not(yet) enforced -- warn, don't gate. See
-			// allowExecutablesWarning's doc comment for why this prints
-			// directly instead of relying on a caller to consume diags.
-			fmt.Fprintln(os.Stderr, allowExecutablesWarning)
 			diags = append(diags, Diagnostic{
 				Level:   LevelWarning,
 				Req:     "req-sec-allowexec",
@@ -262,7 +261,7 @@ func parseTargetField(val *yaml.Node) ([]string, error) {
 		if raw == "" {
 			return nil, nil
 		}
-		return validateTargetTokens(strings.Split(raw, ","))
+		return validateTargetTokens(SplitList(raw))
 	case yaml.SequenceNode:
 		tokens := make([]string, len(val.Content))
 		for i, item := range val.Content {

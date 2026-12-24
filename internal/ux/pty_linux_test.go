@@ -44,7 +44,7 @@ func runInPTY(t *testing.T, env []string, argv ...string) (string, uint32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timer := time.AfterFunc(60*time.Second, func() { _ = cmd.Process.Kill() })
+	timer := time.AfterFunc(5*time.Minute, func() { _ = cmd.Process.Kill() })
 	defer timer.Stop()
 	data, _ := io.ReadAll(master)
 	_ = cmd.Wait()

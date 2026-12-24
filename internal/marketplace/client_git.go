@@ -2,10 +2,13 @@ package marketplace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -49,12 +52,35 @@ func fetchGit(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, 
 	if err := shallowCloneGit(ctx, s.URL, ref, tmpDir); err != nil {
 		var policy rewriteCheckError
 		if errors.As(err, &policy) {
-			return nil, rewritePolicyFetchError(s, policy.err)
+			return nil, &RewriteRejectedError{Name: s.Name, Reason: rewritePolicyReason(policy.err)}
 		}
-		return nil, fmt.Errorf("clone marketplace source: %w", err)
+		return nil, err
 	}
 
-	return fetchLocal(ctx, &MarketplaceSource{URL: tmpDir, Path: s.Path})
+	return readClonedManifest(tmpDir, s.Path, SafeSourceURL(s.URL)+"@"+ref)
+}
+
+func readClonedManifest(dir, path, repo string) (*MarketplaceManifest, error) {
+	candidates := localManifestCandidates(path)
+	for _, rel := range candidates {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			var pathErr *fs.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			return nil, fmt.Errorf("read marketplace manifest %q of %s: %w", rel, repo, err)
+		}
+		var manifest MarketplaceManifest
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			return nil, fmt.Errorf("parse marketplace manifest %q of %s: %w", rel, repo, err)
+		}
+		return &manifest, nil
+	}
+	return nil, fmt.Errorf("no marketplace manifest found in %s (tried %s)", repo, strings.Join(candidates, ", "))
 }
 
 // rewriteCheckError marks an error of gitops.ValidateURLRewriteSafety so
@@ -72,30 +98,16 @@ var rewritePolicyReasons = map[string]string{
 	"insecure-transport": "HTTPS Git URL rewrite selects an insecure transport",
 }
 
-// rewritePolicyFetchError mirrors _rewrite_policy_error with
-// MarketplaceFetchError's sentence (marketplace/client.py:579-603,
-// marketplace/errors.py:51-60): a rejection is reworded by reason code and
-// keeps the recovery hint, any other check error is quoted whole.
-func rewritePolicyFetchError(s *MarketplaceSource, err error) error {
-	reason := err.Error()
+func rewritePolicyReason(err error) string {
 	var rejected *gitops.URLRewriteError
-	if errors.As(err, &rejected) {
-		reason = rewritePolicyReasons[rejected.Reason]
-		if reason == "" {
-			reason = "unsafe Git URL rewrite"
-		}
-		reason += "; " + gitops.URLRewriteRecoveryHint
+	if !errors.As(err, &rejected) {
+		return err.Error()
 	}
-	// `marketplace add` fetches before the source has a name; the command
-	// labels it by repository, then "marketplace".
-	name := s.Name
-	if name == "" {
-		name = s.Repo
+	reason := rewritePolicyReasons[rejected.Reason]
+	if reason == "" {
+		reason = "unsafe Git URL rewrite"
 	}
-	if name == "" {
-		name = "marketplace"
-	}
-	return fmt.Errorf("Failed to fetch marketplace '%s': %s. Correct the matching Git configuration, then run 'apm-go marketplace update %s' to retry.", name, reason, name)
+	return reason + "; " + gitops.URLRewriteRecoveryHint
 }
 
 // commitSHARe matches a full 40-character git commit SHA (case-insensitive:
@@ -127,6 +139,7 @@ func validateRef(ref string) error {
 func newGitCmd(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	gitops.ApplySecureGitEnv(cmd)
+	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C")
 	return cmd
 }
 
@@ -136,6 +149,7 @@ func newGitCmd(ctx context.Context, args ...string) *exec.Cmd {
 func newCloneCmd(ctx context.Context, url string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	gitops.ApplyCloneEnv(cmd, url)
+	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C")
 	return cmd
 }
 
@@ -158,9 +172,21 @@ func shallowCloneGit(ctx context.Context, remote, ref, dir string) error {
 	cmd := newCloneCmd(ctx, remote, "clone", "--depth", "1", "--branch", ref, "--", remote, dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s\n%s", err, gitops.SanitizeGitOutput(string(out)))
+		return cloneError(err, out, dir)
 	}
 	return nil
+}
+
+func cloneError(err error, output []byte, dir string) error {
+	text := string(output)
+	for _, path := range []string{dir, filepath.ToSlash(dir)} {
+		text = strings.ReplaceAll(text, path, "a temporary directory")
+	}
+	reason := gitops.GitFailureReason(text)
+	if reason == "" {
+		reason = err.Error()
+	}
+	return &UnreachableError{Reason: reason, text: "clone marketplace source: " + reason}
 }
 
 // cloneAndCheckoutSHA runs a full (non-shallow) `git clone <remote> <dir>`
@@ -171,12 +197,12 @@ func cloneAndCheckoutSHA(ctx context.Context, remote, ref, dir string) error {
 	cloneCmd := newCloneCmd(ctx, remote, "clone", "--", remote, dir)
 	out, err := cloneCmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s\n%s", err, gitops.SanitizeGitOutput(string(out)))
+		return cloneError(err, out, dir)
 	}
 	checkoutCmd := newGitCmd(ctx, "-C", dir, "checkout", ref)
 	out, err = checkoutCmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s\n%s", err, gitops.SanitizeGitOutput(string(out)))
+		return cloneError(err, out, dir)
 	}
 	return nil
 }

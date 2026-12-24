@@ -119,7 +119,7 @@ func TestPersistPackagesToManifest_DevSection_InsertsBetweenIncludesAndScripts(t
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"pbakaus/impeccable"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"pbakaus/impeccable"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -154,7 +154,7 @@ func TestPersistPackagesToManifest_DevSection_ReusesExistingKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/new"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/new"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -295,7 +295,7 @@ func TestPersistPackagesToManifest_DevSection_NoIncludesKey_AppendsAtEnd(t *test
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -359,16 +359,6 @@ func TestRunInstall_Dev_CrossSectionMove_PreservesEntryMetadata(t *testing.T) {
 	}
 }
 
-// TestRunInstall_Dev_MoveOutOfDevWithLegacyLock_StillPersistsManifestMove is
-// the 2026-07-30 Tier-2 regression for the OTHER half of the same finding:
-// deployAndFinalize's no-op check (lockfile.IsSemanticEqual alone) can be
-// fooled by a LEGACY lockfile whose package_type was never populated by an
-// apm-go build predating R9.4 -- moving a dependency OUT of devDependencies
-// recomputes package_type as "", which happens to equal the legacy lock's
-// (incorrectly blank) existing value too, so IsSemanticEqual reports "no
-// change" even though the manifest section move genuinely needs to be
-// written. manifestChanged must gate the no-op check independently of
-// lockfile equality.
 func TestRunInstall_Dev_MoveOutOfDevWithLegacyLock_StillPersistsManifestMove(t *testing.T) {
 	dir := t.TempDir()
 	origDir, _ := os.Getwd()
@@ -481,7 +471,7 @@ func TestPersistPackagesToManifest_NameDictEntry_NotDuplicated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 	out, err := yamlcore.SafeDump(doc)
@@ -582,7 +572,7 @@ func TestPersistPackagesToManifest_PackageInBothSections_DevInstall_ConvergesToD
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, true); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 
@@ -606,7 +596,7 @@ func TestPersistPackagesToManifest_PackageInBothSections_BareInstall_ConvergesTo
 	if err != nil {
 		t.Fatalf("SafeLoad: %v", err)
 	}
-	if err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 

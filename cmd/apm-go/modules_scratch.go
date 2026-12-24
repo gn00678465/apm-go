@@ -1,0 +1,166 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
+)
+
+const (
+	updateBackupPrefix     = ".apm-update-backup-"
+	updateBackupDone       = ".done"
+	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
+	scratchMarker          = ".apm-go-scratch"
+	scratchMarkerText      = "This directory belongs to apm-go, which removes it\n"
+)
+
+func newScratch(prefix string) (string, error) {
+	dir, err := os.MkdirTemp("apm_modules", prefix)
+	if err != nil {
+		return "", err
+	}
+	if err := markScratch(dir); err != nil {
+		return "", errors.Join(err, os.Remove(dir))
+	}
+	return dir, nil
+}
+
+func markScratch(dir string) error {
+	return os.WriteFile(filepath.Join(dir, scratchMarker), []byte(scratchMarkerText), 0o644)
+}
+
+func dropScratch(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if isScratchEntry(filepath.Base(dir), e.Name()) {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, scratchMarker)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Remove(dir); err != nil {
+		return errors.Join(err, markScratch(dir))
+	}
+	return nil
+}
+
+func isScratchName(name string) bool {
+	number, ok := strings.CutPrefix(strings.TrimSuffix(name, updateBackupDone), updateBackupPrefix)
+	if !ok {
+		number, ok = strings.CutPrefix(name, uninstallRefreshPrefix)
+	}
+	n, err := strconv.ParseUint(number, 10, 32)
+	return ok && err == nil && strconv.FormatUint(n, 10) == number
+}
+
+func isScratchEntry(scratch, name string) bool {
+	if strings.HasPrefix(scratch, updateBackupPrefix) {
+		_, ok := entryNumber(name)
+		return ok
+	}
+	return name == "_local"
+}
+
+func entryNumber(name string) (int, bool) {
+	n, _ := strconv.Atoi(name)
+	return n, n >= 0 && strconv.Itoa(n) == name
+}
+
+func leftScratch(modules string, declared map[string]bool) ([]string, error) {
+	entries, err := os.ReadDir(modules)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var left []string
+	for _, e := range entries {
+		own, err := isOwnScratch(modules, e, declared)
+		if err != nil {
+			return nil, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(filepath.Join(modules, e.Name())), err)
+		}
+		if own {
+			left = append(left, filepath.Join(modules, e.Name()))
+		}
+	}
+	return left, nil
+}
+
+func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool, error) {
+	name := e.Name()
+	backup := strings.HasPrefix(name, updateBackupPrefix)
+	if !e.IsDir() || !isScratchName(name) || holdsPackage(declared, name) {
+		return false, nil
+	}
+	dir := filepath.Join(modules, name)
+	marker, err := os.Lstat(filepath.Join(dir, scratchMarker))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !marker.Mode().IsRegular() {
+		return false, err
+	}
+	if text, err := os.ReadFile(filepath.Join(dir, scratchMarker)); err != nil || string(text) != scratchMarkerText {
+		return false, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == scratchMarker {
+			continue
+		}
+		if !entry.IsDir() || !isScratchEntry(name, entry.Name()) {
+			return false, nil
+		}
+		inside, err := os.ReadDir(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		if !backup && len(inside) > 1 || slices.ContainsFunc(inside, func(f fs.DirEntry) bool {
+			record := f.Type().IsRegular() && (f.Name() == "replaced" || f.Name() == "created")
+			return backup && !record && f.Name() != "content" || !backup && !f.IsDir()
+		}) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func holdsPackage(declared map[string]bool, name string) bool {
+	for dir := range declared {
+		if first, _, _ := strings.Cut(dir, "/"); strings.EqualFold(first, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func declaredModuleDirs(m *manifest.Manifest, lock *lockfile.Lockfile) map[string]bool {
+	dirs := map[string]bool{}
+	for _, d := range allDirectDeps(m) {
+		ref := *d
+		normalizeLocalDep(&ref)
+		dirs[deploy.DepRefDir(&ref)] = true
+	}
+	if lock != nil {
+		for i := range lock.Dependencies {
+			dirs[lock.Dependencies[i].ModuleDir()] = true
+		}
+	}
+	return dirs
+}

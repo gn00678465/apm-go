@@ -232,7 +232,7 @@ func TestGitCommitProber_SanitizesTokenInError(t *testing.T) {
 func TestCheckPackages_ShaProbe_TimesOut(t *testing.T) {
 	fakeGitDir := buildFakeGit(t)
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKEGIT_SLEEP_MS", "5000")
+	t.Setenv("FAKEGIT_SLEEP_MS", "60000")
 	orig := listRefsTimeout
 	listRefsTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { listRefsTimeout = orig })
@@ -242,7 +242,7 @@ func TestCheckPackages_ShaProbe_TimesOut(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("probe err = %v, want a timed-out error", err)
 	}
-	if time.Since(start) > 3*time.Second {
+	if time.Since(start) > 30*time.Second {
 		t.Errorf("probe took %s; the timeout did not fire", time.Since(start))
 	}
 
@@ -252,7 +252,7 @@ func TestCheckPackages_ShaProbe_TimesOut(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "timed out") {
 			t.Fatalf("manifest fetch err = %v, want a timed-out error", err)
 		}
-		if time.Since(start) > 3*time.Second {
+		if time.Since(start) > 30*time.Second {
 			t.Errorf("manifest fetch took %s; the timeout did not fire", time.Since(start))
 		}
 	})

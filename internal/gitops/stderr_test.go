@@ -84,3 +84,26 @@ func TestTranslateGitStderr_RawTruncatedAt500(t *testing.T) {
 		t.Errorf("raw = %d bytes, tail %q", len(got.Raw), got.Raw[len(got.Raw)-16:])
 	}
 }
+
+func TestGitFailureReason(t *testing.T) {
+	tests := []struct {
+		name, output, want string
+	}{
+		{"fatal line after progress", "Cloning into 'x'...\nfatal: unable to access 'https://h.invalid/r/': Could not resolve host: h.invalid\n",
+			"unable to access 'https://h.invalid/r/': Could not resolve host: h.invalid"},
+		{"credentials", "fatal: Authentication failed for 'https://u:p@h.invalid/r/'\n", "Authentication failed for 'https://h.invalid/r/'"},
+		{"the first of two errors", "error: RPC failed; curl 56 reset\nfatal: early EOF\n", "RPC failed; curl 56 reset"},
+		{"the ssh line before git's own", "Cloning into 'x'...\r\ngit@h.invalid: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\r\n\r\nPlease make sure\r\n",
+			"git@h.invalid: Permission denied (publickey)"},
+		{"ssh with nothing before", "Cloning into 'x'...\nfatal: Could not read from remote repository.\n", "Could not read from remote repository"},
+		{"no marked line", "warning: a\nsomething broke\n\n", "something broke"},
+		{"no output", " \n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := GitFailureReason(tt.output); got != tt.want {
+				t.Errorf("GitFailureReason() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

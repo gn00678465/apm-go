@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/ux"
@@ -399,7 +400,7 @@ func pasteable(args []string) string {
 	line := "apm-go"
 	for _, a := range args {
 		quoted, ok := quoteArg(a)
-		if !ok {
+		if !ok || gitops.SanitizeMessage(a) != a {
 			return ""
 		}
 		line += " " + quoted

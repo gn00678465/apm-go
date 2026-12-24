@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/semver"
 )
@@ -294,7 +295,7 @@ func SkillNameFromSource(src Source) (string, error) {
 	ref = strings.TrimRight(strings.ReplaceAll(ref, `\`, "/"), "/")
 	name := strings.TrimSuffix(path.Base(ref), ".git")
 	if err := checkDirName(name); err != nil {
-		return "", fmt.Errorf("cannot name the skill after %q: %w; give a name", src.Ref, err)
+		return "", fmt.Errorf("cannot name the skill after %q: %w; give a name", gitops.SafeURL(src.Ref), err)
 	}
 	return name, nil
 }
@@ -384,7 +385,7 @@ func (s Service) openPackage(src Source) (openedPackage, error) {
 	}
 	res, err := f.Fetch(src, fetchDir)
 	if err != nil {
-		return pkg, fmt.Errorf("fetch %s: %w", src.Ref, err)
+		return pkg, fmt.Errorf("fetch %s: %w", gitops.SafeURL(src.Ref), err)
 	}
 	pkg.res = res
 	return pkg, nil
@@ -472,7 +473,7 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 	for i, it := range items {
 		existing, ok := ss.cfg.Skills[it.id]
 		if ok && existing.Source != it.src {
-			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", it.id, existing.Source.Type, existing.Source.Ref)
+			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", it.id, existing.Source.Type, gitops.SafeURL(existing.Source.Ref))
 		}
 		known[i] = ok
 	}
@@ -1070,7 +1071,7 @@ func (s Service) Rollback(id SkillID, to projector.Digest) (res RollbackResult, 
 		}
 		if ss.ledgerFromAnother(id, cfg.Source) {
 			from, _ := ss.st.Skills[id].source()
-			return fmt.Errorf("the revisions of skill %s come from %s %s and the config names %s %s; upgrade or install it first", id, from.Type, from.Ref, cfg.Source.Type, cfg.Source.Ref)
+			return fmt.Errorf("the revisions of skill %s come from %s %s and the config names %s %s; upgrade or install it first", id, from.Type, gitops.SafeURL(from.Ref), cfg.Source.Type, gitops.SafeURL(cfg.Source.Ref))
 		}
 		sk := ss.st.Skills[id]
 		res.From = sk.ActiveRev

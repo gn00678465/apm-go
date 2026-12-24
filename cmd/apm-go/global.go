@@ -9,6 +9,7 @@ import (
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
@@ -47,10 +48,8 @@ func globalCmd(d globalDeps) *cobra.Command {
 A global skill is stored once under ~/.apm/global and projected into the
 skills directory of each target: ~/.claude/skills, ~/.codex/skills and
 ~/.gemini/config/skills. ~/.agents/skills is read, never written.`,
-		Args: usageArgs(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		RunE: runGroup,
 	}
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return withUsageError(err) })
 	cmd.AddCommand(
 		globalInstallCmd(d),
 		globalUpgradeCmd(d),
@@ -95,8 +94,8 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 
 func parseGlobalTargets(csv string) ([]projector.TargetKey, error) {
 	var out []projector.TargetKey
-	for _, raw := range strings.Split(csv, ",") {
-		name := strings.ToLower(strings.TrimSpace(raw))
+	for _, raw := range manifest.SplitList(csv) {
+		name := strings.ToLower(raw)
 		if name == "" {
 			continue
 		}

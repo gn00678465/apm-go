@@ -84,7 +84,7 @@ func fetchGitLabAtPath(ctx context.Context, s *MarketplaceSource, path, ref stri
 	if err != nil {
 		// credsec: never echo reqURL or the transport error's own message,
 		// same rationale as fetchGitHub/fetchURL.
-		return nil, false, fmt.Errorf("could not reach GitLab (network error)")
+		return nil, false, &UnreachableError{Reason: "network error", text: "could not reach GitLab (network error)"}
 	}
 	defer resp.Body.Close()
 
@@ -92,7 +92,8 @@ func fetchGitLabAtPath(ctx context.Context, s *MarketplaceSource, path, ref stri
 		return nil, true, fmt.Errorf("marketplace manifest %q not found in %s/%s@%s on GitLab", path, s.Owner, s.Repo, ref)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("GitLab returned HTTP %d fetching the marketplace manifest", resp.StatusCode)
+		reason := fmt.Sprintf("GitLab returned HTTP %d fetching the marketplace manifest", resp.StatusCode)
+		return nil, false, &UnreachableError{Reason: reason, text: reason}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, urlFetchMaxBytes+1))

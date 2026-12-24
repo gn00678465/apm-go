@@ -79,7 +79,6 @@ func TestInitSuccessOutput_ConsumerAndPlugin(t *testing.T) {
 			files:   []string{"│ *    │ apm.yml"},
 			nextSteps: []string{
 				"* Install a package:               apm-go install <owner>/<repo>",
-				"* Run a script:                    apm-go run <script>",
 				"* Build a plugin? Scaffold one:    apm-go plugin init",
 				"* Publishing a marketplace?:       apm-go marketplace init",
 			},
@@ -92,7 +91,6 @@ func TestInitSuccessOutput_ConsumerAndPlugin(t *testing.T) {
 			files:   []string{"│ *    │ apm.yml", "│ *    │ plugin.json"},
 			nextSteps: []string{
 				"* Add dev dependencies:    apm-go install --dev <owner>/<repo>",
-				"* Pack as Agent Plugins v1:             apm-go pack --format agent-plugin",
 				"* Pack as Claude plugin:                apm-go pack --format claude-plugin",
 			},
 		},
@@ -103,7 +101,6 @@ func TestInitSuccessOutput_ConsumerAndPlugin(t *testing.T) {
 			files:   []string{"│ *    │ apm.yml", "│ *    │ plugin.json", "│ *    │ mcp.json"},
 			nextSteps: []string{
 				"* Add dev dependencies:    apm-go install --dev <owner>/<repo>",
-				"* Pack as Agent Plugins v1:             apm-go pack --format agent-plugin",
 				"* Pack as Claude plugin:                apm-go pack --format claude-plugin",
 			},
 		},

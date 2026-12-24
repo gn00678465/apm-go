@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 )
 
@@ -190,7 +191,36 @@ var missingSecond = steps(
 var missingSecondLock = steps(missingSecond, file("p/apm.lock.yaml",
 	"lockfile_version: '1'\ndependencies:\n  - repo_url: _local/ok\n    source: local\n    local_path: ./ok\n  - repo_url: _local/pkg\n    source: local\n    local_path: ./pkg\n"))
 
+var movedBranch = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - acme/remote#main\n"),
+	file("p/acme/remote/apm.yml", manifestOf("remote")),
+	file("p/acme/remote/.apm/agents/a.agent.md", "---\nname: a\ndescription: d\n---\none\n"),
+	fixedGit("init", "-q", "-b", "main"),
+	fixedGit("add", "."),
+	fixedGit("commit", "-q", "-m", "one"),
+	func(b *contractBox) { b.apmIn("p", "install") },
+	file("p/acme/remote/.apm/agents/a.agent.md", "---\nname: a\ndescription: d\n---\ntwo\n"),
+	fixedGit("commit", "-q", "-a", "-m", "two"),
+)
+
+func fixedGit(argv ...string) func(*contractBox) {
+	return func(b *contractBox) {
+		b.t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "core.autocrlf=false"}, argv...)...)
+		cmd.Dir = b.path("p/acme/remote")
+		cmd.Env = b.env(contractRun{env: []string{
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z",
+		}})
+		if out, err := cmd.CombinedOutput(); err != nil {
+			b.t.Fatalf("git %v: %v\n%s", argv, err, out)
+		}
+	}
+}
+
 var goneMarketplace = steps(registeredMarketplace, func(b *contractBox) { b.remove("mk") })
+
+var brokenGlobalState = file("~/.apm/global/state.json", "{bad")
 
 var brokenBundle = steps(
 	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),

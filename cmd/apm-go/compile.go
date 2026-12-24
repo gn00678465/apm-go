@@ -46,7 +46,7 @@ func compileCmd() *cobra.Command {
 }
 
 func runCompile(targetFlag, projectDir string) error {
-	m, err := loadCompileManifest(projectDir)
+	m, diags, err := loadCompileManifest(projectDir)
 	if err != nil {
 		return err
 	}
@@ -54,19 +54,27 @@ func runCompile(targetFlag, projectDir string) error {
 	// The returned error is the one report of each failure below:
 	// renderRootError prints it (issue #50 ruling R15).
 	if !compile.HasCompilableContent(projectDir) {
+		manifest.PrintWarnings(diags)
 		return withExitCode(1, errors.New("No instruction files found in .apm/ directory"))
 	}
 
 	resolved, _ := deploy.ResolveTargets(targetFlag, m.Target, projectDir)
 	agentsTargets := compile.FilterAgentsFamily(resolved)
 	if len(agentsTargets) == 0 {
+		_, unknown := deploy.SplitTargetFlag(targetFlag)
 		label := "none"
 		if len(resolved) > 0 {
 			label = strings.Join(resolved, ",")
 		}
-		return withExitCode(2, fmt.Errorf("compile for target(s) %s not implemented in apm-go yet", label))
+		failure := fmt.Errorf("compile for target(s) %s not implemented in apm-go yet", label)
+		if unknown != nil {
+			return withUsageError(failure)
+		}
+		manifest.PrintWarnings(diags)
+		return withExitCode(2, failure)
 	}
 
+	manifest.PrintWarnings(diags)
 	result, err := compile.Run(projectDir, m)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
@@ -95,24 +103,21 @@ func runCompile(targetFlag, projectDir string) error {
 	return nil
 }
 
-// loadCompileManifest reads and parses projectDir/apm.yml. A missing
-// apm.yml is the Oracle's diagnostic with exit 1 (commands/compile/
-// cli.py:595-599).
-func loadCompileManifest(projectDir string) (*manifest.Manifest, error) {
+func loadCompileManifest(projectDir string) (*manifest.Manifest, []manifest.Diagnostic, error) {
 	data, err := os.ReadFile(filepath.Join(projectDir, "apm.yml"))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, withExitCode(1, errors.New("Not an APM project - no apm.yml found"))
+			return nil, nil, withExitCode(1, errors.New("Not an APM project - no apm.yml found"))
 		}
-		return nil, fmt.Errorf("read apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("read apm.yml: %w", err)
 	}
 	node, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("parse apm.yml: %w", err)
 	}
-	m, _, err := manifest.ParseManifest(node)
+	m, diags, err := manifest.ParseManifestQuietly(node)
 	if err != nil {
-		return nil, fmt.Errorf("parse apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("parse apm.yml: %w", err)
 	}
-	return m, nil
+	return m, diags, nil
 }

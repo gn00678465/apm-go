@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/gitops"
@@ -53,6 +54,11 @@ func TestMain(m *testing.M) {
 	}
 	for _, key := range ciDetectionEnv {
 		os.Unsetenv(key)
+	}
+	for _, kv := range os.Environ() {
+		if key, _, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			os.Unsetenv(key)
+		}
 	}
 	// The git configuration of the machine is the same kind of ambient input:
 	// gitops.ValidateURLRewriteSafety reads it before every network git, so an

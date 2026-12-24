@@ -204,7 +204,7 @@ func objectIDAtFetchHead(dir, relPath string) (id string, found bool, err error)
 		if strings.Contains(msg, "does not exist in") || strings.Contains(msg, "exists on disk, but not in") {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("git rev-parse %s: %s", relPath, gitops.SanitizeGitOutput(gitFailureText(msg, err)))
+		return "", false, fmt.Errorf("git rev-parse %s: %s", relPath, gitFailureReason(msg, err, dir))
 	}
 	return strings.TrimSpace(string(out)), true, nil
 }
@@ -243,30 +243,20 @@ func newProbeFetchCmd(ctx context.Context, dir, cloneURL, ref string) *exec.Cmd 
 // after a context-killed git exits.
 const subprocessWaitDelay = 2 * time.Second
 
-// pinGitLocale forces the C locale on a scratch git subprocess: this file
-// classifies outcomes on git's English messages ("not our ref", "does not
-// exist in"), and a translated message would turn a clean "not found" into
-// a transport error (SPEC marketplace-check-outdated SC-B20). Applied after
-// the gitops env helpers so it wins over an inherited LANG/LC_ALL.
 func pinGitLocale(cmd *exec.Cmd) {
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C")
 }
 
-// fetchRefIntoScratch fetches ref (a SHA, tag, branch, or full ref name)
-// from source into a fresh bare scratch repository whose FETCH_HEAD then
-// names the commit. cleanup is always safe to call. Errors: errRefNotOnRemote
-// when the remote rejected the ref, a "timed out" error past
-// listRefsTimeout, otherwise the sanitized git stderr.
 func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err error) {
 	cleanup = func() {}
 	cloneURL, err := resolveCloneURL(source)
 	if err != nil {
 		return "", cleanup, err
 	}
-	safeURL := gitops.SanitizeGitOutput(cloneURL)
+	safeURL := gitops.SafeURL(cloneURL)
 
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
-		return "", cleanup, err
+		return "", cleanup, &RemoteError{err}
 	}
 
 	dir, err = os.MkdirTemp(scratchTempRoot, scratchTempPrefix)
@@ -290,7 +280,7 @@ func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err er
 		if timedOut, terr := fetchTimedOut(ctx, safeURL); timedOut {
 			return "", cleanup, terr
 		}
-		return "", cleanup, fmt.Errorf("git init scratch repository: %s", gitops.SanitizeGitOutput(gitFailureText(string(out), err)))
+		return "", cleanup, &RemoteError{fmt.Errorf("git init scratch repository: %s", gitFailureReason(string(out), err, dir))}
 	}
 
 	fetchCmd := newProbeFetchCmd(ctx, dir, cloneURL, ref)
@@ -304,7 +294,7 @@ func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err er
 		if isRefNotOnRemote(msg) {
 			return "", cleanup, errRefNotOnRemote
 		}
-		return "", cleanup, fmt.Errorf("git fetch %s: %s", safeURL, gitops.SanitizeGitOutput(msg))
+		return "", cleanup, &RemoteError{fmt.Errorf("git fetch %s: %s", safeURL, gitFailureReason(msg, err, dir))}
 	}
 	return dir, cleanup, nil
 }
@@ -317,17 +307,23 @@ func fetchTimedOut(ctx context.Context, safeURL string) (bool, error) {
 	if ctx.Err() != context.DeadlineExceeded {
 		return false, nil
 	}
-	return true, fmt.Errorf("git fetch %s: timed out after %s", safeURL, listRefsTimeout)
+	return true, &RemoteError{fmt.Errorf("git fetch %s: timed out after %s", safeURL, listRefsTimeout)}
 }
 
-// gitFailureText is the text a failed git subprocess is reported with: its
-// trimmed stderr, or the exec error when git printed nothing (a killed
-// process, a missing binary).
 func gitFailureText(stderr string, err error) string {
 	if msg := strings.TrimSpace(stderr); msg != "" {
 		return msg
 	}
 	return err.Error()
+}
+
+func gitFailureReason(stderr string, err error, scratch string) string {
+	if scratch != "" {
+		for _, path := range []string{scratch, filepath.ToSlash(scratch)} {
+			stderr = strings.ReplaceAll(stderr, path, "a temporary directory")
+		}
+	}
+	return gitops.GitFailureReason(gitFailureText(stderr, err))
 }
 
 // removeScratch removes a scratch repository, retrying briefly: git marks
@@ -385,7 +381,7 @@ func showAtFetchHead(dir, relPath string) ([]byte, error) {
 		if strings.Contains(msg, "does not exist in") || strings.Contains(msg, "exists on disk, but not in") {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("git show %s: %s", relPath, gitops.SanitizeGitOutput(strings.TrimSpace(msg)))
+		return nil, fmt.Errorf("git show %s: %s", relPath, gitFailureReason(msg, err, dir))
 	}
 	return data, readErr
 }

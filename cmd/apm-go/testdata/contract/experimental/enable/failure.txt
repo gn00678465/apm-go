@@ -1,5 +1,4 @@
 basis: P24 第 8 節：提示改寫 apm-go
-known: P24
 -- exit --
 1
 -- stdout --
@@ -10,6 +9,3 @@ known: P24
 home/
 tmp/
 work/
--- got-stdout --
- x Unknown experimental feature: nope
- i Run 'apm experimental list' to see all available features.

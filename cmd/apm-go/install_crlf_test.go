@@ -17,13 +17,6 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// Issue #119: a package whose files have CRLF line endings (git's autocrlf on
-// Windows, or a file committed that way) deploys and records what the same
-// package with LF line endings does, as Oracle 0.33.0 does: agents,
-// instructions, prompts and commands are written with LF (utils/atomic_io.py:
-// 28-48), skills and hooks are copied as they are, and the lock records each
-// file's hash over its CRLF -> LF form (utils/content_hash.py:89-153).
-
 const crlfTargets = "claude,copilot,codex"
 
 // crlfPackageFiles is a package with one primitive of each kind, its lines
@@ -56,7 +49,7 @@ var crlfDeployedPaths = map[string]bool{
 	".claude/commands/ship.md":                   false,
 	".claude/skills/sk/SKILL.md":                 true,
 	".agents/skills/sk/SKILL.md":                 true,
-	".github/hooks/{pkg}-h.json":                 true,
+	".github/hooks/{pkg}-h.json":                 false,
 }
 
 func writeCRLFFiles(t *testing.T, dir string, files map[string]string) {
@@ -108,11 +101,6 @@ func crlfBucketHashes(t *testing.T, project string) map[string]string {
 	return nil
 }
 
-// assertCRLFDeploy checks that crlfProject, whose package has CRLF line
-// endings, deployed what lfProject, whose package has LF ones, deployed: the
-// same bytes, CRLF kept in skills and hooks, and the same lock hashes.
-// hookPkg is the package a copilot hook file is named after
-// (integration/hook_integrator.py:1065-1067).
 func assertCRLFDeploy(t *testing.T, lfProject, crlfProject, hookPkg string) {
 	t.Helper()
 	lfHashes := crlfBucketHashes(t, lfProject)

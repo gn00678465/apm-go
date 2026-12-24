@@ -677,14 +677,6 @@ dependencies:
 	}
 }
 
-// TestRunUninstall_MixedApmAndMcpTargetsInOneCall proves
-// writeUninstallManifest's reparse-between-structural-edits correctness: a
-// single `uninstall` call naming BOTH an apm package (dependencies.apm,
-// listed BEFORE dependencies.mcp in the file) and a standalone MCP server
-// must remove both, and must not corrupt the untouched sibling entries in
-// either sequence -- without the reparse, splicing the physically-earlier
-// apm.yml section first would leave the MCP removal call locating
-// dependencies.mcp using stale (pre-edit) line numbers.
 func TestRunUninstall_MixedApmAndMcpTargetsInOneCall(t *testing.T) {
 	chdirTemp(t)
 

@@ -61,7 +61,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 // RemoveMCPServersFromTargets, lockfile.RemoveKeys) into the actual command.
 // Split into prepareUninstallPlan (pure computation, safe to reuse for both
 // --dry-run and the real run) and applyUninstallPlan (every actual write).
-func runUninstall(args []string, opts uninstallOptions) error {
+func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 	data, node, m, err := readUninstallManifest()
 	if err != nil {
 		return err
@@ -70,6 +70,7 @@ func runUninstall(args []string, opts uninstallOptions) error {
 	if err != nil {
 		return err
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, lock) }()
 
 	// The transcript of the Oracle (commands/uninstall/cli.py:285-288,
 	// engine.py:676-681), issue #50 ruling R10.
@@ -317,11 +318,6 @@ func uninstallRemovalKey(identity string, lock *lockfile.Lockfile) string {
 	return key
 }
 
-// applyUninstallPlan performs every actual write for a non-dry-run uninstall:
-// apm.yml splice, apm_modules deletion, target deployed-file reversal,
-// standalone-MCP reversal, transitive MCP stale-diff, and the lockfile
-// update -- in that order (un-050's "collect deployed_files before mutating
-// anything" already happened inside prepareUninstallPlan).
 func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m *manifest.Manifest, lock *lockfile.Lockfile, lockNode *yamllib.Node, verbose bool) error {
 	// un-061: capture the pre-uninstall MCP server name set before anything
 	// below mutates it (removeUninstallStandaloneMCP re-slices
@@ -364,6 +360,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	if err := checkUninstallDeployPaths(lock, allRemovalKeys); err != nil {
 		return err
 	}
+	manifestBytes, left, err := uninstalledManifest(data, node, plan.removedIdentities, plan.mcpNames)
+	if err != nil {
+		return err
+	}
 	refreshes, err := stageLocalRefreshes(plan)
 	if err != nil {
 		return err
@@ -378,11 +378,6 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 		return errors.New("Uninstall incomplete: shared-slot refresh failed. apm.yml and lockfile ownership were retained; some package files may already have been removed. Resolve the filesystem error and retry the same uninstall command, or run 'apm-go install' to restore the declared packages. Run with --verbose for detailed diagnostics.")
 	}
-	if err := writeUninstallManifest(data, node, plan.removedIdentities, plan.mcpNames); err != nil {
-		refreshes.rollback()
-		return err
-	}
-	refreshes.commit()
 	// The lock records the new copy's name, version and type, as install
 	// records a local package from its copy.
 	for key := range plan.refreshedKeys(lock) {
@@ -394,22 +389,26 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 	}
 	removeRoot := "."
-	handover, err := planUninstallHandover(lock, allRemovalKeys, plan.refreshedKeys(lock))
+	handover, err := planUninstallHandover(lock, left, allRemovalKeys, plan.refreshedKeys(lock))
 	if err != nil {
 		warnReintegrationSkipped(err)
 	}
 	defer handover.close()
-	removedFiles, keptFiles, diags := removeUninstallDeployed(lock, allRemovalKeys)
+	if err := beforeProjectWrite("deployed files"); err != nil {
+		refreshes.rollback()
+		return uninstallFilesError(err)
+	}
+	removedFiles, keptFiles, unremoved, diags := removeUninstallDeployed(lock, allRemovalKeys)
 	handover.restore(removeRoot)
 	removedFiles = handover.notHandedOver(removedFiles)
 	cleaned := uninstallCleanedByOwner(lock, allRemovalKeys, removedFiles)
 
-	removedModuleDirs, err := removeUninstallModuleDirs(plan, lock, allRemovalKeys)
-	if err != nil {
-		return err
-	}
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
+	}
+	if len(unremoved) > 0 {
+		refreshes.rollback()
+		return uninstallFilesError(fmt.Errorf("could not remove %s", strings.Join(unremoved, ", ")))
 	}
 	if verbose && len(removedFiles) > 0 {
 		items := make([]ux.Item, len(removedFiles))
@@ -448,11 +447,18 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	}
 
 	handover.record(lock)
+	removals := plan.moduleRemovals(lock, allRemovalKeys)
 	if err := writeUninstallLockfile(lock, lockNode, allRemovalKeys); err != nil {
-		return err
+		refreshes.rollback()
+		return uninstallLockError(err)
 	}
+	refreshes.commit()
+	if err := writeProjectManifest(manifestBytes); err != nil {
+		return plan.manifestError(err)
+	}
+	removedModuleDirs, leftModuleDirs := removeUninstallModuleDirs(removals)
 
-	printUninstallSummary(plan, orphans, removedModuleDirs, cleaned, keptFiles, func() { handover.printBlocks(lock, removeRoot) })
+	printUninstallSummary(plan, orphans, removedModuleDirs, leftModuleDirs, cleaned, keptFiles, func() { handover.printBlocks(lock, removeRoot) })
 	return nil
 }
 
@@ -589,11 +595,11 @@ func collectUninstallDeployedProvenance(lock *lockfile.Lockfile, removalKeys map
 	return files, hashes
 }
 
-func removeUninstallDeployed(lock *lockfile.Lockfile, removalKeys map[string]bool) (removed, kept, diags []string) {
+func removeUninstallDeployed(lock *lockfile.Lockfile, removalKeys map[string]bool) (removed, kept, unremoved, diags []string) {
 	files, hashes := collectUninstallDeployedProvenance(lock, removalKeys)
 	removed, kept, diags = deploy.RemoveDeployedFiles(".", files, hashes)
 	sort.Strings(removed)
-	return removed, kept, diags
+	return removed, kept, deploy.UnremovedFiles(".", kept, hashes), diags
 }
 
 // atOrBelowAny reports whether the lock path f is one of paths or below one.
@@ -611,89 +617,6 @@ func atOrBelowAny(paths []string, f string) bool {
 func pathExists(full string) bool {
 	_, err := os.Stat(full)
 	return err == nil
-}
-
-// writeUninstallManifest splices the removed apm/mcp entries out of apm.yml
-// and writes the result. The two removal calls are structural byte-splice
-// edits located by yaml.Node Line numbers computed at parse time -- if the
-// apm call changes anything, a fresh parse is required before the mcp call
-// runs, or its Line numbers (from the ORIGINAL node) would be stale against
-// the already-edited bytes, corrupting the result when dependencies.apm and
-// dependencies.mcp interleave in ways the two independent calls can't see
-// past each other. Re-parsing (apm.yml is tiny) sidesteps that entirely.
-func writeUninstallManifest(data []byte, node *yamllib.Node, removedIdentities, mcpNames map[string]bool) error {
-	if len(removedIdentities) == 0 && len(mcpNames) == 0 {
-		return nil
-	}
-	out := data
-	if len(removedIdentities) > 0 {
-		next, _, err := manifest.RemovePackagesFromManifest(out, node, removedIdentities)
-		if err != nil {
-			return fmt.Errorf("remove apm.yml dependency entries: %w", err)
-		}
-		out = next
-	}
-	if len(mcpNames) > 0 {
-		mcpNode := node
-		if len(removedIdentities) > 0 {
-			var err error
-			mcpNode, err = yamlcore.SafeLoad(out)
-			if err != nil {
-				return fmt.Errorf("reparse apm.yml: %w", err)
-			}
-		}
-		next, _, err := manifest.RemoveMCPServersFromManifest(out, mcpNode, mcpNames)
-		if err != nil {
-			return fmt.Errorf("remove apm.yml mcp entries: %w", err)
-		}
-		out = next
-	}
-	if err := os.WriteFile("apm.yml", out, 0644); err != nil {
-		return fmt.Errorf("write apm.yml: %w", err)
-	}
-	return nil
-}
-
-// removeUninstallModuleDirs deletes the apm_modules directory of every
-// removal key (un-030~032, direct targets and transitive orphans alike), the
-// one its alias names when it has one; the Oracle leaves a directory an
-// earlier alias named (measured, issue151-impl/al2-or/aliaschgpkg).
-func removeUninstallModuleDirs(plan *uninstallPlan, lock *lockfile.Lockfile, removalKeys map[string]bool) (removed map[string]bool, err error) {
-	_, statErr := os.Stat("apm_modules")
-	hadModules := statErr == nil
-	removed = make(map[string]bool)
-	// The direct packages go in the order they were selected, so of two that
-	// share a directory the first removes it, as in the Oracle
-	// (commands/uninstall/engine.py:813-880); a refreshed directory stays.
-	var keys []string
-	for _, t := range plan.apmTargets {
-		keys = append(keys, plan.removalKeyByIdentity[t.IdentityKey])
-	}
-	for _, key := range sortedStringSet(removalKeys) {
-		if !plan.removedModuleKeys[key] {
-			keys = append(keys, key)
-		}
-	}
-	for _, key := range keys {
-		if !removalKeys[key] || plan.refresh[plan.moduleDir(lock, key)] != nil {
-			continue
-		}
-		wasRemoved, rerr := deploy.SafeRemoveModuleDir(".", plan.moduleDir(lock, key))
-		if rerr != nil {
-			return removed, fmt.Errorf("remove apm_modules/%s: %w", key, rerr)
-		}
-		if wasRemoved {
-			removed[key] = true
-		}
-	}
-	// The Oracle removes the package directory and its empty parents below
-	// apm_modules, and leaves apm_modules itself.
-	if hadModules {
-		if err := os.MkdirAll("apm_modules", 0o755); err != nil {
-			return removed, fmt.Errorf("keep apm_modules: %w", err)
-		}
-	}
-	return removed, nil
 }
 
 // checkUninstallModuleDirs refuses the uninstall before its first write when
@@ -879,10 +802,7 @@ func writeUninstallLockfile(lock *lockfile.Lockfile, lockNode *yamllib.Node, rem
 	}
 
 	if len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0 && len(lock.MCPTargetServers) == 0 && !lockHasUnmodeledKey(lockNode) {
-		if err := os.Remove("apm.lock.yaml"); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove apm.lock.yaml: %w", err)
-		}
-		return nil
+		return removeUninstallLockfile()
 	}
 	out, err := lockfile.WriteLockfile(lock, lockNode)
 	if err != nil {
@@ -984,7 +904,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 	if len(plan.orphans) > 0 {
 		ux.Info(os.Stdout, "  Transitive dependencies that would be removed:")
 		for _, k := range sortedStringSet(plan.orphans) {
-			ux.Info(os.Stdout, "    - %s", k)
+			ux.Info(os.Stdout, "    - %s", manifest.SafeSource(k))
 		}
 	}
 	ux.Success(os.Stdout, "Dry run complete - no changes made")
@@ -996,7 +916,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 // each package, the entries removed from apm.yml, what handedOver prints, and
 // the closing count. The
 // counts come from what was removed, not from what the lock listed.
-func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs map[string]bool, cleaned []uninstallCleaned, keptFiles []string, handedOver func()) {
+func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, leftModuleDirs map[string]bool, cleaned []uninstallCleaned, keptFiles []string, handedOver func()) {
 	fromModules := 0
 	refreshed := map[string]bool{}
 	for _, t := range plan.apmTargets {
@@ -1012,17 +932,17 @@ func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs map[s
 		} else if removedModuleDirs[removalKey] {
 			fromModules++
 			ux.Info(os.Stdout, "Removed %s from apm_modules/", key)
-		} else {
+		} else if !leftModuleDirs[removalKey] {
 			ux.Warn(os.Stdout, "Package %s not found in apm_modules/", key)
 		}
 	}
 	for _, k := range sortedStringSet(orphans) {
 		if removedModuleDirs[k] {
-			ux.Info(os.Stdout, "Removed transitive dependency %s from apm_modules/", k)
+			ux.Info(os.Stdout, "Removed transitive dependency %s from apm_modules/", manifest.SafeSource(k))
 		}
 	}
 	for _, c := range cleaned {
-		ux.Info(os.Stdout, "Cleaned %d stale %s from %s", c.files, pluralWord(c.files, "file", "files"), c.owner)
+		ux.Info(os.Stdout, "Cleaned %d stale %s from %s", c.files, pluralWord(c.files, "file", "files"), manifest.SafeSource(c.owner))
 	}
 	if len(keptFiles) > 0 {
 		ux.Warn(os.Stdout, "Kept %d deployed file(s) that were modified or are shared", len(keptFiles))

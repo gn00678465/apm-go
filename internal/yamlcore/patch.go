@@ -105,7 +105,8 @@ func spanEndOffset(src []byte, frames []pathFrame, level int) int {
 			return lineStartOffset(src, valueEndLine(src, keyNode, next.Line))
 		}
 	}
-	return len(src)
+	lines := bytes.Count(bytes.TrimSuffix(src, []byte("\n")), []byte("\n")) + 1
+	return lineStartOffset(src, valueEndLine(src, keyNode, lines+1))
 }
 
 // valueEndLine backs off from the next key's line over the blank lines and
@@ -156,6 +157,9 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 
 	start := lineStartOffset(src, keyNode.Line)
 	end := spanEndOffset(src, frames, level)
+	if onOneLine(src, keyNode) {
+		end = lineStartOffset(src, keyNode.Line+1)
+	}
 	if end < start {
 		return nil, false, nil
 	}
@@ -164,7 +168,11 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 	if indent < 0 {
 		indent = 0
 	}
-	fragment, err := renderKeyValue(keyNode, valNode, indent, dump)
+	key := *keyNode
+	if first, _, _ := strings.Cut(key.FootComment, "\n"); bytes.HasPrefix(bytes.TrimSpace(src[end:]), []byte(first)) {
+		key.FootComment = ""
+	}
+	fragment, err := renderKeyValue(&key, valNode, indent, dump)
 	if err != nil {
 		return nil, false, err
 	}
@@ -175,6 +183,21 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 	buf.Write(fragment)
 	buf.Write(src[end:])
 	return buf.Bytes(), true, nil
+}
+
+func onOneLine(src []byte, keyNode *yaml.Node) bool {
+	for line := keyNode.Line + 1; ; line++ {
+		b, ok := lineBytes(src, line)
+		if !ok {
+			return true
+		}
+		text := bytes.TrimSpace(b)
+		if len(text) == 0 || text[0] == '#' {
+			continue
+		}
+		indent := len(b) - len(bytes.TrimLeft(b, " "))
+		return indent < keyNode.Column-1 || indent == keyNode.Column-1 && !bytes.ContainsAny(text[:1], "-]}")
+	}
 }
 
 func insertMissingPath(src []byte, root *yaml.Node, frames []pathFrame, cur *yaml.Node, remaining []string, dump dumpFunc) ([]byte, bool, error) {
@@ -196,6 +219,12 @@ func insertMissingPath(src []byte, root *yaml.Node, frames []pathFrame, cur *yam
 		parentKeyNode := frames[level].mapping.Content[frames[level].keyIdx]
 		indent = parentKeyNode.Column - 1 + 2
 		insertAt = spanEndOffset(src, frames, level)
+	}
+	if first := cur.Content[0]; first.Line > 0 {
+		indent = first.Column - 1
+	}
+	if idx > 0 && idx+2 < len(cur.Content) && cur.Content[idx-2].Line > 0 && cur.Content[idx+2].Line > 0 {
+		insertAt = lineStartOffset(src, valueEndLine(src, cur.Content[idx-2], cur.Content[idx+2].Line))
 	}
 	if indent < 0 {
 		indent = 0
@@ -278,8 +307,12 @@ func renderKeyValue(keyNode *yaml.Node, valNode *yaml.Node, indent int, dump dum
 	}
 	text := strings.TrimRight(string(rendered), "\n")
 	lines := strings.Split(text, "\n")
-	if keyNode.LineComment != "" && len(lines) > 0 {
-		lines[0] += " " + keyNode.LineComment
+	comment := keyNode.LineComment
+	if comment == "" && len(lines) > 1 && valNode.Style&yaml.FlowStyle == 0 {
+		comment = valNode.LineComment
+	}
+	if comment != "" && len(lines) > 0 {
+		lines[0] += " " + comment
 	}
 	prefix := strings.Repeat(" ", indent)
 	for i, l := range lines {

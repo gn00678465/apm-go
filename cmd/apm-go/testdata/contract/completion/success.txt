@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：群組指令沒帶子指令時結束碼 2，help 印到 stderr，和 deps 現在相同
-known: P18
 -- exit --
 2
 -- stdout --
@@ -21,23 +20,3 @@ Use "apm-go completion [command] --help" for more information about a command.
 home/
 tmp/
 work/
--- got-exit --
-0
--- got-stdout --
-Generate the autocompletion script for apm-go for the specified shell.
-See each sub-command's help for details on how to use the generated script.
-
-Usage:
-  apm-go completion [command]
-
-Available Commands:
-  bash        Generate the autocompletion script for bash
-  fish        Generate the autocompletion script for fish
-  powershell  Generate the autocompletion script for powershell
-  zsh         Generate the autocompletion script for zsh
-
-Flags:
-  -h, --help   help for completion
-
-Use "apm-go completion [command] --help" for more information about a command.
--- got-stderr --

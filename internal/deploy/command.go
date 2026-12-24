@@ -136,6 +136,7 @@ const (
 	phasePrompts = iota - 2
 	phaseAgents
 	phaseCommands
+	phaseHooks
 )
 
 // convertPromptToCommand ports CommandIntegrator._transform_prompt_to_command

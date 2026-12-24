@@ -268,6 +268,11 @@ func isValidFQDN(host string) bool {
 // TestParseDepString_OracleConformance; any intentional security hardening
 // remains explicitly documented as a known gap there.
 func ParseDepString(s string) (*DependencyReference, error) {
+	d, err := parseDepString(s)
+	return d, WithoutCredentials(err, s)
+}
+
+func parseDepString(s string) (*DependencyReference, error) {
 	if s == "" {
 		return nil, fmt.Errorf("empty dependency string")
 	}
@@ -406,7 +411,7 @@ func rejectBareShorthandAlias(s string) error {
 	}
 	preview := string(runes)
 	return fmt.Errorf(
-		"Shorthand '@alias' is not supported in '%s'. Use object form with 'git:', optional 'path:', and 'alias:' fields to install a dependency under a custom directory name. See: https://microsoft.github.io/apm/consumer/manage-dependencies/#reference-formats",
+		"Shorthand '@alias' is not supported in '%s'. Use object form with 'git:', optional 'path:', and 'alias:' fields to install a dependency under a custom directory name.",
 		preview,
 	)
 }
@@ -1048,8 +1053,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 	if ref != "" {
 		d.Reference = ref
 	}
-	if len(vpParts) > 0 {
-		vp := strings.Join(vpParts, "/")
+	if vp := strings.TrimLeft(strings.Join(vpParts, "/"), "/"); vp != "" {
 		if err := validateVirtualPath(vp); err != nil {
 			return nil, err
 		}
@@ -1134,6 +1138,14 @@ func namesDirectory(p string) bool {
 }
 
 func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
+	d, err := parseDepDict(entry, idx)
+	for i := 1; i < len(entry.Content); i += 2 {
+		err = WithoutCredentials(err, entry.Content[i].Value)
+	}
+	return d, err
+}
+
+func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 	kv := make(map[string]string)
 	keys := make(map[string]bool)
 	var skillsNode, pathNode, targetsNode, aliasNode, insecureNode *yaml.Node
@@ -1263,14 +1275,18 @@ func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			if !keys["path"] {
 				return nil, fmt.Errorf("dependency entry %d: git: parent requires a 'path' field", idx)
 			}
+			path := trimPathRoot(kv["path"])
+			if path == "" {
+				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
+			}
 			alias, err := ParseAliasField(aliasNode)
 			if err != nil {
 				return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 			}
 			return &DependencyReference{
 				IsParent:    true,
-				VirtualPath: kv["path"],
-				VirtualType: classifyVirtualPath(kv["path"]),
+				VirtualPath: path,
+				VirtualType: classifyVirtualPath(path),
 				Alias:       alias,
 			}, nil
 		}
@@ -1293,9 +1309,9 @@ func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if kv["ref"] != "" {
 			d.Reference = kv["ref"]
 		}
-		if kv["path"] != "" && !d.IsLocal {
-			d.VirtualPath = kv["path"]
-			d.VirtualType = classifyVirtualPath(kv["path"])
+		if path := trimPathRoot(kv["path"]); path != "" && !d.IsLocal {
+			d.VirtualPath = path
+			d.VirtualType = classifyVirtualPath(path)
 		}
 		if aliasNode != nil {
 			if d.Alias, err = ParseAliasField(aliasNode); err != nil {
@@ -1426,7 +1442,7 @@ func parseSkillsField(node *yaml.Node, idx int) ([]string, error) {
 		// path constructor -- so the encoded form is just a name that will
 		// never match anything.
 		if name == "." || name == ".." || strings.ContainsAny(name, `/\:`) {
-			return nil, fmt.Errorf("dependency entry %d: invalid skill name %q", idx, name)
+			return nil, fmt.Errorf("dependency entry %d: invalid skill name %q", idx, SafeSource(name))
 		}
 		if !seen[name] {
 			seen[name] = true
@@ -1472,7 +1488,7 @@ func parseDepTargets(node *yaml.Node, idx int) ([]string, error) {
 			if s := closestTarget(name); s != "" {
 				hint = fmt.Sprintf(" Did you mean '%s'?", s)
 			}
-			return nil, fmt.Errorf("dependency entry %d: Unknown target '%s'. Valid targets: %s.%s", idx, name, strings.Join(knownTargets, ", "), hint)
+			return nil, fmt.Errorf("dependency entry %d: Unknown target '%s'. Valid targets: %s.%s", idx, SafeSource(name), strings.Join(knownTargets, ", "), hint)
 		}
 		if !seen[name] {
 			seen[name] = true
@@ -1810,7 +1826,7 @@ func parseNetlocHostPort(netloc string, validateHost bool) (host string, port in
 		if ps != "" {
 			for i := 0; i < len(ps); i++ {
 				if ps[i] < '0' || ps[i] > '9' {
-					return "", 0, fmt.Errorf("invalid port in %q", netloc)
+					return "", 0, fmt.Errorf("invalid port: not a number")
 				}
 			}
 			p, e := strconv.Atoi(ps)
@@ -1836,6 +1852,8 @@ func nonEmptySegments(p string) []string {
 	}
 	return segs
 }
+
+func trimPathRoot(p string) string { return strings.TrimLeft(p, `/\ `) }
 
 func validateVirtualPath(vp string) error {
 	if err := validateEncodedPathSegments(vp, "virtual path"); err != nil {
@@ -1863,7 +1881,7 @@ func validateVirtualPath(vp string) error {
 		}
 	}
 	if strings.HasSuffix(vp, ".collection.yml") || strings.HasSuffix(vp, ".collection.yaml") {
-		return fmt.Errorf(".collection.yml is no longer supported. Convert '%s' to an apm.yml with a 'dependencies' section. See: https://microsoft.github.io/apm/guides/dependencies/", vp)
+		return fmt.Errorf(".collection.yml is no longer supported. Convert '%s' to an apm.yml with a 'dependencies' section.", vp)
 	}
 	if virtualFileTail(parts) {
 		return nil

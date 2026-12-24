@@ -58,15 +58,17 @@ func globalDoctorCmd(d globalDeps) *cobra.Command {
 
 It reports dangling links, missing and orphan projections, skills that
 ~/.agents/skills shadows, copy deploys, copies apm-go cannot prove it made,
-and skills in a target's directory that apm-go does not manage. It also
-hashes the stored content the skills are deployed from, and reports stored
-content that is missing, that was modified since it was stored, or that it
-cannot read; a __pycache__ directory and a .DS_Store file do not count.
---fix repairs the first three kinds and removes apm-go's own leftovers; it
-never removes a directory of the user's and never replaces stored content:
+skills whose active revision does not satisfy the version constraint, and
+skills in a target's directory that apm-go does not manage. It also hashes
+the stored content the skills are deployed from, and reports stored content
+that is missing, that was modified since it was stored, or that it cannot
+read; a __pycache__ directory and a .DS_Store file do not count. --fix
+repairs the first three kinds and removes apm-go's own leftovers; it never
+removes a directory of the user's and never replaces stored content:
 'apm-go global upgrade' and 'apm-go global install' do that, and delete the
 changes made inside it. It exits 1 when a finding needs attention: one --fix
-can repair, a copy apm-go cannot prove it made, or damaged stored content.`,
+can repair, a copy apm-go cannot prove it made, a revision that does not
+satisfy the version constraint, or damaged stored content.`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

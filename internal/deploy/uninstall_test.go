@@ -3,6 +3,7 @@ package deploy
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -553,5 +554,40 @@ func TestRemoveDeployedFiles_SkillDirEntryAfterItsFiles(t *testing.T) {
 	}
 	if strings.Join(removed, ",") != file+","+skill {
 		t.Fatalf("removed = %v, want [%s %s]", removed, file, skill)
+	}
+}
+
+func TestUnremovedFiles_NamesOnlyWhatApmGoStillOwns(t *testing.T) {
+	dir := t.TempDir()
+	own := filepath.Join(t.TempDir(), "own")
+	hashes := map[string]string{
+		".claude/agents/same.md":       writeDeployedFile(t, dir, ".claude/agents/same.md", "deployed"),
+		".claude/agents/edited.md":     writeDeployedFile(t, dir, ".claude/agents/edited.md", "deployed"),
+		".claude/agents/gone.md":       "sha256:00",
+		".claude/agents/unreadable":    "sha256:00",
+		".claude/skills/demo/SKILL.md": writeDeployedFile(t, own, "SKILL.md", "deployed"),
+		"../outside.md":                writeDeployedFile(t, dir, "../outside.md", "deployed"),
+	}
+	writeDeployedFile(t, dir, ".claude/agents/edited.md", "the user's text")
+	writeDeployedFile(t, dir, ".claude/agents/nohash.md", "deployed")
+	if err := os.Mkdir(filepath.Join(dir, ".claude/agents/unreadable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".claude/skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, filepath.Join(dir, ".claude/skills/demo")); err != nil {
+		t.Fatal(err)
+	}
+	kept := []string{".claude/agents/nohash.md"}
+	for f := range hashes {
+		kept = append(kept, f)
+	}
+	slices.Sort(kept)
+
+	got := UnremovedFiles(dir, kept, hashes)
+
+	if want := []string{".claude/agents/same.md", ".claude/agents/unreadable"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q: an edited or missing file and one behind the user's symlink are not apm-go's to report", got, want)
 	}
 }

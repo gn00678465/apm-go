@@ -14,7 +14,7 @@ This skill holds a TLA+ model of that order for one deployed path of one package
 Run it when a change touches a function in "What the model covers". To see whether that code changed since the model was last confirmed:
 
 ```sh
-git log --oneline 0324b32..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/mcp_stale.go cmd/apm-go/uninstall.go cmd/apm-go/update.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/lockfile/write.go internal/rootfs/rootwriter.go
+git log --oneline 8d997bb..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/install_frozen_deploy.go cmd/apm-go/deploy_record.go cmd/apm-go/mcp_stale.go cmd/apm-go/project_writes.go cmd/apm-go/uninstall.go cmd/apm-go/uninstall_writes.go cmd/apm-go/update.go internal/deploy/deploy.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/lockfile/write.go internal/rootfs/rootwriter.go
 ```
 
 ## The command
@@ -25,10 +25,10 @@ From the repository root:
 python .apm/skills/verify-deploy-ownership/scripts/check.py
 ```
 
-It needs Python 3.10 or later, Go, and Java 11 or later (on `PATH`, in `JAVA`, or as `java@21` in mise). The first run downloads TLC 1.7.4 into `~/.cache/apm-go-verify/` and checks its sha256. It builds the working tree; `--binary FILE` checks another build. It takes about 25 seconds and runs three checks:
+It needs Python 3.10 or later, Go, and Java 11 or later (on `PATH`, in `JAVA`, or as `java@21` in mise). The first run downloads TLC 1.7.4 into `~/.cache/apm-go-verify/` and checks its sha256. It builds the working tree; `--binary FILE` checks another build. It takes about a minute and runs three checks:
 
-1. **Model.** TLC goes through every order of steps, stops and user actions, and checks the properties. Three variants of the model, each with one check of the code taken out, must break a property.
-2. **Conformance.** The model prints where `install`, `install ./dep`, both with `--force`, and `uninstall ./dep` end from each of 120 starting states, for two kinds of file. The script puts a project in each of these 1200 states, runs apm-go, and compares the file, the lock and `apm.yml`.
+1. **Model.** TLC goes through every order of steps, stops and user actions, and checks the properties. Six variants of the model, each with one rule of the code taken out, must break a property.
+2. **Conformance.** The model prints where `install`, `install ./dep`, both with `--force`, `uninstall ./dep`, `install --frozen`, and `install` and `install ./dep` with an MCP config file that cannot be cleaned up end from each of 120 starting states, for two kinds of file. The script runs apm-go for each of these 1920 combinations, and compares the exit code, the file, the lock and `apm.yml`.
 3. **Order.** The script reads the real order of the writes of an install, an orphan cleanup and an uninstall, from inotify on Linux and from the file times elsewhere.
 
 Exit code 0 means every line is `ok`. A known finding (below) counts as `ok` while it is still there, and as `FAIL` once it is gone. The logs, the TLC configs and `conformance-differences.txt` are in the directory of the last line, below `.scratch/verify-deploy-ownership/`.
@@ -43,13 +43,19 @@ Exit code 0 means every line is `ok`. A known finding (below) counts as `ok` whi
 
 Whose file it is follows the ruling in PRODUCT.md, "Files the user put where a primitive deploys" (issue #144): a path the lock records is apm-go's, so an install writes over the user's edit of it. A file the user makes at a path that apm-go never wrote, or that apm-go has emptied, is the user's.
 
+## How a run stops
+
+The model has two classes of stop, and the output names the class of each line:
+
+- **`a-step-fails-and-the-lock-is-written`**: a step reports a failure, and the lock can be written. A failed `install` or `update` records what it deployed before it ends with exit 1, and a failed `uninstall` is finished by the same command. All three properties hold.
+- **`lock-write-fails-or-killed-...`**: the write of the lock fails, or the run is killed or the power goes, at any step. `InstalledIsDeclared` holds; the other two are the known findings below. `killed-inside-a-write` adds a kill in the middle of one write.
+
 ## Known findings
 
-These are defects of apm-go at `0324b32`, each seen on the real binary. They are not faults of the model. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
+These are the limits of apm-go at `8d997bb`. Both need two things: the lock was not written, and something changed before the command was run again. Without the second, the same command finishes the work. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
 
-1. **`UserFileKept`, after an uninstall that stopped.** `uninstall` has written `apm.yml` and removed the file, and then stops before it writes the lock. On Windows this happens when another program has a file of `apm_modules/<pkg>` open: exit 1. The same `uninstall` again says `not found in apm.yml` and leaves the lock. The user makes a file of their own at that path. `install <pkg>` writes over it and says nothing.
-2. **`NothingAbandoned`, after an install that stopped.** The first `install <pkg>` has written the file and stops before it writes the lock, for example with `MCP cleanup failed for .mcp.json`. The next `install <pkg>` ends with exit 0 and `1 file skipped -- local files exist, not managed by APM`. This happens to a file that the deploy converts (`.codex/agents/*.toml`) each time, and to a copied file when the package changed in between.
-3. **`InstalledIsDeclared`, with no stop at all.** The lock has the package and `apm.yml` does not, after `git checkout apm.yml` or a stop between the two writes. `install <pkg>` prints `Updated apm.yml with 1 new package(s)`, does not write `apm.yml`, and exits 0.
+1. **`UserFileKept`, after an uninstall that did not write the lock.** `uninstall` has removed the file, and the lock still records its path. **Before the user runs `uninstall` again, they put a file of their own at that path.** The next `install` writes over it and says nothing. The error line of a failed lock write says to retry the same `uninstall` command, which takes the path out of the lock and leaves the user's file.
+2. **`NothingAbandoned`, after an install that did not write the lock.** `install <pkg>` has written the file, and no lock records it. **Before the next `install`, the package changed, or the write was cut off, or the file is one an install never adopts: a converted one (`.codex/agents/*.toml`, a command) or a copilot hook.** The next `install` ends with exit 0 and `1 file skipped -- local files exist, not managed by APM`. `install --force` takes the file over. A copied file of a package that did not change is adopted, and nothing is left behind.
 
 ## Reading a failure
 
@@ -61,7 +67,7 @@ These are defects of apm-go at `0324b32`, each seen on the real binary. They are
 - **`order` fails.** The writes of a run changed places. Put the steps of the model in the new order first, then run the check: the model says whether the new order is safe.
 - **A known finding no longer breaks its property.** See "Known findings".
 
-Do not remove a property, a starting state or a step to make a line pass.
+Do not remove a property, a starting state, a step or a kind of stop to make a line pass.
 
 ## When the change is meant
 
@@ -72,7 +78,7 @@ Do not remove a property, a starting state or a step to make a line pass.
 
 ## What the model covers
 
-Confirmed against the code at commit `0324b32`. Move this commit, here and in "When to run it", only after you compared each row with the code at the new commit and the command passed there.
+Confirmed against the code at commit `8d997bb`. Move this commit, here and in "When to run it", only after you compared each row with the code at the new commit and the command passed there.
 
 | Model | Code |
 |---|---|
@@ -80,11 +86,14 @@ Confirmed against the code at commit `0324b32`. Move this commit, here and in "W
 | `RemoveRecorded` | `RemoveDeployedFiles` in `internal/deploy/uninstall.go` |
 | `CleanUpFiles` | `cleanStaleDeployedFiles`, `cleanOrphanedDeployedFiles` in `cmd/apm-go/install_stale_cleanup.go`, and the merge (step 6b) in `deployAndFinalize`, `cmd/apm-go/install.go` |
 | `InstallCleansUpMcp` | `cleanStaleMCPServers` in `cmd/apm-go/mcp_stale.go`: here only a step that can fail |
+| `AfterFailure`, `InstallWithFailedMcpCleanup` | `DeployResult.Unfinished` and `FailedBuckets` in `internal/deploy/deploy.go`; `unfinished` in `deployAndFinalize` and `installRun.finish`, which write the lock and then return the error |
 | `WriteLock` | `writeLockfileBytes` in `cmd/apm-go/install_report.go`, one rename; `writeUninstallLockfile` in `cmd/apm-go/uninstall.go` |
-| `WriteManifest` | `installRun.finish`, which writes nothing when `lockfile.IsSemanticEqual` finds the lock unchanged; `writeUninstallManifest` |
+| `WriteManifest` | `manifestToWrite` and `writeProjectManifest` in `cmd/apm-go/project_writes.go`; `uninstalledManifest` in `cmd/apm-go/uninstall_writes.go` |
+| `FrozenInstall` | `planFrozenDeploy` and `frozenDeployPlan.run` in `cmd/apm-go/install_frozen_deploy.go` |
 | the order of the `Install...` steps | `deployAndFinalize`, then `installRun.finish` |
-| the order of the `Uninstall...` steps | `applyUninstallPlan` |
-| `RunStopsBetweenSteps` | each `return err` between two writes, a kill, a loss of power |
+| the order of the `Uninstall...` steps | `applyUninstallPlan`; `removeUninstallModuleDirs`, whose failure is a warning |
+| `StepFails` | each `return err` between two writes, but for the write of the lock |
+| `LockWriteFailsOrRunIsKilled` | `writeLockfileBytes` returns an error; a kill, a loss of power |
 | `RunStopsInsideDeployWrite`, `RunStopsInsideManifestWrite` | `os.WriteFile`, which empties the file and then writes it |
 
 Bounds: one path, one package that ships version 1, version 2 or no file at that path, any number of runs, stops and user actions. The states are finite, so TLC goes through all of them.
@@ -93,7 +102,9 @@ Not covered:
 
 - Two packages that ship the same path, a skill's directory, hooks and MCP config files (files that several packages share), and an antigravity or claude rule, which an install writes over by rule.
 - A user, or a second apm-go, that changes the project while a run is going on. apm-go takes no lock in a project.
-- `install --frozen`, which writes no lock, and `update`, which ends in `deployAndFinalize` without `installRun.finish`: its order is the same, but the conformance check does not run it.
+- `update`, which ends in `deployAndFinalize` without `installRun.finish`: its order is the same, but the conformance check does not run it.
+- `install --frozen` in the properties: it writes no lock and no `apm.yml`, so only the conformance check runs it.
+- A directory below `apm_modules/` that a stopped `uninstall` left behind. It is a cache, and no property covers it.
 - A file of the user's that has the same text as the package's. apm-go adopts it by rule.
 - A user who deletes `apm.lock.yaml`. PRODUCT.md says what an install does then.
 - A cut-off `apm.yml` after a stop inside its write: the model reaches that state, and no property covers it.

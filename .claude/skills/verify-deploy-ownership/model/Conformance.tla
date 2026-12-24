@@ -13,5 +13,8 @@ ASSUME \A k \in Kinds, p \in Projects :
   /\ \A named, force \in BOOLEAN :
        Row(k, "install", named, force, p, WholeInstall(k, p, named, force).project)
   /\ Row(k, "uninstall", TRUE, FALSE, p, WholeUninstall(p).project)
+  /\ Row(k, "install --frozen", FALSE, FALSE, p, FrozenInstall(p))
+  /\ \A named \in BOOLEAN :
+       Row(k, "install, MCP cleanup fails", named, FALSE, p, InstallWithFailedMcpCleanup(k, p, named).project)
 
 =============================================================================

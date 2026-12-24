@@ -1,6 +1,5 @@
 basis: P47 第 8 節：抓取前改印 ` > Registering marketplace ...`
-basis: P38、P47 第 8 節：失敗時一行，Failed to register marketplace <name>: cannot reach <來源>: <原因>. Check the source, then run apm-go marketplace add again.（本機來源的原因文字是照格式推出來的，待主人驗證）
-known: P38 P47
+basis: P38、P47 第 8 節：失敗時一行，Failed to register marketplace <name>: cannot reach <來源>: <原因>. Check the source, then run apm-go marketplace add again.（本機來源的原因文字是照格式推出來的，待確認）
 -- exit --
 1
 -- stdout --
@@ -11,6 +10,3 @@ known: P38 P47
 home/
 tmp/
 work/
--- got-stdout --
- + Registering marketplace 'nothere'...
- x Failed to register marketplace: Failed to fetch marketplace 'nothere': local marketplace path does not exist: {S}{/}work{/}nothere. Run 'apm-go marketplace update nothere' to retry.

@@ -29,7 +29,7 @@ var flags = map[string]Flag{
 	"registries": {
 		Name:        "registries",
 		Description: "Enable REST-based APM package registries in apm.yml.",
-		Hint:        "Use registries: in apm.yml. See https://microsoft.github.io/apm/guides/registries/",
+		Hint:        "Use registries: in apm.yml.",
 	},
 }
 

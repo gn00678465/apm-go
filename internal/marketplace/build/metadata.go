@@ -150,7 +150,7 @@ func (gitMetadataFetcher) FetchMetadata(source, ref, subdir string) (string, str
 // name, cloned directly via `--depth 1 --branch <ref>` (mirroring
 // client_git.go's shallowCloneGit).
 func cloneAtRef(ctx context.Context, cloneURL, ref, dir string) error {
-	safeURL := gitops.SanitizeGitOutput(cloneURL)
+	safeURL := gitops.SafeURL(cloneURL)
 
 	if err := gitops.ValidateURLRewriteSafety(cloneURL); err != nil {
 		return err

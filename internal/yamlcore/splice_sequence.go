@@ -3,6 +3,7 @@ package yamlcore
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -19,6 +20,7 @@ const (
 	SeqRemove
 	// SeqSet replaces the element at idx with newNode.
 	SeqSet
+	SeqTake
 )
 
 // SpliceSequenceElement performs a surgical, element-level edit (add/
@@ -42,32 +44,6 @@ const (
 // sequence's Content themselves; SpliceSequenceElement renders newNode
 // itself (via SafeDump) when splicing it in.
 //
-// Element span rule (spike-verified against go.yaml.in/yaml/v4
-// v4.0.0-rc.6): element i's span starts at the first byte of element i's
-// own leading "-" marker line -- usually element i's own parsed Line, but
-// one line earlier when the dash is written on its own line (see dashLine)
-// -- and ends at element i+1's own dash line in the same sense, or, for the
-// last element, at the first following line that is blank, comment-only,
-// or indented no deeper than the sequence's own dash indent (see
-// elementContentEnd). That last-element rule deliberately does NOT reuse
-// spanEndOffset's "next sibling key at any enclosing level" walk:
-// spanEndOffset is correct for PatchMappingPath, which replaces a whole
-// mapping value and so may legitimately consume a trailing blank/comment
-// region right up to the next key, but a removed/replaced *element* must
-// never reach past its own content, or a comment/blank line that actually
-// leads the next sibling key gets swept away along with it. Two
-// consequences follow directly from this line-based, comment-field-agnostic
-// boundary:
-//   - A comment leading the *first* element (on a line before the element's
-//     own dash line) falls outside every element's span, so it survives
-//     even when element 0 is removed -- it "belongs to the sequence".
-//   - A standalone comment line *between* two elements falls inside the
-//     *earlier* element's span (its own end boundary is the later
-//     element's dash line), so removing the earlier element also removes
-//     that comment -- even though a human reader might associate the
-//     comment with the element that follows it. This mirrors ruamel's
-//     behavior and is an accepted, tested boundary, not a bug.
-//
 // Returns ok=false (with err=nil) when the located value is not a
 // block-style sequence (flow style, wrong node kind, or the path does not
 // resolve at all) -- callers must fall back to a full-value replace (e.g.
@@ -88,6 +64,8 @@ func SpliceSequenceElement(src []byte, doc *yaml.Node, path []string, op SeqOp, 
 		return spliceRemove(src, seq, idx)
 	case SeqSet:
 		return spliceSet(src, seq, idx, newNode)
+	case SeqTake:
+		return spliceTake(src, seq, idx, newNode)
 	default:
 		return nil, false, fmt.Errorf("yamlcore: unknown SeqOp %d", op)
 	}
@@ -132,28 +110,18 @@ func locateSequence(doc *yaml.Node, path []string) (seq *yaml.Node, ok bool) {
 	return nil, false
 }
 
-// elementSpan returns the byte span [start, end) of seq.Content[i] within
-// src, per SpliceSequenceElement's doc-comment span rule.
 func elementSpan(src []byte, seq *yaml.Node, i int) (start, end int) {
-	start = lineStartOffset(src, dashLine(src, seq.Content[i]))
+	start = lineStartOffset(src, dashLine(src, seq, i))
 	if i+1 < len(seq.Content) {
-		end = lineStartOffset(src, dashLine(src, seq.Content[i+1]))
+		end = lineStartOffset(src, dashLine(src, seq, i+1))
 	} else {
-		end = elementContentEnd(src, seq.Content[i])
+		end = elementContentEnd(src, seq, i)
 	}
 	return start, end
 }
 
-// elementIndent returns the number of spaces before an element's "- "
-// marker on its own source line, derived from el.Column: for a block
-// sequence item, an element's own content always starts 2 columns past the
-// dash ("- "), so indent = Column - 1 (0-base) - 2 = Column - 3. Returns -1
-// when el.Column is too small for that to hold (or is 0, an unparsed node).
-func elementIndent(el *yaml.Node) int {
-	if el.Column < 3 {
-		return -1
-	}
-	return el.Column - 3
+func dashIndent(seq *yaml.Node) int {
+	return seq.Column - 1
 }
 
 // lineBytes returns the raw bytes of the given 1-based source line
@@ -184,62 +152,45 @@ func lineIsDashAt(src []byte, line, indent int) bool {
 	return b[indent] == '-'
 }
 
-// dashLine returns the 1-based source line where element el's leading "-"
-// marker sits. In the common "- name: foo" style the dash shares el's own
-// parsed Line (the mapping's first key). When the dash is written alone on
-// its own line instead --
-//
-//	-
-//	  name: foo
-//
-// the go.yaml.in/yaml parser records el.Line as the *content* line, not
-// the dash's, so this walks back one line to find it (confirmed via
-// elementIndent(el), the dash's own column). Getting this right matters:
-// splicing an element out or in by its byte span must move the dash along
-// with it, or the sequence is left with (respectively) an orphaned "-" that
-// parses as a phantom null item, or a new item missing its dash entirely.
-func dashLine(src []byte, el *yaml.Node) int {
-	indent := elementIndent(el)
-	if indent < 0 {
-		return el.Line
+func dashLine(src []byte, seq *yaml.Node, i int) int {
+	for line := seq.Content[i].Line; line > 0; line-- {
+		if lineIsDashAt(src, line, dashIndent(seq)) {
+			return line
+		}
 	}
-	if lineIsDashAt(src, el.Line, indent) {
-		return el.Line
-	}
-	if el.Line > 1 && lineIsDashAt(src, el.Line-1, indent) {
-		return el.Line - 1
-	}
-	return el.Line
+	return seq.Content[i].Line
 }
 
-// elementContentEnd returns the byte offset where the *last* element in a
-// sequence ends: starting right after el's own dash line, it consumes every
-// following line that still belongs to el (indented deeper than the
-// sequence's own dash indent) and stops at the first line that is blank,
-// comment-only, or indented no deeper than that dash indent. That stopping
-// line -- and everything from it onward, including any sibling key's own
-// leading blank/comment lines -- is left out of the span entirely. Unlike
-// elementSpan's inter-element case (bounded by the next element's own dash
-// line), there is no next-sibling-element line to bound the last element,
-// which is exactly what F1 covers: naively extending to spanEndOffset's
-// "next sibling *key*" would sweep up any comment or blank line the
-// sequence's own sibling key leans on.
-func elementContentEnd(src []byte, el *yaml.Node) int {
-	indent := elementIndent(el)
-	line := dashLine(src, el) + 1
-	for {
+func elementContentEnd(src []byte, seq *yaml.Node, i int) int {
+	line := dashLine(src, seq, i) + 1
+	end := line
+	for ; ; line++ {
 		b, ok := lineBytes(src, line)
 		if !ok {
-			return len(src)
+			return lineStartOffset(src, end)
 		}
-		trimmed := bytes.TrimRight(b, "\r\n")
-		stripped := bytes.TrimLeft(trimmed, " ")
-		lineIndent := len(trimmed) - len(stripped)
-		if len(stripped) == 0 || stripped[0] == '#' || lineIndent <= indent {
-			return lineStartOffset(src, line)
+		text := bytes.TrimSpace(b)
+		if len(text) == 0 {
+			continue
 		}
-		line++
+		if len(b)-len(bytes.TrimLeft(b, " ")) <= dashIndent(seq) {
+			return lineStartOffset(src, end)
+		}
+		end = line + 1
 	}
+}
+
+func commentAbove(src []byte, line int) (start int, text string) {
+	var lines []string
+	for ; line > 1; line-- {
+		b, _ := lineBytes(src, line-1)
+		if b = bytes.TrimSpace(b); len(b) == 0 || b[0] != '#' {
+			break
+		}
+		lines = append(lines, string(b))
+	}
+	slices.Reverse(lines)
+	return lineStartOffset(src, line), strings.Join(lines, "\n")
 }
 
 // renderSequenceItem renders item as a single block-sequence entry at the
@@ -250,7 +201,9 @@ func elementContentEnd(src []byte, el *yaml.Node) int {
 // continuation line with indent+2 spaces, matching the alignment
 // hand-authored apm.yml packages[] entries use.
 func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
-	rendered, err := SafeDump(item)
+	bare := *item
+	bare.HeadComment = ""
+	rendered, err := SafeDump(&bare)
 	if err != nil {
 		return nil, err
 	}
@@ -279,18 +232,20 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	if newNode == nil {
 		return nil, false, fmt.Errorf("yamlcore: SpliceSequenceElement add requires a non-nil newNode")
 	}
-	indent := elementIndent(seq.Content[0])
-	if indent < 0 {
-		return nil, false, nil
-	}
-
-	fragment, err := renderSequenceItem(newNode, indent)
+	indent := dashIndent(seq)
+	item, err := renderSequenceItem(newNode, indent)
 	if err != nil {
 		return nil, false, err
 	}
-	fragment = matchLineEndings(src, fragment)
+	var fragment []byte
+	if newNode.HeadComment != "" {
+		for line := range strings.SplitSeq(newNode.HeadComment, "\n") {
+			fragment = append(fragment, strings.Repeat(" ", indent)+line+"\n"...)
+		}
+	}
+	fragment = matchLineEndings(src, append(fragment, item...))
 
-	insertAt := elementContentEnd(src, seq.Content[len(seq.Content)-1])
+	insertAt := elementContentEnd(src, seq, len(seq.Content)-1)
 
 	var buf bytes.Buffer
 	buf.Write(src[:insertAt])
@@ -321,6 +276,32 @@ func spliceRemove(src []byte, seq *yaml.Node, idx int) ([]byte, bool, error) {
 	return buf.Bytes(), true, nil
 }
 
+func spliceTake(src []byte, seq *yaml.Node, idx int, taken *yaml.Node) ([]byte, bool, error) {
+	if idx < 0 || idx >= len(seq.Content) {
+		return nil, false, fmt.Errorf("yamlcore: sequence index %d out of range (length %d)", idx, len(seq.Content))
+	}
+	start, comment := commentAbove(src, dashLine(src, seq, idx))
+	end := elementContentEnd(src, seq, idx)
+	if taken != nil {
+		taken.HeadComment = comment
+		dropCommentsOutside(taken, src[start:end])
+	}
+	return slices.Concat(src[:start], src[end:]), true, nil
+}
+
+func dropCommentsOutside(n *yaml.Node, element []byte) {
+	var inside []string
+	for line := range strings.SplitSeq(n.FootComment, "\n") {
+		if bytes.Contains(element, []byte(line)) {
+			inside = append(inside, line)
+		}
+	}
+	n.FootComment = strings.TrimSpace(strings.Join(inside, "\n"))
+	for _, child := range n.Content {
+		dropCommentsOutside(child, element)
+	}
+}
+
 func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte, bool, error) {
 	if idx < 0 || idx >= len(seq.Content) {
 		return nil, false, fmt.Errorf("yamlcore: sequence index %d out of range (length %d)", idx, len(seq.Content))
@@ -328,21 +309,13 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 	if newNode == nil {
 		return nil, false, fmt.Errorf("yamlcore: SpliceSequenceElement set requires a non-nil newNode")
 	}
-	indent := elementIndent(seq.Content[idx])
-	if indent < 0 {
-		return nil, false, nil
-	}
-
-	fragment, err := renderSequenceItem(newNode, indent)
+	start, end := lineStartOffset(src, dashLine(src, seq, idx)), elementContentEnd(src, seq, idx)
+	dropCommentsOutside(newNode, src[start:end])
+	fragment, err := renderSequenceItem(newNode, dashIndent(seq))
 	if err != nil {
 		return nil, false, err
 	}
 	fragment = matchLineEndings(src, fragment)
-
-	start, end := elementSpan(src, seq, idx)
-	if end < start {
-		return nil, false, nil
-	}
 
 	var buf bytes.Buffer
 	buf.Write(src[:start])

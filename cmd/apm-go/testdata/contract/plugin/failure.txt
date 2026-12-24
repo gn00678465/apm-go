@@ -1,5 +1,4 @@
 basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容、stderr 印 Usage、Try、空行、Error
-known: P18
 -- exit --
 2
 -- stdout --
@@ -12,20 +11,3 @@ Error: unknown command "nope" for "apm-go plugin"
 home/
 tmp/
 work/
--- got-exit --
-0
--- got-stdout --
-Commands for authoring APM plugins
-
-Usage:
-  apm-go plugin [command]
-
-Available Commands:
-  init        Scaffold a plugin project (creates plugin.json + apm.yml)
-  validate    Validate a plugin.json manifest against the Claude Code plugin schema
-
-Flags:
-  -h, --help   help for plugin
-
-Use "apm-go plugin [command] --help" for more information about a command.
--- got-stderr --

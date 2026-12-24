@@ -52,6 +52,29 @@ func TestAddPackage_LocalSource_NoFlags_NeverTouchesNetwork(t *testing.T) {
 	}
 }
 
+func TestEditPackage_BlankAndCommentLinesInsideAnEntry(t *testing.T) {
+	const head = "name: demo\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: acme\n  packages:\n    # about first\n    - name: first\n      source: ./pkgs/first\n"
+	const last = "    # about existing\n    - name: existing\n      source: acme/existing\n\n      version: ^1.0.0\n      # ref: v1.0.0\n"
+	dir := t.TempDir()
+	writeFile(t, dir, "apm.yml", head+last+"\n# the end\n")
+	if err := os.MkdirAll(filepath.Join(dir, "pkgs", "tool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := AddPackage(dir, "./pkgs/tool", AddOptions{}, panicLister{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetPackage(dir, "first", SetOptions{Tags: []string{"x"}}, panicLister{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "apm.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := head + "      tags: [x]\n" + last + "    - name: tool\n      source: ./pkgs/tool\n\n# the end\n"; string(got) != want {
+		t.Errorf("apm.yml\n%s\nwant\n%s", got, want)
+	}
+}
+
 // TestAddPackage_RemoteSource_VerifiesViaListerAndCanFail proves the other
 // half of mkt-046's fix: unlike local sources, a remote source *does* go
 // through lister.ListRefs, and a lister failure surfaces as an AddPackage

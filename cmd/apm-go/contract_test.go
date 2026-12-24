@@ -29,6 +29,8 @@ type contractRecord struct {
 	warningsOnly bool
 	exit2        string
 	keepsCopies  string
+	anyOrder     []string
+	orderBasis   string
 	want, got    map[string]string
 	files        map[string]string
 }
@@ -100,6 +102,10 @@ func (r *contractRecord) header(line string) error {
 		r.exit2 = value
 	case "keeps-copies":
 		r.keepsCopies = value
+	case "any-order":
+		r.anyOrder = strings.Split(value, ", ")
+	case "any-order-basis":
+		r.orderBasis = value
 	default:
 		return fmt.Errorf("unknown header %q", key)
 	}
@@ -122,6 +128,13 @@ func (r *contractRecord) check() error {
 		return errors.New("got needs known or undecided")
 	case r.known == nil && r.undecided == "" && len(r.breaks) > 0:
 		return errors.New("only a known or undecided scenario may break a rule")
+	case (len(r.anyOrder) > 0) != (r.orderBasis != ""):
+		return errors.New("any-order and any-order-basis need each other")
+	}
+	if len(r.anyOrder) > 0 {
+		if _, n := tableRows(strings.SplitAfter(r.want["stdout"], "\n"), r.anyOrder); n < 2 {
+			return fmt.Errorf("any-order needs two or more rows of one table in the wanted stdout, one row for each of %q", r.anyOrder)
+		}
 	}
 	for section, got := range r.got {
 		if want, ok := r.want[section]; ok && want == got {
@@ -138,17 +151,54 @@ func (r *contractRecord) current() map[string]string {
 }
 
 func (r *contractRecord) verdict(actual map[string]string) error {
-	diff := diffSections(r.current(), actual)
+	diff := r.diff(r.current(), actual)
 	if r.undecided != "" {
 		if diff != "" {
 			return fmt.Errorf("%s 還沒有判定，輸出卻變了；先判定該有的輸出，再改這個情境\n%s", r.undecided, diff)
 		}
 		return nil
 	}
-	if v := r.known.verdict(diffSections(r.want, actual) == "", diff == "", "輸出和情境檔不同\n"+diff); v != "" {
+	if v := r.known.verdict(r.diff(r.want, actual) == "", diff == "", "輸出和情境檔不同\n"+diff); v != "" {
 		return errors.New(v)
 	}
 	return nil
+}
+
+func (r *contractRecord) diff(expected, actual map[string]string) string {
+	if len(r.anyOrder) > 0 {
+		actual = maps.Clone(actual)
+		actual["stdout"] = rowsInOrderOf(expected["stdout"], actual["stdout"], r.anyOrder)
+	}
+	return diffSections(expected, actual)
+}
+
+func rowsInOrderOf(expected, actual string, names []string) string {
+	want, got := strings.SplitAfter(expected, "\n"), strings.SplitAfter(actual, "\n")
+	start, n := tableRows(want, names)
+	if n == 0 || len(got) < start+n {
+		return actual
+	}
+	rows := want[start : start+n]
+	if !slices.Equal(slices.Sorted(slices.Values(rows)), slices.Sorted(slices.Values(got[start:start+n]))) {
+		return actual
+	}
+	return strings.Join(slices.Concat(got[:start], rows, got[start+n:]), "")
+}
+
+func tableRows(lines, names []string) (start, n int) {
+	var at []int
+	for _, name := range names {
+		i := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "│ "+name+" ") })
+		if i < 0 {
+			return 0, 0
+		}
+		at = append(at, i)
+	}
+	slices.Sort(at)
+	if len(slices.Compact(slices.Clone(at))) != len(names) || at[len(at)-1]-at[0] != len(names)-1 {
+		return 0, 0
+	}
+	return at[0], len(names)
 }
 
 func diffSections(want, actual map[string]string) string {
@@ -294,7 +344,7 @@ func brokenRules(o contractObservation) map[string]string {
 		broken["3"] = fmt.Sprintf("只有警告的情境印了錯誤行 %q", failed)
 	}
 	stream := "stdout"
-	if slices.Contains(o.argv, "pack") && slices.Contains(o.argv, "--json") {
+	if slices.Contains(o.argv, "--json") {
 		stream = "stderr"
 	}
 	for _, e := range r.events {

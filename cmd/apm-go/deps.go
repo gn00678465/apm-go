@@ -27,16 +27,6 @@ func depsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deps",
 		Short: "Manage APM package dependencies",
-		// Click prints a group's usage to stderr and exits 2 when it is given
-		// no subcommand, and refuses an unknown one as a usage error.
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cmd.SilenceUsage = true
-			if len(args) > 0 {
-				return withUsageError(fmt.Errorf("No such command '%s'.", args[0]))
-			}
-			fmt.Fprint(os.Stderr, cmd.UsageString())
-			return withSilentExitCode(2, errors.New("missing command"))
-		},
 	}
 	cmd.AddCommand(depsListCmd())
 	cmd.AddCommand(depsTreeCmd())
@@ -167,12 +157,17 @@ type pkgCandidate struct {
 // deps list keeps that order, as the Oracle's rglob scan does (cli.py:333);
 // deps tree sorts it. A directory that cannot be read is skipped, as
 // Path.walk skips it.
-func scanModules(modules string, accept func(path string, d fs.DirEntry, parts []string) bool) []pkgCandidate {
+func scanModules(modules string, declared map[string]bool, accept func(path string, d fs.DirEntry, parts []string) bool) []pkgCandidate {
 	starts := []string{modules}
 	var descend func(dir string)
 	descend = func(dir string) {
 		var sub []string
 		for _, e := range readDirInOrder(dir) {
+			if dir == modules {
+				if own, err := isOwnScratch(modules, e, declared); own || err != nil {
+					continue
+				}
+			}
 			if e.IsDir() {
 				sub = append(sub, filepath.Join(dir, e.Name()))
 			}
@@ -211,18 +206,6 @@ func readDirInOrder(dir string) []fs.DirEntry {
 	defer f.Close()
 	entries, _ := f.ReadDir(-1)
 	return entries
-}
-
-func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {
-	for parent := filepath.Dir(dir); parent != modules && parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
-		if pathExists(filepath.Join(parent, "apm.yml")) || pathExists(filepath.Join(parent, ".apm")) || isFile(filepath.Join(parent, "SKILL.md")) {
-			return true
-		}
-		if rel, err := filepath.Rel(modules, parent); err == nil && roots[filepath.ToSlash(rel)] {
-			return true
-		}
-	}
-	return false
 }
 
 // loadStrictManifest reads an apm.yml as APMPackage.from_apm_yml does

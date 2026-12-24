@@ -92,7 +92,7 @@ func PlanPackageUpdatesWith(cfg *AuthoringConfig, names []string, includePrerele
 		row := outdatedForPackage(cfg, pkg, deps, false, includePrerelease, "")
 		switch {
 		case row.Status == "[x]":
-			failures = append(failures, fmt.Sprintf("cannot update: package '%s': %s", pkg.Name, row.Note))
+			failures = append(failures, fmt.Sprintf("cannot update: package '%s': %s", pkg.Name, row.Err))
 		case row.TargetRef != "":
 			u.Action, u.NewRef = UpdateApply, row.TargetRef
 			if row.TargetVersion != "" {
@@ -112,28 +112,6 @@ func PlanPackageUpdatesWith(cfg *AuthoringConfig, names []string, includePrerele
 	return updates, nil
 }
 
-// ApplyPackageUpdates writes every UpdateApply in updates to dir's active
-// config file, replacing only the bytes of each entry's `ref` and `version`
-// values. `package set` renders the whole entry again (packageEntryNode),
-// which drops comments and keys it does not know; an entry that cannot be
-// edited in place is an error here, never a redraw. Nothing is written, and
-// nothing is checked, when updates holds no UpdateApply.
-//
-// The write is one rename of a temp file over the config file, and a rename
-// replaces the whole file, not its content. The contract that makes the
-// result equal to an edit in place is closed:
-//   - kept: owner, group and permission bits (writeConfigKeepingModeAndOwner);
-//   - refused before anything is replaced: a config file that is a symbolic
-//     link or another non-regular file, that has a second hard link, or that
-//     the process cannot open for writing (checkReplaceableByRename);
-//   - neither kept nor checked: ACLs, extended attributes and security
-//     labels, timestamps, and a change another process makes to the file
-//     between this function's read and the rename.
-//
-// dryRun does everything but the write, so it returns the same refusal,
-// in-place replacement and validation errors as a real run; an error of the
-// write itself (a directory that cannot be written) shows in a real run
-// only.
 func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error {
 	planned := make(map[int]PackageUpdate)
 	for _, u := range updates {
@@ -209,7 +187,12 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 	if dryRun {
 		return nil
 	}
-	return writeConfigKeepingModeAndOwner(path, out)
+	return WriteFileKeepingModeAndOwner(path, out)
+}
+
+var writeTemp = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
 }
 
 // checkReplaceableByRename reports why a rename over path would not leave
@@ -239,15 +222,7 @@ func checkReplaceableByRename(path string) error {
 	return nil
 }
 
-// writeConfigKeepingModeAndOwner replaces path's content the way
-// atomicWriteFile does (temp file in the same directory, fsync, rename),
-// with path's owner, group and permission bits put on the temp file before
-// the rename; when one of them cannot be kept, nothing is written. It is
-// the "kept" part of ApplyPackageUpdates' contract. It is separate because
-// atomicWriteFile leaves the file with CreateTemp's 0600 and the process's
-// own group, and changing that function for `package add/set/remove` needs
-// an owner ruling.
-func writeConfigKeepingModeAndOwner(path string, data []byte) error {
+func WriteFileKeepingModeAndOwner(path string, data []byte) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("stat %s: %w", path, err)
@@ -257,7 +232,7 @@ func writeConfigKeepingModeAndOwner(path string, data []byte) error {
 		return fmt.Errorf("create temp file for %s: %w", path, err)
 	}
 	step := "write temp file for"
-	_, err = tmp.Write(data)
+	err = writeTemp(tmp, data)
 	if err == nil {
 		// Before the chmod: a chown clears the setuid and setgid bits.
 		step, err = "keep owner and group of", keepOwner(tmp, info)

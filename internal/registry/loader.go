@@ -41,6 +41,8 @@ type Loader struct {
 	// reuses it (measured, issue #124 item x1).
 	Cached func(ref *manifest.DependencyReference, version string) (Resolution, bool)
 
+	Replace func(dir string) error
+
 	resolutions map[string]Resolution
 	downloaded  map[string]bool
 }
@@ -139,6 +141,11 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 		return nil, fmt.Errorf("%s: %w", ref.RepoURL, err)
 	}
 
+	if l.Replace != nil {
+		if err := l.Replace(destDir); err != nil {
+			return nil, fmt.Errorf("replace %s: %w", destDir, err)
+		}
+	}
 	if _, err := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
 		MaxBytes:   l.MaxBytes,
 		MaxEntries: l.MaxEntries,

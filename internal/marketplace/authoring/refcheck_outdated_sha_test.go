@@ -8,10 +8,6 @@ import (
 	"github.com/apm-go/apm/internal/semver"
 )
 
-// SPEC marketplace-check-outdated §C: `outdated` on SHA pins (SC-C1..C6,
-// C10, C11), named-ref pins still skipped (SC-C7), tag-pattern inference
-// (SC-C8) and the Oracle's Note wording (SC-C9).
-
 var (
 	shaA = strings.Repeat("a", 40)
 	shaB = strings.Repeat("b", 40)
@@ -171,10 +167,11 @@ func TestOutdatedPackages_Wording_MatchesOracle(t *testing.T) {
 		t.Errorf("Note = %q, want \"No version range\"", noRange.Note)
 	}
 
+	reason := strings.Repeat("x", 70)
 	failing := outdatedRow(t, nil, PackageEntry{Name: "tool", Source: "owner/repo", Version: "^1.0.0"},
-		mapRefLister{err: errors.New(strings.Repeat("x", 70))}, false)
-	if failing.Status != "[x]" || failing.Note != strings.Repeat("x", 60) {
-		t.Errorf("ls-remote failure Note = %q (status %s), want str(exc)[:60]", failing.Note, failing.Status)
+		mapRefLister{err: errors.New(reason)}, false)
+	if failing.Status != "[x]" || failing.Note != "cannot reach the remote" || failing.Err == nil || failing.Err.Error() != reason {
+		t.Errorf("row = %+v, want [x], the short note and the whole reason in Err", failing)
 	}
 }
 
@@ -183,9 +180,9 @@ func TestOutdatedPackages_Wording_MatchesOracle(t *testing.T) {
 func TestOutdatedPackages_ShaPin_Offline_IconX(t *testing.T) {
 	r := outdatedRow(t, nil, PackageEntry{Name: "tool", Source: "owner/repo", Ref: shaA}, panicLister{}, true)
 
-	full := "Offline mode: no cached refs for 'owner/repo' (package 'tool'). Run a build online first."
-	if r.Status != "[x]" || r.Note != full[:60] || r.Upgradable {
-		t.Errorf("row = %+v, want [x] with the Oracle's OfflineMissError text truncated to 60", r)
+	full := "Offline mode: no cached refs for 'owner/repo' (package 'tool'). Run the command without --offline."
+	if r.Status != "[x]" || r.Note != "No cached refs (offline)" || r.Upgradable || r.Err == nil || r.Err.Error() != full {
+		t.Errorf("row = %+v, want [x], check's offline text as the note and %q in Err", r, full)
 	}
 }
 

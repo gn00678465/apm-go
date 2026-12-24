@@ -24,15 +24,13 @@ import (
 	"github.com/apm-go/apm/internal/marketplace/build"
 )
 
-// runPackCmd executes `pack <args...>` against a fresh packCmd() tree,
-// capturing combined stdout+stderr the same way runMarketplaceCmd does.
 func runPackCmd(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	c := packCmd()
+	c := buildRootCmd()
 	var buf bytes.Buffer
 	c.SetOut(&buf)
 	c.SetErr(&buf)
-	c.SetArgs(args)
+	c.SetArgs(append([]string{"pack"}, args...))
 	err := c.Execute()
 	return buf.String(), err
 }
@@ -53,7 +51,7 @@ func packRevParse(t *testing.T, dir, ref string) string {
 
 func TestPackCmd_FlagsWired(t *testing.T) {
 	cmd := packCmd()
-	for _, name := range []string{"offline", "include-prerelease", "dry-run", "marketplace", "marketplace-path", "output", "target", "archive", "archive-format", "legacy-skill-paths", "check-versions", "check-clean"} {
+	for _, name := range []string{"offline", "include-prerelease", "dry-run", "marketplace", "marketplace-path", "output", "archive", "archive-format", "legacy-skill-paths", "check-versions", "check-clean"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("pack is missing --%s", name)
 		}
@@ -67,8 +65,8 @@ func TestPackCmd_FlagsWired(t *testing.T) {
 	if cmd.Flags().ShorthandLookup("o") == nil {
 		t.Error("pack is missing the -o shorthand for --output")
 	}
-	if cmd.Flags().ShorthandLookup("t") == nil {
-		t.Error("pack is missing the -t shorthand for --target")
+	if cmd.Flags().Lookup("target") != nil || cmd.Flags().ShorthandLookup("t") != nil {
+		t.Error("pack still has --target or -t")
 	}
 }
 
@@ -158,15 +156,7 @@ func TestPackCmd_NoApmYMLAtAll_ExitsOne(t *testing.T) {
 
 // ── pack --help documents all three producers ────────────────────────────
 
-// TestPackCmd_HelpMatchesOraclePackHelpDocstring is ticket 17 phase 1's
-// Long-text regression: packCmd's Long field is now the Oracle's own
-// _PACK_HELP docstring (commands/pack.py:25-66) verbatim ("apm" ->
-// "apm-go"), not apm-go's previous self-authored three-bullet summary.
-// Locks the first description paragraph (the exact string help_semantic's
-// own parseHelpDescriptionParagraph extracts and compares) plus every
-// section header and the exit-code table, so a future edit can't silently
-// drift back toward paraphrasing.
-func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
+func TestPackCmd_HelpDescribesProducersAndExitCodes(t *testing.T) {
 	out, err := runPackCmd(t, "--help")
 	if err != nil {
 		t.Fatalf("pack --help returned error: %v", err)
@@ -181,7 +171,7 @@ func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
 		"both blocks present  ->  bundle plus selected marketplace artifacts",
 		"The lockfile (apm.lock.yaml) pins bundle contents.",
 		"Examples:",
-		"apm-go pack --format apm -o ./dist       # Legacy APM bundle layout",
+		"apm-go pack                              # Legacy Claude plugin bundle (current default)",
 		"Exit codes:",
 		"0  Success",
 		"1  Build or runtime error",
@@ -191,6 +181,11 @@ func TestPackCmd_HelpMatchesOraclePackHelpDocstring(t *testing.T) {
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("pack --help output missing %q:\n%s", line, out)
+		}
+	}
+	for _, refused := range []string{"apm-go pack --format agent-plugin", "apm-go pack --format apm"} {
+		if strings.Contains(out, refused) {
+			t.Errorf("pack --help shows %q, a format pack refuses:\n%s", refused, out)
 		}
 	}
 }
@@ -312,44 +307,7 @@ func TestPackCmd_OutputFlag_RejectsPathEscapingProjectRoot(t *testing.T) {
 	}
 }
 
-// ── --target/-t (ticket 17 phase 1) ─────────────────────────────────────
-
-// TestPackCmd_TargetFlag_RecordsInEmbeddedLockfile proves --target/-t is
-// wired through to the embedded apm.lock.yaml's pack.target metadata field
-// (internal/pack/bundle/lockfile_pack.go's NewPackMetadata) -- a real
-// apm.lock.yaml must already exist on disk for embedPackLockfile to run at
-// all (bundle/producer.go:220's `if opts.Lockfile != nil` guard).
-func TestPackCmd_TargetFlag_RecordsInEmbeddedLockfile(t *testing.T) {
-	dir := chdirTemp(t)
-	if err := os.MkdirAll(filepath.Join(dir, ".apm", "agents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".apm", "agents", "foo.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writePackApmYML(t, "name: demo\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/tool\n")
-	if err := os.WriteFile(filepath.Join(dir, "apm.lock.yaml"), []byte("lockfile_version: \"1\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := runPackCmd(t, "--target", "claude")
-	if err != nil {
-		t.Fatalf("pack --target returned error: %v (output: %s)", err, out)
-	}
-	data, rerr := os.ReadFile(filepath.Join(dir, "build", "demo-1.0.0", "apm.lock.yaml"))
-	if rerr != nil {
-		t.Fatalf("expected an embedded apm.lock.yaml: %v", rerr)
-	}
-	if !strings.Contains(string(data), "target: claude") {
-		t.Errorf("embedded apm.lock.yaml = %q, want pack.target: claude", string(data))
-	}
-}
-
-// TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven locks the pre-ticket-17
-// default: omitting --target must keep recording pack.target: all,
-// unchanged -- apm-go does not replicate the Oracle's detect_target()
-// auto-fill (commands/pack.py:361-368) when --target is absent.
-func TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven(t *testing.T) {
+func TestPackCmd_BundleLockTargetIsAll(t *testing.T) {
 	dir := chdirTemp(t)
 	if err := os.MkdirAll(filepath.Join(dir, ".apm", "agents"), 0o755); err != nil {
 		t.Fatal(err)
@@ -371,7 +329,7 @@ func TestPackCmd_TargetFlag_DefaultsToAllWhenNotGiven(t *testing.T) {
 		t.Fatalf("expected an embedded apm.lock.yaml: %v", rerr)
 	}
 	if !strings.Contains(string(data), "target: all") {
-		t.Errorf("embedded apm.lock.yaml = %q, want the unchanged default pack.target: all", string(data))
+		t.Errorf("embedded apm.lock.yaml = %q, want pack.target: all", string(data))
 	}
 }
 
@@ -571,10 +529,7 @@ func TestPackCmd_ArchiveFormat_CaseSensitive(t *testing.T) {
 	}
 }
 
-// TestPackCmd_ArchiveFormat_MissingArgument_BareUsageError mirrors the
-// bare (no Usage:/Try-help preamble) shape verified live to be identical to
-// --format's own missing-argument case.
-func TestPackCmd_ArchiveFormat_MissingArgument_BareUsageError(t *testing.T) {
+func TestPackCmd_ArchiveFormat_MissingArgument(t *testing.T) {
 	dir := chdirTemp(t)
 	writeArchiveFixture(t, dir)
 
@@ -880,16 +835,6 @@ func TestPackCmd_CheckVersions_Lockstep_Success(t *testing.T) {
 	}
 }
 
-// TestPackCmd_CheckVersions_Lockstep_Failure_Exit3 proves a real mismatch
-// exits 3 with the Oracle's exact wording. runReleaseGates' own error
-// (wrapped via withSilentExitCode, not withExitCode -- Oracle's own
-// ctx.exit(3) is a bare process exit with no additional message) is only
-// silenced by main()'s own root Execute() path (root.go's SilenceErrors:
-// true); packCmd() in isolation has no such setting, so cobra's own
-// default "Error: <err>" echo still appears in THIS test harness's
-// captured output -- that's a property of calling packCmd().Execute()
-// directly, not of withSilentExitCode itself, which was verified silent
-// against the REAL binary end-to-end.
 func TestPackCmd_CheckVersions_Lockstep_Failure_Exit3(t *testing.T) {
 	dir := chdirTemp(t)
 	writeLockstepFixture(t, dir, "1.0.0", "2.0.0")
@@ -1558,16 +1503,6 @@ marketplace:
 	}
 }
 
-// TestPack_EmptySourcePackage_Rejected is the CLI end-to-end regression for
-// schema.go's parsePackages fix: an empty `source: ""` package entry used to
-// skip manifest.ValidateMarketplaceSource entirely (it only ran when
-// "source != \"\""), letting `apm-go pack` succeed and silently emit a
-// malformed claude plugins[] entry (`{"source":{"source":"github","ref":...,
-// "sha":...}}`, missing "repo") -- reproduced end-to-end with a compiled
-// binary before the fix, per agent-schema.md's now-removed matching source-
-// table callout. ValidateMarketplaceSource's own dedicated message
-// ("marketplace source is empty") must now surface all the way out to pack's
-// exit code and stderr.
 func TestPack_EmptySourcePackage_Rejected(t *testing.T) {
 	chdirTemp(t)
 	writePackApmYML(t, `name: demo
@@ -1587,8 +1522,8 @@ marketplace:
 	if err == nil {
 		t.Fatalf("pack succeeded, want rejection of an empty-source package entry (output: %s)", out)
 	}
-	if !strings.Contains(out, "marketplace source is empty") {
-		t.Errorf("pack output = %q, want it to contain manifest.ValidateMarketplaceSource's own %q message", out, "marketplace source is empty")
+	if !strings.Contains(err.Error(), "marketplace source is empty") {
+		t.Errorf("pack error = %q, want it to contain manifest.ValidateMarketplaceSource's own %q message", err, "marketplace source is empty")
 	}
 }
 

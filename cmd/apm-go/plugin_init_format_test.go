@@ -13,8 +13,8 @@ import (
 
 func runPluginInit(t *testing.T, args ...string) error {
 	t.Helper()
-	cmd := pluginInitCmd()
-	cmd.SetArgs(args)
+	cmd := buildRootCmd()
+	cmd.SetArgs(append([]string{"plugin", "init"}, args...))
 	return cmd.Execute()
 }
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
 )
 
@@ -20,6 +21,8 @@ const (
 	childProcessEnv   = "APM_GO_TEST_CHILD"
 	childLocalRemotes = "local-remotes"
 	childContract     = "contract"
+	childStopEnv      = "APM_GO_TEST_STOP_AT"
+	childAsShipped    = "as-shipped"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -28,16 +31,39 @@ func runAsAPM() {
 	gitops.SetConfigProbeForTest(gitops.EmptyGitConfigProbe)
 	switch mode := os.Getenv(childProcessEnv); mode {
 	case childLocalRemotes:
-		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
-			return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
+		stopAt := os.Getenv(childStopEnv)
+		beforeWrite := beforeProjectWrite
+		beforeProjectWrite = func(step string) error {
+			if step == stopAt {
+				os.Exit(9)
+			}
+			return beforeWrite(step)
 		}
+		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
+			loader := subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
+			if stopAt == "fetch" {
+				return stoppingLoader{loader}
+			}
+			return loader
+		}
+		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
 	case childContract:
 		setUpContractChild()
+	case childAsShipped:
 	default:
 		panic(childProcessEnv + "=" + mode)
 	}
 	main()
 	os.Exit(0)
+}
+
+type stoppingLoader struct{ subdirPathLoader }
+
+func (l stoppingLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if ref.RepoURL == "acme/stop" {
+		os.Exit(9)
+	}
+	return l.subdirPathLoader.LoadPackage(ref, resolvedRef)
 }
 
 type childResult struct {

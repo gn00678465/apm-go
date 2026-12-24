@@ -1,6 +1,4 @@
 basis: 決定 4B（2026-12-23）、P15 第 8 節：每條診斷和標題一起寫到 stdout
-known: P15
-breaks: 4
 warnings-only: yes
 -- exit --
 0
@@ -12,7 +10,3 @@ warnings-only: yes
 home/
 tmp/
 work/w.yml 6af8dd88ab0c61dc
--- got-stdout --
- ! 1 diagnostic(s) found in w.yml
--- got-stderr --
-  - version "1.0" does not match semver 2.0.0

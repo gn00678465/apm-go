@@ -246,11 +246,6 @@ func installParityFixture(t *testing.T, caseID string) {
 	}
 }
 
-// Ruling R10: the install transcript is the Oracle's. Each expected text is
-// what Oracle v0.33.0 printed for the parity case of the same name, with
-// apm-go's status symbols and without the Oracle's two "Skipped inactive
-// experimental resolver" lines, which the ruling leaves out (the waiver of
-// those cases covers exactly that).
 func TestInstall_LocalPackageTranscripts(t *testing.T) {
 	tests := []struct {
 		caseID string
@@ -263,13 +258,13 @@ func TestInstall_LocalPackageTranscripts(t *testing.T) {
 			args:   []string{"install", "./dep", "--target", "claude"},
 			want: " + Validating 1 package...\n" +
 				" + ./dep\n" +
-				" + Updated apm.yml with 1 new package(s)\n" +
 				" > Installing 1 new package...\n" +
 				" > Resolving ./dep...\n" +
 				" i Targets: claude  (source: --target flag)\n" +
 				"   + ./dep (local)\n" +
 				"  |-- 1 rule(s) integrated -> .claude/rules/\n" +
 				" i Added apm_modules/ to .gitignore\n" +
+				" + Updated apm.yml with 1 new package(s)\n" +
 				" + Installed 1 APM dependency in <DUR>.\n",
 		},
 		{

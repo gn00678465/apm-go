@@ -55,6 +55,8 @@ type MarketplaceSource struct {
 	Repo   string `json:"repo,omitempty"`
 	Host   string `json:"host,omitempty"`
 	Branch string `json:"branch,omitempty"`
+
+	HostIgnored string `json:"-"`
 }
 
 // scpLikeSourceRe matches an SCP-style SSH remote, e.g.

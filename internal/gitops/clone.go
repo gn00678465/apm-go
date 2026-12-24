@@ -25,12 +25,29 @@ type RealPackageLoader struct {
 	subdirCommits   map[string]string
 	virtualBranches map[string]string
 	pins            map[string]Pin
+	latest          map[string]string
+	replace         func(dir string) error
+}
+
+func (r *RealPackageLoader) ReplaceWith(replace func(dir string) error) {
+	r.replace = replace
+}
+
+func (r *RealPackageLoader) clear(dir string) error {
+	if r.replace != nil {
+		return r.replace(dir)
+	}
+	return os.RemoveAll(dir)
 }
 
 type Pin struct {
 	Commit      string
 	ContentHash string
 	Refetch     bool
+	Head        string
+	Latest      bool
+	Checkout    string
+	Take        func() error
 }
 
 func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
@@ -54,7 +71,14 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 	if resolvedRef == "" {
 		resolvedRef = pin.Commit
 	}
-	return checkoutMatchesRef(installDir, resolvedRef)
+	if !checkoutMatchesRef(installDir, resolvedRef) {
+		return false
+	}
+	if pin.Head == "" {
+		return true
+	}
+	head, err := ResolveCommit(installDir)
+	return err == nil && head == pin.Head
 }
 
 func isVirtualRef(ref *manifest.DependencyReference) bool {
@@ -93,9 +117,24 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return nil, err
 	}
 
-	if info, statErr := os.Stat(installDir); statErr == nil && info.IsDir() {
-		pin := r.pins[path.Clean(ref.ModuleDir())]
-		if Reusable(installDir, ref, resolvedRef, pin) {
+	pin := r.pins[path.Clean(ref.ModuleDir())]
+	checkout := installDir
+	if pin.Checkout != "" {
+		checkout = pin.Checkout
+	}
+	if info, statErr := os.Stat(checkout); statErr == nil && info.IsDir() {
+		reusable := Reusable(checkout, ref, resolvedRef, pin)
+		if reusable && pin.Latest && !IsCommitRef(resolvedRef) {
+			if reusable, err = r.atLatest(checkout, ref, resolvedRef); err != nil {
+				return nil, err
+			}
+		}
+		if reusable && pin.Take != nil {
+			if err := pin.Take(); err != nil {
+				return nil, err
+			}
+		}
+		if reusable {
 			if isVirtualRef(ref) {
 				r.recordSubdirCommit(installDir, pin.Commit)
 				return r.parseSubManifest(installDir)
@@ -105,7 +144,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		// Stale/mismatched checkout (req-lk-007): skipping the clone here
 		// would silently keep wrong content forever, changing the
 		// observable post-install result versus a fresh install.
-		if err := os.RemoveAll(installDir); err != nil {
+		if err := r.clear(installDir); err != nil {
 			return nil, fmt.Errorf("remove stale checkout %s: %w", installDir, err)
 		}
 	}
@@ -124,7 +163,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	return parseModuleManifest(installDir)
@@ -143,7 +182,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, repo, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
 	commit, err := ResolveCommit(tmpClone)
@@ -192,7 +231,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRe
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SanitizeGitOutput(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 	commit, err := ResolveCommit(tmpClone)
 	if err != nil {
@@ -345,6 +384,7 @@ func resolveRefLocally(repoDir, ref string) (string, error) {
 func worktreeClean(repoDir string) bool {
 	cmd := gitCommand("status", "--porcelain", "--ignored")
 	cmd.Dir = repoDir
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
 		return false
@@ -553,7 +593,7 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 	// Replace any stale prior materialization so the result matches a fresh
 	// copy of the current source (parity with the stale-checkout repair on the
 	// git path).
-	if err := os.RemoveAll(installDir); err != nil {
+	if err := r.clear(installDir); err != nil {
 		return nil, fmt.Errorf("remove stale local copy %s: %w", installDir, err)
 	}
 	created := absentDirs(filepath.Dir(installDir))

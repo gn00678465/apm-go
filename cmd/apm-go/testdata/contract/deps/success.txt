@@ -5,7 +5,6 @@ basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸
 Manage APM package dependencies
 
 Usage:
-  apm-go deps [flags]
   apm-go deps [command]
 
 Available Commands:

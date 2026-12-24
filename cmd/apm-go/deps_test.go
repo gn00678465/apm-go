@@ -272,7 +272,7 @@ dependencies:
 	if err != nil {
 		t.Fatalf("deps tree: %v", err)
 	}
-	want := depsGolden(t, "unresolved-tree.stdout")
+	want := strings.ReplaceAll(depsGolden(t, "unresolved-tree.stdout"), "run apm install", "run apm-go install")
 	if out != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
 	}
@@ -381,8 +381,8 @@ func TestDeps_NoSubcommandIsUsageError(t *testing.T) {
 		t.Fatalf("deps: err %v, exit %d; want exit 2", err, exitCodeOf(err))
 	}
 	_, err = runDeps(t, root, root, "deps", "nope")
-	if err == nil || exitCodeOf(err) != 2 || !strings.Contains(err.Error(), "No such command 'nope'.") {
-		t.Fatalf("deps nope: err %v; want the usage error No such command 'nope'.", err)
+	if err == nil || exitCodeOf(err) != 2 || err.Error() != `unknown command "nope" for "apm-go deps"` {
+		t.Fatalf("deps nope: err %v; want the usage error unknown command", err)
 	}
 }
 
@@ -545,5 +545,77 @@ func TestDepsList_DeclaredPackageWithDotName(t *testing.T) {
 	}
 	if !slices.EqualFunc(got, want, slices.Equal) || strings.Contains(out, "orphaned") || strings.Contains(out, "hidden") {
 		t.Errorf("declared dot-named packages are rows and an undeclared one stays hidden: want %q, got %q, stdout:\n%s", want, got, out)
+	}
+}
+
+func TestDeps_LeftoverBackupIsNoPackage(t *testing.T) {
+	root := t.TempDir()
+	proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
+	depsWriteFiles(t, proj,
+		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/pkg\n",
+		"apm_modules/acme/pkg/apm.yml", "name: pkg\nversion: 1.0.0\n",
+		"apm_modules/"+updateBackupPrefix+"1/"+scratchMarker, scratchMarkerText,
+		"apm_modules/"+updateBackupPrefix+"1/0/content/apm.yml", "name: leftover\nversion: 9.9.9\n",
+		"apm_modules/"+uninstallRefreshPrefix+"1/"+scratchMarker, scratchMarkerText,
+		"apm_modules/"+uninstallRefreshPrefix+"1/_local/dep/apm.yml", "name: leftover\nversion: 9.9.9\n",
+	)
+	depsWriteFiles(t, home, ".keep", "")
+	out, err := runDeps(t, proj, home, "deps", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"acme/pkg", "1.0.0", "github", "-", "-", "-", "-", "-"}}; !slices.EqualFunc(depsTableRows(out), want, slices.Equal) || strings.Contains(out, "orphaned") {
+		t.Errorf("want %q, stdout:\n%s", want, out)
+	}
+	out, err = runDeps(t, proj, home, "deps", "tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "proj (local)\n└── pkg@1.0.0\n"; out != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestDepsList_AliasIsListedUnderWhatItNames(t *testing.T) {
+	root := t.TempDir()
+	proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
+	depsWriteFiles(t, proj,
+		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n"+
+			"    - path: ./dep\n      alias: mine\n"+
+			"    - git: acme/mono\n      path: sub/tool\n      alias: tool\n",
+		"apm_modules/mine/apm.yml", "name: dep\nversion: 1.0.0\n",
+		"apm_modules/tool/apm.yml", "name: tool\nversion: 2.0.0\n",
+	)
+	depsWriteFiles(t, home, ".keep", "")
+	out, err := runDeps(t, proj, home, "deps", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := depsTableRows(out)
+	slices.SortFunc(got, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
+	want := [][]string{
+		{"./dep", "1.0.0", "local", "-", "-", "-", "-", "-"},
+		{"acme/mono/sub/tool", "2.0.0", "github", "-", "-", "-", "-", "-"},
+	}
+	if !slices.EqualFunc(got, want, slices.Equal) || strings.Contains(out, "orphaned") {
+		t.Errorf("want %q, got %q, stdout:\n%s", want, got, out)
+	}
+}
+
+func TestDepsTree_ScanSkipsAnUndeclaredDotName(t *testing.T) {
+	root := t.TempDir()
+	proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
+	depsWriteFiles(t, proj,
+		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/.github\n",
+		"apm_modules/acme/.github/apm.yml", "name: declared\nversion: 1.0.0\n",
+		"apm_modules/acme/.hidden/apm.yml", "name: hidden\nversion: 9.9.9\n",
+	)
+	depsWriteFiles(t, home, ".keep", "")
+	out, err := runDeps(t, proj, home, "deps", "tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "proj (local)\n└── declared@1.0.0\n"; out != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
 	}
 }

@@ -1,0 +1,14 @@
+basis: P49 第 8 節：--json 失敗時 stdout 印 {"ok": false, "errors": [...]}，stderr 印 ` x <訊息>`，結束碼不變
+basis: 依 2026-12-23 對 #409 的決定：不是指令打錯的結束碼 2 照 JSON 失敗格式
+exit-2: P28 第 8 節：訊息和結束碼不變
+-- exit --
+2
+-- stdout --
+{"ok": false, "dry_run": true, "warnings": [], "errors": [{"code": "build_error", "message": "bundle format 'agent-plugin' is not yet supported by apm-go; use --format claude-plugin"}], "metadata_enrichment": {"certifiable": true, "outcomes": []}, "marketplace": {"outputs": []}, "bundle": null}
+-- stderr --
+ x bundle format 'agent-plugin' is not yet supported by apm-go; use --format claude-plugin
+-- tree --
+home/
+tmp/
+work/plug/apm.yml bbd41fec6bf84240
+work/plug/plugin.json 26b859ac9fffcc52

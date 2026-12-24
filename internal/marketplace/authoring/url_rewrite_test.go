@@ -12,10 +12,6 @@ import (
 const rewriteProbeFailure = "Unable to verify Git URL rewrite safety (Git config probe failed); check Git configuration and retry; " +
 	`inspect matching rules with 'git config --show-origin --get-regexp ^url\..*\.insteadOf$'`
 
-// Each network git call site of this package stops at a failed rewrite
-// check: the error is the check's own text with no prefix (`check` and
-// `outdated` cut it to 60 characters), and git is never run, not even to
-// create the scratch repository.
 func TestNetworkGit_NotRunWhenRewriteCheckFails(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "git-invocations")
 	t.Setenv("PATH", buildFakeGit(t)+string(os.PathListSeparator)+os.Getenv("PATH"))

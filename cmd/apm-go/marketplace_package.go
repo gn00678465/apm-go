@@ -9,14 +9,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// marketplacePackageCmd implements mkt-045/046: `apm marketplace package
-// add/remove/set`, editing the packages: sequence inside the active
-// marketplace authoring config (mkt-047's apm.yml marketplace: block, or a
-// legacy standalone marketplace.yml). Every subcommand's non-guard error
-// path exits 2 (via withExitCode), not main()'s default 1 -- mkt-045's
-// "package 子指令錯誤路徑 exit code 為 2"; the one exception is remove's
-// non-interactive confirmation guard, which exits 1 like every other
-// `apm marketplace *` confirmation guard (mkt-015's own remove).
 func marketplacePackageCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "package",
@@ -137,7 +129,7 @@ func marketplacePackageAddCmd() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("version") && cmd.Flags().Changed("ref") {
-				return withExitCode(2, errVersionRefMutuallyExclusive)
+				return withUsageError(errVersionRefMutuallyExclusive)
 			}
 			// R10/AC48: outputs: codex without --category would otherwise
 			// leave the added package unable to ever `pack` a codex
@@ -258,7 +250,7 @@ func marketplacePackageSetCmd() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("version") && cmd.Flags().Changed("ref") {
-				return withExitCode(2, errVersionRefMutuallyExclusive)
+				return withUsageError(errVersionRefMutuallyExclusive)
 			}
 			// C2: zero field flags used to silently no-op-rewrite the entry
 			// and exit 0; Python (set.py:98-103) exits 1 instead. Checked
