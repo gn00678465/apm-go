@@ -1,12 +1,17 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/localbundle"
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 func foldsCase(t *testing.T) bool {
@@ -279,4 +284,30 @@ func TestBundleCase_UninstallHandsOverNoBundleFile(t *testing.T) {
 		t.Errorf("the lock records %q, for the bundle: %v; the file is %q", got, bundles, b.read(t, ref))
 	}
 	b.run(t, "install", "--frozen")
+}
+
+func TestBundleCase_LockTakesTheNewNames(t *testing.T) {
+	if !foldsCase(t) {
+		t.Skip("the file system tells the two names apart")
+	}
+	const agent, staged = ".claude/agents/rev.agent.md", "apm_modules/bun/.apm/instructions/ts.instructions.md"
+	oldAgent, oldStaged := ".claude/agents/REV.agent.md", "apm_modules/bun/.apm/instructions/TS.instructions.md"
+	t.Chdir(t.TempDir())
+	for _, f := range []string{agent, staged} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o755), os.WriteFile(f, []byte("x\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := func(agent, staged string) *lockfile.Lockfile {
+		return &lockfile.Lockfile{
+			LocalDeployedFiles: []string{agent}, LocalDeployedHashes: map[string]string{agent: "h1"},
+			LocalBundleFiles: map[string]bool{agent: true}, PathTargets: map[string]string{agent: "claude"},
+			LocalStagedFiles: []string{staged}, LocalStagedHashes: map[string]string{staged: "h2"},
+		}
+	}
+	got := lock(oldAgent, oldStaged)
+	useBundleNames(got, &localbundle.IntegrateResult{Files: []string{agent}, Staged: []string{staged}})
+	if want := lock(agent, staged); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
 }
