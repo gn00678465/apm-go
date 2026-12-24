@@ -83,7 +83,7 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 	}
 	dropped := false
 	for _, f := range retired {
-		if _, err := os.Lstat(f); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(f); !deploy.IsAbsent(err) {
 			continue
 		}
 		dropDeployedRecords(lf, []string{f})
@@ -140,7 +140,7 @@ func missingBundleFiles(lock *lockfile.Lockfile) []string {
 	files := slices.Concat(slices.Sorted(maps.Keys(lock.LocalBundleFiles)), lock.LocalStagedFiles)
 	return slices.DeleteFunc(files, func(f string) bool {
 		_, err := os.Lstat(f)
-		return !errors.Is(err, os.ErrNotExist)
+		return !deploy.IsAbsent(err)
 	})
 }
 

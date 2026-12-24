@@ -181,6 +181,10 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		result.keep(record, diag)
 		return nil
 	}
+	if diag := fileInTheWayDiag(projectDir, record); diag != "" {
+		result.keep(record, diag)
+		return nil
+	}
 	if _, derr := build.EnsureWithinRoot(inProject(projectDir, dest.root), filepath.FromSlash(dest.rel)); derr != nil {
 		result.keep(record, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
 		return nil

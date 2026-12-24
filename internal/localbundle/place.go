@@ -26,14 +26,6 @@ func (o Options) place(projectDir, record string, content []byte) (placement, st
 			return placeKeep, fmt.Sprintf("keeping %q: %v", path.Dir(record), err)
 		}
 	}
-	for dir := path.Dir(record); dir != "."; dir = path.Dir(dir) {
-		if info, err := os.Stat(inProject(projectDir, dir)); err == nil {
-			if !info.IsDir() {
-				return placeKeep, fmt.Sprintf("keeping %q: a file is there, so the bundle's files below it are not installed; move it away and run again", dir)
-			}
-			break
-		}
-	}
 
 	dest := inProject(projectDir, record)
 	if info, err := os.Stat(dest); err == nil && info.IsDir() {
@@ -58,6 +50,18 @@ func (o Options) place(projectDir, record string, content []byte) (placement, st
 		return placeWrite, ""
 	}
 	return placeKeep, fmt.Sprintf("keeping %q: a file with other content is there; run again with --force to overwrite it", record)
+}
+
+func fileInTheWayDiag(projectDir, record string) string {
+	for dir := path.Dir(record); dir != "."; dir = path.Dir(dir) {
+		if info, err := os.Stat(inProject(projectDir, dir)); err == nil {
+			if !info.IsDir() {
+				return fmt.Sprintf("keeping %q: a file is there, so the bundle's files below it are not installed; move it away and run again", dir)
+			}
+			break
+		}
+	}
+	return ""
 }
 
 func linkedSkillDiag(projectDir, record string) string {

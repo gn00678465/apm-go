@@ -2,8 +2,6 @@ package deploy
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -84,12 +82,24 @@ func (g *unmanagedGuard) holdsUserFile(dir string, rels []string, writes func(re
 		if g.managed.Paths[f] {
 			continue
 		}
-		if _, err := os.Lstat(g.abs(f)); errors.Is(err, fs.ErrNotExist) {
+		if g.fileAbove(dir, f) {
+			return true
+		}
+		if _, err := os.Lstat(g.abs(f)); IsAbsent(err) {
 			continue
 		}
 		got, err := os.ReadFile(g.abs(f))
 		want, werr := writes(rel)
 		if err != nil || werr != nil || !bytes.Equal(got, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *unmanagedGuard) fileAbove(dir, f string) bool {
+	for d := path.Dir(f); d != dir; d = path.Dir(d) {
+		if info, err := os.Lstat(g.abs(d)); err == nil && !info.IsDir() && !g.managed.Paths[d] {
 			return true
 		}
 	}

@@ -196,6 +196,11 @@ func TestBundleInstall_CleansRetiredInstructionFiles(t *testing.T) {
 	if got := lock.LocalDeployedHashes[".claude/instructions/edited.instructions.md"]; got != sameHash {
 		t.Errorf("the kept file's hash is %s, want the old %s", got, sameHash)
 	}
+
+	out = b.run(t, "install", bundleArg)
+	if !strings.Contains(out, "modified since deploy") || strings.Contains(out, "Cleaned") {
+		t.Errorf("again, with nothing left to clean:\n%s", out)
+	}
 }
 
 func TestBundleInstall_UserRuleNeedsForce(t *testing.T) {

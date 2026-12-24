@@ -171,6 +171,26 @@ func TestBundleUser_MixedSkillDirectory(t *testing.T) {
 	}
 }
 
+func TestBundleUser_FileWhereTheOtherSkillHasADirectory(t *testing.T) {
+	b := newOwnerBox(t, nil)
+	b.run(t, "install", bundleArg)
+	b.write(t, map[string]string{
+		"proj/.claude/skills/sk/extra":        "MINE\n",
+		"proj/.apm/skills/sk/SKILL.md":        "---\nname: sk\ndescription: d\n---\nOTHER\n",
+		"proj/.apm/skills/sk/extra/deep/x.md": "X\n",
+	})
+	for _, args := range [][]string{{"install"}, {"update"}, {"install", "--frozen"}} {
+		out := b.run(t, args...)
+		if args[0] == "install" && len(args) == 1 && !strings.Contains(out, " ! 1 file skipped -- local files exist, not managed by APM\n") || strings.Contains(out, "failed") {
+			t.Errorf("%v:\n%s", args, out)
+		}
+		if got := b.read(t, ".claude/skills/sk/extra"); got != "MINE\n" {
+			t.Errorf("%v: extra = %q", args, got)
+		}
+		b.checkBundle(t, strings.Join(args, " "), ownerBundleFiles)
+	}
+}
+
 func TestBundleUser_SameFileOfTheProjectOrPackage(t *testing.T) {
 	const rule = ".claude/rules/ts.md"
 	for _, src := range []string{"proj", "dep"} {

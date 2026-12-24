@@ -206,29 +206,43 @@ func TestBundleOwner_CloneOfABundleAlone(t *testing.T) {
 
 func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 	const agent = ".claude/agents/rev.agent.md"
-	b := newOwnerBox(t, nil)
-	b.run(t, "install")
-	b.run(t, "install", bundleArg)
-	next := b.repack(t, "next", map[string]string{"prompts/do.prompt.md": "---\ndescription: d\n---\nDO TWO\n"})
-	want := maps.Clone(ownerBundleFiles)
-	want[".claude/commands/do.md"] = "---\ndescription: d\n---\nDO TWO\n"
-	b.run(t, "install", next)
-	b.checkBundle(t, "a bundle without the agent", want)
-	b.run(t, "install", "--frozen")
+	for _, how := range []string{"the file deleted", "a file in the place of its directory"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			b := newOwnerBox(t, nil)
+			b.run(t, "install")
+			b.run(t, "install", bundleArg)
+			next := b.repack(t, "next", map[string]string{"prompts/do.prompt.md": "---\ndescription: d\n---\nDO TWO\n"})
+			want := maps.Clone(ownerBundleFiles)
+			want[".claude/commands/do.md"] = "---\ndescription: d\n---\nDO TWO\n"
+			b.run(t, "install", next)
+			b.checkBundle(t, "a bundle without the agent", want)
+			b.run(t, "install", "--frozen")
 
-	if err := os.Remove(b.path(agent)); err != nil {
-		t.Fatal(err)
+			if err := os.Remove(b.path(agent)); err != nil {
+				t.Fatal(err)
+			}
+			if how != "the file deleted" {
+				if err := os.Remove(b.path(".claude/agents")); err != nil {
+					t.Fatal(err)
+				}
+				b.write(t, map[string]string{"proj/.claude/agents": "MINE\n"})
+			}
+			if out := b.run(t, "install"); !strings.Contains(out, " ! 1 file of a local bundle is not on disk; run 'apm-go install <bundle>' with that bundle to restore it\n") {
+				t.Errorf("install after it:\n%s", out)
+			}
+			b.checkRecorded(t, "install after it", slices.Collect(maps.Keys(want)))
+			if out := b.run(t, "install", next); !strings.Contains(out, " i apm.lock.yaml no longer records 1 file that is not on disk and not in this bundle\n  - "+agent+"\n") {
+				t.Errorf("the bundle again:\n%s", out)
+			}
+			delete(want, agent)
+			b.checkBundle(t, "the bundle again", want)
+			b.run(t, "install", "--frozen")
+			if how != "the file deleted" && b.read(t, ".claude/agents") != "MINE\n" {
+				t.Errorf(".claude/agents = %q", b.read(t, ".claude/agents"))
+			}
+		})
 	}
-	if out := b.run(t, "install"); !strings.Contains(out, " ! 1 file of a local bundle is not on disk; run 'apm-go install <bundle>' with that bundle to restore it\n") {
-		t.Errorf("install after the deletion:\n%s", out)
-	}
-	b.checkRecorded(t, "install after the deletion", slices.Collect(maps.Keys(want)))
-	if out := b.run(t, "install", next); !strings.Contains(out, " i apm.lock.yaml no longer records 1 file that is not on disk and not in this bundle\n  - "+agent+"\n") {
-		t.Errorf("the bundle again after the deletion:\n%s", out)
-	}
-	delete(want, agent)
-	b.checkBundle(t, "the bundle again after the deletion", want)
-	b.run(t, "install", "--frozen")
 }
 
 func TestBundleOwner_MissingFileOfAnotherTargetStaysRecorded(t *testing.T) {
