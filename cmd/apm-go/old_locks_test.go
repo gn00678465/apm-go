@@ -19,10 +19,7 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-const (
-	oldLocksDir      = "testdata/oldlocks"
-	oldLockHookBytes = "{\n  \"hooks\": {}\n}\n"
-)
+const oldLocksDir = "testdata/oldlocks"
 
 var oldLockProducers = []string{
 	"apm-go-v0.3.0", "apm-go-v0.4.0", "apm-go-v0.4.1", "apm-go-v0.4.2", "apm-go-v0.4.3", "apm-go-v0.4.4", "oracle-0.33.0",
@@ -64,10 +61,13 @@ var oldLockFrozenOnCleanClone = map[string]frozenRefusal{
 	"apm-go-v0.3.0": {"content-integrity violation: .mcp.json expected sha256:6cb265ae08c667e196180a9b0a59884c42aae7deeef6941a92010d4569936d95, observed <missing>", false},
 	"apm-go-v0.4.0": {"content-integrity violation: .claude/commands/ship.md expected <not in lockfile>", true},
 	"apm-go-v0.4.1": {"content-integrity violation: .github/hooks/tools-notify.json expected <not in lockfile>", true},
+	"apm-go-v0.4.2": {"content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc", true},
+	"apm-go-v0.4.3": {"content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc", true},
+	"apm-go-v0.4.4": {"content-integrity violation: .github/hooks/tools-notify.json expected sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9, observed sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc", true},
 }
 
 var (
-	movedLegacyLocal = knownIssue{id: "H2B-1", got: "left behind: " + strings.Join(oldLockDeployed["_local/house"], "\nleft behind: ") + "\n" + legacyLockState + `
+	movedLegacyLocal = knownIssue{id: "v0.3.0 lock of a moved project", got: "left behind: " + strings.Join(oldLockDeployed["_local/house"], "\nleft behind: ") + "\n" + legacyLockState + `
 left behind: apm_modules/_local/house-69a568e5/
 left behind: apm_modules/_local/house-69a568e5/.apm/
 left behind: apm_modules/_local/house-69a568e5/.apm/agents/
@@ -76,8 +76,7 @@ left behind: apm_modules/_local/house-69a568e5/.apm/skills/
 left behind: apm_modules/_local/house-69a568e5/.apm/skills/greet/
 left behind: apm_modules/_local/house-69a568e5/.apm/skills/greet/SKILL.md
 left behind: apm_modules/_local/house-69a568e5/apm.yml`}
-	clonedLegacy   = knownIssue{id: "H2B-1", got: legacyLockState}
-	oracleHookLock = knownIssue{id: "H2B-2", got: "exit 1: content-integrity violation: .github/hooks/tools-notify.json expected sha256:d8ced3d6d8663b11ef8f3f6c27cf7ee2c25dec21be12c94bf498bccc209a90cc, observed sha256:78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9"}
+	clonedLegacy = knownIssue{id: "v0.3.0 lock of a cloned project", got: legacyLockState}
 )
 
 const legacyLockState = `lock: _local/house-69a568e5 acme/mono/skills/alpha acme/tools
@@ -137,7 +136,6 @@ func loadOldLockFixture(t *testing.T) oldLockFixture {
 			fx.contents[f] = strings.ReplaceAll(content, "\r\n", "\n")
 		}
 	}
-	fx.contents[".github/hooks/tools-notify.json"] = oldLockHookBytes
 	return fx
 }
 
@@ -737,16 +735,6 @@ func (r *oldLockRun) frozenProblems(fx oldLockFixture) (problems []string) {
 			}
 			return problems
 		}
-		if r.producer == "oracle-0.33.0" {
-			got := fmt.Sprintf("exit %d", r.result.code)
-			if _, reason, refused := strings.Cut(r.result.stdout, " x frozen install: "); refused {
-				got += ": " + strings.TrimSpace(reason)
-			}
-			if problem := knownVerdict(got, "exit 0", &oracleHookLock); problem != "" {
-				report("a frozen install of an Oracle lock on a clean clone: %s", problem)
-			}
-			return problems
-		}
 	}
 	if r.result.code != 0 {
 		report("exit %d\n%s", r.result.code, r.result.text())
@@ -768,13 +756,13 @@ func TestOldLocks_ChangedFileIsFound(t *testing.T) {
 		modules        []string
 	}{
 		{"apm-go-v0.4.4", "in place", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
-		{"apm-go-v0.4.4", "clean clone", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json"}, []string{"_local/house/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"apm-go-v0.4.4", "clean clone", frozen, nil, []string{"_local/house/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
 		{"apm-go-v0.4.4", "in place", install, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
 		{"apm-go-v0.4.4", "clean clone", update, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
 		{"apm-go-v0.4.0", "clean clone", frozen, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
 		{"apm-go-v0.3.0", "clean clone", frozen, nil, nil},
 		{"apm-go-v0.3.0", "moved", frozen, nil, []string{"_local/house/apm.yml", recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
-		{"oracle-0.33.0", "clean clone", frozen, nil, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
+		{"oracle-0.33.0", "clean clone", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
 		{"oracle-0.33.0", "in place", frozen, []string{".mcp.json", ".github/mcp.json", ".claude/settings.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
 		{"apm-go-v0.3.0", "moved", uninstallLocal, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/notify.json", ".gitignore", ".claude/agents/host.md"}, []string{recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
 	} {

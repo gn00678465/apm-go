@@ -184,34 +184,12 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 	physicalToLogical := map[string]string{}
 	roots := map[string]bool{}
 
-	// The keys follow the Oracle's placement, not apm-go's install, because
-	// the apm_modules read may be the Oracle's. A package apm-go installed
-	// elsewhere is still declared by its lock entry, repo_url plus
-	// virtual_path, which is where apm-go put it.
-	if m, err := loadStrictManifest(filepath.Join(dir, "apm.yml")); err == nil {
-		for _, dep := range m.ParsedDeps {
-			ref := *dep
-			normalizeLocalDep(&ref)
-			local := ref.LocalSourcePath != "" || ref.IsLocal
-			source := depsSourceLabel(ref.Host, local, ref.Source)
-			if alias := strings.TrimSpace(ref.Alias); alias != "" {
-				key := ref.RepoURL
-				switch {
-				case local && ref.LocalDeclaredPath != "":
-					key = ref.LocalDeclaredPath
-				case ref.VirtualPath != "":
-					key += "/" + ref.VirtualPath
-				}
-				physicalToLogical[alias] = key
-				roots[alias] = true
-				declare(key, source)
-				continue
-			}
-			if key := manifestDeclaredKey(&ref); key != "" {
-				roots[key] = true
-				declare(key, source)
-			}
+	for _, p := range manifestPlacements(dir) {
+		if p.dir != p.key {
+			physicalToLogical[p.dir] = p.key
 		}
+		roots[p.dir] = true
+		declare(p.key, p.source)
 	}
 
 	lock := readScopeLock(dir)
@@ -219,7 +197,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 	lockKeys := map[string]bool{}
 	lockVersion := map[string]string{}
 	for _, e := range lock {
-		key := e.canonicalString()
+		key := placedKey(e.canonicalString())
 		physical := key
 		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
 			key = e.ModuleDir()
@@ -240,12 +218,12 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		if e.insecure {
 			insecureDeps[key] = e
 		}
-		if k := e.uniqueKey(); k != "" {
+		if k := placedKey(e.uniqueKey()); k != "" {
 			lockKeys[k] = true
 		}
 	}
 
-	candidates := scanModules(modules, func(path string, d fs.DirEntry, parts []string) bool {
+	candidates := scanModules(modules, roots, func(path string, d fs.DirEntry, parts []string) bool {
 		if d.Type()&fs.ModeSymlink != 0 || !d.IsDir() {
 			return false
 		}
@@ -259,7 +237,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		if _, mapped := physicalToLogical[rel]; len(parts) < 2 && !mapped {
 			return false
 		}
-		if slices.Contains(parts, ".apm") {
+		if slices.Contains(parts, ".apm") && !roots[rel] {
 			return false
 		}
 		return !nestedUnderPackage(path, modules, roots)

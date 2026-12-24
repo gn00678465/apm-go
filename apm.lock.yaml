@@ -1126,7 +1126,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:41b298d9def2fc90790d3ebad8181b615ec2e51a5c22b7d00b9cf8852940e1e6
+  content_hash: sha256:3d303b792cb57a8eb80d31e7cab2a1bc1eac40ecc3f7c93d03167cbff4de0a73
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-deploy-ownership/model/Conformance.tla
@@ -1135,7 +1135,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
+  content_hash: sha256:ae435b99de5f8749c252d4628e2efed879780a947fcac58cc8cfa3495360fa5b
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-deploy-ownership/model/DeployOwnership.tla
@@ -1144,7 +1144,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
+  content_hash: sha256:f23d1ab5bc0abe50ec6c7581bc7d40772dc08c39364132b07e2322eb6c8e376a
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-deploy-ownership/scripts/check.py
@@ -1153,7 +1153,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
+  content_hash: sha256:c0721f66b6712a7266fddd5eb5e3dde05bd623e1b65a09eebdbc64651fdb51b6
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-globalskill
@@ -2008,7 +2008,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:41b298d9def2fc90790d3ebad8181b615ec2e51a5c22b7d00b9cf8852940e1e6
+  content_hash: sha256:3d303b792cb57a8eb80d31e7cab2a1bc1eac40ecc3f7c93d03167cbff4de0a73
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-deploy-ownership/model/Conformance.tla
@@ -2017,7 +2017,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
+  content_hash: sha256:ae435b99de5f8749c252d4628e2efed879780a947fcac58cc8cfa3495360fa5b
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-deploy-ownership/model/DeployOwnership.tla
@@ -2026,7 +2026,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
+  content_hash: sha256:f23d1ab5bc0abe50ec6c7581bc7d40772dc08c39364132b07e2322eb6c8e376a
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-deploy-ownership/scripts/check.py
@@ -2035,7 +2035,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
+  content_hash: sha256:c0721f66b6712a7266fddd5eb5e3dde05bd623e1b65a09eebdbc64651fdb51b6
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-globalskill
@@ -2127,10 +2127,10 @@ local_deployed_file_hashes:
   .agents/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
   .agents/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .agents/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
-  .agents/skills/verify-deploy-ownership/SKILL.md: sha256:41b298d9def2fc90790d3ebad8181b615ec2e51a5c22b7d00b9cf8852940e1e6
-  .agents/skills/verify-deploy-ownership/model/Conformance.tla: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
-  .agents/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
-  .agents/skills/verify-deploy-ownership/scripts/check.py: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
+  .agents/skills/verify-deploy-ownership/SKILL.md: sha256:3d303b792cb57a8eb80d31e7cab2a1bc1eac40ecc3f7c93d03167cbff4de0a73
+  .agents/skills/verify-deploy-ownership/model/Conformance.tla: sha256:ae435b99de5f8749c252d4628e2efed879780a947fcac58cc8cfa3495360fa5b
+  .agents/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:f23d1ab5bc0abe50ec6c7581bc7d40772dc08c39364132b07e2322eb6c8e376a
+  .agents/skills/verify-deploy-ownership/scripts/check.py: sha256:c0721f66b6712a7266fddd5eb5e3dde05bd623e1b65a09eebdbc64651fdb51b6
   .agents/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
   .agents/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095
   .claude/skills/apm-go-help/SKILL.md: sha256:fbbec25c0294fb1189aa87368a10389de7d815672ecfebc35523471231286927
@@ -2147,9 +2147,9 @@ local_deployed_file_hashes:
   .claude/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
   .claude/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .claude/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
-  .claude/skills/verify-deploy-ownership/SKILL.md: sha256:41b298d9def2fc90790d3ebad8181b615ec2e51a5c22b7d00b9cf8852940e1e6
-  .claude/skills/verify-deploy-ownership/model/Conformance.tla: sha256:e9432f15364874c3a5c5daf48f8c57458496822e69b9365d5755e4b8abb3c8a4
-  .claude/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:bee03f6d1ec3080e40e9cbb6b3d7c39776d04b0d5e49fb81e7b141711d44d12d
-  .claude/skills/verify-deploy-ownership/scripts/check.py: sha256:7a670e5565a380fc2a92435e6cc0c4c9fe80b5fa070563c65034ccebc56ea6c3
+  .claude/skills/verify-deploy-ownership/SKILL.md: sha256:3d303b792cb57a8eb80d31e7cab2a1bc1eac40ecc3f7c93d03167cbff4de0a73
+  .claude/skills/verify-deploy-ownership/model/Conformance.tla: sha256:ae435b99de5f8749c252d4628e2efed879780a947fcac58cc8cfa3495360fa5b
+  .claude/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:f23d1ab5bc0abe50ec6c7581bc7d40772dc08c39364132b07e2322eb6c8e376a
+  .claude/skills/verify-deploy-ownership/scripts/check.py: sha256:c0721f66b6712a7266fddd5eb5e3dde05bd623e1b65a09eebdbc64651fdb51b6
   .claude/skills/verify-globalskill/SKILL.md: sha256:f2d2d03a359c4667fa6f7385edbd5c4500938c538510d43fcd74f2568d506632
   .claude/skills/verify-globalskill/scripts/mutants.py: sha256:bf775143172eaf9dec34c93b40b3a3d8d672936a060e2329651215e4a4e5a095

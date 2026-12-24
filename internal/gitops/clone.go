@@ -25,13 +25,29 @@ type RealPackageLoader struct {
 	subdirCommits   map[string]string
 	virtualBranches map[string]string
 	pins            map[string]Pin
+	latest          map[string]string
+	replace         func(dir string) error
+}
+
+func (r *RealPackageLoader) ReplaceWith(replace func(dir string) error) {
+	r.replace = replace
+}
+
+func (r *RealPackageLoader) clear(dir string) error {
+	if r.replace != nil {
+		return r.replace(dir)
+	}
+	return os.RemoveAll(dir)
 }
 
 type Pin struct {
 	Commit      string
 	ContentHash string
 	Refetch     bool
-	Keep        bool
+	Head        string
+	Latest      bool
+	Checkout    string
+	Take        func() error
 }
 
 func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
@@ -42,8 +58,8 @@ func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
 }
 
 func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef string, pin Pin) bool {
-	if pin.Refetch || pin.Keep {
-		return pin.Keep
+	if pin.Refetch {
+		return false
 	}
 	if isVirtualRef(ref) {
 		if pin.Commit == "" || pin.ContentHash == "" {
@@ -55,7 +71,14 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 	if resolvedRef == "" {
 		resolvedRef = pin.Commit
 	}
-	return checkoutMatchesRef(installDir, resolvedRef)
+	if !checkoutMatchesRef(installDir, resolvedRef) {
+		return false
+	}
+	if pin.Head == "" {
+		return true
+	}
+	head, err := ResolveCommit(installDir)
+	return err == nil && head == pin.Head
 }
 
 func isVirtualRef(ref *manifest.DependencyReference) bool {
@@ -94,9 +117,24 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return nil, err
 	}
 
-	if info, statErr := os.Stat(installDir); statErr == nil && info.IsDir() {
-		pin := r.pins[path.Clean(ref.ModuleDir())]
-		if Reusable(installDir, ref, resolvedRef, pin) {
+	pin := r.pins[path.Clean(ref.ModuleDir())]
+	checkout := installDir
+	if pin.Checkout != "" {
+		checkout = pin.Checkout
+	}
+	if info, statErr := os.Stat(checkout); statErr == nil && info.IsDir() {
+		reusable := Reusable(checkout, ref, resolvedRef, pin)
+		if reusable && pin.Latest && !IsCommitRef(resolvedRef) {
+			if reusable, err = r.atLatest(checkout, ref, resolvedRef); err != nil {
+				return nil, err
+			}
+		}
+		if reusable && pin.Take != nil {
+			if err := pin.Take(); err != nil {
+				return nil, err
+			}
+		}
+		if reusable {
 			if isVirtualRef(ref) {
 				r.recordSubdirCommit(installDir, pin.Commit)
 				return r.parseSubManifest(installDir)
@@ -106,7 +144,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		// Stale/mismatched checkout (req-lk-007): skipping the clone here
 		// would silently keep wrong content forever, changing the
 		// observable post-install result versus a fresh install.
-		if err := os.RemoveAll(installDir); err != nil {
+		if err := r.clear(installDir); err != nil {
 			return nil, fmt.Errorf("remove stale checkout %s: %w", installDir, err)
 		}
 	}
@@ -555,7 +593,7 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 	// Replace any stale prior materialization so the result matches a fresh
 	// copy of the current source (parity with the stale-checkout repair on the
 	// git path).
-	if err := os.RemoveAll(installDir); err != nil {
+	if err := r.clear(installDir); err != nil {
 		return nil, fmt.Errorf("remove stale local copy %s: %w", installDir, err)
 	}
 	created := absentDirs(filepath.Dir(installDir))

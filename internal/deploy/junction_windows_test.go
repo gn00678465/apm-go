@@ -65,3 +65,7 @@ func TestRemoveStaleMCPServers_JunctionIsRefused(t *testing.T) {
 		t.Errorf("link target changed: %s", data)
 	}
 }
+
+func TestRun_CopilotHookIsNotWrittenThroughAJunction(t *testing.T) {
+	checkCopilotHookStaysInside(t, junction, ".github/hooks", "outside")
+}

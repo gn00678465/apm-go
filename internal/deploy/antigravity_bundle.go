@@ -92,15 +92,15 @@ func (a *antigravityAdapter) FinalizeBundles(depKeys []string, projectDir string
 		name := bundleNameFromDepKey(dk)
 		manifestRel := path.Join(antigravityBundleRoot, name, "plugin.json")
 		if err := CheckDeployWrite(projectDir, manifestRel); err != nil {
-			return nil, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
+			return out, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
 		}
 		absManifest := filepath.Join(projectDir, filepath.FromSlash(manifestRel))
 		if err := os.MkdirAll(filepath.Dir(absManifest), 0755); err != nil {
-			return nil, fmt.Errorf("create plugin bundle dir for %s: %w", dk, err)
+			return out, fmt.Errorf("create plugin bundle dir for %s: %w", dk, err)
 		}
 		body := fmt.Sprintf("{\"name\": %q}\n", name)
 		if err := os.WriteFile(absManifest, []byte(body), 0644); err != nil {
-			return nil, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
+			return out, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
 		}
 		out[dk] = []string{manifestRel}
 	}

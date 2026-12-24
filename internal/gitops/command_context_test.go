@@ -3,9 +3,8 @@ package gitops
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
-
-	"github.com/apm-go/apm/internal/manifest"
 )
 
 func TestUseContext_CancelledRunsNoGit(t *testing.T) {
@@ -28,12 +27,15 @@ func TestUseContext_CancelledRunsNoGit(t *testing.T) {
 	}
 }
 
-func TestReusable_KeepNeedsNoCheckout(t *testing.T) {
-	ref := &manifest.DependencyReference{RepoURL: "o/r"}
-	if !Reusable(t.TempDir(), ref, "main", Pin{Keep: true}) {
-		t.Error("a pin with Keep should take the directory as it is")
+func TestUseContext_CancelledAsksNoRemote(t *testing.T) {
+	_, ref, _, _ := latestProject(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(UseContext(ctx))
+	if _, err := latestCommit(ref.RepoURL, "main", false); err != nil {
+		t.Fatalf("before the cancel: %v", err)
 	}
-	if Reusable(t.TempDir(), ref, "main", Pin{}) {
-		t.Error("a directory that is no checkout should not be reusable without Keep")
+	cancel()
+	if _, err := latestCommit(ref.RepoURL, "main", false); err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Errorf("after the cancel: %v, want %v", err, context.Canceled)
 	}
 }

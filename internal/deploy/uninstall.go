@@ -132,6 +132,25 @@ func RemoveDeployedFiles(projectDir string, files []string, hashes map[string]st
 	return removed, kept, diags
 }
 
+func UnremovedFiles(projectDir string, kept []string, hashes map[string]string) []string {
+	var out []string
+	for _, f := range kept {
+		expected, hashed := hashes[f]
+		if !hashed || !archive.ContainedKey(projectDir, f) || skillSymlink(projectDir, f) != "" {
+			continue
+		}
+		var outside *DeployPathError
+		if errors.As(CheckDeployPath(projectDir, f), &outside) {
+			continue
+		}
+		same, err := lockfile.DeployedFileMatches(filepath.Join(projectDir, filepath.FromSlash(f)), expected)
+		if same || err != nil && !errors.Is(err, os.ErrNotExist) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func recordedDir(root, rel string, hashes map[string]string) bool {
 	if _, hashed := hashes[rel]; hashed {
 		return false

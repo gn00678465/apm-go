@@ -39,6 +39,9 @@ type staleMCPRemoval struct {
 // full name, so the Oracle's extra removal of the part after the last "/"
 // would only reach an entry apm-go did not write.
 func staleMCPRemovals(targets, declared []string, existingLock *lockfile.Lockfile) []staleMCPRemoval {
+	if existingLock == nil {
+		return nil
+	}
 	var active []string
 	isActive := map[string]bool{}
 	for _, t := range targets {
@@ -103,15 +106,13 @@ func stringSet(names []string) map[string]bool {
 
 // cleanStaleMCPServers removes from the MCP config files under root the
 // servers staleMCPRemovals lists, and prints a line for each server removed.
-// The lock that follows does not record them, so a failure is the install's
-// failure and the lock is not written.
 //
 // Deviation: the Oracle cleans .mcp.json only when .claude/ is a directory
 // and opencode.json only when .opencode/ is one; apm-go writes
 // opencode.json without making .opencode/, so it cleans both files whatever
 // the directories.
 func cleanStaleMCPServers(root string, targets, declared []string, existingLock *lockfile.Lockfile) error {
-	return removeStaleMCPServers(root, targets, declared, existingLock, func(target, name string) {
+	return removeStaleMCPServers(root, root, targets, declared, existingLock, func(target, name string) {
 		label := deploy.MCPConfigLabel(target)
 		if target == "codex" || target == "copilot" {
 			ux.Success(os.Stdout, "Removed stale MCP server '%s' from %s", name, label)
@@ -121,11 +122,11 @@ func cleanStaleMCPServers(root string, targets, declared []string, existingLock 
 	})
 }
 
-func removeStaleMCPServers(root string, targets, declared []string, existingLock *lockfile.Lockfile, removed func(target, name string)) error {
-	if existingLock == nil {
-		return nil
-	}
+func removeStaleMCPServers(project, root string, targets, declared []string, existingLock *lockfile.Lockfile, removed func(target, name string)) error {
 	for _, r := range staleMCPRemovals(targets, declared, existingLock) {
+		if err := deploy.RefuseSymlinkedMCPConfig(project, r.target); err != nil {
+			return err
+		}
 		names, err := deploy.RemoveStaleMCPServers(root, r.target, r.names)
 		if err != nil {
 			return err

@@ -36,12 +36,15 @@ func UseContext(ctx context.Context) (restore func()) {
 	return func() { commandContext.Store(prev) }
 }
 
-func newGit(args ...string) *exec.Cmd {
-	ctx := context.Background()
+func gitContext() context.Context {
 	if set := commandContext.Load(); set != nil {
-		ctx = *set
+		return *set
 	}
-	return exec.CommandContext(ctx, "git", args...)
+	return context.Background()
+}
+
+func newGit(args ...string) *exec.Cmd {
+	return exec.CommandContext(gitContext(), "git", args...)
 }
 
 // gitCommand builds an *exec.Cmd for `git args...` with the project's full

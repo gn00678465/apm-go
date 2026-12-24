@@ -47,7 +47,7 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 	run := &updateDryRun{
 		m: m, existingLock: existingLock, pkg: pkg, force: deps.force,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
-		clones: map[string]bool{}, reused: map[string]bool{},
+		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -135,13 +135,19 @@ type updateDryRun struct {
 	force            bool
 	modulesDir, root string
 
-	clones, reused map[string]bool
+	clones, copied, reused map[string]bool
+
+	left leftModules
 }
 
 func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverConfig) error {
 	oldLock := &lockfile.Lockfile{}
 	if r.existingLock != nil {
 		oldLock = r.existingLock
+	}
+	var err error
+	if r.left, err = leftByStoppedUpdate(r.m, r.existingLock); err != nil {
+		return fmt.Errorf("update --dry-run: %w", err)
 	}
 	gitLoader := newGitPackageLoader(r.modulesDir)
 	regLoader := &registry.Loader{
@@ -152,19 +158,22 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
 	}
-	insecure := updateInsecureLoader(r.m, regLoader)
-	remote := remoteChangeLoader{next: insecure, lock: r.existingLock}
+	copies := checkoutCopyLoader{next: regLoader, pins: map[string]gitops.Pin{}, run: r, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
 	if pinner, ok := gitLoader.(interface{ PinCheckout(string, gitops.Pin) }); ok {
-		remote.pin = pinner.PinCheckout
+		copies.pin = pinner.PinCheckout
 	}
-	loader := checkoutCopyLoader{next: remote, run: r, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
+	insecure := updateInsecureLoader(r.m, copies)
+	tags := newTagCommits(deps.tags)
+	loader := remoteChangeLoader{next: insecure, lock: r.existingLock, scope: newUpdateScope(r.m, r.existingLock, r.pkg), tags: tags}
+	if copies.pin != nil {
+		loader.pin = copies.pinCheckout
+	}
 
 	var result *resolver.ResolutionResult
-	var err error
 	if r.pkg == "" {
-		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, deps.tags, loader, resolverCfg)
+		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)
 	} else {
-		result, err = resolver.PlanScopedUpdate(r.m, oldLock, deps.tags, loader, resolverCfg, r.pkg, false)
+		result, err = resolver.PlanScopedUpdate(r.m, oldLock, tags, loader, resolverCfg, r.pkg, false)
 	}
 	if err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
@@ -248,6 +257,9 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			opts = append(opts, deploy.WithForce())
 		}
 		deployed, err := deploy.Run(targets, ".", r.m, result, filter, r.root, lockManaged(r.existingLock, "."), opts...)
+		if err == nil {
+			err = deployed.Unfinished
+		}
 		if err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
@@ -267,8 +279,9 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			kept = cleanup.orphans.kept
 		}
 		if out.mcpFailure == nil {
-			if err := removeStaleMCPServers(r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
-				return nil, err
+			if err := removeStaleMCPServers(".", r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
+				out.mcpFailure = err
+				addMCPState(newLock, r.existingLock)
 			}
 		}
 		if out.rewritten, err = r.rewritten(refused); err != nil {
@@ -312,6 +325,9 @@ func (r *updateDryRun) rows(prevLock, newLock *lockfile.Lockfile, planned []lock
 	}
 	if r.existingLock == nil || !lockfile.IsSemanticEqual(r.existingLock, newLock) {
 		return []planRow{{ux.SymbolUpdate, "apm.lock.yaml (would be updated)"}}
+	}
+	for _, store := range r.left.stores {
+		rows = append(rows, planRow{ux.SymbolRemove, filepath.ToSlash(store) + " (left by a command that was stopped)"})
 	}
 	for _, dir := range outcome.moduleDirs {
 		if r.copyDiffers(dir) {
@@ -551,17 +567,24 @@ func refuseLinkedPaths(deployed *deploy.DeployResult) error {
 }
 
 type checkoutCopyLoader struct {
-	next    remoteChangeLoader
+	next    resolver.PackageLoader
+	pin     func(dir string, pin gitops.Pin)
+	pins    map[string]gitops.Pin
 	run     *updateDryRun
 	cleared []string
+}
+
+func (l checkoutCopyLoader) pinCheckout(dir string, pin gitops.Pin) {
+	l.pins[dir] = pin
+	l.pin(dir, pin)
 }
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	dir := deploy.DepRefDir(ref)
 	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" {
 		l.run.clones[dir] = true
-		if l.next.pin != nil && !l.next.changed(ref) && !slices.Contains(l.cleared, dir) {
-			if err := l.keepCheckout(ref, dir, resolvedRef); err != nil {
+		if l.pin != nil && !slices.Contains(l.cleared, dir) {
+			if err := l.offerCheckout(dir, ref.Alias); err != nil {
 				return nil, err
 			}
 		}
@@ -569,23 +592,29 @@ func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	return l.next.LoadPackage(ref, resolvedRef)
 }
 
-func (l checkoutCopyLoader) keepCheckout(ref *manifest.DependencyReference, dir, resolvedRef string) error {
-	src := filepath.Join("apm_modules", filepath.FromSlash(dir))
-	if err := archive.CheckPackageDir("apm_modules", src, ref.Alias); err != nil {
+func (l checkoutCopyLoader) offerCheckout(dir, alias string) error {
+	installed := filepath.Join("apm_modules", filepath.FromSlash(dir))
+	if err := archive.CheckPackageDir("apm_modules", installed, alias); err != nil {
 		return err
 	}
 	dst := filepath.Join(l.run.modulesDir, filepath.FromSlash(dir))
-	if _, err := os.Lstat(dst); err == nil {
+	src := l.run.left.at(installed)
+	if src == "" || pathExists(dst) && !l.run.copied[dir] {
 		return nil
 	}
-	if info, err := os.Stat(src); err != nil || !info.IsDir() || !gitops.Reusable(src, ref, resolvedRef, gitops.Pin{}) {
+	l.run.copied[dir], l.run.reused[dir] = false, false
+	pin := l.pins[dir]
+	pin.Checkout = src
+	pin.Take = func() error {
+		if !pathExists(dst) {
+			if err := copyCheckout(src, dst); err != nil {
+				return fmt.Errorf("copy %s: %w", src, err)
+			}
+		}
+		l.run.copied[dir], l.run.reused[dir] = true, src == installed
 		return nil
 	}
-	if err := copyCheckout(src, dst); err != nil {
-		return fmt.Errorf("copy %s: %w", src, err)
-	}
-	l.run.reused[dir] = true
-	l.next.pin(dir, gitops.Pin{Keep: true})
+	l.pin(dir, pin)
 	return nil
 }
 
@@ -639,14 +668,25 @@ func projectPathsError(err error, scratch string) error {
 		return err
 	}
 	text := err.Error()
-	for _, spell := range []func(string) string{
-		func(p string) string { return p },
-		filepath.ToSlash,
-		func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
-	} {
-		text = strings.ReplaceAll(text, spell(filepath.Join(scratch, "project")), spell(project))
-		text = strings.ReplaceAll(text, spell(scratch), spell(project))
+	replace := func(scratch, project string) {
+		for _, spell := range []func(string) string{
+			func(p string) string { return p },
+			filepath.ToSlash,
+			func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
+		} {
+			for _, dir := range []string{filepath.Join(scratch, "project"), scratch} {
+				text = strings.ReplaceAll(text, "'"+spell(dir), "'"+spell(project))
+				text = strings.ReplaceAll(text, spell(dir+string(filepath.Separator)), "")
+				text = strings.ReplaceAll(text, spell(dir), spell(project))
+			}
+		}
 	}
+	realScratch, scratchErr := archive.RealPath(scratch)
+	realProject, projectErr := archive.RealPath(project)
+	if scratchErr == nil && projectErr == nil {
+		replace(realScratch, realProject)
+	}
+	replace(scratch, project)
 	if text == err.Error() {
 		return err
 	}

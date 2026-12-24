@@ -78,11 +78,7 @@ type DeployResult struct {
 	// dependency. A server whose lookup, resolution or write fails is still
 	// here, so the old lock's record of it is not stale.
 	DeclaredMCPServers []string
-	// FailedBuckets holds the PerDep key of each bucket with a source that
-	// could not be read or a primitive that failed to deploy. Such a bucket's
-	// file list is incomplete, so a path missing from it is not evidence that
-	// the source is gone.
-	FailedBuckets map[string]bool
+	FailedBuckets      map[string]bool
 	// RejectedPaths holds, by the PerDep key of the bucket that was refused,
 	// the deploy-root-relative destination of each agent, command or prompt
 	// not deployed because a symlink there leads out of its directory. The
@@ -108,6 +104,7 @@ type DeployResult struct {
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
 	MCPFailure error
+	Unfinished error
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a
@@ -699,6 +696,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					Text: "Rejected command filename: " + nameErr.Error()})
 				continue
 			}
+			var hookErr *copilotHookError
+			if errors.As(err, &hookErr) {
+				result.CommandNotes = append(result.CommandNotes, CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey],
+					Text: fmt.Sprintf("Skipped copilot hook %s: %v.", filepath.Base(p.origin()), hookErr), phase: phaseHooks})
+				continue
+			}
 			// The Oracle skips such an agent, command or prompt with a
 			// warning, and the user's symlink stays
 			// (integration/agent_integrator.py:204, command_integrator.py:569,
@@ -791,7 +794,8 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				for _, f := range files {
 					hash, err := activeDeployMode.unmanaged.hash(deployDir, f)
 					if err != nil {
-						return nil, fmt.Errorf("hash deployed file %s: %w", f, err)
+						result.unfinished(fmt.Errorf("hash deployed file %s: %w", f, err), p.DepKey)
+						continue
 					}
 					depResult.Hashes[f] = hash
 				}
@@ -839,7 +843,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		filesByDep, err := bundleAdapter.FinalizeBundles(depKeys, deployDir)
 		if err != nil {
-			return nil, fmt.Errorf("finalize %s bundles: %w", target, err)
+			var left []string
+			for _, key := range depKeys {
+				if _, ok := filesByDep[key]; !ok {
+					left = append(left, key)
+				}
+			}
+			result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, err), left...)
 		}
 		for depKey, files := range filesByDep {
 			depResult := result.PerDep[depKey]
@@ -849,10 +859,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			for _, f := range files {
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
-				if err != nil {
-					return nil, fmt.Errorf("hash bundle manifest %s: %w", f, err)
-				}
 				depResult.Files = append(depResult.Files, f)
+				if err != nil {
+					result.unfinished(fmt.Errorf("hash bundle manifest %s: %w", f, err), depKey)
+					continue
+				}
 				depResult.Hashes[f] = hash
 			}
 		}
@@ -866,7 +877,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			mcpSourceByName[p.Name] = p.Source
 		}
 	}
-	if len(mcpWinners) > 0 && mcpFailure == nil {
+	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
 			adapter, ok := Adapters[target]
 			if !ok {
@@ -886,14 +897,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			for _, f := range files {
-				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
-				if err != nil {
-					return nil, fmt.Errorf("hash mcp file %s: %w", f, err)
-				}
-				if result.MCPFiles == nil {
-					result.MCPFiles = map[string]string{}
-				}
-				result.MCPFiles[f] = hash
 				for _, name := range written {
 					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
 						Server: name,
@@ -902,6 +905,15 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 						Target: target,
 					})
 				}
+				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
+				if err != nil {
+					result.unfinished(fmt.Errorf("hash mcp file %s: %w", f, err))
+					continue
+				}
+				if result.MCPFiles == nil {
+					result.MCPFiles = map[string]string{}
+				}
+				result.MCPFiles[f] = hash
 			}
 		}
 	}
@@ -920,6 +932,18 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	slices.SortStableFunc(result.CommandNotes, func(a, b CommandNote) int { return a.phase - b.phase })
 
 	return result, nil
+}
+
+func (r *DeployResult) unfinished(err error, buckets ...string) {
+	if r.Unfinished == nil {
+		r.Unfinished = err
+	}
+	for _, key := range buckets {
+		if r.FailedBuckets == nil {
+			r.FailedBuckets = make(map[string]bool)
+		}
+		r.FailedBuckets[key] = true
+	}
 }
 
 // checkInstructions runs, before the first write, the check each target's

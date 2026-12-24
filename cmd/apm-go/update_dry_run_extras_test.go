@@ -27,7 +27,7 @@ func TestUpdateDryRun_ExtraEntriesInAPackage(t *testing.T) {
 	}{
 		{name: "local", entry: "    - ./dep\n", dir: "_local/dep", row: " ~ ./dep (local files changed)"},
 		{name: "local with an alias", entry: "    - path: ./dep\n      alias: other\n", dir: "other", row: "(local files changed)"},
-		{name: "git without a ref", entry: "    - acme/remote\n", dir: "acme/remote"},
+		{name: "git without a ref", entry: "    - acme/remote\n", dir: "acme/remote", reused: true},
 		{name: "git branch", entry: "    - acme/remote#main\n", dir: "acme/remote", reused: true},
 		{name: "git tag", entry: "    - acme/remote#v1.0.0\n", dir: "acme/remote", reused: true},
 		{name: "git semver", entry: "    - acme/remote#~1.0.0\n", dir: "acme/remote"},

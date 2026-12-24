@@ -16,7 +16,6 @@ import (
 	"github.com/apm-go/apm/internal/rootfs"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
-	"github.com/apm-go/apm/internal/yamlcore"
 	yamllib "go.yaml.in/yaml/v4"
 )
 
@@ -30,11 +29,8 @@ type installRun struct {
 	localDeclared map[string]string
 	targetFlag    string
 	noProvenance  bool
-	// manifestCreated: this run created apm.yml, which then has to get the
-	// packages also when the lock does not change (a lock left from an
-	// earlier install), as in the Oracle.
-	manifestCreated bool
-	verbose         bool
+	newPackages   int
+	verbose       bool
 	// manifestTargets: apm.yml declares targets, for which the Oracle's
 	// lockfile reconciliation has two info diagnostics whenever a package or
 	// the project's own content is integrated (install/manifest_reconcile.py:
@@ -44,9 +40,10 @@ type installRun struct {
 	// (fetchedDirsLoader); every other one is cached.
 	fetched map[string]bool
 	// diagnosed: a warning the Oracle collects as a diagnostic was printed.
-	diagnosed     bool
-	force         bool
-	virtualBranch func(dir string) string
+	diagnosed      bool
+	force          bool
+	manifestSource []byte
+	virtualBranch  func(dir string) string
 }
 
 func (r *installRun) noteDiagnostic() {
@@ -403,7 +400,6 @@ type installOutcome struct {
 	packages                    []string
 	effectiveSubsets            map[string][]string
 	dev                         bool
-	manifestChanged             bool
 	result                      *resolver.ResolutionResult
 	targets                     []string
 	newLock, existingLock       *lockfile.Lockfile
@@ -411,6 +407,7 @@ type installOutcome struct {
 	apmInstalled, mcpConfigured int
 	// mcpFailure is the MCP registry failure that ends the install.
 	mcpFailure error
+	unfinished error
 	// apmPhase: a dependency or the project's own content was integrated.
 	apmPhase     bool
 	skippedDeps  []deploy.SkippedDep
@@ -424,6 +421,10 @@ type installOutcome struct {
 
 // finish writes the lock and apm.yml of an install and prints its last lines.
 func (r *installRun) finish(o installOutcome) error {
+	var manifestBytes []byte
+	if o.unfinished == nil {
+		manifestBytes, o.unfinished = o.manifestToWrite(r.manifestSource)
+	}
 	lock := o.newLock
 	existingVersion := ""
 	if o.existingLock != nil {
@@ -434,7 +435,7 @@ func (r *installRun) finish(o installOutcome) error {
 
 	// With nothing to record and no lock yet, the Oracle writes no file.
 	empty := len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0
-	unchanged := o.existingLock != nil && lockfile.IsSemanticEqual(o.existingLock, lock) && !o.manifestChanged &&
+	unchanged := o.existingLock != nil && lockfile.IsSemanticEqual(o.existingLock, lock) &&
 		lockIsCanonical(o.existingLock, o.existingNode)
 	lockCurrent := unchanged && hasVersion == wantsAPMVersion(lock, hasVersion, r.noProvenance)
 	if !lockCurrent && !(o.existingLock == nil && empty) {
@@ -447,17 +448,14 @@ func (r *installRun) finish(o installOutcome) error {
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
 	}
-	if len(o.packages) > 0 && (!unchanged || r.manifestCreated) {
-		if err := persistPackagesToManifest(o.node, o.packages, o.effectiveSubsets, o.dev); err != nil {
-			return fmt.Errorf("update apm.yml: %w", err)
+	if o.unfinished != nil {
+		return o.unfinished
+	}
+	if manifestBytes != nil {
+		if err := writeProjectManifest(manifestBytes); err != nil {
+			return err
 		}
-		manifestBytes, err := yamlcore.SafeDump(o.node)
-		if err != nil {
-			return fmt.Errorf("serialize apm.yml: %w", err)
-		}
-		if err := os.WriteFile("apm.yml", manifestBytes, 0644); err != nil {
-			return fmt.Errorf("write apm.yml: %w", err)
-		}
+		r.printManifestUpdated()
 	}
 
 	if o.mcpFailure != nil {
@@ -647,6 +645,9 @@ func lockIsCanonical(lock *lockfile.Lockfile, node *yamllib.Node) bool {
 // writeLockfileBytes replaces apm.lock.yaml through a temporary file in the
 // same directory. The mode is 0600, the Oracle's.
 func writeLockfileBytes(data []byte) error {
+	if err := beforeProjectWrite("apm.lock.yaml"); err != nil {
+		return fmt.Errorf("write apm.lock.yaml: %w", err)
+	}
 	rw, err := rootfs.OpenRootWriter(".")
 	if err == nil {
 		defer rw.Close()

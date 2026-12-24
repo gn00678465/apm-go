@@ -41,7 +41,7 @@ func (a *copilotAdapter) DeployPrimitive(p Primitive, projectDir string) ([]stri
 	case TypeAgents:
 		return deployFileToPath(p, fmt.Sprintf(".github/agents/%s.agent.md", p.Name), projectDir)
 	case TypeHooks:
-		return deployFileToPath(p, ".github/hooks/"+copilotHookFile(p)+".json", projectDir)
+		return deployCopilotHook(p, projectDir)
 	default:
 		return nil, nil
 	}

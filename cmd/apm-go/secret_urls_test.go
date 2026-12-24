@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type secretURLCase struct {
 	lock     string
 	home     map[string]string
 	reaches  bool
+	asks     bool
 }
 
 func secretURLCases(t *testing.T, url string) []secretURLCase {
@@ -70,7 +72,15 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		"m/.claude-plugin/marketplace.json": string(plugins),
 		".apm/marketplaces.json":            `{"marketplaces": [{"name": "local", "url": "HOME/m"}]}`,
 	}
+	aliased := map[string]string{
+		".apm/apm.yml":                "name: g\nversion: 1.0.0\n",
+		".apm/apm.lock.yaml":          strings.Replace(lock, "foo/bar", inYAML(url)+"\n  alias: al\n  is_insecure: true", 1),
+		".apm/apm_modules/al/apm.yml": "name: al\nversion: 1.0.0\n",
+	}
+	checkedOut := strings.Replace(lock, strings.Repeat("a", 40), secretURLCheckout(t)["HEAD"], 1)
 	return []secretURLCase{
+		{argv: args("update"), manifest: dep("      ref: main\n"), lock: checkedOut, reaches: true, asks: true},
+		{argv: args("update", "--dry-run"), manifest: dep("      ref: main\n"), lock: checkedOut, reaches: true, asks: true},
 		{argv: args("install"), manifest: plain(inYAML(url))},
 		{argv: args("install"), manifest: plain("path: " + inYAML(url))},
 		{argv: args("install"), manifest: plain("git: o/r\n      ref: " + inYAML(url))},
@@ -83,6 +93,9 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		{argv: args("install"), manifest: plain("git: o/r\n      skills: [" + inYAML(url) + "]")},
 		{argv: args("install"), manifest: "name: p\nversion: 1.0.0\ntargets: " + inYAML(url) + "\n"},
 		{argv: args("deps", "list"), lock: deployed},
+		{argv: args("deps", "list", "-g"), home: aliased},
+		{argv: args("deps", "list", "-g", "--insecure"), home: aliased},
+		{argv: args("deps", "tree", "-g"), home: aliased},
 		{argv: args("audit"), lock: deployed, manifest: market("./x")},
 		{argv: args("compile"), lock: deployed, manifest: market("./x")},
 		{argv: args("install"), lock: deployed, manifest: "name: p\nversion: 1.0.0\ntargets: [claude]\n"},
@@ -146,6 +159,24 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 	}
 }
 
+var secretURLCheckout = func() func(*testing.T) map[string]string {
+	var once sync.Once
+	files := map[string]string{}
+	return func(t *testing.T) map[string]string {
+		once.Do(func() {
+			dir := t.TempDir()
+			head := subdirGitRepo(t, dir, map[string]string{"apm.yml": "name: bar\nversion: 1.0.0\n"})
+			gitCmd(t, dir, "branch", "-M", "main")
+			gitCmd(t, dir, "config", "core.autocrlf", "false")
+			for path := range snapshotTree(t, dir) {
+				files[path] = readTestFile(t, filepath.Join(dir, path))
+			}
+			files["HEAD"] = head
+		})
+		return files
+	}
+}()
+
 func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 	rewrite := func(base string) []string {
 		return args("GIT_CONFIG_COUNT=2",
@@ -194,6 +225,13 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 				if c.lock != "" {
 					files[filepath.Join(dir, "apm.lock.yaml")] = c.lock
 				}
+				if c.asks {
+					for path, text := range secretURLCheckout(t) {
+						if path != "HEAD" {
+							files[filepath.Join(dir, "apm_modules", "foo", "bar", path)] = text
+						}
+					}
+				}
 				for name, text := range c.home {
 					files[filepath.Join(home, name)] = strings.Replace(text, "HOME", filepath.ToSlash(home), 1)
 				}
@@ -214,6 +252,9 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 					return
 				}
 				noSecretIn(t, c.argv, res.text())
+				if c.asks && strings.HasPrefix(form.url, "https://") && !strings.Contains(res.text(), "invalid port") && !strings.Contains(res.text(), "cannot check "+plain+" for a newer commit: ") {
+					t.Errorf("%q does not ask the remote, so it proves nothing:\n%s", c.argv, res.text())
+				}
 				if form.reaches && c.reaches && !strings.Contains(res.text(), "127.0.0.1:1") {
 					t.Errorf("%q does not show where git connected, so it proves nothing:\n%s", c.argv, res.text())
 				}

@@ -96,7 +96,7 @@ func restoreManifest(before []byte) {
 	if now, err := os.ReadFile("apm.yml"); err == nil && bytes.Equal(now, before) {
 		return
 	}
-	if err := os.WriteFile("apm.yml", before, 0o644); err != nil {
+	if err := writeProjectManifest(before); err != nil {
 		ux.Warn(os.Stdout, "Failed to restore apm.yml. Inspect apm.yml before retrying.")
 		return
 	}

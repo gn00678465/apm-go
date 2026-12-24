@@ -206,7 +206,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 3. G1 每一步的實際結果與命中之可靠性項目驗證結果
 4. PR head 的唯讀 checkout（T2 另附 `context_files` 清單）
 
-審查結果與作者評估帳本都貼成 PR comment，讓人在 GitHub 上讀得到。
+審查結果與作者評估帳本存在 repo 之外的 `D:/Projects/documents/apm-go-evidence/pr-reviews/pr-<N>.md`，每個 PR 一個檔。不貼成 PR comment，也不寫進 PR 描述。
 
 ### 程式審查
 
@@ -292,7 +292,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 - 風險等級（T0／T1／T2）、G0 契約與 G1 證據路徑（`.verify-evidence/<run>/gates/`，含 T2 變異閘門或特種挖蟲結果；修補 PR 附最終 head 的兩次 CI run）。
 - 逐關對照本檔的結果：沒做的關卡、和本檔不同的做法。
 - 命中的可靠性項目與逐項結果。
-- G2 各輪摘要（各嚴重度數量、評估帳本、是否觸發 `ESCALATE_TO_HUMAN`）。
+- G2 各輪摘要（各嚴重度數量、評估帳本、是否觸發 `ESCALATE_TO_HUMAN`）和審查紀錄檔的路徑。直接回報給人，不放在 PR 上。
 - 未解決的 P3、動到判定規則檔案或放寬測試的改動、本次未驗證的範圍（依 Promoted 1 附失敗命令）。
 
 Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，要重新核准。

@@ -1,0 +1,16 @@
+basis: 決定 8(a)、P05 和 P06 第 8 節：宣告過、apm.yml 有效的套件都列出，deps tree 也一樣；排序和標籤照 PRODUCT.md「deps list and deps tree」
+-- exit --
+0
+-- stdout --
+p (local)
+├── dotapm@1.0.0
+├── dotgithub@1.0.0
+└── foo@1.0.0
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml fe36c558962b795c
+work/p/apm_modules/acme/.apm/apm.yml 47fc3a2d3c515a13
+work/p/apm_modules/acme/.github/apm.yml 8e24db4028a3f661
+work/p/apm_modules/acme/foo/apm.yml 860d70378a756851

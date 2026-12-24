@@ -97,6 +97,13 @@ func RemoveStaleMCPServers(root, target string, names []string) ([]string, error
 	return removed, nil
 }
 
+func RefuseSymlinkedMCPConfig(root, target string) error {
+	if t, ok := mcpRemoveTargetFor(target); ok {
+		return refuseSymlinkedMCPConfig(root, t)
+	}
+	return nil
+}
+
 func mcpRemoveTargetFor(target string) (mcpRemoveTarget, bool) {
 	for _, t := range mcpRemoveTargets {
 		if t.target == target {

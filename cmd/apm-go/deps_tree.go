@@ -93,17 +93,23 @@ func buildDepsTree(dir string) ux.RichNode {
 		root.Children = append(root.Children, noDeps)
 		return root
 	}
-	pkgs := scanModules(modules, func(path string, d fs.DirEntry, parts []string) bool {
-		if !isDir(path) || strings.HasPrefix(d.Name(), ".") {
+	roots := map[string]bool{}
+	for _, p := range manifestPlacements(dir) {
+		pkg := filepath.Join(modules, filepath.FromSlash(p.dir))
+		roots[p.dir] = pathExists(filepath.Join(pkg, "apm.yml")) || pathExists(filepath.Join(pkg, "SKILL.md"))
+	}
+	pkgs := scanModules(modules, roots, func(path string, d fs.DirEntry, parts []string) bool {
+		declared := roots[strings.Join(parts, "/")]
+		if !isDir(path) || strings.HasPrefix(d.Name(), ".") && !declared {
 			return false
 		}
 		if !pathExists(filepath.Join(path, "apm.yml")) && !pathExists(filepath.Join(path, "SKILL.md")) {
 			return false
 		}
-		if len(parts) < 2 || slices.Contains(parts, ".apm") {
+		if !declared && (len(parts) < 2 || slices.Contains(parts, ".apm")) {
 			return false
 		}
-		return !nestedUnderPackage(path, modules, nil)
+		return !nestedUnderPackage(path, modules, roots)
 	})
 	// sorted(apm_modules_path.rglob("*")) (cli.py:782): Path order compares
 	// the path components.
@@ -184,7 +190,7 @@ func treeChildren(parentKey string, children map[string][]lockEntry) []ux.RichNo
 
 // depDisplayName is _dep_display_name (cli.py:113-140).
 func depDisplayName(d lockEntry) string {
-	key := d.uniqueKey()
+	key := placedKey(d.uniqueKey())
 	if d.Source == "local" {
 		switch {
 		case d.LocalPath != "" && !isAbsoluteLocalPath(d.LocalPath):

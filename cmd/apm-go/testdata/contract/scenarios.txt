@@ -250,6 +250,7 @@ added added/deps-list-dot-apm
 added added/deps-list-dot-github
 added added/deps-list-dot-github-and-dot-apm
 added added/deps-list-plugin
+added added/deps-tree-dot-apm
 added added/frozen-missing-package
 added added/global-doctor-json-failure
 added added/global-group-list-json-failure
@@ -264,6 +265,8 @@ added added/pack-json-refused-format
 added added/pack-json-usage
 added added/pack-target-flag
 added added/search-fetch-failure
+added added/update-branch-moved
+added added/update-branch-moved-dry-run
 added added/update-many-harnesses
 added added/update-missing-package
 added added/validate-name-ref

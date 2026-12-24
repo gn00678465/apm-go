@@ -260,9 +260,7 @@ func TestPathRules_PackagePathIsReadAlikeInManifestAndLockProperty(t *testing.T)
 	roundTrip.check(t, "a path apm.yml takes gives a lock that is read again", map[string]string{
 		"a relative path":                 "the lock is taken",
 		"a path with a leading separator": "the lock is taken",
-	}, map[string]*knownIssue{
-		"a path with a leading separator": {id: "H2B-3", got: "the lock is refused: " + rootedPathRefusal("<path>")},
-	})
+	}, nil)
 }
 
 func TestPathRules_RepositoryNamesNoOtherDirectoryProperty(t *testing.T) {
@@ -295,7 +293,7 @@ func TestPathRules_RepositoryNamesNoOtherDirectoryProperty(t *testing.T) {
 	}
 	want := map[string]string{"two names": taken, "a .. part": refused, "a . part": refused, "an empty part": refused, "one name": refused}
 	inManifest.check(t, law+": apm.yml", want, nil)
-	unchecked := &knownIssue{id: "H2B-5", got: taken}
+	unchecked := &knownIssue{id: "unchecked repo_url in a lock", got: taken}
 	inLock.check(t, law+": apm.lock.yaml", want, map[string]*knownIssue{"a . part": unchecked, "an empty part": unchecked, "one name": unchecked})
 }
 
@@ -375,12 +373,12 @@ func TestPathRules_LocalPathIsReadAlikeInManifestAndLockProperty(t *testing.T) {
 		t.Fatalf("the generated paths are one-sided: %v", seen)
 	}
 	if runtime.GOOS == "windows" {
-		driveRoot.check(t, law+": apm.yml", map[string]string{"the root of a drive": refused}, map[string]*knownIssue{"the root of a drive": {id: "H2B-6", got: taken}})
+		driveRoot.check(t, law+": apm.yml", map[string]string{"the root of a drive": refused}, map[string]*knownIssue{"the root of a drive": {id: "root of a drive taken as a local package", got: taken}})
 	}
 	inLock.check(t, law+": apm.lock.yaml", map[string]string{
 		"a path apm.yml has taken":   taken,
 		"a path apm.yml has refused": refused,
-	}, map[string]*knownIssue{"a path apm.yml has refused": {id: "H2B-4", got: taken}})
+	}, map[string]*knownIssue{"a path apm.yml has refused": {id: "unchecked local_path in a lock", got: taken}})
 }
 
 func writePathRuleProject(t *testing.T, repo, deps string) (string, string) {
@@ -421,28 +419,19 @@ func pathRuleRepos(t *testing.T) string {
 	return root
 }
 
-func rootedPathRefusal(path string) string {
-	return "lockfile: dependency virtual_path " + path + " must be a relative path (absolute path rejected)"
-}
-
-func unreadableLock(path string) *knownIssue {
-	return &knownIssue{id: "H2B-3", got: "0" + strings.Repeat(" 1 (x validate apm.lock.yaml: "+rootedPathRefusal(`"`+path+`"`)+")", 3)}
-}
-
 func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 	t.Parallel()
 	repos := pathRuleRepos(t)
-	for _, tc := range []struct {
-		path, want string
-		known      *knownIssue
-	}{
+	for _, tc := range []struct{ path, want string }{
 		{path: "pkg", want: "0 0 0 0"},
 		{path: "pkg/", want: "0 0 0 0"},
 		{path: "./pkg", want: "0 0 0 0"},
 		{path: "pkg//sub", want: "0 0 0 0"},
 		{path: "pkg/./sub", want: "0 0 0 0"},
-		{path: "/pkg", want: "0 0 0 0", known: unreadableLock("/pkg")},
-		{path: "//pkg/sub", want: "0 0 0 0", known: unreadableLock("//pkg/sub")},
+		{path: "/pkg", want: "0 0 0 0"},
+		{path: "//pkg/sub", want: "0 0 0 0"},
+		{path: `\pkg`, want: "0 0 0 0"},
+		{path: "/../pkg", want: "1"},
 		{path: "pkg/../pkg", want: "1"},
 		{path: "missing/../../x", want: "1"},
 	} {
@@ -463,11 +452,8 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 					break
 				}
 			}
-			if tc.known != nil && codes[0] == "1" {
-				t.Fatalf("%s looks fixed: apm.yml refuses the path %q; expect exit 1 and remove the known marker", tc.known, tc.path)
-			}
-			checkKnown(t, "exit codes of install, install, install --frozen, update", strings.Join(codes, " "), tc.want, tc.known)
-			if reason := fmt.Sprintf("refusing to resolve install path for %q outside apm_modules\n", "acme/mono/"+tc.path); tc.want == "1" && !strings.HasSuffix(text, reason) {
+			checkKnown(t, "exit codes of install, install, install --frozen, update", strings.Join(codes, " "), tc.want, nil)
+			if reason := fmt.Sprintf("refusing to resolve install path for %q outside apm_modules\n", "acme/mono/"+strings.TrimLeft(tc.path, `/\`)); tc.want == "1" && !strings.HasSuffix(text, reason) {
 				t.Errorf("the refusal does not end with %q", reason)
 			}
 			if t.Failed() {
@@ -477,7 +463,7 @@ func TestPathRules_InstalledPathIsReadByEveryLaterCommand(t *testing.T) {
 	}
 }
 
-var lostSiblings = knownIssue{id: "H2B-5", got: `exit 0
+var lostSiblings = knownIssue{id: "unchecked repo_url in a lock", got: `exit 0
 missing: .claude/agents/x.md
 missing: apm_modules/acme/
 missing: apm_modules/acme/x/

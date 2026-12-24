@@ -1053,8 +1053,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 	if ref != "" {
 		d.Reference = ref
 	}
-	if len(vpParts) > 0 {
-		vp := strings.Join(vpParts, "/")
+	if vp := strings.TrimLeft(strings.Join(vpParts, "/"), "/"); vp != "" {
 		if err := validateVirtualPath(vp); err != nil {
 			return nil, err
 		}
@@ -1276,14 +1275,18 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			if !keys["path"] {
 				return nil, fmt.Errorf("dependency entry %d: git: parent requires a 'path' field", idx)
 			}
+			path := trimPathRoot(kv["path"])
+			if path == "" {
+				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
+			}
 			alias, err := ParseAliasField(aliasNode)
 			if err != nil {
 				return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 			}
 			return &DependencyReference{
 				IsParent:    true,
-				VirtualPath: kv["path"],
-				VirtualType: classifyVirtualPath(kv["path"]),
+				VirtualPath: path,
+				VirtualType: classifyVirtualPath(path),
 				Alias:       alias,
 			}, nil
 		}
@@ -1306,9 +1309,9 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if kv["ref"] != "" {
 			d.Reference = kv["ref"]
 		}
-		if kv["path"] != "" && !d.IsLocal {
-			d.VirtualPath = kv["path"]
-			d.VirtualType = classifyVirtualPath(kv["path"])
+		if path := trimPathRoot(kv["path"]); path != "" && !d.IsLocal {
+			d.VirtualPath = path
+			d.VirtualType = classifyVirtualPath(path)
 		}
 		if aliasNode != nil {
 			if d.Alias, err = ParseAliasField(aliasNode); err != nil {
@@ -1849,6 +1852,8 @@ func nonEmptySegments(p string) []string {
 	}
 	return segs
 }
+
+func trimPathRoot(p string) string { return strings.TrimLeft(p, `/\ `) }
 
 func validateVirtualPath(vp string) error {
 	if err := validateEncodedPathSegments(vp, "virtual path"); err != nil {

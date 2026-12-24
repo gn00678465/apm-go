@@ -138,13 +138,6 @@ func (p *dryRunProject) agreesWithUpdate() {
 	}
 }
 
-func (p *dryRunProject) withoutCheckout(key string) {
-	p.t.Helper()
-	if err := os.RemoveAll(filepath.Join(p.dir, "apm_modules", filepath.FromSlash(key))); err != nil {
-		p.t.Fatal(err)
-	}
-}
-
 func contentsOf(state map[string]string) map[string]string {
 	out := map[string]string{}
 	for path, entry := range state {
@@ -299,10 +292,9 @@ func TestUpdateDryRun_GitBranch(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name, entry, shown string
-		withoutCheckout    bool
 	}{
-		{"branch", "    - acme/remote#main\n", "acme/remote#main", true},
-		{"no ref", "    - acme/remote\n", "acme/remote", false},
+		{"branch", "    - acme/remote#main\n", "acme/remote#main"},
+		{"no ref", "    - acme/remote\n", "acme/remote"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -311,10 +303,6 @@ func TestUpdateDryRun_GitBranch(t *testing.T) {
 			p.dryRun(0, dryRunUpToDate)
 			p.updateChangesNothing()
 			second := commitChange(t, remote, "docs/guide.md", "changed\n")
-			if tt.withoutCheckout {
-				p.agreesWithUpdate()
-				p.withoutCheckout("acme/remote")
-			}
 			p.dryRun(0, dryRunPlan(" ~ "+tt.shown+" ("+first[:8]+" -> "+second[:8]+")"))
 			if res := p.run("update"); res.code != 0 {
 				t.Fatalf("update exit = %d\n%s", res.code, res.text())
@@ -344,7 +332,6 @@ func TestUpdateDryRun_ScopedPackage(t *testing.T) {
 	p.updateChangesNothing("acme/remote")
 	p.dryRun(0, dryRunPlan(" ~ ./dep (local files changed)"))
 	second := commitChange(t, remote, "docs/guide.md", "changed\n")
-	p.withoutCheckout("acme/remote")
 	row := " ~ acme/remote#main (" + first[:8] + " -> " + second[:8] + ")"
 	p.dryRun(0, dryRunPlan(row), "acme/remote")
 	p.dryRun(0, dryRunPlan(row, " ~ ./dep (local files changed)"))
@@ -475,5 +462,49 @@ func TestUpdateDryRun_AgreesWithUpdateOnOldLocks(t *testing.T) {
 				p.updateChangesNothing()
 			})
 		}
+	}
+}
+
+func TestUpdateDryRun_FailureNamesThePathsUpdateNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		says  func(p *dryRunProject) string
+	}{
+		{"MCP config that is not valid", map[string]string{".codex/config.toml": brokenCodexConfig},
+			func(*dryRunProject) string {
+				return "existing " + filepath.Join(".codex", "config.toml") + " is not valid"
+			}},
+		{"plugin component that is not there", map[string]string{"dep/plugin.json": "{\"name\": \"dep\", \"agents\": [\"./nope\"]}\n"},
+			func(p *dryRunProject) string {
+				return "in plugin root '" + filepath.Join(p.dir, "apm_modules", "_local", "dep") + "'"
+			}},
+		{"package with an apm.yml that is not valid", map[string]string{"dep/apm.yml": "name: [\n"},
+			func(*dryRunProject) string { return "_local/dep" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := newDryRunProject(t, map[string]string{
+				"apm.yml":     staleMCPManifest("claude, codex", "foo-mcp") + "  apm:\n  - ./dep\n",
+				"dep/apm.yml": "name: dep\nversion: 1.0.0\n",
+			})
+			p.install()
+			p.write(map[string]string{"apm.yml": staleMCPManifest("claude, codex", "new-mcp") + "  apm:\n  - ./dep\n"})
+			p.write(tc.files)
+			reason := func(args ...string) string {
+				res := p.run(args...)
+				if res.code != 1 {
+					t.Fatalf("%v: exit %d, want 1\n%s", args, res.code, res.text())
+				}
+				lines := strings.Split(strings.TrimSpace(res.stdout), "\n")
+				return strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "x "), "update --dry-run: ")
+			}
+			dry := reason("update", "--dry-run")
+			real := strings.TrimPrefix(reason("update"), "update: ")
+			if dry != real || !strings.Contains(real, tc.says(p)) {
+				t.Errorf("update --dry-run: %s\nupdate:           %s\nwant both with %s", dry, real, tc.says(p))
+			}
+		})
 	}
 }

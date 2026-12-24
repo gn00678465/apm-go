@@ -14,7 +14,7 @@ Disks == Versions \cup {"absent", "user", "cut off"}
 Locks == Versions \cup {"no entry", "no path"}
 Manifests == {"declared", "undeclared"}
 
-ASSUME Stops \in {"never", "between steps", "anywhere"}
+ASSUME Stops \in {"never", "a step fails", "the lock write fails or the run is killed", "anywhere"}
 
 Idle == [at |-> "idle", op |-> "none", named |-> FALSE, force |-> FALSE,
          before |-> "no entry", record |-> "no entry"]
@@ -76,26 +76,50 @@ WriteLock(b) ==
             !.project.owner = IF b.run.record \notin Versions /\ b.project.disk = "user"
                               THEN "user" ELSE @]
 
+KeepRecord(b) ==
+  [b EXCEPT !.run.record =
+     CASE @ \in Versions -> @
+       [] @ \notin Versions /\ b.run.before \in Versions -> b.run.before
+       [] OTHER -> IF Wanted(b) THEN "no path" ELSE "no entry"]
+
+AfterFailure(b) ==
+  CASE Broken = "a failed install does not write the lock" -> b
+    [] b.run.op = "install" /\ b.run.at = "clean up files" -> WriteLock(KeepRecord(b))
+    [] b.run.op = "install" /\ b.run.at = "clean up mcp" -> WriteLock(b)
+    [] OTHER -> b
+
 WriteManifest(b) ==
   [b EXCEPT !.project.manifest =
      CASE b.run.op = "uninstall" -> "undeclared"
-       [] b.run.op = "install" /\ b.run.named /\ b.run.record # b.run.before -> "declared"
+       [] /\ b.run.op = "install" /\ b.run.named
+          /\ b.run.record # b.run.before \/ Broken # "install leaves apm.yml when the lock is unchanged"
+          -> "declared"
        [] OTHER -> @]
 
 BeginInstall(p, named, force) ==
   Bundle(p, [at |-> "deploy files", op |-> "install", named |-> named,
              force |-> force, before |-> p.lock, record |-> "no entry"])
 
+ManifestFirst == Broken = "uninstall writes apm.yml first"
+
 BeginUninstall(p) ==
-  Bundle(p, [at |-> "write manifest", op |-> "uninstall", named |-> TRUE,
+  Bundle(p, [at |-> IF ManifestFirst THEN "write manifest" ELSE "remove files", op |-> "uninstall", named |-> TRUE,
              force |-> FALSE, before |-> p.lock, record |-> "no entry"])
 
 WholeInstall(k, p, named, force) ==
   WriteManifest(WriteLock(CleanUpFiles(DeployFiles(k, BeginInstall(p, named, force)))))
 
+InstallWithFailedMcpCleanup(k, p, named) ==
+  AfterFailure([CleanUpFiles(DeployFiles(k, BeginInstall(p, named, FALSE))) EXCEPT !.run.at = "clean up mcp"])
+
+FrozenInstall(p) ==
+  IF p.manifest = "declared" /\ p.disk = "absent" /\ p.lock \in Versions /\ p.package = p.lock
+  THEN [p EXCEPT !.disk = p.lock]
+  ELSE p
+
 WholeUninstall(p) ==
   IF p.manifest = "undeclared" THEN Bundle(p, Idle)
-  ELSE WriteLock(RemoveUninstalled(WriteManifest(BeginUninstall(p))))
+  ELSE WriteManifest(WriteLock(RemoveUninstalled(BeginUninstall(p))))
 
 Init ==
   /\ kind \in Kinds
@@ -147,24 +171,37 @@ InstallWritesLock ==
 InstallWritesManifest ==
   At("install", "write manifest") /\ Do(WriteManifest(Now), "idle")
 
-UninstallWritesManifest ==
-  At("uninstall", "write manifest") /\ Do(WriteManifest(Now), "remove files")
-
 UninstallRemovesFiles ==
-  At("uninstall", "remove files") /\ Do(RemoveUninstalled(Now), "remove modules")
-
-UninstallRemovesModules ==
-  At("uninstall", "remove modules") /\ Do(Now, "write lock")
+  /\ At("uninstall", "remove files")
+  /\ Do(RemoveUninstalled(Now), IF ManifestFirst THEN "remove modules" ELSE "write lock")
 
 UninstallWritesLock ==
-  At("uninstall", "write lock") /\ Do(WriteLock(Now), "idle")
+  /\ At("uninstall", "write lock")
+  /\ Do(WriteLock(Now), IF ManifestFirst THEN "idle" ELSE "write manifest")
 
-RunStopsBetweenSteps ==
-  /\ Stops \in {"between steps", "anywhere"}
-  /\ run.at # "idle"
+UninstallWritesManifest ==
+  /\ At("uninstall", "write manifest")
+  /\ Do(WriteManifest(Now), IF ManifestFirst THEN "remove files" ELSE "remove modules")
+
+UninstallRemovesModules ==
+  /\ At("uninstall", "remove modules")
+  /\ Do(Now, IF ManifestFirst THEN "write lock" ELSE "idle")
+
+Stop(p) ==
+  /\ project' = p
   /\ run' = Idle
   /\ outcome' = "stopped"
-  /\ UNCHANGED <<kind, project, userFileLost>>
+  /\ UNCHANGED <<kind, userFileLost>>
+
+StepFails ==
+  /\ Stops \in {"a step fails", "anywhere"}
+  /\ run.at \notin {"idle", "write lock"}
+  /\ Stop(AfterFailure(Now).project)
+
+LockWriteFailsOrRunIsKilled ==
+  /\ Stops \in {"the lock write fails or the run is killed", "anywhere"}
+  /\ run.at # "idle"
+  /\ Stop(project)
 
 RunStopsInsideDeployWrite ==
   /\ Stops = "anywhere"
@@ -216,9 +253,10 @@ Next ==
   \/ StartInstall \/ StartUninstall
   \/ InstallDeploysFiles \/ InstallCleansUpFiles \/ InstallCleansUpMcp
   \/ InstallWritesLock \/ InstallWritesManifest
-  \/ UninstallWritesManifest \/ UninstallRemovesFiles
-  \/ UninstallRemovesModules \/ UninstallWritesLock
-  \/ RunStopsBetweenSteps \/ RunStopsInsideDeployWrite \/ RunStopsInsideManifestWrite
+  \/ UninstallRemovesFiles \/ UninstallWritesLock
+  \/ UninstallWritesManifest \/ UninstallRemovesModules
+  \/ StepFails \/ LockWriteFailsOrRunIsKilled
+  \/ RunStopsInsideDeployWrite \/ RunStopsInsideManifestWrite
   \/ UserCreatesFile \/ UserEditsFile \/ UserDeletesFile
   \/ UserEditsManifest \/ PackageChanges
 

@@ -316,6 +316,8 @@ func (b *contractBox) tree() string {
 		}
 		rel = filepath.ToSlash(rel)
 		switch {
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
 		case d.IsDir():
 			entries, err := os.ReadDir(p)
 			if err != nil {
