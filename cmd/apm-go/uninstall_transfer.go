@@ -154,8 +154,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 			deployedBy[f] = key
 		}
 	}
+	bundled := slices.Collect(maps.Keys(lock.LocalBundleFiles))
 	take := func(key, p string) {
-		if lock.LocalBundleFiles[p] {
+		if lock.LocalBundleFiles[p] || len(newNames(".", []string{p}, bundled)) > 0 {
 			return
 		}
 		h.owner[p] = key

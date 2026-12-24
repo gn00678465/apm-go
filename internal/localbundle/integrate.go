@@ -31,9 +31,11 @@ type IntegrateResult struct {
 }
 
 type Options struct {
-	Recorded map[string]string
-	Deployed map[string]string
-	Force    bool
+	Recorded   map[string]string
+	Staged     map[string]string
+	Deployed   map[string]string
+	ModuleDirs map[string]bool
+	Force      bool
 }
 
 type targetRouting struct {
@@ -64,6 +66,7 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 
 	relKeys := bundleDeployFileRels(bundleDir, meta)
 	slug := bundleSlug(bundleDir)
+	taken := opts.packageIn(projectDir, slug)
 
 	mcpPrims, mcpDiags := collectBundleMCPPrimitives(bundleDir)
 	result.Diags = append(result.Diags, mcpDiags...)
@@ -74,6 +77,10 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			continue
 		}
 		for _, rel := range relKeys {
+			if taken != "" && stagingTargets[target] && strings.HasPrefix(rel, bundleInstructionsDir) {
+				result.diag(takenDirDiag(slug, taken, StagingTargets(targets)))
+				continue
+			}
 			if err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result); err != nil {
 				result.Unfinished = err
 				return result.sorted(), nil
@@ -119,12 +126,13 @@ func (r *IntegrateResult) sorted() *IntegrateResult {
 	return r
 }
 
-func DeployPaths(bundleDir string, meta *bundle.PackMetadata) map[string]bool {
+func DeployPaths(bundleDir string, meta *bundle.PackMetadata, projectDir string, opts Options) map[string]bool {
 	paths := map[string]bool{}
 	slug := bundleSlug(bundleDir)
+	taken := opts.packageIn(projectDir, slug)
 	for _, rel := range bundleDeployFileRels(bundleDir, meta) {
 		for target, routing := range targetRoutingTable {
-			if dest, refusal := routing.dest(target, slug, rel); refusal == "" {
+			if dest, refusal := routing.dest(target, slug, rel); refusal == "" && !(dest.staged && taken != "") {
 				paths[path.Join(dest.root, dest.rel)] = true
 			}
 		}
@@ -140,15 +148,17 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	if strings.HasPrefix(rel, bundleInstructionsDir) {
 		return instructionDest(target, root, slug, rel)
 	}
+	if record := path.Join(root, rel); deploy.NamesMCPConfig(record) {
+		return dest, fmt.Sprintf("skipped bundle file %q: %s is an MCP config file, which only the MCP servers of a bundle are written to", rel, record)
+	}
 	return bundleDest{root: root, rel: rel}, ""
 }
 
-func (r *IntegrateResult) installed(record string) (hash string, ok bool) {
-	if hash, ok = r.StagedHashes[record]; ok {
+func (r *IntegrateResult) installed(projectDir, record string) (hash string, ok bool) {
+	if hash, ok = hashOf(projectDir, record, r.StagedHashes); ok {
 		return hash, true
 	}
-	hash, ok = r.Hashes[record]
-	return hash, ok
+	return hashOf(projectDir, record, r.Hashes)
 }
 
 func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
@@ -159,7 +169,7 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 
 	dest, refusal := routing.dest(target, slug, rel)
 	if refusal != "" {
-		result.Diags = append(result.Diags, refusal)
+		result.diag(refusal)
 		return nil
 	}
 	record := path.Join(dest.root, dest.rel)
@@ -206,17 +216,17 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		data = rendered
 	}
 	hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data))
-	hashes := result.Hashes
+	hashes, recorded := result.Hashes, opts.Recorded
 	if dest.staged {
-		hashes = result.StagedHashes
+		hashes, recorded = result.StagedHashes, opts.Staged
 	}
-	if prior, done := result.installed(record); done {
+	if prior, done := result.installed(projectDir, record); done {
 		if prior != hash {
 			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
 		}
 		return nil
 	}
-	switch place, diag := opts.place(projectDir, record, data); place {
+	switch place, diag := opts.place(projectDir, record, recorded, data); place {
 	case placeKeep:
 		result.keep(record, diag)
 		return nil

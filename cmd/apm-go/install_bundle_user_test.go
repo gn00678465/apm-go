@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 func keptLine(f string) string {
@@ -257,5 +259,106 @@ func TestBundleUser_SameFileOfTheProjectOrPackage(t *testing.T) {
 				t.Errorf("the second install changed files:\n%v\nwant:\n%v", got, before)
 			}
 		})
+	}
+}
+
+func TestBundleUser_SkillWithRecordsOfTheProjectOrAPackage(t *testing.T) {
+	skill := func(text string) string { return "---\nname: sk\ndescription: d\n---\n" + text + "\n" }
+	for _, roots := range [][2]string{{"claude", ".claude/skills/sk/"}, {"codex, copilot", ".agents/skills/sk/"}} {
+		for _, src := range []string{"proj", "dep"} {
+			for _, first := range []string{"bundle", "other"} {
+				t.Run(roots[0]+"/"+src+"/"+first+" first", func(t *testing.T) {
+					t.Parallel()
+					sk := roots[1]
+					b := newOwnerBox(t, map[string]string{
+						"proj/apm.yml": strings.Replace(ownerManifest, "[claude]", "["+roots[0]+"]", 1),
+					})
+					addSkill := func() {
+						b.write(t, map[string]string{src + "/.apm/skills/sk/SKILL.md": skill("OTHER"), src + "/.apm/skills/sk/own.md": "OWN\n"})
+						b.run(t, "install")
+					}
+					if first == "other" {
+						addSkill()
+					}
+					b.run(t, "install", bundleArg)
+					if first == "bundle" {
+						addSkill()
+					}
+					b.write(t, map[string]string{
+						"proj/" + sk + "notes.md": "MINE\n",
+						"proj/" + sk + "deep":     "MINE\n",
+
+						src + "/.apm/skills/sk/SKILL.md":  skill("OTHER TWO"),
+						src + "/.apm/skills/sk/own.md":    "OWN TWO\n",
+						src + "/.apm/skills/sk/notes.md":  "THEIRS\n",
+						src + "/.apm/skills/sk/deep/x.md": "THEIRS\n",
+					})
+					want := map[string]string{
+						"SKILL.md": skill("OTHER TWO"), "own.md": "OWN TWO\n", "ref/a.md": "REF\n", "notes.md": "MINE\n", "deep": "MINE\n",
+					}
+					for _, args := range [][]string{{"install"}, {"update"}, {"install", "--frozen"}, {"audit"}, {"install"}} {
+						out := b.run(t, args...)
+						for f, content := range want {
+							if got := b.read(t, sk+f); got != content {
+								t.Errorf("%v: %s = %q, want %q", args, f, got, content)
+							}
+						}
+						if strings.Contains(out, "failed") {
+							t.Errorf("%v:\n%s", args, out)
+						}
+						if args[0] == "install" && len(args) == 1 && !strings.Contains(out, " ! 2 files skipped -- local files exist, not managed by APM\n") {
+							t.Errorf("%v does not count the user's files:\n%s", args, out)
+						}
+						if recorded := b.recorded(t); slices.Contains(recorded, sk+"notes.md") || slices.Contains(recorded, sk+"deep/x.md") || !slices.Contains(recorded, sk+"own.md") {
+							t.Errorf("%v: the lock records %q", args, recorded)
+						}
+						if !b.lock(t).LocalBundleFiles[sk+"ref/a.md"] {
+							t.Errorf("%v: the bundle lost ref/a.md", args)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func (b staleBox) recorded(t *testing.T) []string {
+	t.Helper()
+	lock := b.lock(t)
+	files := slices.Concat(lock.LocalDeployedFiles, lock.LocalStagedFiles)
+	for _, dep := range lock.Dependencies {
+		files = append(files, dep.DeployedFiles...)
+	}
+	return files
+}
+
+func TestBundleUser_StagedHashIsNoRecordOfADeployedFile(t *testing.T) {
+	const agent = ".claude/agents/rev.agent.md"
+	hash := lockfile.HashBytes([]byte("MINE\n"))
+	for name, lock := range map[string]string{
+		"hash alone":    "local_staged_file_hashes:\n  " + agent + ": " + hash + "\n",
+		"listed":        "local_staged_files:\n- " + agent + "\nlocal_staged_file_hashes:\n  " + agent + ": " + hash + "\n",
+		"deployed hash": "local_deployed_file_hashes:\n  " + agent + ": " + hash + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newOwnerBox(t, map[string]string{"proj/" + agent: "MINE\n", "proj/apm.lock.yaml": "lockfile_version: '1'\ndependencies: []\n" + lock})
+			if out := b.run(t, "install", bundleArg); !strings.Contains(out, keptLine(agent)) {
+				t.Errorf("output:\n%s", out)
+			}
+			if got := b.read(t, agent); got != "MINE\n" {
+				t.Errorf("%s = %q", agent, got)
+			}
+		})
+	}
+}
+
+func TestBundleUser_StagedFileOfTheUser(t *testing.T) {
+	hash := lockfile.HashBytes([]byte("MINE\n"))
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", map[string]string{
+		"proj/" + bundleStagedRule: "MINE\n",
+		"proj/apm.lock.yaml":       "lockfile_version: '1'\ndependencies: []\nlocal_staged_file_hashes:\n  " + bundleStagedRule + ": " + hash + "\n",
+	})
+	if out := b.run(t, "install", bundleArg); !strings.Contains(out, keptLine(bundleStagedRule)) || b.read(t, bundleStagedRule) != "MINE\n" {
+		t.Errorf("%s = %q\n%s", bundleStagedRule, b.read(t, bundleStagedRule), out)
 	}
 }

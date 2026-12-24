@@ -3,6 +3,7 @@ package deploy
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,22 @@ func TestSkillPlacementProperty(t *testing.T) {
 		}
 		if got := newUnmanagedGuard(m).skill("dep", dir, rels, writes, differs); got != want {
 			t.Errorf("%splacement %d, want %d", label, got, want)
+		}
+
+		wantSkipped := map[string]bool{}
+		for i, st := range picked {
+			if project && bundled && st.onDisk && !st.same && !st.own && !st.project {
+				wantSkipped[rels[i]] = true
+			}
+		}
+		g := newUnmanagedGuard(m)
+		for range 2 {
+			if got := g.skippedFiles("dep", dir, rels, writes); !maps.Equal(got, wantSkipped) {
+				t.Errorf("%sskipped %v, want %v", label, got, wantSkipped)
+			}
+		}
+		if len(g.skipped["dep"]) != len(wantSkipped) {
+			t.Errorf("%sleft to the user %v, want %v", label, g.skipped["dep"], wantSkipped)
 		}
 	}
 }

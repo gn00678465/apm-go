@@ -18,34 +18,37 @@ import (
 	yamllib "go.yaml.in/yaml/v4"
 )
 
-func resolveBundleTargets(targetFlag string) (targets, diags []string, err error) {
-	var declared []string
-	if targetFlag == "" {
-		if declared, err = declaredTargets(); err != nil {
-			return nil, nil, err
-		}
+func resolveBundleTargets(targetFlag string) (targets, diags []string, m *manifest.Manifest, err error) {
+	m, warnings, err := bundleManifest()
+	switch {
+	case targetFlag == "" && err != nil:
+		return nil, nil, nil, err
+	case targetFlag == "":
+		manifest.PrintWarnings(warnings)
+	case err != nil:
+		m = &manifest.Manifest{}
 	}
-	targets, diags = deploy.ResolveTargets(targetFlag, declared, ".")
-	return targets, diags, nil
+	targets, diags = deploy.ResolveTargets(targetFlag, m.Target, ".")
+	return targets, diags, m, nil
 }
 
-func declaredTargets() ([]string, error) {
+func bundleManifest() (*manifest.Manifest, []manifest.Diagnostic, error) {
 	data, err := os.ReadFile("apm.yml")
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return &manifest.Manifest{}, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("read apm.yml: %w", err)
 	}
 	node, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("parse apm.yml: %w", err)
 	}
-	m, _, err := manifest.ParseManifest(node)
+	m, warnings, err := manifest.ParseManifestQuietly(node)
 	if err != nil {
-		return nil, fmt.Errorf("validate apm.yml: %w", err)
+		return nil, nil, fmt.Errorf("validate apm.yml: %w", err)
 	}
-	return m.Target, nil
+	return m, warnings, nil
 }
 
 func readBundleLock() (*lockfile.Lockfile, *yamllib.Node, error) {
@@ -56,8 +59,11 @@ func readBundleLock() (*lockfile.Lockfile, *yamllib.Node, error) {
 	return lf, node, err
 }
 
-func bundleOptions(lf *lockfile.Lockfile, force bool) localbundle.Options {
-	opts := localbundle.Options{Recorded: map[string]string{}, Deployed: map[string]string{}, Force: force}
+func bundleOptions(lf *lockfile.Lockfile, m *manifest.Manifest, force bool) localbundle.Options {
+	opts := localbundle.Options{
+		Recorded: map[string]string{}, Staged: map[string]string{}, Deployed: map[string]string{},
+		ModuleDirs: declaredModuleDirs(m, lf), Force: force,
+	}
 	for i := range lf.Dependencies {
 		maps.Copy(opts.Deployed, lf.Dependencies[i].DeployedHashes)
 	}
@@ -68,8 +74,90 @@ func bundleOptions(lf *lockfile.Lockfile, force bool) localbundle.Options {
 			opts.Deployed[f] = hash
 		}
 	}
-	maps.Copy(opts.Recorded, lf.LocalStagedHashes)
+	for _, f := range lf.LocalStagedFiles {
+		if hash, ok := lf.LocalStagedHashes[f]; ok && deploy.IsStagedFile(f) {
+			opts.Staged[f] = hash
+		}
+	}
 	return opts
+}
+
+func newNames(root string, recorded, names []string) map[string]string {
+	byFold := map[string][]string{}
+	for _, f := range names {
+		byFold[strings.ToLower(f)] = append(byFold[strings.ToLower(f)], f)
+	}
+	renamed := map[string]string{}
+	for _, f := range recorded {
+		same := byFold[strings.ToLower(f)]
+		if slices.Contains(same, f) {
+			continue
+		}
+		if i := slices.IndexFunc(same, func(name string) bool { return deploy.SameFile(root, f, name) }); i >= 0 {
+			renamed[f] = same[i]
+		}
+	}
+	return renamed
+}
+
+func renamedPaths(files []string, names map[string]string) []string {
+	out := slices.Clone(files)
+	for i, f := range out {
+		if name, ok := names[f]; ok {
+			out[i] = name
+		}
+	}
+	return out
+}
+
+func renamedKeys[V any](values map[string]V, names map[string]string) map[string]V {
+	out := maps.Clone(values)
+	for old, name := range names {
+		if v, ok := out[old]; ok {
+			delete(out, old)
+			out[name] = v
+		}
+	}
+	return out
+}
+
+func withLocalNames(lf *lockfile.Lockfile, names map[string]string) *lockfile.Lockfile {
+	if len(names) == 0 {
+		return lf
+	}
+	out := *lf
+	out.LocalDeployedFiles = renamedPaths(lf.LocalDeployedFiles, names)
+	out.LocalDeployedHashes = renamedKeys(lf.LocalDeployedHashes, names)
+	out.LocalBundleFiles = renamedKeys(lf.LocalBundleFiles, names)
+	return &out
+}
+
+func useBundleNames(lf *lockfile.Lockfile, result *localbundle.IntegrateResult) {
+	recorded := slices.Concat(lf.LocalDeployedFiles, lf.LocalStagedFiles)
+	for i := range lf.Dependencies {
+		recorded = append(recorded, lf.Dependencies[i].DeployedFiles...)
+	}
+	names := newNames(".", recorded, slices.Concat(result.Files, result.Staged))
+	if len(names) == 0 {
+		return
+	}
+	*lf = *withLocalNames(lf, names)
+	lf.LocalStagedFiles = renamedPaths(lf.LocalStagedFiles, names)
+	lf.LocalStagedHashes = renamedKeys(lf.LocalStagedHashes, names)
+	lf.PathTargets = renamedKeys(lf.PathTargets, names)
+	for i := range lf.Dependencies {
+		dep := &lf.Dependencies[i]
+		dep.DeployedFiles = renamedPaths(dep.DeployedFiles, names)
+		dep.DeployedHashes = renamedKeys(dep.DeployedHashes, names)
+	}
+}
+
+func bundleFilesUnderNewNames(prevLock, existingLock, newLock *lockfile.Lockfile, root string) (prev, existing *lockfile.Lockfile) {
+	if existingLock == nil {
+		return prevLock, existingLock
+	}
+	names := newNames(root, slices.Collect(maps.Keys(existingLock.LocalBundleFiles)), slices.Collect(maps.Keys(claimedPaths(newLock))))
+	return withLocalNames(prevLock, names), withLocalNames(existingLock, names)
 }
 
 func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {

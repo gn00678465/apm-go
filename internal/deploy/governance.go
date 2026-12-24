@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -89,4 +90,8 @@ func IsMCPConfigPath(relPath string) bool {
 		}
 	}
 	return p == userCopilotMCPPath
+}
+
+func NamesMCPConfig(relPath string) bool {
+	return slices.ContainsFunc(MCPConfigPaths(), func(f string) bool { return strings.EqualFold(f, normalizeRelPath(relPath)) })
 }

@@ -242,6 +242,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	}
 
 	links, filter := skillLinksOf(p), skillCopyRulesOf(p)
+	leave := func(string, bool) bool { return false }
 	if g := activeDeployMode.unmanaged; g != nil {
 		var rels []string
 		srcs := map[string]string{}
@@ -263,6 +264,11 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 			}
 			return deployed, nil
 		}
+		if skipped := g.skippedFiles(p.DepKey, destDir, rels, writes); len(skipped) > 0 {
+			leave = func(rel string, isDir bool) bool {
+				return skipped[rel] || isDir && g.fileAbove(destDir, path.Join(destDir, rel, "x"))
+			}
+		}
 	}
 
 	info, err := os.Lstat(absDestDir)
@@ -273,7 +279,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	} else {
 		for _, dirs := range []bool{false, true} {
 			err := walkSkillDir(p.SrcPath, links, filter, func(_, rel string, isDir bool) error {
-				if isDir != dirs {
+				if isDir != dirs || leave(rel, isDir) {
 					return nil
 				}
 				if !isDir {
@@ -291,6 +297,9 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	}
 	var deployed []string
 	err = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
+		if leave(rel, isDir) {
+			return nil
+		}
 		dst := filepath.Join(absDestDir, filepath.FromSlash(rel))
 		if isDir {
 			return os.MkdirAll(dst, 0755)

@@ -1143,7 +1143,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return fmt.Errorf("bundle integrity check failed for %s", bundleArg)
 	}
 
-	targets, targetDiags, err := resolveBundleTargets(targetFlag)
+	targets, targetDiags, m, err := resolveBundleTargets(targetFlag)
 	if err != nil {
 		return err
 	}
@@ -1167,10 +1167,12 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	if err != nil {
 		return err
 	}
-	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", bundleOptions(lock, force))
+	opts := bundleOptions(lock, m, force)
+	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", opts)
 	if err != nil {
 		return fmt.Errorf("deploy local bundle: %w", err)
 	}
+	useBundleNames(lock, result)
 	for _, d := range result.Diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -1184,7 +1186,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		}
 	} else {
 		cleaned = cleanRetiredInstructions(lock, targets)
-		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta)) || cleaned
+		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta, ".", opts)) || cleaned
 	}
 	if written == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))

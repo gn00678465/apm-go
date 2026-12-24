@@ -3,10 +3,12 @@ package localbundle
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -20,7 +22,7 @@ const (
 	placeKeep
 )
 
-func (o Options) place(projectDir, record string, content []byte) (placement, string) {
+func (o Options) place(projectDir, record string, recorded map[string]string, content []byte) (placement, string) {
 	if dir := deploy.SkillDirOf(record); dir != "" && path.Dir(record) != dir {
 		if err := deploy.CheckDeployWrite(projectDir, path.Dir(record)); err != nil {
 			return placeKeep, fmt.Sprintf("keeping %q: %v", path.Dir(record), err)
@@ -37,8 +39,8 @@ func (o Options) place(projectDir, record string, content []byte) (placement, st
 	}
 	if err == nil && info.Mode().IsRegular() {
 		if current, err := os.ReadFile(dest); err == nil {
-			bundled := recordedAs(dest, record, o.Recorded)
-			if bytes.Equal(current, content) || (bundled || recordedAs(dest, record, o.Deployed)) && sameText(current, content) {
+			bundled := recordedAs(projectDir, record, recorded)
+			if bytes.Equal(current, content) || (bundled || recordedAs(projectDir, record, o.Deployed)) && sameText(current, content) {
 				return placeAdopt, ""
 			}
 			if bundled {
@@ -75,13 +77,46 @@ func linkedSkillDiag(projectDir, record string) string {
 	return fmt.Sprintf("keeping %q: it is a symlink, so the bundle's skill is not written there", dir)
 }
 
-func recordedAs(dest, record string, hashes map[string]string) bool {
-	hash, ok := hashes[record]
+func hashOf(projectDir, record string, hashes map[string]string) (string, bool) {
+	if hash, ok := hashes[record]; ok {
+		return hash, true
+	}
+	for f, hash := range hashes {
+		if deploy.SameFile(projectDir, f, record) {
+			return hash, true
+		}
+	}
+	return "", false
+}
+
+func recordedAs(projectDir, record string, hashes map[string]string) bool {
+	hash, ok := hashOf(projectDir, record, hashes)
 	if !ok {
 		return false
 	}
-	same, err := lockfile.DeployedFileMatches(dest, hash)
+	same, err := lockfile.DeployedFileMatches(inProject(projectDir, record), hash)
 	return err == nil && same
+}
+
+func (o Options) packageIn(projectDir, slug string) string {
+	folds := foldsCase(projectDir)
+	for _, dir := range slices.Sorted(maps.Keys(o.ModuleDirs)) {
+		if first, _, _ := strings.Cut(dir, "/"); first == slug || folds && strings.EqualFold(first, slug) {
+			return dir
+		}
+	}
+	return ""
+}
+
+func foldsCase(projectDir string) bool {
+	return slices.ContainsFunc([]string{"apm.yml", "apm.lock.yaml"}, func(f string) bool {
+		return deploy.SameFile(projectDir, f, strings.ToUpper(f))
+	})
+}
+
+func takenDirDiag(slug, taken string, targets []string) string {
+	return fmt.Sprintf("the bundle's instructions for %s are not installed: apm.yml or apm.lock.yaml declares a package at %s/%s, and they would go to %s/%s; give the package an alias or pack the bundle under another name",
+		strings.Join(targets, ", "), modulesDir, taken, modulesDir, slug)
 }
 
 func sameText(a, b []byte) bool {
@@ -94,6 +129,10 @@ func inProject(projectDir, rel string) string {
 
 func (r *IntegrateResult) keep(record, diag string) {
 	r.Kept = append(r.Kept, record)
+	r.diag(diag)
+}
+
+func (r *IntegrateResult) diag(diag string) {
 	if !slices.Contains(r.Diags, diag) {
 		r.Diags = append(r.Diags, diag)
 	}

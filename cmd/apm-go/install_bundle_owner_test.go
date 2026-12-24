@@ -40,16 +40,21 @@ func newOwnerBox(t *testing.T, files map[string]string) staleBox {
 
 func (b staleBox) repack(t *testing.T, name string, files map[string]string) string {
 	t.Helper()
-	all := map[string]string{name + "/apm.yml": "name: " + name + "\nversion: 1.0.0\nlicense: MIT\ndependencies:\n  apm: []\n"}
+	return b.packAs(t, name, name, files)
+}
+
+func (b staleBox) packAs(t *testing.T, dir, name string, files map[string]string) string {
+	t.Helper()
+	all := map[string]string{dir + "/apm.yml": "name: " + name + "\nversion: 1.0.0\nlicense: MIT\ndependencies:\n  apm: []\n"}
 	for rel, content := range files {
-		all[name+"/.apm/"+rel] = content
+		all[dir+"/.apm/"+rel] = content
 	}
 	b.write(t, all)
-	res := mustRunChild(t, filepath.Join(b.root, name), filepath.Join(b.root, "home"), nil, "pack")
+	res := mustRunChild(t, filepath.Join(b.root, dir), filepath.Join(b.root, "home"), nil, "pack")
 	if res.code != 0 {
 		t.Fatalf("pack: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
-	return "../" + name + "/build/" + name + "-1.0.0"
+	return "../" + dir + "/build/" + name + "-1.0.0"
 }
 
 func (b staleBox) read(t *testing.T, rel string) string {

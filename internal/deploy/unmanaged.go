@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -45,61 +46,100 @@ type unmanagedGuard struct {
 	// hashes holds the lock hash of each adopted file, read below Root.
 	hashes map[string]string
 	// skipped holds, by bucket, each path left to the user.
-	skipped map[string][]string
+	skipped   map[string][]string
+	userFiles map[string]map[string]bool
 }
 
 func newUnmanagedGuard(m *Managed) *unmanagedGuard {
 	if m == nil {
 		return nil
 	}
-	return &unmanagedGuard{managed: *m, decided: map[string]placement{}, hashes: map[string]string{}}
+	return &unmanagedGuard{managed: *m, decided: map[string]placement{}, hashes: map[string]string{}, userFiles: map[string]map[string]bool{}}
 }
 
 func (g *unmanagedGuard) abs(rel string) string {
 	return filepath.Join(g.managed.Root, filepath.FromSlash(rel))
 }
 
-func (g *unmanagedGuard) managedDir(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
-	bundled := false
-	for p := range g.managed.Paths {
-		if p != dir && !strings.HasPrefix(p, dir+"/") {
-			continue
-		}
-		if !g.managed.Bundle[p] {
-			return true
-		}
-		bundled = true
-	}
-	return bundled && !g.holdsUserFile(dir, rels, writes)
-}
-
-func (g *unmanagedGuard) holdsUserFile(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
-	if info, err := os.Lstat(g.abs(dir)); err != nil || !info.IsDir() {
+func (g *unmanagedGuard) recorded(rel string) bool {
+	if g.managed.Paths[rel] {
 		return true
 	}
-	for _, rel := range rels {
-		f := path.Join(dir, rel)
-		if g.managed.Paths[f] {
-			continue
-		}
-		if g.fileAbove(dir, f) {
-			return true
-		}
-		if _, err := os.Lstat(g.abs(f)); IsAbsent(err) {
-			continue
-		}
-		got, err := os.ReadFile(g.abs(f))
-		want, werr := writes(rel)
-		if err != nil || werr != nil || !bytes.Equal(got, want) {
+	for p := range g.managed.Bundle {
+		if SameFile(g.managed.Root, p, rel) {
 			return true
 		}
 	}
 	return false
 }
 
+func (g *unmanagedGuard) recordsBelow(dir string) (own, bundled bool) {
+	for p := range g.managed.Paths {
+		switch {
+		case !g.managed.Bundle[p]:
+			own = own || p == dir || strings.HasPrefix(p, dir+"/")
+		case SameFile(g.managed.Root, SkillDirOf(p), dir):
+			bundled = true
+		}
+	}
+	return own, bundled
+}
+
+func (g *unmanagedGuard) managedDir(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
+	own, bundled := g.recordsBelow(dir)
+	return own || bundled && !g.holdsUserFile(dir, rels, writes)
+}
+
+func (g *unmanagedGuard) skippedFiles(depKey, dir string, rels []string, writes func(rel string) ([]byte, error)) map[string]bool {
+	if own, bundled := g.recordsBelow(dir); activeDeployMode.force || !own || !bundled {
+		return nil
+	}
+	if skipped, ok := g.userFiles[dir]; ok {
+		return skipped
+	}
+	skipped := map[string]bool{}
+	if info, err := os.Lstat(g.abs(dir)); err == nil && info.IsDir() {
+		for _, rel := range rels {
+			if g.isUserFile(dir, rel, writes) {
+				skipped[rel] = true
+				g.note(depKey, path.Join(dir, rel), placeSkip)
+			}
+		}
+	}
+	g.userFiles[dir] = skipped
+	return skipped
+}
+
+func (g *unmanagedGuard) holdsUserFile(dir string, rels []string, writes func(rel string) ([]byte, error)) bool {
+	if info, err := os.Lstat(g.abs(dir)); err != nil || !info.IsDir() {
+		return true
+	}
+	return slices.ContainsFunc(rels, func(rel string) bool { return g.isUserFile(dir, rel, writes) })
+}
+
+func (g *unmanagedGuard) isUserFile(dir, rel string, writes func(rel string) ([]byte, error)) bool {
+	f := path.Join(dir, rel)
+	if g.recorded(f) {
+		return false
+	}
+	if g.fileAbove(dir, f) {
+		return true
+	}
+	info, err := os.Lstat(g.abs(f))
+	if IsAbsent(err) {
+		return false
+	}
+	if err != nil || !info.Mode().IsRegular() || g.managed.NoAdopt {
+		return true
+	}
+	got, err := os.ReadFile(g.abs(f))
+	want, werr := writes(rel)
+	return err != nil || werr != nil || !bytes.Equal(got, want)
+}
+
 func (g *unmanagedGuard) fileAbove(dir, f string) bool {
 	for d := path.Dir(f); d != dir; d = path.Dir(d) {
-		if info, err := os.Lstat(g.abs(d)); err == nil && !info.IsDir() && !g.managed.Paths[d] {
+		if info, err := os.Lstat(g.abs(d)); err == nil && !info.IsDir() && !g.recorded(d) {
 			return true
 		}
 	}
@@ -120,7 +160,7 @@ func (g *unmanagedGuard) file(depKey, destPath string, want []byte) placement {
 	}
 	d := placeWrite
 	abs := g.abs(destPath)
-	if _, err := os.Stat(abs); err == nil && !g.managed.Paths[destPath] {
+	if _, err := os.Stat(abs); err == nil && !g.recorded(destPath) {
 		d = placeSkip
 		if info, err := os.Lstat(abs); want != nil && err == nil && info.Mode()&os.ModeSymlink == 0 {
 			got, err := os.ReadFile(abs)

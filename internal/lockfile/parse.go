@@ -2,6 +2,7 @@ package lockfile
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -223,6 +224,8 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 			}
 		}
 	}
+
+	maps.DeleteFunc(lf.LocalStagedHashes, func(f, _ string) bool { return !slices.Contains(lf.LocalStagedFiles, f) })
 
 	if lf.Version == "" {
 		return nil, fmt.Errorf("lockfile: missing lockfile_version")
