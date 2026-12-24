@@ -72,6 +72,11 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		"m/.claude-plugin/marketplace.json": string(plugins),
 		".apm/marketplaces.json":            `{"marketplaces": [{"name": "local", "url": "HOME/m"}]}`,
 	}
+	aliased := map[string]string{
+		".apm/apm.yml":                "name: g\nversion: 1.0.0\n",
+		".apm/apm.lock.yaml":          strings.Replace(lock, "foo/bar", inYAML(url)+"\n  alias: al\n  is_insecure: true", 1),
+		".apm/apm_modules/al/apm.yml": "name: al\nversion: 1.0.0\n",
+	}
 	checkedOut := strings.Replace(lock, strings.Repeat("a", 40), secretURLCheckout(t)["HEAD"], 1)
 	return []secretURLCase{
 		{argv: args("update"), manifest: dep("      ref: main\n"), lock: checkedOut, reaches: true, asks: true},
@@ -88,6 +93,9 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		{argv: args("install"), manifest: plain("git: o/r\n      skills: [" + inYAML(url) + "]")},
 		{argv: args("install"), manifest: "name: p\nversion: 1.0.0\ntargets: " + inYAML(url) + "\n"},
 		{argv: args("deps", "list"), lock: deployed},
+		{argv: args("deps", "list", "-g"), home: aliased},
+		{argv: args("deps", "list", "-g", "--insecure"), home: aliased},
+		{argv: args("deps", "tree", "-g"), home: aliased},
 		{argv: args("audit"), lock: deployed, manifest: market("./x")},
 		{argv: args("compile"), lock: deployed, manifest: market("./x")},
 		{argv: args("install"), lock: deployed, manifest: "name: p\nversion: 1.0.0\ntargets: [claude]\n"},

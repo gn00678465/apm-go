@@ -1,9 +1,12 @@
 package main
 
 import (
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 type declaredPlacement struct{ dir, key, source string }
@@ -38,10 +41,11 @@ func manifestPlacements(scope string) []declaredPlacement {
 }
 
 func placedKey(key string) string {
-	if key == "" || slices.Contains(strings.Split(filepath.ToSlash(key), "/"), "..") {
+	slashed := filepath.ToSlash(key)
+	if key == "" || strings.Contains(key, "://") || manifest.SafeSource(key) != key || slices.Contains(strings.Split(slashed, "/"), "..") {
 		return key
 	}
-	return filepath.ToSlash(filepath.Clean(key))
+	return path.Clean(slashed)
 }
 
 func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {

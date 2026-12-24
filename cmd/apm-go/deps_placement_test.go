@@ -46,7 +46,7 @@ func TestDeps_ListsDevAndUncleanPaths(t *testing.T) {
 }
 
 func TestPlacedKey(t *testing.T) {
-	for key, want := range map[string]string{"": "", "acme/repo": "acme/repo", "acme/repo//a/./b/": "acme/repo/a/b", "acme/repo/../x": "acme/repo/../x"} {
+	for key, want := range map[string]string{"": "", "acme/repo": "acme/repo", "acme/repo//a/./b/": "acme/repo/a/b", "acme/repo/../x": "acme/repo/../x", "https://u:p@h/acme//repo": "https://u:p@h/acme//repo", "h/ssh://u:p@h/r": "h/ssh://u:p@h/r", "127.0.0.1:2/acme/repo/": "127.0.0.1:2/acme/repo", "bob:p//w@h/r/": "bob:p//w@h/r/", "https://h/acme//repo": "https://h/acme//repo"} {
 		if got := placedKey(key); got != want {
 			t.Errorf("placedKey(%q) = %q, want %q", key, got, want)
 		}
