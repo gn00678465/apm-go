@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ const (
 	updateBackupDone       = ".done"
 	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
 	scratchMarker          = ".apm-go-scratch"
+	scratchMarkerText      = "This directory belongs to apm-go, which removes it\n"
 )
 
 func newScratch(prefix string) (string, error) {
@@ -33,7 +35,7 @@ func newScratch(prefix string) (string, error) {
 }
 
 func markScratch(dir string) error {
-	return os.WriteFile(filepath.Join(dir, scratchMarker), []byte("This directory belongs to apm-go, which removes it\n"), 0o644)
+	return os.WriteFile(filepath.Join(dir, scratchMarker), []byte(scratchMarkerText), 0o644)
 }
 
 func dropScratch(dir string) error {
@@ -55,6 +57,15 @@ func dropScratch(dir string) error {
 		return errors.Join(err, markScratch(dir))
 	}
 	return nil
+}
+
+func isScratchName(name string) bool {
+	number, ok := strings.CutPrefix(strings.TrimSuffix(name, updateBackupDone), updateBackupPrefix)
+	if !ok {
+		number, ok = strings.CutPrefix(name, uninstallRefreshPrefix)
+	}
+	n, err := strconv.ParseUint(number, 10, 32)
+	return ok && err == nil && strconv.FormatUint(n, 10) == number
 }
 
 func isScratchEntry(scratch, name string) bool {
@@ -79,7 +90,7 @@ func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	for _, e := range entries {
 		own, err := isOwnScratch(modules, e, declared)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(filepath.Join(modules, e.Name())), err)
 		}
 		if own {
 			left = append(left, filepath.Join(modules, e.Name()))
@@ -91,7 +102,7 @@ func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool, error) {
 	name := e.Name()
 	backup := strings.HasPrefix(name, updateBackupPrefix)
-	if !e.IsDir() || !backup && !strings.HasPrefix(name, uninstallRefreshPrefix) || holdsPackage(declared, name) {
+	if !e.IsDir() || !isScratchName(name) || holdsPackage(declared, name) {
 		return false, nil
 	}
 	dir := filepath.Join(modules, name)
@@ -100,6 +111,9 @@ func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool
 		return false, nil
 	}
 	if err != nil || !marker.Mode().IsRegular() {
+		return false, err
+	}
+	if text, err := os.ReadFile(filepath.Join(dir, scratchMarker)); err != nil || string(text) != scratchMarkerText {
 		return false, err
 	}
 	entries, err := os.ReadDir(dir)

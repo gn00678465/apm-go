@@ -107,7 +107,7 @@ func TestReplacedModules_DirectoryThatDidNotMoveStays(t *testing.T) {
 
 func TestLeftByStoppedUpdate_DirectoryThatStaysIsNotChecked(t *testing.T) {
 	dir := chdirTemp(t)
-	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/" + scratchMarker: "", "apm_modules/" + updateBackupPrefix + "1/0/created": "acme/a\n", "outside/a/a.md": "a\n"})
+	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/" + scratchMarker: scratchMarkerText, "apm_modules/" + updateBackupPrefix + "1/0/created": "acme/a\n", "outside/a/a.md": "a\n"})
 	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", "acme"))
 	for source, fails := range map[string]bool{"local": false, "git": true} {
 		lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "acme/a", Source: source, ResolvedCommit: strings.Repeat("a", 40)}}}

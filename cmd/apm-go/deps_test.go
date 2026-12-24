@@ -554,9 +554,9 @@ func TestDeps_LeftoverBackupIsNoPackage(t *testing.T) {
 	depsWriteFiles(t, proj,
 		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/pkg\n",
 		"apm_modules/acme/pkg/apm.yml", "name: pkg\nversion: 1.0.0\n",
-		"apm_modules/"+updateBackupPrefix+"1/"+scratchMarker, "",
+		"apm_modules/"+updateBackupPrefix+"1/"+scratchMarker, scratchMarkerText,
 		"apm_modules/"+updateBackupPrefix+"1/0/content/apm.yml", "name: leftover\nversion: 9.9.9\n",
-		"apm_modules/"+uninstallRefreshPrefix+"1/"+scratchMarker, "",
+		"apm_modules/"+uninstallRefreshPrefix+"1/"+scratchMarker, scratchMarkerText,
 		"apm_modules/"+uninstallRefreshPrefix+"1/_local/dep/apm.yml", "name: leftover\nversion: 9.9.9\n",
 	)
 	depsWriteFiles(t, home, ".keep", "")

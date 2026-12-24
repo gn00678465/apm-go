@@ -156,6 +156,57 @@ func TestModulesScratch_ChangedBackupIsLeftAlone(t *testing.T) {
 	}
 }
 
+func TestModulesScratch_OnlyTheMarkerAndTheNumberApmGoWrites(t *testing.T) {
+	t.Parallel()
+	const backup, refresh = updateBackupPrefix, uninstallRefreshPrefix
+	for name, tc := range map[string]struct {
+		dirs []string
+		text string
+	}{
+		"notes of the user":        {dirs: []string{backup + "123", backup + "124.done", refresh + "9"}, text: "my notes"},
+		"an empty file":            {dirs: []string{backup + "123", backup + "124.done", refresh + "9"}},
+		"a second line break":      {dirs: []string{backup + "123", backup + "124.done", refresh + "9"}, text: scratchMarkerText + "\n"},
+		"half of what is written":  {dirs: []string{backup + "123", backup + "124.done", refresh + "9"}, text: scratchMarkerText[:20]},
+		"a name that is no number": {dirs: []string{backup + "personal", backup + "12a", backup + "+1", backup + "-1", backup + "01", backup + "1_0", backup + "4294967296", backup + "x.done", backup + "1.done.done", backup, backup + ".done", refresh + "personal", refresh + "9.done", refresh, "123"}, text: scratchMarkerText},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, withLock := range []bool{true, false} {
+				p := localPackageProject(t, "")
+				if withLock {
+					p.install()
+				}
+				modules := filepath.Join(p.dir, "apm_modules")
+				files := map[string]string{"acme/mine/notes.txt": "mine"}
+				for _, dir := range tc.dirs {
+					files[dir+"/"+scratchMarker] = tc.text
+					if strings.HasPrefix(dir, backup) {
+						files[dir+"/0/created"] = "acme/mine\n"
+						files[dir+"/1/replaced"] = "acme/mine\n"
+						files[dir+"/1/content/notes.txt"] = "mine too"
+					} else {
+						files[dir+"/_local/dep/notes.txt"] = "mine"
+					}
+				}
+				for rel, text := range files {
+					writeTestFile(t, filepath.Join(modules, filepath.FromSlash(rel)), text)
+				}
+				for _, command := range [][]string{{"update", "--dry-run"}, {"deps", "list"}, {"deps", "tree"}, {"install"}, {"install", "./dep"}, {"install", "--mcp", "m", "--", "node"}, {"install", "--frozen"}, {"update"}, {"update", "./dep"}, {"uninstall", "./dep"}} {
+					res := p.run(command...)
+					if res.code != 0 || strings.Contains(res.text(), "left by a command") || strings.Contains(res.text(), "Restored") {
+						t.Errorf("%v: exit %d\n%s", command, res.code, res.text())
+					}
+					for rel, text := range files {
+						if got, err := os.ReadFile(filepath.Join(modules, filepath.FromSlash(rel))); err != nil || string(got) != text {
+							t.Errorf("%v changed %s: %q, %v", command, rel, got, err)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestLeftScratch(t *testing.T) {
 	dir := chdirTemp(t)
 	const mark = "/" + scratchMarker
@@ -164,24 +215,28 @@ func TestLeftScratch(t *testing.T) {
 		"-update-backup-2.done" + mark,
 		"-uninstall-refresh-1" + mark, "-uninstall-refresh-1/_local/dep/apm.yml",
 		"-uninstall-refresh-2" + mark,
-		"-update-backup-no-marker/0/content/x",
-		"-update-backup-word" + mark, "-update-backup-word/0x/content/x",
-		"-update-backup-padded" + mark, "-update-backup-padded/01/content/x",
-		"-update-backup-negative" + mark, "-update-backup-negative/-1/content/x",
-		"-update-backup-number-file" + mark, "-update-backup-number-file/0",
-		"-update-backup-record-directory" + mark, "-update-backup-record-directory/0/replaced/x",
-		"-update-backup-declared" + mark,
-		"-update-backup-file",
-		"-uninstall-refresh-two" + mark, "-uninstall-refresh-two/_local/a/x", "-uninstall-refresh-two/_local/b/x",
-		"-uninstall-refresh-file" + mark, "-uninstall-refresh-file/_local/x",
-		"-uninstall-refresh-other" + mark, "-uninstall-refresh-other/other/dep/x",
+		"-update-backup-20/0/content/x",
+		"-update-backup-10" + mark, "-update-backup-10/0x/content/x",
+		"-update-backup-11" + mark, "-update-backup-11/01/content/x",
+		"-update-backup-12" + mark, "-update-backup-12/-1/content/x",
+		"-update-backup-13" + mark, "-update-backup-13/0",
+		"-update-backup-14" + mark, "-update-backup-14/0/replaced/x",
+		"-update-backup-15" + mark,
+		"-update-backup-21",
+		"-uninstall-refresh-10" + mark, "-uninstall-refresh-10/_local/a/x", "-uninstall-refresh-10/_local/b/x",
+		"-uninstall-refresh-11" + mark, "-uninstall-refresh-11/_local/x",
+		"-uninstall-refresh-12" + mark, "-uninstall-refresh-12/other/dep/x",
 		"-other-1" + mark,
 	} {
-		writeTestFile(t, "apm_modules/.apm"+path, "")
+		text := ""
+		if strings.HasSuffix(path, mark) {
+			text = scratchMarkerText
+		}
+		writeTestFile(t, "apm_modules/.apm"+path, text)
 	}
-	writeTestFile(t, "outside"+mark, "")
-	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", ".apm-update-backup-link"))
-	left, err := leftScratch("apm_modules", map[string]bool{".APM-update-backup-declared/sub": true, "acme/x": true})
+	writeTestFile(t, "outside"+mark, scratchMarkerText)
+	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", ".apm-update-backup-22"))
+	left, err := leftScratch("apm_modules", map[string]bool{".APM-update-backup-15/sub": true, "acme/x": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +329,7 @@ func TestDropScratch_WhatTheUserAddedStays(t *testing.T) {
 func TestStoppedUpdate_WhatCannotBeReadIsKept(t *testing.T) {
 	t.Parallel()
 	for name, path := range map[string]func(p *restoreProject) string{
+		"the marker":               func(p *restoreProject) string { return filepath.Join(p.scratch()[0], scratchMarker) },
 		"what the update made":     func(p *restoreProject) string { return filepath.Join(p.madeEntry("acme/stopped"), "created") },
 		"what the update replaced": func(p *restoreProject) string { return filepath.Join(p.entry("acme/remote"), "replaced") },
 		"the backup of a checkout": func(p *restoreProject) string {
@@ -302,6 +358,9 @@ func TestStoppedUpdate_WhatCannotBeReadIsKept(t *testing.T) {
 			for _, command := range [][]string{{"update", "--dry-run"}, {"update"}, {"install"}} {
 				res := p.run(command...)
 				text := res.text()
+				if !strings.Contains(text, "read what a stopped update left in apm_modules/") && !strings.Contains(text, "restore apm_modules/") {
+					t.Errorf("%v gives no reason of its own:\n%s", command, text)
+				}
 				if res.code != 1 || !strings.Contains(text, filepath.Base(p.scratch()[0])) && !strings.Contains(filepath.ToSlash(text), "apm_modules/acme/") {
 					t.Errorf("%v: exit %d, want 1 and the path\n%s", command, res.code, text)
 				}

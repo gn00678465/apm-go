@@ -290,7 +290,7 @@ func TestStoppedUninstall_CopyIsNoPackage(t *testing.T) {
 	p := newRestoreProject(t)
 	list := p.deps("list")
 	p.write(map[string]string{
-		"apm_modules/.apm-uninstall-refresh-1/" + scratchMarker:   "",
+		"apm_modules/.apm-uninstall-refresh-1/" + scratchMarker:   scratchMarkerText,
 		"apm_modules/.apm-uninstall-refresh-1/_local/dep/apm.yml": "name: dep\nversion: 1.0.0\n",
 	})
 	if got := p.deps("list"); got != list {
@@ -399,7 +399,7 @@ func TestStoppedUpdate_DryRunSaysWhatUpdateDoes(t *testing.T) {
 		t.Parallel()
 		p := newRestoreProject(t)
 		store := "apm_modules/" + updateBackupPrefix + "1" + updateBackupDone
-		p.write(map[string]string{store + "/" + scratchMarker: "", store + "/0/replaced": "acme/other\n"})
+		p.write(map[string]string{store + "/" + scratchMarker: scratchMarkerText, store + "/0/replaced": "acme/other\n"})
 		if got, want := p.dryRunText(), dryRunPlan(p.removeRow()); got != want {
 			t.Errorf("update --dry-run:\n%s\nwant:\n%s", got, want)
 		}
