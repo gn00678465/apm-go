@@ -10,6 +10,7 @@ WINDOWS = os.name == 'nt'
 
 HOLDS, KNOWN, CAUGHT = 'holds', 'known finding', 'caught'
 LOCK_LOST = 'the lock write fails or the run is killed'
+BUNDLE_PROPERTIES = ['UserFileKept', 'NothingAbandoned', 'InstalledIsDeclared', 'OneOwner', 'BundleFilesStay']
 CHECKS = [
     ('runs-that-finish', 'never', 'none', ['UserFileKept', 'NothingAbandoned', 'InstalledIsDeclared'], HOLDS),
     ('a-step-fails-and-the-lock-is-written', 'a step fails', 'none', ['UserFileKept', 'NothingAbandoned', 'InstalledIsDeclared'], HOLDS),
@@ -23,6 +24,14 @@ CHECKS = [
     ('broken-manifest', 'never', 'install leaves apm.yml when the lock is unchanged', ['InstalledIsDeclared'], CAUGHT),
     ('broken-uninstall-order', 'a step fails', 'uninstall writes apm.yml first', ['UserFileKept'], CAUGHT),
     ('broken-failed-install', 'a step fails', 'a failed install does not write the lock', ['NothingAbandoned'], CAUGHT),
+    ('bundle-runs-that-finish', 'never', 'none', BUNDLE_PROPERTIES, HOLDS),
+    ('bundle-a-step-fails-and-the-lock-is-written', 'a step fails', 'none', BUNDLE_PROPERTIES, HOLDS),
+    ('bundle-lock-write-fails-or-killed', LOCK_LOST, 'none', ['InstalledIsDeclared', 'OneOwner', 'BundleFilesStay'], HOLDS),
+    ('bundle-broken-stale', 'never', "an install takes a bundle's file for a stale one", ['BundleFilesStay'], CAUGHT),
+    ('bundle-broken-guard', 'never', 'a bundle writes over what is there', ['UserFileKept'], CAUGHT),
+    ('bundle-broken-record', 'never', "a bundle's file is not recorded", ['NothingAbandoned'], CAUGHT),
+    ('bundle-broken-owner', 'never', 'a path keeps two owners', ['OneOwner'], CAUGHT),
+    ('bundle-broken-failed-install', 'a step fails', 'a failed bundle install does not write the lock', ['NothingAbandoned'], CAUGHT),
 ]
 
 failures = []
@@ -71,15 +80,17 @@ def tlc(out, name, module, config):
     return log
 
 
-def constants(stops, broken):
-    return f'CONSTANTS\n  Stops = "{stops}"\n  Broken = "{broken}"\n'
+def constants(stops, broken, bundle):
+    return f'CONSTANTS\n  Stops = "{stops}"\n  Broken = "{broken}"\n  WithBundle = {str(bundle).upper()}\n'
 
 
 def check_model(out, check):
     name, stops, broken, invariants, want = check
+    states_only = [i for i in invariants if i != 'BundleFilesStay']
     log = tlc(out, name, 'DeployOwnership',
-              'SPECIFICATION Spec\n' + constants(stops, broken) + 'INVARIANTS TypeOK ' + ' '.join(invariants) + '\n')
-    broke = re.search(r'Invariant (\w+) is violated', log)
+              'SPECIFICATION Spec\n' + constants(stops, broken, name.startswith('bundle-')) + 'INVARIANTS TypeOK ' + ' '.join(states_only)
+              + ('\n' if states_only == invariants else '\nPROPERTIES BundleFilesStay\n'))
+    broke = re.search(r'(?:Invariant|Action property) (\w+) is violated', log)
     passed = 'Model checking completed. No error has been found.' in log
     states = re.search(r'(\d+) distinct states found', log)
     steps = ' > '.join(re.findall(r'State \d+: <(\w+) line', log))
@@ -196,7 +207,7 @@ def exit_code_fits(row, end, r):
 
 
 def check_conformance(out, work):
-    log = tlc(out, 'conformance', 'Conformance', 'SPECIFICATION Spec\n' + constants('never', 'none'))
+    log = tlc(out, 'conformance', 'Conformance', 'SPECIFICATION Spec\n' + constants('never', 'none', False))
     rows = {}
     for line in re.findall(r'ROW\|([^"\n]+)', log):
         fields = tuple(line.split('|'))
@@ -217,6 +228,141 @@ def check_conformance(out, work):
     report(not wrong, f'conformance: {len(rows)} runs of apm-go end where the model says' if not wrong else
            f'conformance: {len(wrong)} of {len(rows)} runs of apm-go do not end where the model says; all are in {out / "conformance-differences.txt"}\n      '
            + '\n      '.join(sorted(wrong)[:6]))
+
+
+BUNDLE_FILES = {'verbatim': '.claude/agents/ag.md', 'converted': '.claude/commands/ag.md'}
+BUNDLE_KEEP = '.claude/rules/bundle-keep.md'
+SOURCES = {'verbatim': 'agents/ag.agent.md', 'converted': 'prompts/ag.prompt.md'}
+LOCK_STATES = [(lock, 'none') for lock in ('v1', 'v2', 'no path', 'no entry')] + [
+    (lock, bundled) for lock in ('no path', 'no entry') for bundled in ('b1', 'b2')]
+SERVER_FILES = {'claude': '.mcp.json', 'codex': '.codex/config.toml'}
+RULE = '---\ndescription: d\napplyTo: "**"\n---\nkeep\n'
+
+
+def bundled_package(project, kind, content):
+    write(project / 'dep/apm.yml', 'name: dep\nversion: 1.0.0\n')
+    write(project / 'dep/.apm/instructions/keep.instructions.md', RULE)
+    source = project / 'dep/.apm' / SOURCES[kind]
+    source.unlink(missing_ok=True)
+    if content != 'nothing':
+        write(source, AGENT.format(content))
+
+
+def run_or_exit(project, *args):
+    r = apm(project, *args)
+    if r.returncode:
+        sys.exit(f'check: {" ".join(args)} failed for a reference:\n' + r.stdout + r.stderr)
+
+
+def make_bundle(work, name, files):
+    source = work / 'bundles' / name
+    write(source / 'apm.yml', 'name: pub\nversion: 1.0.0\nlicense: MIT\ndependencies:\n  apm: []\n')
+    write(source / '.apm/instructions/bundle-keep.instructions.md', RULE)
+    for rel, content in files.items():
+        write(source / rel, content)
+    run_or_exit(source, 'pack')
+    return source / 'build/pub-1.0.0'
+
+
+def bundle_references(work, kind):
+    bundles = {content: make_bundle(work, f'{kind}-{content}', {} if content == 'nothing' else
+                                    {'.apm/' + SOURCES[kind].replace('.agent.md', '.md'): AGENT.format(content)}) for content in ('b1', 'b2', 'nothing')}
+    locks, contents = {}, {'user': b'the user wrote this\n'}
+    for lock, bundled in LOCK_STATES:
+        project = work / f'bundle-reference-{kind}-{lock}-{bundled}'.replace(' ', '-')
+        write(project / 'apm.yml', MANIFEST.format('claude'))
+        bundled_package(project, kind, 'nothing' if lock.startswith('no') else lock)
+        if lock != 'no entry':
+            run_or_exit(project, 'install', './dep')
+        if bundled != 'none':
+            run_or_exit(project, 'install', str(bundles[bundled]))
+        for name in (lock, bundled):
+            if name not in ('none', 'no path', 'no entry'):
+                contents[name] = read(project / BUNDLE_FILES[kind])
+        locks[lock, bundled] = {rel: read(project / rel) for rel in ('apm.lock.yaml', 'apm.yml', KEEP, BUNDLE_KEEP)}
+    contents['cut off'] = contents['v1'][:20]
+    return bundles, locks, contents
+
+
+def drive_bundle(work, refs, number, row):
+    kind, op, manifest, content, ships, disk, lock, bundled = row
+    bundles, locks, contents = refs
+    project, file = work / f'bundle-row-{number}', BUNDLE_FILES[kind]
+    bundled_package(project, kind, content)
+    for rel, data in locks[lock, bundled].items():
+        if data is not None:
+            write(project / rel, data)
+    write(project / 'apm.yml', locks['v1', 'none']['apm.yml'] if manifest == 'declared' else MANIFEST.format('claude'))
+    if disk != 'absent':
+        write(project / file, contents[disk])
+    r = apm(project, *[str(bundles[ships]) if a == 'BUNDLE' else a for a in op.split()])
+    data, lock_text = read(project / file), (read(project / 'apm.lock.yaml') or b'').decode()
+    h = recorded(lock_text.encode(), file)
+    rows = re.findall(r'^- kind: .*\n(?:  .*\n)*', lock_text, re.M)
+    of_bundle = any(f'  value: {file}\n' in w and '  active_owner: local-bundle\n' in w for w in rows)
+    owner = next((n for n, c in contents.items() if h == 'sha256:' + hashlib.sha256(c).hexdigest()), 'other hash') if h else None
+    return r, ('declared' if b'./dep' in read(project / 'apm.yml') else 'undeclared',
+               'absent' if data is None else next((n for n, c in contents.items() if c == data), 'other content'),
+               owner if h and not of_bundle else 'no path' if 'local_path: ./dep' in lock_text else 'no entry',
+               owner or 'other hash' if of_bundle else 'none')
+
+
+def bundle_exit_fits(row, end, r):
+    return r.returncode == (1 if row[1] == 'install --frozen' and end[1] != row[7] else 0)
+
+
+def server_config(target, content):
+    commands = {'user': 'mine', 'declared': 'declared', 'b1': 'b1', 'b2': 'b2'}
+    if content == 'absent':
+        return '{"mcpServers": {"own": {"command": "own"}}}' if target == 'claude' else '[mcp_servers.own]\ncommand = "own"\n'
+    if target == 'claude':
+        return '{"mcpServers": {"own": {"command": "own"}, "db": {"type": "stdio", "command": "%s", "args": []}}}' % commands[content]
+    return f'[mcp_servers.own]\ncommand = "own"\n\n[mcp_servers.db]\ncommand = "{commands[content]}"\nargs = []\n\n[mcp_servers.db.env]\n'
+
+
+def drive_server(work, bundles, number, target, row):
+    op, declared, recorded_, ships, server = row
+    project, config = work / f'server-row-{number}', SERVER_FILES[target]
+    mcp = '  mcp:\n    - {name: db, registry: false, transport: stdio, command: declared}\n' if declared == 'TRUE' else ''
+    write(project / 'apm.yml', MANIFEST.format(target) + mcp)
+    if recorded_ == 'TRUE':
+        write(project / 'apm.lock.yaml', "lockfile_version: '1'\ndependencies: []\nmcp_servers:\n- db\n"
+              f'mcp_target_servers:\n  {target}:\n  - db\n')
+    write(project / config, server_config(target, server))
+    r = apm(project, *[str(bundles[ships]) if a == 'BUNDLE' else a for a in op.split()])
+    text = (read(project / config) or b'').decode()
+    found = re.search(r'"db": \{[^}]*?"command": "(\w+)"' if target == 'claude' else r'\[mcp_servers\.db\]\ncommand = "(\w+)"', text)
+    if not re.search(r'"command": "own"' if target == 'claude' else r'command = "own"', text):
+        return r, 'the server "own" is gone'
+    return r, {'mine': 'user'}.get(found[1], found[1]) if found else 'absent'
+
+
+def check_bundle_conformance(out, work):
+    log = tlc(out, 'bundle-conformance', 'BundleConformance', 'SPECIFICATION Spec\n' + constants('never', 'none', True))
+    rows = {f[:8]: f[8:] for f in (tuple(line.split('|')) for line in re.findall(r'ROW\|([^"\n]+)', log))}
+    servers = {f[:5]: f[5] for f in (tuple(line.split('|')) for line in re.findall(r'SERVER\|([^"\n]+)', log))}
+    if len(rows) != 2352 or len(servers) != 140:
+        return report(False, f'bundle conformance: the model printed {len(rows)} runs and {len(servers)} runs with a server, '
+                             f'not 2352 and 140; read {out / "bundle-conformance.log"}')
+    refs = {kind: bundle_references(work, kind) for kind in BUNDLE_FILES}
+    server_bundles = {name: make_bundle(work, f'server-{name}', {
+        '.mcp.json': '{"mcpServers": {"db": {"type": "stdio", "command": "%s"%s}}}' % (
+            name, ', "args": ["${input:x}"]' if name == 'refused' else '')}) for name in ('b1', 'b2', 'refused')}
+    wrong = []
+    with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as pool:
+        futures = {pool.submit(drive_bundle, work, refs[row[0]], i, row): (row, end) for i, (row, end) in enumerate(rows.items())}
+        futures |= {pool.submit(drive_server, work, server_bundles, f'{target}-{i}', target, row): ((target, *row), end)
+                    for target in SERVER_FILES for i, (row, end) in enumerate(servers.items())}
+        for future in concurrent.futures.as_completed(futures):
+            row, end = futures[future]
+            r, got = future.result()
+            if got != end or not (bundle_exit_fits(row, end, r) if len(row) == 8 else r.returncode == 0):
+                wrong.append(f'{" | ".join(row)} (rc {r.returncode}): model {end}, apm-go {got}')
+    (out / 'bundle-conformance-differences.txt').write_text('\n'.join(sorted(wrong)), encoding='utf-8')
+    total = len(rows) + 2 * len(servers)
+    report(not wrong, f'bundle conformance: {total} runs of apm-go end where the model says' if not wrong else
+           f'bundle conformance: {len(wrong)} of {total} runs of apm-go do not end where the model says; all are in '
+           f'{out / "bundle-conformance-differences.txt"}\n      ' + '\n      '.join(sorted(wrong)[:6]))
 
 
 def ordered_writes(project, items, args):
@@ -285,6 +431,7 @@ with concurrent.futures.ThreadPoolExecutor(3) as pool:
     for ok, text in pool.map(lambda c: check_model(out, c), CHECKS):
         report(ok, text)
 check_conformance(out, work)
+check_bundle_conformance(out, work)
 check_order(work)
 print(f'output: {out}')
 if failures:
