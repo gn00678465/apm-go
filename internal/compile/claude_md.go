@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -51,29 +52,106 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 }
 
 var (
-	codeSpan       = regexp.MustCompile("`[^`]*`")
 	agentsMDImport = regexp.MustCompile(`@(?:\./)?AGENTS\.md`)
+	backticks      = regexp.MustCompile("`+")
+	fenceRe        = regexp.MustCompile("^(`{3,}|~{3,})(.*)$")
+	listItemRe     = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+`)
 )
 
 func importsAgentsMD(text string) bool {
-	fenced := false
-	for line := range strings.Lines(text) {
-		if start := strings.TrimLeftFunc(line, unicode.IsSpace); strings.HasPrefix(start, "```") || strings.HasPrefix(start, "~~~") {
-			fenced = !fenced
+	return slices.ContainsFunc(markdownProse(text), func(prose string) bool { return proseImportsAgentsMD(withoutCodeSpans(prose)) })
+}
+
+func markdownProse(text string) []string {
+	var blocks []string
+	var paragraph strings.Builder
+	flush := func() {
+		blocks = append(blocks, paragraph.String())
+		paragraph.Reset()
+	}
+	fence, base, afterBlank := "", 0, true
+	for line := range strings.Lines(strings.TrimPrefix(text, "\uFEFF")) {
+		line = strings.TrimRight(line, "\r\n")
+		body := strings.TrimLeft(line, " \t")
+		indent := columns(line[:len(line)-len(body)])
+		if strings.TrimSpace(body) == "" {
+			flush()
+			afterBlank = true
 			continue
 		}
-		if fenced {
-			continue
+		if fence == "" && afterBlank && indent < base {
+			base = 0
 		}
-		line = codeSpan.ReplaceAllString(line, "")
-		for _, at := range agentsMDImport.FindAllStringIndex(line, -1) {
-			before, _ := utf8.DecodeLastRuneInString(line[:at[0]])
-			after, size := utf8.DecodeRuneInString(line[at[1]:])
-			next, _ := utf8.DecodeRuneInString(line[at[1]+size:])
-			if !isWordRune(before) && !strings.ContainsRune("`@/.-", before) &&
-				!isWordRune(after) && after != '-' && !(after == '.' && isWordRune(next)) {
-				return true
+		if item := listItemRe.FindString(body); item != "" && fence == "" && (indent < base+4 || !afterBlank) {
+			flush()
+			base = indent + columns(item)
+			indent, body, afterBlank = base, body[len(item):], false
+		}
+		mark := fenceRe.FindStringSubmatch(body)
+		if indent >= base+4 {
+			mark = nil
+		}
+		switch {
+		case fence != "":
+			if mark != nil && mark[1][0] == fence[0] && len(mark[1]) >= len(fence) && strings.TrimSpace(mark[2]) == "" {
+				fence = ""
 			}
+			continue
+		case mark != nil && !(mark[1][0] == '`' && strings.Contains(mark[2], "`")):
+			fence = mark[1]
+			flush()
+			afterBlank = true
+			continue
+		case indent >= base+4 && afterBlank:
+			continue
+		}
+		paragraph.WriteString(body + "\n")
+		afterBlank = false
+	}
+	flush()
+	return blocks
+}
+
+func columns(s string) int {
+	n := 0
+	for _, r := range s {
+		if r == '\t' {
+			n += 4 - n%4
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func withoutCodeSpans(text string) string {
+	var out strings.Builder
+	for {
+		open := backticks.FindStringIndex(text)
+		if open == nil {
+			return out.String() + text
+		}
+		out.WriteString(text[:open[0]])
+		run := text[open[0]:open[1]]
+		text = text[open[1]:]
+		runs := backticks.FindAllStringIndex(text, -1)
+		closing := slices.IndexFunc(runs, func(at []int) bool { return at[1]-at[0] == len(run) })
+		if closing < 0 {
+			out.WriteString(run)
+			continue
+		}
+		text = text[runs[closing][1]:]
+	}
+}
+
+func proseImportsAgentsMD(text string) bool {
+	for _, at := range agentsMDImport.FindAllStringIndex(text, -1) {
+		before, _ := utf8.DecodeLastRuneInString(text[:at[0]])
+		after, size := utf8.DecodeRuneInString(text[at[1]:])
+		next, _ := utf8.DecodeRuneInString(text[at[1]+size:])
+		if !isWordRune(before) && !strings.ContainsRune("`@/.-", before) &&
+			!isWordRune(after) && !strings.ContainsRune(`-/\`, after) && !(after == '.' && isWordRune(next)) {
+			return true
 		}
 	}
 	return false
