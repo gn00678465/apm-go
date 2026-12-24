@@ -98,6 +98,7 @@ func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath stri
 // (install/phases/resolve.py:580). Only the apm.yml reference carries the
 // source path: a lock entry sent to the loader would be cloned as git.
 func copyMissingLocalPackages(deps *installDeps, m *manifest.Manifest) error {
+	newLocalCopies := absentLocalCopies(m)
 	for _, dep := range allDirectDeps(m) {
 		if dep.LocalSourcePath == "" {
 			continue
@@ -106,6 +107,7 @@ func copyMissingLocalPackages(deps *installDeps, m *manifest.Manifest) error {
 			continue
 		}
 		if _, err := deps.loader.LoadPackage(dep, ""); err != nil {
+			removeNewLocalCopies(newLocalCopies)
 			return fmt.Errorf("frozen install: copy local package %s: %w", dep.LocalDeclaredPath, err)
 		}
 	}
@@ -138,6 +140,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	managed := lockManaged(lock, ".")
 	managed.NoAdopt = true
 	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed)
+	if err == nil {
+		err = trial.Unfinished
+	}
 	if err == nil && trial.MCPFailure != nil {
 		// The deploy in place would write no MCP config either.
 		err = fmt.Errorf("frozen install: %w", trial.MCPFailure)
@@ -158,6 +163,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	}
 
 	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
+	if err == nil {
+		err = deployed.Unfinished
+	}
 	if err != nil {
 		return fmt.Errorf("frozen install: deploy: %w", err)
 	}

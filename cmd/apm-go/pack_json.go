@@ -134,16 +134,16 @@ type jsonFailure struct {
 	Errors []packJSONError `json:"errors"`
 }
 
-func emitJSONFailure(w io.Writer, cmd *cobra.Command, err error) error {
+func emitJSONFailure(w io.Writer, cmd *cobra.Command, reason string) error {
 	if cmd.Name() != "pack" {
-		return writePackJSON(w, jsonFailure{Errors: []packJSONError{{Code: "command_failed", Message: err.Error()}}}, true)
+		return writePackJSON(w, jsonFailure{Errors: []packJSONError{{Code: "command_failed", Message: reason}}}, true)
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	checkClean, _ := cmd.Flags().GetBool("check-clean")
 	return emitPackJSONFailure(w, packJSONFailureEnvelope{
 		DryRun:             dryRun || checkClean,
 		Warnings:           []string{},
-		Errors:             []packJSONError{{Code: "build_error", Message: err.Error()}},
+		Errors:             []packJSONError{{Code: "build_error", Message: reason}},
 		MetadataEnrichment: metadataEnrichmentJSON(build.MetadataEnrichment{}),
 		Marketplace:        packJSONMarketplace{Outputs: []packJSONMarketplaceOutput{}},
 	})

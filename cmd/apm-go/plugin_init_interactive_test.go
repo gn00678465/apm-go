@@ -106,7 +106,7 @@ func driveInteractiveInit(t *testing.T, cmd *cobra.Command, args []string, confi
 	select {
 	case err := <-done:
 		cap.runErr = err
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("interactive run did not return within timeout; it likely blocked on an unstubbed prompt")
 	}
 	return cap

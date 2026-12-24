@@ -14,9 +14,6 @@ import (
 const (
 	rewriteInspectHint  = `inspect matching rules with 'git config --show-origin --get-regexp ^url\..*\.insteadOf$'`
 	rewriteProbeFailure = "Unable to verify Git URL rewrite safety (Git config probe failed); check Git configuration and retry; " + rewriteInspectHint
-	// The first 60 characters of rewriteProbeFailure: what the Oracle's
-	// str(exc)[:60] leaves in a `check` or `outdated` row.
-	rewriteProbeFailureCut60 = "Unable to verify Git URL rewrite safety (Git config probe fa"
 )
 
 func gitConfigWithRule(replacement, prefix string) gitops.ConfigProbeFunc {
@@ -126,9 +123,7 @@ const remotePackageApmYML = "name: demo\nversion: 1.0.0\nmarketplace:\n" +
 	"  packages:\n" +
 	"    - name: tool\n      source: owner/repo\n"
 
-// Oracle v0.33.0 commands/marketplace/check.py:244-252: any exception is the
-// row's error, cut to 60 characters.
-func TestMarketplaceCheck_RewriteCheckFailure_RowCutTo60(t *testing.T) {
+func TestMarketplaceCheck_RewriteCheckFailure_WholeReason(t *testing.T) {
 	chdirTemp(t)
 	record := recordGit(t)
 	t.Cleanup(gitops.SetConfigProbeForTest(gitops.FailingGitConfigProbe))
@@ -136,26 +131,18 @@ func TestMarketplaceCheck_RewriteCheckFailure_RowCutTo60(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := runMarketplaceCmd(t, "check")
+	out, err := runMarketplaceRoot(t, "check")
 
 	if got := exitCodeOf(err); got != 1 {
 		t.Fatalf("exit = %d, want 1 (output: %s)", got, out)
 	}
-	if len(rewriteProbeFailureCut60) != 60 || !strings.HasPrefix(rewriteProbeFailure, rewriteProbeFailureCut60) {
-		t.Fatal("fixture is not the first 60 characters of the message")
-	}
-	if !strings.Contains(out, rewriteProbeFailureCut60) || strings.Contains(out, rewriteProbeFailureCut60+"i") {
-		t.Errorf("output = %q, want the detail cut to exactly 60 characters", out)
-	}
-	if !strings.Contains(out, "1 entries have issues") {
-		t.Errorf("output = %q, want the failure summary", out)
+	if !strings.HasSuffix(out, "\n x tool: "+rewriteProbeFailure+"\n x 1 entries have issues\n") {
+		t.Errorf("output = %q, want the whole reason on its own line, then the summary", out)
 	}
 	assertGitNotRun(t, record)
 }
 
-// Oracle v0.33.0 commands/marketplace/outdated.py:73-84: the same cut, in the
-// note of a [x] row.
-func TestMarketplaceOutdated_RewriteCheckFailure_NoteCutTo60(t *testing.T) {
+func TestMarketplaceOutdated_RewriteCheckFailure_WholeReason(t *testing.T) {
 	chdirTemp(t)
 	record := recordGit(t)
 	t.Cleanup(gitops.SetConfigProbeForTest(gitops.FailingGitConfigProbe))
@@ -163,10 +150,10 @@ func TestMarketplaceOutdated_RewriteCheckFailure_NoteCutTo60(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, _ := runMarketplaceCmd(t, "outdated")
+	out, err := runMarketplaceRoot(t, "outdated")
 
-	if !strings.Contains(out, rewriteProbeFailureCut60) || strings.Contains(out, rewriteProbeFailureCut60+"i") {
-		t.Errorf("output = %q, want the note cut to exactly 60 characters", out)
+	if exitCodeOf(err) != 1 || !strings.HasSuffix(out, "\n x tool: "+rewriteProbeFailure+"\n x 1 package(s) could not be checked\n") {
+		t.Errorf("exit %d, output = %q, want the whole reason on its own line, then the summary", exitCodeOf(err), out)
 	}
 	assertGitNotRun(t, record)
 }

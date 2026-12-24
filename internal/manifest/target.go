@@ -99,7 +99,7 @@ func ValidateTarget(token string) (string, error) {
 	if isVendorTarget(token) {
 		return token, nil
 	}
-	return "", fmt.Errorf("unknown target %q", token)
+	return "", fmt.Errorf("unknown target %q", SafeSource(token))
 }
 
 func HasAdapter(token string) bool {

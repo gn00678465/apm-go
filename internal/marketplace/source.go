@@ -46,18 +46,6 @@ const defaultManifestPath = "marketplace.json"
 //     shorthand (a HOST segment is only recognized when it has FQDN shape)
 //     -> canonicalized to an https:// URL so a later Kind() re-derivation
 //     (e.g. after a registry round-trip) agrees with the Kind chosen here.
-//
-// --host interacts with the resolved SOURCE per mkt-011 (revised):
-//   - Conflicting with an embedded host -- a full URL's (rule 4) or a
-//     shorthand's (rule 5) -- is a hard error.
-//   - Matching a full URL's host, targeting a local path (rule 1), or
-//     mismatching an SCP remote's host (rule 3) is downgraded to a warning
-//     printed to os.Stderr; the override itself is never applied in any of
-//     these cases.
-//   - Matching a shorthand's embedded host (rule 5) is a silent no-op (no
-//     warning).
-//   - A shorthand with no embedded host (bare OWNER/REPO) is the only case
-//     where --host actually applies.
 func ParseMarketplaceSource(raw, host string) (*MarketplaceSource, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -81,6 +69,9 @@ func ParseMarketplaceSource(raw, host string) (*MarketplaceSource, error) {
 	}
 	if strings.HasPrefix(strings.ToLower(raw), "https://") {
 		return parseHTTPSSource(raw, host)
+	}
+	if strings.Contains(raw, "://") {
+		return nil, invalidSourceShapeError(raw)
 	}
 	return parseShorthandSource(raw, host)
 }
@@ -132,8 +123,9 @@ func rejectControlCharacters(raw string) error {
 // os.Stat existence/file-vs-directory check above still runs against the
 // bare resolved path, never the URI.
 func parseLocalSource(raw, host string) (*MarketplaceSource, error) {
+	ignored := ""
 	if host != "" {
-		warnHostIgnored(host, "the marketplace source is a local path; --host has no effect")
+		ignored = "the marketplace source is a local path; --host has no effect"
 	}
 	resolved, err := resolveLocalPath(raw)
 	if err != nil {
@@ -144,8 +136,9 @@ func parseLocalSource(raw, host string) (*MarketplaceSource, error) {
 		path = ""
 	}
 	return &MarketplaceSource{
-		URL:  "file://" + resolved,
-		Path: path,
+		URL:         "file://" + resolved,
+		Path:        path,
+		HostIgnored: ignored,
 	}, nil
 }
 
@@ -200,7 +193,7 @@ func parseSCPSource(raw, sshHost, hostOverride string) (*MarketplaceSource, erro
 		src.Repo = repo
 	}
 	if hostOverride != "" && !strings.EqualFold(hostOverride, sshHost) {
-		warnHostIgnored(hostOverride, fmt.Sprintf("does not match the SSH remote host %q", sshHost))
+		src.HostIgnored = fmt.Sprintf("does not match the SSH remote host %q", sshHost)
 	}
 	return src, nil
 }
@@ -252,10 +245,10 @@ func splitOwnerRepoFromSCPPath(raw string) (owner, repo string, ok bool) {
 // single segment (e.g. a self-hosted "https://gitea.example.com/repo").
 func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil && !strings.Contains(raw, "@") {
 		return nil, fmt.Errorf("parsing marketplace source URL: %w", err)
 	}
-	if u.User != nil {
+	if err != nil || u.User != nil {
 		// credsec: never echo raw here, it may carry the credential this
 		// check just found.
 		return nil, fmt.Errorf("marketplace source URL must not contain embedded credentials")
@@ -273,12 +266,14 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 	}
 
 	if urlNamesRemoteManifest(raw) {
-		if err := reconcileFullURLHost(hostOverride, urlHost); err != nil {
+		ignored, err := reconcileFullURLHost(hostOverride, urlHost)
+		if err != nil {
 			return nil, err
 		}
 		return &MarketplaceSource{
-			URL:  raw,
-			Host: urlHost,
+			URL:         raw,
+			Host:        urlHost,
+			HostIgnored: ignored,
 		}, nil
 	}
 
@@ -289,7 +284,8 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 		return nil, fmt.Errorf("marketplace source URL %q is invalid: Expected 'OWNER/REPO' in the URL path", raw)
 	}
 
-	if err := reconcileFullURLHost(hostOverride, urlHost); err != nil {
+	ignored, err := reconcileFullURLHost(hostOverride, urlHost)
+	if err != nil {
 		return nil, err
 	}
 	owner, repo := splitOwnerRepoFromURLPath(u.Path)
@@ -300,22 +296,19 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 		Host:  urlHost,
 		Owner: owner,
 		Repo:  repo,
+
+		HostIgnored: ignored,
 	}, nil
 }
 
-// reconcileFullURLHost applies mkt-011 to a source whose host is fully
-// determined by an embedded https:// URL (rule 4, including the direct
-// marketplace.json case): --host can never actually change anything here,
-// so it either agrees (warned and ignored) or conflicts (hard error).
-func reconcileFullURLHost(hostOverride, urlHost string) error {
+func reconcileFullURLHost(hostOverride, urlHost string) (ignored string, err error) {
 	if hostOverride == "" {
-		return nil
+		return "", nil
 	}
 	if !strings.EqualFold(hostOverride, urlHost) {
-		return fmt.Errorf("--host %q conflicts with the marketplace source URL's host %q", hostOverride, urlHost)
+		return "", fmt.Errorf("--host %q conflicts with the marketplace source URL's host %q", hostOverride, urlHost)
 	}
-	warnHostIgnored(hostOverride, "the marketplace source is a full URL; --host has no effect")
-	return nil
+	return "the marketplace source is a full URL; --host has no effect", nil
 }
 
 // splitOwnerRepoFromURLPath extracts owner/repo from an https URL's path
@@ -356,7 +349,7 @@ func parseShorthandSource(raw, hostOverride string) (*MarketplaceSource, error) 
 		decoded = raw
 	}
 	segments := nonEmptySegments(decoded)
-	if len(segments) < 2 {
+	if len(segments) < 2 || strings.Contains(decoded, "@") {
 		return nil, invalidSourceShapeError(raw)
 	}
 
@@ -408,12 +401,6 @@ func parseShorthandSource(raw, hostOverride string) (*MarketplaceSource, error) 
 
 func invalidSourceShapeError(raw string) error {
 	return fmt.Errorf("marketplace source %q is not a recognized SOURCE shape (expected a local path, https:// URL, SCP-style SSH remote, OWNER/REPO, or HOST/OWNER/REPO)", raw)
-}
-
-// warnHostIgnored writes a non-fatal mkt-011 diagnostic to os.Stderr: a
-// --host value was given but ultimately had no effect.
-func warnHostIgnored(hostOverride, reason string) {
-	fmt.Fprintf(os.Stderr, "[warn] --host %q ignored: %s\n", hostOverride, reason)
 }
 
 // fqdnShapeRe matches a bare hostname shape, mirroring Python's

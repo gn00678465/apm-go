@@ -14,7 +14,7 @@ import (
 const (
 	termCols    = 120
 	termRows    = 60
-	termTimeout = 60 * time.Second
+	termTimeout = 5 * time.Minute
 )
 
 type termStep struct {

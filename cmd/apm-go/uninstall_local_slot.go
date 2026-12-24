@@ -78,6 +78,7 @@ type localRefreshes struct {
 	cleanup   []string
 	activated []string
 	backups   map[string]string
+	parents   []string
 }
 
 // stageLocalRefreshes copies the one declaration that stays in each shared
@@ -88,6 +89,7 @@ type localRefreshes struct {
 func stageLocalRefreshes(plan *uninstallPlan) (*localRefreshes, error) {
 	r := &localRefreshes{staged: map[string]string{}, backups: map[string]string{}}
 	for _, dir := range sortedStringSet(stringKeys(plan.refresh)) {
+		r.parents = append(r.parents, absentParents(filepath.Join("apm_modules", filepath.FromSlash(dir)))...)
 		survivors := plan.refresh[dir]
 		label := plan.refreshLabel(dir)
 		if len(survivors) > 1 {
@@ -124,7 +126,7 @@ func stageLocalCopy(d *manifest.DependencyReference, cleanup *[]string) (string,
 	if err := os.MkdirAll("apm_modules", 0o755); err != nil {
 		return "", err
 	}
-	root, err := os.MkdirTemp("apm_modules", ".apm-uninstall-refresh-")
+	root, err := newScratch(uninstallRefreshPrefix)
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +224,6 @@ func (r *localRefreshes) rollback() {
 	r.discard()
 }
 
-// commit drops the backups once the uninstall has written apm.yml.
 func (r *localRefreshes) commit() {
 	if r == nil {
 		return
@@ -234,15 +235,15 @@ func (r *localRefreshes) commit() {
 	r.discard()
 }
 
-// discard removes the staging directories.
 func (r *localRefreshes) discard() {
 	if r == nil {
 		return
 	}
 	for _, root := range r.cleanup {
-		_ = os.RemoveAll(root)
+		_ = dropScratch(root)
 	}
 	r.cleanup = nil
+	removeEmpty(r.parents)
 }
 
 // refreshedKeys returns the lock keys of the declarations whose directory the

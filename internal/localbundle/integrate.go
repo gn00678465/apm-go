@@ -27,6 +27,7 @@ type IntegrateResult struct {
 	StagedHashes map[string]string
 	Diags        []string
 	Kept         []string
+	Unfinished   error
 }
 
 type Options struct {
@@ -74,7 +75,8 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 		}
 		for _, rel := range relKeys {
 			if err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result); err != nil {
-				return result.sorted(), err
+				result.Unfinished = err
+				return result.sorted(), nil
 			}
 		}
 	}
@@ -97,7 +99,8 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 			}
 			mcpBytes, err := projectRW.ReadFile(added.File)
 			if err != nil {
-				return result.sorted(), fmt.Errorf("hash mcp file %s: %w", added.File, err)
+				result.Unfinished = fmt.Errorf("hash mcp file %s: %w", added.File, err)
+				return result.sorted(), nil
 			}
 			result.Hashes[added.File] = lockfile.HashBytes(lockfile.CanonicalDeployedBytes(mcpBytes))
 		}

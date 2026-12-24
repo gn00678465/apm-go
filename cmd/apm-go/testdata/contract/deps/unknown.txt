@@ -6,7 +6,7 @@ basis: 決定 4A（2026-12-23）：用法錯誤結束碼 2、stdout 沒有內容
 Usage: apm-go deps [flags]
 Try 'apm-go deps --help' for help.
 
-Error: No such command 'nope'.
+Error: unknown command "nope" for "apm-go deps"
 -- tree --
 home/
 tmp/

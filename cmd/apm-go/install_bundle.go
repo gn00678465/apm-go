@@ -49,22 +49,11 @@ func declaredTargets() ([]string, error) {
 }
 
 func readBundleLock() (*lockfile.Lockfile, *yamllib.Node, error) {
-	data, err := os.ReadFile("apm.lock.yaml")
-	if errors.Is(err, os.ErrNotExist) {
-		return &lockfile.Lockfile{Version: "1"}, nil, nil
+	lf, node, err := readUninstallLockfile()
+	if lf == nil && err == nil {
+		lf = &lockfile.Lockfile{Version: "1"}
 	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("read apm.lock.yaml: %w", err)
-	}
-	node, err := yamlcore.SafeLoad(data)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse apm.lock.yaml: %w", err)
-	}
-	lf, err := lockfile.ParseLockfile(node)
-	if err != nil {
-		return nil, nil, fmt.Errorf("validate apm.lock.yaml: %w", err)
-	}
-	return lf, node, nil
+	return lf, node, err
 }
 
 func bundleOptions(lf *lockfile.Lockfile, force bool) localbundle.Options {
@@ -227,23 +216,6 @@ func mergedHashes(old, added map[string]string) map[string]string {
 	}
 	maps.Copy(merged, added)
 	return merged
-}
-
-func recordUnfinishedBundle(result *localbundle.IntegrateResult, lock *lockfile.Lockfile, lockNode *yamllib.Node, cause error) error {
-	failed := fmt.Errorf("deploy local bundle: %w", cause)
-	if result == nil {
-		return failed
-	}
-	n := len(result.Files) + len(result.Staged)
-	if n == 0 {
-		return failed
-	}
-	if err := persistLocalBundleDeployment(result, lock, lockNode); err != nil {
-		return errors.Join(failed, err)
-	}
-	ux.Warn(os.Stderr, "the bundle is installed in part: %d %s recorded in apm.lock.yaml; fix the error below and run the same command again",
-		n, pluralWord(n, "file", "files"))
-	return failed
 }
 
 func skippedSuffix(kept []string) string {

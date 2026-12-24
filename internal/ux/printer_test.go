@@ -74,7 +74,6 @@ func TestPrintLine_CenteredTUISymbols(t *testing.T) {
 		{name: "Warn", fn: func(buf *bytes.Buffer) { Warn(buf, "msg") }, want: " ! msg"},
 		{name: "Error", fn: func(buf *bytes.Buffer) { Error(buf, "msg") }, want: " x msg"},
 		{name: "Sparkle", fn: func(buf *bytes.Buffer) { Sparkle(buf, "msg") }, want: " + msg"},
-		{name: "Gear", fn: func(buf *bytes.Buffer) { Gear(buf, "msg") }, want: " + msg"},
 		{name: "Check", fn: func(buf *bytes.Buffer) { Check(buf, "msg") }, want: " + msg"},
 	}
 

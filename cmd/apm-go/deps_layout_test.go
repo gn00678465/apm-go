@@ -5,24 +5,19 @@ import (
 	"testing"
 )
 
-// The Oracle places some packages where apm-go's install never puts them: an
-// alias at apm_modules/<alias>, a local package another local package
-// declares at _local/<12 hex of sha256(anchored_local_path)>/<name> (the
-// slots below are those of /src/a/b and /src/c/b), and a virtual file package
-// at <owner>/<repo>-<file name>. The expected output is Oracle 0.33.0's stdout
-// for the same files.
 const depsLock = "lockfile_version: '1'\ndependencies:\n"
 
 var depsLayoutCases = []struct {
-	name   string
-	global bool
-	files  []string
+	name    string
+	global  bool
+	files   []string
+	ownTree string
 }{
 	{name: "alias-yml", files: []string{
 		"apm.yml", "name: proj\nversion: 1.0.0\ndependencies:\n  apm:\n    - git: acme/pkg\n      alias: custom\n",
 		"apm_modules/custom/apm.yml", "name: pkg\nversion: 1.0.0\n",
 		"apm_modules/custom/SKILL.md", "x\n",
-	}},
+	}, ownTree: "proj (local)\n└── pkg@1.0.0\n    └── 1 skills\n"},
 	{name: "alias-lock-global", global: true, files: []string{
 		"apm.yml", "name: global\nversion: 1.0.0\n",
 		"apm.lock.yaml", depsLock + "- repo_url: acme/pkg\n  alias: custom\n  host: gitlab.com\n  resolved_commit: abc1234def5678abc1234def5678abc1234def56\n",
@@ -81,12 +76,15 @@ func TestDeps_OracleLayout(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v: %v", args, err)
 				}
-				want := depsGolden(t, tc.name+"-"+sub+".stdout")
+				want := tc.ownTree
+				if sub == "list" || want == "" {
+					want = depsGolden(t, tc.name+"-"+sub+".stdout")
+				}
 				if sub == "list" {
 					out, want = normalizeDepsList(out), normalizeDepsList(want)
 				}
 				if out != want {
-					t.Errorf("%v stdout:\n%s\nwant (Oracle 0.33.0):\n%s", args, out, want)
+					t.Errorf("%v stdout:\n%s\nwant:\n%s", args, out, want)
 				}
 			})
 		}

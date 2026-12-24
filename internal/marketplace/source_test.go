@@ -1,32 +1,12 @@
 package marketplace
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
-
-// captureStderr redirects os.Stderr for the duration of fn and returns
-// everything written to it, mirroring the os.Pipe technique already used in
-// cmd/apm-go/mcpinstall_test.go (there for os.Stdout).
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe() failed: %v", err)
-	}
-	orig := os.Stderr
-	os.Stderr = w
-	fn()
-	os.Stderr = orig
-	w.Close()
-	var buf bytes.Buffer
-	buf.ReadFrom(r)
-	return buf.String()
-}
 
 // TestParseMarketplaceSource_LocalPaths covers mkt-010 rule 1: every local
 // path shape the checklist enumerates must resolve to KindLocal with a
@@ -628,13 +608,9 @@ func TestParseMarketplaceSource_HostIgnoredWarnsAndSucceeds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Arrange
 			raw, host := tt.raw, tt.host
-			var src *MarketplaceSource
-			var err error
 
 			// Act
-			stderr := captureStderr(t, func() {
-				src, err = ParseMarketplaceSource(raw, host)
-			})
+			src, err := ParseMarketplaceSource(raw, host)
 
 			// Assert
 			if err != nil {
@@ -646,9 +622,8 @@ func TestParseMarketplaceSource_HostIgnoredWarnsAndSucceeds(t *testing.T) {
 			if src.Kind() != tt.wantKind {
 				t.Errorf("Kind() = %q, want %q", src.Kind(), tt.wantKind)
 			}
-			gotWarned := strings.Contains(stderr, "--host")
-			if gotWarned != tt.wantWarned {
-				t.Errorf("stderr warning presence = %v (output: %q), want %v", gotWarned, stderr, tt.wantWarned)
+			if gotWarned := src.HostIgnored != ""; gotWarned != tt.wantWarned {
+				t.Errorf("HostIgnored = %q, want a reason: %v", src.HostIgnored, tt.wantWarned)
 			}
 		})
 	}
@@ -661,13 +636,9 @@ func TestParseMarketplaceSource_HostIgnoredWarnsAndSucceeds(t *testing.T) {
 func TestParseMarketplaceSource_ShorthandHostMatchesEmbeddedSilently(t *testing.T) {
 	// Arrange
 	raw, host := "gitlab.example.com/owner/repo", "gitlab.example.com"
-	var src *MarketplaceSource
-	var err error
 
 	// Act
-	stderr := captureStderr(t, func() {
-		src, err = ParseMarketplaceSource(raw, host)
-	})
+	src, err := ParseMarketplaceSource(raw, host)
 
 	// Assert
 	if err != nil {
@@ -676,8 +647,8 @@ func TestParseMarketplaceSource_ShorthandHostMatchesEmbeddedSilently(t *testing.
 	if src.Host != host {
 		t.Errorf("Host = %q, want %q", src.Host, host)
 	}
-	if strings.Contains(stderr, "--host") {
-		t.Errorf("stderr = %q, want no --host warning when --host matches the shorthand's embedded host", stderr)
+	if src.HostIgnored != "" {
+		t.Errorf("HostIgnored = %q, want none when --host matches the shorthand's embedded host", src.HostIgnored)
 	}
 }
 
@@ -889,5 +860,14 @@ func TestParseMarketplaceSource_SCPStyleSSH_RejectsTraversalSegments(t *testing.
 				t.Errorf("src = %#v, want nil on error", src)
 			}
 		})
+	}
+}
+
+func TestParseMarketplaceSource_OtherSchemeRefused(t *testing.T) {
+	for _, raw := range []string{"ssh://git@github.com/owner/repo", "ssh://host/owner/repo", "git://host/owner/repo", "ftp://host/owner/repo", "bob:pw@host.example/owner/repo", "bob:pw@host.example:owner/repo", "owner/repo@v1"} {
+		src, err := ParseMarketplaceSource(raw, "")
+		if err == nil || !strings.Contains(err.Error(), "is not a recognized SOURCE shape") {
+			t.Errorf("ParseMarketplaceSource(%q) = %+v, %v; want the error for the shape", raw, src, err)
+		}
 	}
 }

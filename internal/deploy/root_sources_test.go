@@ -226,7 +226,7 @@ func TestRun_CopilotHooksOfOneNameDoNotConflict(t *testing.T) {
 			if got, want := deployedFiles(t, dir, ".github/hooks"), []string{"a-h.json", "z-h.json"}; !slices.Equal(got, want) {
 				t.Errorf("%v: .github/hooks = %v, want %v", tt.targets, got, want)
 			}
-			if got := readDeployed(t, dir, ".github/hooks/z-h.json"); got != `{"hooks":{"z":[]}}` {
+			if got := readDeployed(t, dir, ".github/hooks/z-h.json"); got != "{\n  \"hooks\": {\n    \"z\": []\n  },\n  \"version\": 1\n}\n" {
 				t.Errorf("%v: z-h.json = %q", tt.targets, got)
 			}
 		}
@@ -253,7 +253,7 @@ func TestRun_CopilotHooksOfOnePackageName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readDeployed(t, dir, ".github/hooks/tools-h.json"); got != `{"hooks":{"o1":[]}}` {
+	if got := readDeployed(t, dir, ".github/hooks/tools-h.json"); got != "{\n  \"hooks\": {\n    \"o1\": []\n  },\n  \"version\": 1\n}\n" {
 		t.Errorf("tools-h.json = %q, want o1's", got)
 	}
 	if _, ok := result.PerDep["o2/tools"]; ok {

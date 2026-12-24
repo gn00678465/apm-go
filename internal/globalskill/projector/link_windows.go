@@ -68,6 +68,17 @@ func openReparsePoint(path string, access uint32) (windows.Handle, error) {
 		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 }
 
+func RecreateLink(from, link, target string) error {
+	mode, err := linkMode(from)
+	if err != nil {
+		return err
+	}
+	if mode == ModeJunction {
+		return createJunction(target, link)
+	}
+	return os.Symlink(target, link)
+}
+
 func linkMode(path string) (Mode, error) {
 	h, err := openReparsePoint(path, 0)
 	if err != nil {

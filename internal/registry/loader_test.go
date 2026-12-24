@@ -6,11 +6,13 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -189,5 +191,34 @@ func TestLoader_RefusesVirtualPathEscapingModulesDir(t *testing.T) {
 	}
 	if _, statErr := os.Stat(sibling); statErr != nil {
 		t.Errorf("sibling package under ModulesDir must survive: %v", statErr)
+	}
+}
+
+func TestLoader_ReplaceSetsTheOldPackageAsideBeforeExtracting(t *testing.T) {
+	fx := buildFixture(t)
+	srv := fixtureServer(t, fx, sha256Envelope(fx))
+	for _, refuse := range []error{nil, errors.New("in use")} {
+		l := newLoader(t, srv.URL)
+		dir := filepath.Join(l.ModulesDir, "acme", "sample")
+		old := filepath.Join(dir, "old.txt")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var asked []string
+		l.Replace = func(d string) error {
+			if _, err := os.Stat(old); err != nil {
+				t.Errorf("the old package is gone before it is set aside: %v", err)
+			}
+			asked = append(asked, d)
+			return refuse
+		}
+		_, err := l.LoadPackage(regRef(), "1.0.0")
+		_, statErr := os.Stat(old)
+		if !errors.Is(err, refuse) || (statErr == nil) != (refuse != nil) || !slices.Equal(asked, []string{dir}) {
+			t.Errorf("setting aside gives %v: LoadPackage returned %v, asked for %q, old package there: %v", refuse, err, asked, statErr == nil)
+		}
 	}
 }

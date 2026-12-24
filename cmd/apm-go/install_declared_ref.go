@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	yamllib "go.yaml.in/yaml/v4"
@@ -113,7 +114,7 @@ func setObjectEntryRef(entry *yamllib.Node, ref string) {
 	case ref == "":
 		src.Value = withDepStringRef(src.Value, "")
 		if useRefKey && refIdx >= 0 {
-			entry.Content = append(entry.Content[:refIdx], entry.Content[refIdx+2:]...)
+			dropField(entry, refIdx)
 		}
 	case refKey:
 		setScalarValue(entry.Content[refIdx+1], ref)
@@ -129,6 +130,18 @@ func setObjectEntryRef(entry *yamllib.Node, ref string) {
 		rest := append([]*yamllib.Node{}, entry.Content[srcIdx+2:]...)
 		entry.Content = append(append(entry.Content[:srcIdx+2], pair...), rest...)
 	}
+}
+
+func dropField(entry *yamllib.Node, at int) {
+	comment := strings.TrimSpace(entry.Content[at].HeadComment + "\n" + entry.Content[at].FootComment)
+	entry.Content = slices.Delete(entry.Content, at, at+2)
+	if at < len(entry.Content) {
+		next := entry.Content[at]
+		next.HeadComment = strings.TrimSpace(comment + "\n" + next.HeadComment)
+		return
+	}
+	last := entry.Content[at-2]
+	last.FootComment = strings.TrimSpace(last.FootComment + "\n" + comment)
 }
 
 // setScalarValue makes n a plain string scalar holding value. manifest.ParseDepDict

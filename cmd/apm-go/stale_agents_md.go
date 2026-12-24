@@ -8,7 +8,7 @@ import (
 )
 
 func warnStaleAgentsMD() bool {
-	m, err := loadCompileManifest(".")
+	m, _, err := loadCompileManifest(".")
 	if err != nil || !compile.AgentsMDOutOfDate(".", m) {
 		return false
 	}

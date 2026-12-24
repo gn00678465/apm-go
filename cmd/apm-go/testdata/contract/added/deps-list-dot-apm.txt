@@ -1,10 +1,10 @@
-basis: 決定 8(a)、P05 和 P06 第 8 節：宣告過、apm.yml 有效的套件都列出（列的先後照檔案系統，兩個平台都是名稱順序；待主人驗證）
-known: P05
-issue: 223
+basis: 決定 8(a)、P05 和 P06 第 8 節：宣告過、apm.yml 有效的套件都列出
+any-order: acme/.apm, acme/foo
+any-order-basis: PRODUCT.md「deps list and deps tree」："Rows and `Failed to inspect` lines come in the order the Oracle's `Path.rglob` walks `apm_modules/` (each directory in the order the file system lists it, ... another file system may give another)"
 -- exit --
 0
 -- stdout --
-                            APM Dependencies (Project)                             
+                             APM Dependencies (Project)                            
 ┏━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━┓
 ┃ Package   ┃ Version ┃ Source ┃ Prompts ┃ Instructions ┃ Agents ┃ Skills ┃ Hooks ┃
 ┡━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━┩
@@ -18,5 +18,3 @@ tmp/
 work/p/apm.yml 9e5b59092dcb95fe
 work/p/apm_modules/acme/.apm/apm.yml 47fc3a2d3c515a13
 work/p/apm_modules/acme/foo/apm.yml 860d70378a756851
--- got-stdout --
- i apm_modules/ directory exists but contains no valid packages (Project scope)

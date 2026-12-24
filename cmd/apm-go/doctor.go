@@ -109,8 +109,11 @@ func doctorCmd() *cobra.Command { return doctorCmdWith(defaultDoctorDeps()) }
 func doctorCmdWith(deps doctorDeps) *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
-		Use:          "doctor",
-		Short:        "Run environment diagnostics (git, network, auth, marketplace config). Reports a pass/fail table and exits non-zero if a critical check fails.",
+		Use:   "doctor",
+		Short: "Check git, network, auth and marketplace config",
+		Long: `Check git, network, auth and marketplace config.
+
+It prints a pass/fail table and exits 1 when a critical check fails.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -240,9 +243,9 @@ func checkMarketplaceConfig() (doctorCheck, *authoring.AuthoringConfig) {
 		// source LoadAuthoringConfig was actually reading (Round-2 F8).
 		c.passed = false
 		if src == authoring.ConfigSourceLegacy {
-			c.detail = "marketplace.yml has errors: " + truncate(err.Error(), 60)
+			c.detail = "marketplace.yml has errors: " + truncate(gitops.SanitizeMessage(err.Error()), 60)
 		} else {
-			c.detail = "apm.yml marketplace block has errors: " + truncate(err.Error(), 60)
+			c.detail = "apm.yml marketplace block has errors: " + truncate(gitops.SanitizeMessage(err.Error()), 60)
 		}
 	}
 	return c, cfg
@@ -285,7 +288,7 @@ func renderDoctorTable(checks []doctorCheck) {
 	w := os.Stdout
 	rows := make([][]string, 0, len(checks))
 	for _, c := range checks {
-		rows = append(rows, []string{c.name, c.icon(), c.detail})
+		rows = append(rows, []string{c.name, c.icon(), gitops.SanitizeMessage(c.detail)})
 	}
 	ux.Plain(w, "")
 	ux.Section(w, "Environment Diagnostics")

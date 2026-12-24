@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
@@ -30,6 +32,9 @@ const (
 )
 
 func setUpContractChild() {
+	newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
+		return subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
+	}
 	http.DefaultTransport = contractTransport{refused: os.Getenv(contractNetworkEnv)}
 	if path := os.Getenv(contractEventsEnv); path != "" {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

@@ -172,18 +172,8 @@ func TestDocs_HintsNameTheProgramAndNoOracleURL(t *testing.T) {
 			t.Errorf("DOC-1: %q is no longer in the source; remove it from the allowed texts", allowed)
 		}
 	}
-	checkFindings(t, "DOC-1: a hint names apm, not apm-go", commands, map[string]string{
-		"cmd/apm-go/deps_tree.go: apm install to":           "P29",
-		"cmd/apm-go/experimental.go: apm experimental list": "P24",
-		"cmd/apm-go/pack.go: apm pack":                      "P24",
-	})
-	checkFindings(t, "DOC-1: output sends the user to an Oracle page", urls, map[string]string{
-		"cmd/apm-go/marketplace_authoring_audit.go: https://microsoft.github.io/apm/reference/cli/marketplace/#apm-marketplace-audit-name": "P25",
-		"cmd/apm-go/pack.go: https://microsoft.github.io/apm/producer/publish-to-a-marketplace/#consume-from-any-assistant":                "P25",
-		"internal/experimental/experimental.go: https://microsoft.github.io/apm/guides/registries/":                                        "P25",
-		"internal/manifest/depref.go: https://microsoft.github.io/apm/consumer/manage-dependencies/#reference-formats":                     "P25",
-		"internal/manifest/depref.go: https://microsoft.github.io/apm/guides/dependencies/":                                                "P25",
-	})
+	checkFindings(t, "DOC-1: a hint names apm, not apm-go", commands, nil)
+	checkFindings(t, "DOC-1: output sends the user to an Oracle page", urls, nil)
 }
 
 type textCommand struct {
@@ -298,8 +288,10 @@ var hintKindsNotRun = map[string]string{
 	"apm-go marketplace audit --strict --verbose": "printed only when a plugin of a remote source was skipped",
 	"apm-go marketplace migrate --force":          "printed by doctor, which connects to github.com",
 	"apm-go marketplace package set --ref":        "printed only for a HEAD ref of a remote package",
+	"apm-go marketplace update":                   "printed only when a git rule rewrites the URL of a registered marketplace unsafely",
 	"apm-go pack --marketplace":                   "a comment of the marketplace template",
 	"apm-go uninstall":                            "printed only for a remote marketplace plugin",
+	"apm-go update":                               "names the command that will stop for want of a target, not one to run",
 }
 
 func TestDocs_HintedCommandsExist(t *testing.T) {
@@ -339,9 +331,7 @@ func TestDocs_HintedCommandsExist(t *testing.T) {
 			t.Errorf("DOC-2b: nothing suggests %q any more; remove it from hintKindsNotRun", kind)
 		}
 	}
-	checkFindings(t, "DOC-2a: a hint names a command or flag that does not exist", problems, map[string]string{
-		"cmd/apm-go/init.go: apm-go run <script>: no such command": "P23",
-	})
+	checkFindings(t, "DOC-2a: a hint names a command or flag that does not exist", problems, nil)
 }
 
 func TestCommandsInText(t *testing.T) {
@@ -400,7 +390,7 @@ func TestDocs_GlobalDoctorHelpNamesEveryFindingKind(t *testing.T) {
 		"degraded-copy":        `copy deploys`,
 		"unproven-copy":        `copies apm-go cannot prove it made`,
 		"discovered-unmanaged": `skills in a target's directory that apm-go does not manage`,
-		"version-mismatch":     `version`,
+		"version-mismatch":     `active revision does not satisfy (its|the) version constraint`,
 	}
 	help := strings.Join(strings.Fields(globalDoctorCmd(defaultGlobalDeps()).Long), " ")
 	kinds := findingKinds(t)
@@ -423,7 +413,7 @@ func TestDocs_GlobalDoctorHelpNamesEveryFindingKind(t *testing.T) {
 			t.Errorf("DOC-3: global doctor no longer reports %q; remove it from the help and from here", kind)
 		}
 	}
-	checkFindings(t, "DOC-3: global doctor --help does not describe", missing, map[string]string{"version-mismatch": "P30"})
+	checkFindings(t, "DOC-3: global doctor --help does not describe", missing, nil)
 }
 
 func subcommandNames(cmd *cobra.Command) []string {
@@ -476,9 +466,7 @@ func TestDocs_GroupSummariesListTheirCommands(t *testing.T) {
 	if groups < 6 {
 		t.Fatalf("the command tree has %d groups", groups)
 	}
-	checkFindings(t, "DOC-4: a group's one-line summary differs from its commands", problems, map[string]string{
-		"apm-go marketplace: missing audit, missing build, missing check, missing init, missing migrate, missing outdated, missing package": "P39",
-	})
+	checkFindings(t, "DOC-4: a group's one-line summary differs from its commands", problems, nil)
 }
 
 func TestDocs_ProductListsTheCommandSurface(t *testing.T) {

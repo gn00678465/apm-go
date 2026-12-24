@@ -11,6 +11,6 @@ Error: unknown marketplace format "nope" in --marketplace; known formats: claude
 -- tree --
 home/
 tmp/
-work/author/apm.yml 1af6cce2c6898592
+work/author/apm.yml c3638a4df01cfc23
 work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
 work/author/packages/demo/apm.yml 5ba5b0e702a5bd15

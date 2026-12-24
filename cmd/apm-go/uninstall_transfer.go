@@ -66,7 +66,7 @@ type uninstallHandover struct {
 	recorded   map[string]bool
 }
 
-func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
+func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
 		return nil, nil
@@ -96,10 +96,6 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 	}
 	sort.Strings(targets)
 
-	_, _, m, err := readUninstallManifest()
-	if err != nil {
-		return nil, err
-	}
 	// install hands deploy.Run the manifest with each local dependency under
 	// its apm_modules key, the one a lock from before issue #50 names when it
 	// has it; without that a local package loses its declaration order and its
@@ -142,6 +138,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, removalKeys, refreshed map[s
 	}
 	h.order = append(h.order, "")
 	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, lockManaged(lock, "."))
+	if err == nil {
+		err = trial.Unfinished
+	}
 	if err != nil {
 		h.close()
 		return nil, err

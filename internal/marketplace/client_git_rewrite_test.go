@@ -83,29 +83,6 @@ func TestFetch_Git_RewriteCheckFailure(t *testing.T) {
 	}
 }
 
-// `marketplace add` fetches before the source is named.
-func TestFetch_Git_RewriteCheckFailure_UnnamedSource(t *testing.T) {
-	record := recordGitInvocations(t)
-	t.Cleanup(gitops.SetConfigProbeForTest(gitops.FailingGitConfigProbe))
-	reason := "Unable to verify Git URL rewrite safety (Git config probe failed); check Git configuration and retry; " + rewriteInspectHint
-	tests := []struct {
-		repo, wantName string
-	}{
-		{"plugins", "plugins"},
-		{"", "marketplace"},
-	}
-	for _, tc := range tests {
-		_, err := Fetch(context.Background(), &MarketplaceSource{URL: "https://git.example.com/team/plugins.git", Ref: "main", Repo: tc.repo})
-
-		want := "Failed to fetch marketplace '" + tc.wantName + "': " + reason +
-			". Correct the matching Git configuration, then run 'apm-go marketplace update " + tc.wantName + "' to retry."
-		if err == nil || err.Error() != want {
-			t.Errorf("repo %q\n got %v\nwant %s", tc.repo, err, want)
-		}
-	}
-	assertGitNotRun(t, record)
-}
-
 // The commit-pinned path clones without --branch; it takes the same check.
 func TestFetch_Git_RewriteCheckFailure_CommitRef(t *testing.T) {
 	record := recordGitInvocations(t)

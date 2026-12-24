@@ -81,6 +81,8 @@ func (d *LockedDep) UniqueKey() string {
 	return d.RepoURL
 }
 
+func (d *LockedDep) Label() string { return manifest.SafeSource(d.UniqueKey()) }
+
 func (d *LockedDep) ModuleDir() string {
 	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }

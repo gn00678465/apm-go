@@ -1,5 +1,4 @@
 basis: P22 第 8 節：沒有變更時印 ` i Already up to date`
-known: P22
 -- exit --
 0
 -- stdout --
@@ -27,4 +26,3 @@ work/pkgs/hello/.apm/instructions/go-style.instructions.md 2e86902488d6b0ae
 work/pkgs/hello/.apm/prompts/fix.prompt.md df838a1909c9ef03
 work/pkgs/hello/.apm/skills/greet/SKILL.md cc1f0fc8258ce88e
 work/pkgs/hello/apm.yml 8d8483a9a25ad19b
--- got-stdout --

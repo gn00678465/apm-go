@@ -1,0 +1,106 @@
+package manifest
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/apm-go/apm/internal/yamlcore"
+)
+
+func TestSafeSource(t *testing.T) {
+	for source, want := range map[string]string{
+		"bob:pw@host/a/b":             "host/a/b",
+		"bob:pw@host:a/b.git":         "host:a/b.git",
+		"bob:p w@host/a/b":            "host/a/b",
+		"bob:p'w`\"@x@host/a/b":       "host/a/b",
+		"bob:p\nw/z@host/a/b#v1":      "host/a/b#v1",
+		" bob:pw@host/a/b ":           " host/a/b ",
+		"bob:pw@[::1]/a":              "[::1]/a",
+		":pw@host/a":                  "host/a",
+		"bob:pw@host":                 "bob:pw@host",
+		"git@host:a/b":                "git@host:a/b",
+		"owner/repo#main":             "owner/repo#main",
+		"@scope/pkg":                  "@scope/pkg",
+		"plugin@market":               "plugin@market",
+		"https://u:pw@host/a":         "https://u:pw@host/a",
+		"https://host/a/@scope/pkg":   "https://host/a/@scope/pkg",
+		"See https://h/d. Mail a@b/c": "See https://h/d. Mail a@b/c",
+		`C:\x\bob:pw@host\a`:          `C:\x\bob:pw@host\a`,
+		"localhost:5000/@scope/pkg":   "localhost:5000/@scope/pkg",
+		"img:v1@sha256:abc123":        "img:v1@sha256:abc123",
+		"":                            "",
+	} {
+		if got := SafeSource(source); got != want {
+			t.Errorf("SafeSource(%q) = %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestSplitList(t *testing.T) {
+	for list, want := range map[string][]string{
+		"claude, codex":            {"claude", "codex"},
+		"bob:pw@host/a/b":          {"host/a/b"},
+		"bob:p,w@host/a/b":         {"[REDACTED]", "[REDACTED]"},
+		"bob:pw@host/a,bob:q@h/c":  {"host/a", "h/c"},
+		"claude, ,bob:pw@host/a/b": {"claude", "", "host/a/b"},
+		"":                         {""},
+	} {
+		if got := SplitList(list); !slices.Equal(got, want) {
+			t.Errorf("SplitList(%q) = %q, want %q", list, got, want)
+		}
+	}
+}
+
+func TestWithoutCredentials(t *testing.T) {
+	source := "bob:p'\"\\/\u5bc6 w@host/a/b"
+	asJSON, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, written := range []string{source, strconv.Quote(source), strconv.QuoteToASCII(source), string(asJSON), PyRepr(source), filepath.FromSlash(source), "bob:p'\"\\/? w@host/a/b"} {
+		got := WithoutCredentials(fmt.Errorf("read %s: %w", written, fs.ErrNotExist), " "+source)
+		if !errors.Is(got, fs.ErrNotExist) || strings.Contains(got.Error(), "bob") || strings.Contains(got.Error(), " w@") || !strings.Contains(got.Error(), "host") {
+			t.Errorf("%s: %v", written, got)
+		}
+	}
+	plain := errors.New("bob: a/b")
+	if got := WithoutCredentials(plain, "owner/repo"); got != plain {
+		t.Errorf("got %v", got)
+	}
+	if got := WithoutCredentials(nil, source); got != nil {
+		t.Errorf("got %v for no error", got)
+	}
+	if got := RemoveCredentials("a b", ""); got != "a b" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestRemoveCredentials_PrintableASCII(t *testing.T) {
+	if got := RemoveCredentials("a ???? ~!b:?~ @host", " \x7f\u5bc6\n\u5bc6 ~!b:\x1f~ @"); got != "ahost" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestParseDepDict_ErrorsHoldNoCredentials(t *testing.T) {
+	for _, entry := range []string{
+		"git: \"bob:p' w@host/a/b\"",
+		"{alias: x, git: \"bob:p' w@host/a/b\"}",
+		"{git: o/r, ref: main, alias: \"bob:p' w@host/a/b\"}",
+	} {
+		doc, err := yamlcore.SafeLoad([]byte(entry))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ParseDepDict(doc.Content[0], 0)
+		if err == nil || strings.Contains(err.Error(), "bob") || strings.Contains(err.Error(), "w@") {
+			t.Errorf("%s: %v", entry, err)
+		}
+	}
+}

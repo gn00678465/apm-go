@@ -2,6 +2,7 @@ package globalskill
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,9 @@ func caseInsensitiveDir(t *testing.T, dir string) bool {
 		t.Fatal(err)
 	}
 	_, err := os.Stat(filepath.Join(dir, "CASE-PROBE"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
 	return err == nil
 }
 
@@ -23,9 +27,9 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 	t.Parallel()
 	if !caseInsensitiveDir(t, t.TempDir()) {
 		if runtime.GOOS == "windows" {
-			t.Fatal("the temporary directory of a Windows machine is case-sensitive, so INV-7 is not checked")
+			t.Fatal("the temporary directory of a Windows machine is case-sensitive, so names that differ in case are not checked")
 		}
-		t.Skip("INV-7 needs a case-insensitive file system")
+		t.Skip("names that differ in case need a case-insensitive file system")
 	}
 	for _, upper := range []bool{false, true} {
 		for _, action := range []string{"undo", "uninstall"} {
@@ -48,7 +52,7 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				before := objectTree(e.svc.Paths)
+				before, ledger := objectTree(e.svc.Paths), ledgerFiles(t, e)
 				if action == "undo" {
 					e.svc.storeFault = func(id SkillID) error {
 						if id == "b" {
@@ -58,6 +62,9 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 					}
 					if _, err := e.svc.Install(InstallRequest{Source: src, Skills: selection(t, "a", "b"), Targets: on(tClaude)}); err == nil || !strings.Contains(err.Error(), "injected store failure") {
 						t.Fatalf("Install = %v, want the injected failure", err)
+					}
+					if after := ledgerFiles(t, e); after != ledger {
+						t.Errorf("config.yaml and state.json after undo:\n%s\nwant those of before:\n%s", after, ledger)
 					}
 				} else {
 					if _, err := e.svc.Install(InstallRequest{Source: src, Skills: selection(t, "a", "b"), Targets: on(tClaude)}); err != nil {
@@ -77,7 +84,7 @@ func TestInvariant_UndoAndUninstallKeepObjectsThatExisted(t *testing.T) {
 				if upper && action == "undo" && slices.Equal(after, []string{"./", "a/"}) {
 					return
 				}
-				t.Errorf("INV-7: objects after %s:\n%q\nwant those of before:\n%q", action, after, before)
+				t.Errorf("objects after %s:\n%q\nwant those of before:\n%q", action, after, before)
 			})
 		}
 	}

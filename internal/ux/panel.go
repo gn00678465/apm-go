@@ -30,7 +30,7 @@ func Panel(w io.Writer, title string, body []string) {
 	inner := total - panelFrameCells
 
 	var rows []string
-	for _, entry := range body {
+	for _, entry := range cleanAll(body) {
 		for _, line := range strings.Split(entry, "\n") {
 			rows = append(rows, wrapPanelLine(line, inner)...)
 		}

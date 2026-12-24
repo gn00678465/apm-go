@@ -275,22 +275,22 @@ func TestInstallSummary_ScopedListsNamedPackage(t *testing.T) {
 	runSummary(t, []summaryRun{
 		{[]string{"install", "./a"}, " + Validating 1 package...\n" +
 			" + ./a\n" +
-			" + Updated apm.yml with 1 new package(s)\n" +
 			" > Installing 1 new package...\n" +
 			" > Resolving ./a...\n" +
 			" i Targets: claude  (source: apm.yml)\n" +
 			"   + ./a (local)\n" +
 			"  |-- 1 skill(s) integrated -> .claude/skills/\n" +
 			" i Added apm_modules/ to .gitignore\n" +
+			" + Updated apm.yml with 1 new package(s)\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 		{[]string{"install", "./b"}, " + Validating 1 package...\n" +
 			" + ./b\n" +
-			" + Updated apm.yml with 1 new package(s)\n" +
 			" > Installing 1 new package...\n" +
 			" > Resolving ./b...\n" +
 			" i Targets: claude  (source: apm.yml)\n" +
 			"   + ./b (local)\n" +
 			"  |-- 1 skill(s) integrated -> .claude/skills/\n" +
+			" + Updated apm.yml with 1 new package(s)\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 }

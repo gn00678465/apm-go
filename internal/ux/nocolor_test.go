@@ -41,7 +41,7 @@ func TestColorSGR(t *testing.T) {
 
 func TestInvariant_NoColorRemovesColorOnATerminal(t *testing.T) {
 	if !ptySupported {
-		t.Skip("INV-6 opens a pseudo terminal on Linux and Windows alone")
+		t.Skip("this test opens a pseudo terminal on Linux and Windows alone")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -80,7 +80,7 @@ func TestInvariant_NoColorRemovesColorOnATerminal(t *testing.T) {
 				got = colored
 			}
 			if got != tc.want {
-				t.Errorf("INV-6: %s, want %s\n%q", got, tc.want, out)
+				t.Errorf("%s, want %s\n%q", got, tc.want, out)
 			}
 		})
 	}

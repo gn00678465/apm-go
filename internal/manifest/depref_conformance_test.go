@@ -3,6 +3,7 @@ package manifest
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -90,9 +91,10 @@ func TestParseDepString_OracleConformance(t *testing.T) {
 				return
 			}
 			if row.OracleError != "" {
-				if err == nil || err.Error() != row.OracleError {
-					t.Errorf("ParseDepString(%q): error = %q, want Oracle error %q",
-						row.Input, errorString(err), row.OracleError)
+				want, _, _ := strings.Cut(row.OracleError, " See: https://microsoft.github.io/apm/")
+				if err == nil || err.Error() != want {
+					t.Errorf("ParseDepString(%q): error = %q, want the Oracle's error without its documentation link, %q",
+						row.Input, errorString(err), want)
 				}
 			}
 			if gotAccepted && ref.IsLocal != row.IsLocal {

@@ -103,9 +103,9 @@ silent() {
 }
 
 run_gofmt() {
-  files=$(git ls-files '*.go')
-  [ -n "$files" ] || { echo "no .go file listed"; return 2; }
-  silent gofmt -l $files
+  git ls-files -z '*.go' > "$out/go-files.tmp" || { echo "git ls-files failed"; return 2; }
+  [ -s "$out/go-files.tmp" ] || { echo "no .go file listed"; return 2; }
+  silent xargs -0 gofmt -l < "$out/go-files.tmp"
 }
 
 run_vet() {
@@ -181,15 +181,35 @@ run_realexec() {
 
 file_added_lines() {
   f=$1
-  if ! git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+  if ! git --literal-pathspecs ls-files --error-unmatch "$f" >/dev/null 2>&1; then
     [ -f "$f" ] && cat "$f" || true
     return 0
   fi
-  git diff -U0 --no-renames "$base" -- "$f" | grep '^+[^+]' || true
+  git --literal-pathspecs diff -U0 --no-renames "$base" -- "$f" | grep '^+[^+]' || true
+}
+
+list_changed() {
+  {
+    git diff --no-renames --name-only -z "$base...HEAD" &&
+      git diff --no-renames --name-only -z &&
+      git diff --no-renames --cached --name-only -z &&
+      git ls-files --others --exclude-standard -z
+  } > "$out/changed-nul.tmp" &&
+    tr '\n\000' '\001\n' < "$out/changed-nul.tmp" > "$out/changed-lines.tmp" &&
+    LC_ALL=C sort -u "$out/changed-lines.tmp" > "$changed" &&
+    ! grep -q "$(printf '\001')" "$changed"
+}
+
+shown_name() {
+  case "$1" in
+    *[[:space:]\"\'\\]*) printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
 }
 
 run_triage() {
   tlog="$out/triage.log"
+  changed="$out/changed.tmp"
   : > "$tlog"
 
   if [ -z "$base" ]; then
@@ -203,26 +223,27 @@ run_triage() {
     return 0
   fi
 
-  diff_committed=$(git diff --no-renames --name-only "$base...HEAD")
-  diff_unstaged=$(git diff --no-renames --name-only)
-  diff_staged=$(git diff --no-renames --cached --name-only)
-  diff_untracked=$(git ls-files --others --exclude-standard)
-
-  changed=$(
-    printf '%s\n%s\n%s\n%s\n' "$diff_committed" "$diff_unstaged" "$diff_staged" "$diff_untracked" |
-      sed '/^$/d' | sort -u
-  )
+  if ! list_changed; then
+    {
+      echo "base: $base"
+      echo "risk_tier: unknown"
+      echo "error: git could not list the changed files, or a changed file has a line break in its name"
+    } > "$tlog"
+    record "FAIL  triage: risk_tier=unknown (no list of changed files; log: $tlog)"
+    fail=1
+    return 0
+  fi
 
   tier=T0
   t2_hits=""
   rule_hits=""
   auth_hits=""
 
-  for f in $changed; do
+  while IFS= read -r f; do
     case "$f" in
       internal/resolver/*|internal/lockfile/*|internal/semver/*|internal/security/*|internal/credsec/*|internal/rootfs/*|internal/deploy/*|internal/gitops/*|internal/yamlcore/*)
         tier=T2
-        t2_hits="$t2_hits $f"
+        t2_hits="$t2_hits $(shown_name "$f")"
         ;;
     esac
     case "$f" in
@@ -233,7 +254,7 @@ run_triage() {
       .apm/skills/verify-globalskill/scripts/mutants.py|.agents/skills/verify-globalskill/scripts/mutants.py|.claude/skills/verify-globalskill/scripts/mutants.py|\
       .apm/skills/verify-deploy-ownership/scripts/check.py|.agents/skills/verify-deploy-ownership/scripts/check.py|.claude/skills/verify-deploy-ownership/scripts/check.py|\
       .apm/skills/verify-deploy-ownership/model/*|.agents/skills/verify-deploy-ownership/model/*|.claude/skills/verify-deploy-ownership/model/*)
-        rule_hits="$rule_hits $f"
+        rule_hits="$rule_hits $(shown_name "$f")"
         [ "$tier" = "T0" ] && tier=T1
         ;;
     esac
@@ -246,51 +267,51 @@ run_triage() {
         [ "$tier" = "T0" ] && tier=T1
         ;;
     esac
-  done
+  done < "$changed"
 
   {
     echo "base: $base"
     echo "risk_tier: $tier"
     if [ -n "$t2_hits" ]; then
-      echo "t2_paths:$t2_hits"
+      printf '%s\n' "t2_paths:$t2_hits"
     fi
     if [ -n "$auth_hits" ]; then
       echo "authority_docs:$auth_hits"
     fi
     if [ -n "$rule_hits" ]; then
-      echo "rule_files_require_human_decision:$rule_hits"
+      printf '%s\n' "rule_files_require_human_decision:$rule_hits"
     fi
 
     r_hits=0
-    for f in $changed; do
+    while IFS= read -r f; do
       case "$f" in
         internal/rootfs/*|internal/deploy/*|internal/globalskill/*|internal/archive/*)
           if file_added_lines "$f" | grep -Eq 'filepath\.|os\.Lstat|EvalSymlinks|strings\.Split'; then
-            echo "reliability_hit: R-01 ($f)"
+            printf '%s\n' "reliability_hit: R-01 ($f)"
             r_hits=1
             break
           fi
           ;;
       esac
-    done
-    for f in $changed; do
+    done < "$changed"
+    while IFS= read -r f; do
       case "$f" in
         internal/lockfile/*|cmd/apm-go/install*.go|cmd/apm-go/uninstall*.go|cmd/apm-go/update*.go)
-          echo "reliability_hit: R-02 ($f)"
+          printf '%s\n' "reliability_hit: R-02 ($f)"
           r_hits=1
           break
           ;;
       esac
-    done
-    for f in $changed; do
+    done < "$changed"
+    while IFS= read -r f; do
       case "$f" in
         cmd/apm-go/install*.go|internal/deploy/*|internal/lockfile/*)
-          echo "reliability_hit: R-03 ($f)"
+          printf '%s\n' "reliability_hit: R-03 ($f)"
           r_hits=1
           break
           ;;
       esac
-    done
+    done < "$changed"
     if [ "$r_hits" -eq 0 ]; then
       echo "reliability_hit: none"
     fi
@@ -300,11 +321,9 @@ run_triage() {
   if [ -n "$rule_hits" ]; then
     record "note  rule-governing files changed (human decision required):$rule_hits"
   fi
-  if grep -q '^reliability_hit: R-' "$tlog"; then
-    grep '^reliability_hit: R-' "$tlog" | while IFS= read -r line; do
-      record "note  $line"
-    done
-  fi
+  sed -n '/^reliability_hit: R-/p' "$tlog" | while IFS= read -r line; do
+    record "note  $line"
+  done
 }
 
 seed=$(date +%s)

@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -437,8 +436,10 @@ func TestInstallMCP_LockNotWritable_Fails(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	dir := chdirTemp(t)
-	writeCompileFile(t, dir, "apm.yml", "name: proj\nversion: 1.0.0\n")
-	// Codex's config is written inside .codex, which stays writable.
+	writeCompileFile(t, dir, "shared/apm.yml", "name: proj\nversion: 1.0.0\n")
+	if err := os.Symlink(filepath.Join("shared", "apm.yml"), "apm.yml"); err != nil {
+		t.Skip(err)
+	}
 	if err := os.Mkdir(".codex", 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -498,16 +499,13 @@ func TestUninstall_DryRun_ListsTransitiveDependencies(t *testing.T) {
 	assertIssue50Exists(t, true, "apm_modules/acme/foo", "apm_modules/acme/kid", "apm_modules/acme/child")
 }
 
-// apm_modules that is a file cannot hold a package directory and cannot be
-// kept as a directory: uninstall stops with the error.
-func TestUninstall_ModulesPathIsAFile_Fails(t *testing.T) {
+func TestUninstall_ModulesPathIsAFile_IsLeftAlone(t *testing.T) {
 	tests := []struct {
-		name    string
-		arg     string
-		wantErr string
+		name, arg string
+		warned    bool
 	}{
-		{name: "package", arg: "./dep", wantErr: " x remove apm_modules/_local/dep: "},
-		{name: "MCP server", arg: "own", wantErr: " x keep apm_modules: "},
+		{name: "package", arg: "./dep", warned: true},
+		{name: "MCP server", arg: "own"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -518,13 +516,14 @@ func TestUninstall_ModulesPathIsAFile_Fails(t *testing.T) {
 
 			stdout, _, exitCode := runCompileCLI(t, "uninstall", tt.arg)
 
-			got := filepath.ToSlash(stdout)
-			windowsMissingParent := runtime.GOOS == "windows" && strings.Contains(got, " x keep apm_modules: ")
-			if exitCode != 1 || (!strings.Contains(got, tt.wantErr) && !windowsMissingParent) {
-				t.Errorf("exit = %d, want 1 and %q:\n%s", exitCode, tt.wantErr, stdout)
+			if exitCode != 0 || strings.Contains(stdout, "_local/dep") != tt.warned || !strings.Contains(stdout, " + Uninstall complete: ") {
+				t.Errorf("exit = %d, want 0, the package's directory named: %v\n%s", exitCode, tt.warned, stdout)
 			}
 			if got, err := os.ReadFile("apm_modules"); err != nil || string(got) != "mine\n" {
 				t.Errorf("apm_modules = %q (err %v), want it unchanged", got, err)
+			}
+			if strings.Contains(readFileT(t, "apm.yml"), tt.arg) {
+				t.Errorf("apm.yml still has %s", tt.arg)
 			}
 		})
 	}

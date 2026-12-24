@@ -86,24 +86,15 @@ func shadowedPrimitives(targets []string, ordered []Primitive, targetSubsets map
 	return out
 }
 
-// shadowedContent is, for the shadowed primitive p of a single file, what
-// the Oracle compares the winner's file on disk with before it writes p
-// (same), and what p's deploy writes there (deployed), computed as the
-// deploy computes it. The Oracle compares a hook's source bytes, a rule as
-// converted (integration/instruction_integrator.py:188,360), and any other
-// primitive's source with each CRLF as LF when it is UTF-8
-// (integration/base_integrator.py:355-373); a command it converts after the
-// comparison (command_integrator.py:581), and a codex agent it writes as TOML
-// (agent_integrator.py:262-283). text tells that p is an agent, prompt or
-// instruction deployFileToPath writes (copiedAsText). Links are rewritten for
-// destRel, where the winner wrote: an instruction is compared with its
-// content links rewritten (comparedContent).
 func shadowedContent(adapter TargetAdapter, p Primitive, destRel string) (same, deployed []byte, text bool, err error) {
 	src, err := os.ReadFile(p.SrcPath)
 	if err != nil {
 		return nil, nil, false, err
 	}
 	switch _, commander := adapter.(promptCommander); {
+	case p.Type == TypeHooks && adapter.Name() == "copilot":
+		deployed, err = copilotHookBytes(src)
+		return nil, deployed, false, err
 	case p.Type == TypeHooks:
 		return src, src, false, nil
 	case writesRule(adapter, p) && adapter.Name() == "claude":

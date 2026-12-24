@@ -366,3 +366,38 @@ func TestBundleOwner_EditedFile(t *testing.T) {
 		}
 	}
 }
+
+func TestBundleOwner_UpdateDryRunAgreesWithUpdate(t *testing.T) {
+	const upToDate = " i Already up to date\n"
+	for _, tc := range []struct{ name, manifest string }{
+		{"claude", ownerManifest},
+		{"staged files", strings.Replace(ownerManifest, "[claude]", "[claude, codex]", 1)},
+		{"no package", "name: p\nversion: 1.0.0\ntargets: [claude, codex]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newOwnerBox(t, map[string]string{"proj/apm.yml": tc.manifest})
+			b.run(t, "install")
+			b.run(t, "install", bundleArg)
+			b.run(t, "update")
+			lock := b.read(t, "apm.lock.yaml")
+			if out := b.run(t, "update", "--dry-run"); out != upToDate {
+				t.Errorf("with the bundle's files in place:\n%s", out)
+			}
+			agent := ".claude/agents/rev.agent.md"
+			if err := os.Remove(b.path(agent)); err != nil {
+				t.Fatal(err)
+			}
+			if out := b.run(t, "update", "--dry-run"); out != upToDate {
+				t.Errorf("with a file of the bundle gone:\n%s", out)
+			}
+			b.run(t, "update")
+			if got := b.read(t, "apm.lock.yaml"); got != lock {
+				t.Errorf("update wrote the lock again:\n%s", got)
+			}
+			b.write(t, map[string]string{"proj/.apm/agents/rev.agent.md": "---\nname: rev\ndescription: mine\n---\nMINE\n"})
+			if out, want := b.run(t, "update", "--dry-run"), " ~ <project root> (local files changed)\n"; !strings.Contains(out, want) {
+				t.Errorf("with an agent of that name in the project:\n%s\nwant %q", out, want)
+			}
+		})
+	}
+}

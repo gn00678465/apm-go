@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -77,11 +78,7 @@ type DeployResult struct {
 	// dependency. A server whose lookup, resolution or write fails is still
 	// here, so the old lock's record of it is not stale.
 	DeclaredMCPServers []string
-	// FailedBuckets holds the PerDep key of each bucket with a source that
-	// could not be read or a primitive that failed to deploy. Such a bucket's
-	// file list is incomplete, so a path missing from it is not evidence that
-	// the source is gone.
-	FailedBuckets map[string]bool
+	FailedBuckets      map[string]bool
 	// RejectedPaths holds, by the PerDep key of the bucket that was refused,
 	// the deploy-root-relative destination of each agent, command or prompt
 	// not deployed because a symlink there leads out of its directory. The
@@ -107,6 +104,7 @@ type DeployResult struct {
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
 	MCPFailure error
+	Unfinished error
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a
@@ -242,8 +240,21 @@ func skillNameInSubset(subset []string, name string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	only  map[string]bool
-	force bool
+	only       map[string]bool
+	force      bool
+	modulesDir string
+}
+
+func WithModulesDir(dir string) RunOption {
+	return func(o *runOptions) { o.modulesDir = dir }
+}
+
+func MCPConfigPaths() []string {
+	paths := make([]string, 0, len(mcpRemoveTargets))
+	for _, t := range mcpRemoveTargets {
+		paths = append(paths, t.relPath)
+	}
+	return paths
 }
 
 func WithForce() RunOption {
@@ -276,6 +287,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		linkRoot = managed.Root
 	}
 	activeDeployMode.links = newLinkRun(linkRoot, deployDir)
+	modulesDir := filepath.Join(projectDir, "apm_modules")
+	if o.modulesDir != "" {
+		modulesDir = o.modulesDir
+		if activeDeployMode.links != nil {
+			activeDeployMode.links.readModulesFrom(modulesDir)
+		}
+	}
 	defer func() {
 		activeDeployMode.projectDir = ""
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
@@ -300,7 +318,10 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		if rel, err := filepath.Rel(projectDir, f.path); err == nil {
 			shown = filepath.ToSlash(rel)
 		}
-		sourceDiags = append(sourceDiags, fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err))
+		if strings.Contains(key, "://") {
+			shown = "[REDACTED]"
+		}
+		sourceDiags = append(sourceDiags, manifest.RemoveCredentials(fmt.Sprintf("%s: read %s failed: %v", label, shown, f.err), manifest.NoSchemeCredentials(key)))
 	}
 
 	// Local primitives first (req-pr-002: always win).
@@ -406,7 +427,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		directKeys[key] = true
 		depCanonKeys[key] = CanonicalDepKey(dep)
-		modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(DepRefDir(dep)))
+		modulePath := filepath.Join(modulesDir, filepath.FromSlash(DepRefDir(dep)))
 		prims, depServers, loadDiags, name, declared, err := collectDependencySources(key, modulePath, dep.Source == "registry")
 		if err != nil {
 			return nil, err
@@ -427,14 +448,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		noteDeclaredMCP(depServers)
 		mcpDiags = append(mcpDiags, loadDiags...)
-		collectMCP(depServers, "dependency:"+key, key)
+		collectMCP(depServers, "dependency:"+manifest.SafeSource(key), key)
 	}
 
 	// Transitive deps in lockfile sorted order (repo_url, virtual_path)
 	if resolved != nil {
 		transitive := sortedTransitiveDeps(resolved.Deps, directKeys)
 		for _, dep := range transitive {
-			modulePath := filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir()))
+			modulePath := filepath.Join(modulesDir, filepath.FromSlash(dep.ModuleDir()))
 			prims, transitiveServers, loadDiags, name, declared, err := collectDependencySources(dep.Key, modulePath, dep.Kind == resolver.KindRegistry)
 			if err != nil {
 				return nil, err
@@ -675,6 +696,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					Text: "Rejected command filename: " + nameErr.Error()})
 				continue
 			}
+			var hookErr *copilotHookError
+			if errors.As(err, &hookErr) {
+				result.CommandNotes = append(result.CommandNotes, CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey],
+					Text: fmt.Sprintf("Skipped copilot hook %s: %v.", filepath.Base(p.origin()), hookErr), phase: phaseHooks})
+				continue
+			}
 			// The Oracle skips such an agent, command or prompt with a
 			// warning, and the user's symlink stays
 			// (integration/agent_integrator.py:204, command_integrator.py:569,
@@ -767,7 +794,8 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				for _, f := range files {
 					hash, err := activeDeployMode.unmanaged.hash(deployDir, f)
 					if err != nil {
-						return nil, fmt.Errorf("hash deployed file %s: %w", f, err)
+						result.unfinished(fmt.Errorf("hash deployed file %s: %w", f, err), p.DepKey)
+						continue
 					}
 					depResult.Hashes[f] = hash
 				}
@@ -815,7 +843,13 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		filesByDep, err := bundleAdapter.FinalizeBundles(depKeys, deployDir)
 		if err != nil {
-			return nil, fmt.Errorf("finalize %s bundles: %w", target, err)
+			var left []string
+			for _, key := range depKeys {
+				if _, ok := filesByDep[key]; !ok {
+					left = append(left, key)
+				}
+			}
+			result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, err), left...)
 		}
 		for depKey, files := range filesByDep {
 			depResult := result.PerDep[depKey]
@@ -825,10 +859,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			for _, f := range files {
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
-				if err != nil {
-					return nil, fmt.Errorf("hash bundle manifest %s: %w", f, err)
-				}
 				depResult.Files = append(depResult.Files, f)
+				if err != nil {
+					result.unfinished(fmt.Errorf("hash bundle manifest %s: %w", f, err), depKey)
+					continue
+				}
 				depResult.Hashes[f] = hash
 			}
 		}
@@ -842,7 +877,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			mcpSourceByName[p.Name] = p.Source
 		}
 	}
-	if len(mcpWinners) > 0 && mcpFailure == nil {
+	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
 			adapter, ok := Adapters[target]
 			if !ok {
@@ -862,14 +897,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			for _, f := range files {
-				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
-				if err != nil {
-					return nil, fmt.Errorf("hash mcp file %s: %w", f, err)
-				}
-				if result.MCPFiles == nil {
-					result.MCPFiles = map[string]string{}
-				}
-				result.MCPFiles[f] = hash
 				for _, name := range written {
 					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
 						Server: name,
@@ -878,6 +905,15 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 						Target: target,
 					})
 				}
+				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))
+				if err != nil {
+					result.unfinished(fmt.Errorf("hash mcp file %s: %w", f, err))
+					continue
+				}
+				if result.MCPFiles == nil {
+					result.MCPFiles = map[string]string{}
+				}
+				result.MCPFiles[f] = hash
 			}
 		}
 	}
@@ -896,6 +932,18 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	slices.SortStableFunc(result.CommandNotes, func(a, b CommandNote) int { return a.phase - b.phase })
 
 	return result, nil
+}
+
+func (r *DeployResult) unfinished(err error, buckets ...string) {
+	if r.Unfinished == nil {
+		r.Unfinished = err
+	}
+	for _, key := range buckets {
+		if r.FailedBuckets == nil {
+			r.FailedBuckets = make(map[string]bool)
+		}
+		r.FailedBuckets[key] = true
+	}
 }
 
 // checkInstructions runs, before the first write, the check each target's
@@ -1022,7 +1070,7 @@ func collectDependencySources(key, modulePath string, registry bool) ([]Primitiv
 		return nil, nil, nil, "", nil, err
 	} else if m != nil {
 		if err := checkDeclaredComponents(t.dir, m); err != nil {
-			return nil, nil, nil, "", nil, fmt.Errorf("dependency %s: %w", key, err)
+			return nil, nil, nil, "", nil, manifest.WithoutCredentials(fmt.Errorf("dependency %s: %w", key, err), key)
 		}
 	}
 	prims, err := collectDependency(t)

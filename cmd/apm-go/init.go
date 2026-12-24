@@ -56,7 +56,6 @@ var consumerMode = initMode{
 	successTitle:  "APM project initialized successfully!",
 	nextSteps: []string{
 		"Install a package:               apm-go install <owner>/<repo>",
-		"Run a script:                    apm-go run <script>",
 		"Build a plugin? Scaffold one:    apm-go plugin init",
 		"Publishing a marketplace?:       apm-go marketplace init",
 	},
@@ -89,11 +88,8 @@ var agentPluginMode = initMode{
 	nextSteps:    pluginNextSteps,
 }
 
-// pluginNextSteps is shared by both plugin modes (commands/init.py:322-327),
-// apm-go spelled in place of apm.
 var pluginNextSteps = []string{
 	"Add dev dependencies:    apm-go install --dev <owner>/<repo>",
-	"Pack as Agent Plugins v1:             apm-go pack --format agent-plugin",
 	"Pack as Claude plugin:                apm-go pack --format claude-plugin",
 }
 
@@ -147,8 +143,7 @@ func parseInitTargets(flag string) ([]string, error) {
 		return nil, nil
 	}
 	var targets []string
-	for _, t := range strings.Split(flag, ",") {
-		t = strings.TrimSpace(t)
+	for _, t := range manifest.SplitList(flag) {
 		if !slices.Contains(manifest.SupportedTargets, t) {
 			return nil, usageErrorf("target %q is not supported by init; allowed: %s", t, strings.Join(manifest.SupportedTargets, ", "))
 		}
@@ -406,8 +401,8 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 	}
 
 	if !mode.plugin {
-		if err := os.WriteFile("apm.yml", out, 0644); err != nil {
-			return fmt.Errorf("write apm.yml: %w", err)
+		if err := writeProjectManifest(out); err != nil {
+			return err
 		}
 	} else if err := writePluginScaffold(cwd, mode, out, name, version, description, author); err != nil {
 		return err

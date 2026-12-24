@@ -38,10 +38,12 @@ func newUpdateCmd(gd globalDeps) *cobra.Command {
 		Short: "Re-resolve dependencies to their newest matching version",
 		Long: `Re-resolve dependencies to their newest matching version.
 
-The dry-run flag prints the same update plan a real update would apply
-(old -> new version per changed dependency) and returns without writing
-apm.lock.yaml, without materializing or removing anything under
-apm_modules/, and without deploying any change to a target.
+The dry-run flag prints what a real update would change and returns
+without writing apm.lock.yaml, without materializing or removing anything
+under apm_modules/, and without deploying any change to a target. The plan
+has one line per changed package (+ new, ~ changed, - no longer in
+apm.yml), and local files that changed without a new version are listed
+too. With nothing to change it prints "Already up to date".
 
 With --global, it upgrades global skills as apm-go global upgrade does:
 the skill named, or every global skill when none is.`,
@@ -51,7 +53,7 @@ the skill named, or every global skill when none is.`,
 				return runUpdateGlobalBridge(gd, args)
 			}
 			deps := &installDeps{
-				tags:   &gitops.RealTagLister{},
+				tags:   newTagLister(),
 				loader: newGitPackageLoader("apm_modules"),
 				force:  force,
 			}
@@ -72,7 +74,7 @@ the skill named, or every global skill when none is.`,
 	return cmd
 }
 
-func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) error {
+func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool) (runErr error) {
 	frozenFlag := frozen
 	if noFrozen {
 		frozen = false
@@ -165,6 +167,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	case !os.IsNotExist(err):
 		return fmt.Errorf("read apm.lock.yaml: %w", err)
 	}
+	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 	// With no package to update and only MCP servers, the Oracle's update
 	// configures them and ends there, with no .gitignore and its own lines
 	// (commands/update.py:322-379,644), also when it is given a package. A
@@ -181,7 +184,6 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		}
 		pkg = ""
 	}
-	// oldLock is what the plan compares with: nothing when there is no lock.
 	oldLock := existingLock
 	if oldLock == nil {
 		oldLock = &lockfile.Lockfile{}
@@ -204,23 +206,22 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// reached via `apm install` or `apm update`.
 	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: newMarketplaceResolveFunc()}
 
-	// P0 #5 (register §3.3 D-1/§5): --dry-run prints the plan a real update
-	// would apply, then returns -- zero writes to apm.lock.yaml, apm_modules/,
-	// or any deployed target file. It resolves into its own throwaway
-	// scratch directory rather than reusing the real-update path below,
-	// because PackageLoader.LoadPackage is not read-only (it clones/removes
-	// stale checkouts as a side effect of resolving, per gitops.clone.go),
-	// and buildLockfile/deployAndFinalize are disk-writing by design.
-	if dryRun {
-		return runUpdateDryRun(m, oldLock, deps, pkg, resolverCfg)
-	}
-
 	// Before the first copy, so a refusal leaves earlier copies as they were.
 	for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
 		if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
 			return err
 		}
 	}
+
+	if dryRun {
+		return runUpdateDryRun(m, existingLock, deps, pkg, resolverCfg)
+	}
+
+	if err := recoverStoppedUpdate(m, existingLock); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	modules := &replacedModules{}
+	defer modules.rollback()
 
 	// Composite loader: registry-sourced deps go through the HTTP consumer,
 	// everything else via git (mirrors runInstall).
@@ -231,6 +232,10 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		Next:            deps.loader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
+		Replace:         modules.replace,
+	}
+	if replacer, ok := deps.loader.(interface{ ReplaceWith(func(string) error) }); ok {
+		replacer.ReplaceWith(modules.replace)
 	}
 
 	// req-lk-010: force a from-scratch download for the update's scope, even
@@ -252,21 +257,22 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		if err := archive.CheckWithin("apm_modules", installDir); err != nil {
 			return fmt.Errorf("refusing to clear %q: %w", key, err)
 		}
-		if err := os.RemoveAll(installDir); err != nil {
+		if err := modules.replace(installDir); err != nil {
 			return fmt.Errorf("clear %s before update: %w", key, err)
 		}
 	}
 
 	insecure := updateInsecureLoader(m, regLoader)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock}
+	tags := newTagCommits(deps.tags)
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags, modules: modules}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
 	var result *resolver.ResolutionResult
 	if pkg == "" {
-		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, loader, resolverCfg)
+		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
 	} else {
-		result, err = resolver.PlanScopedUpdate(m, oldLock, deps.tags, loader, resolverCfg, pkg, frozen)
+		result, err = resolver.PlanScopedUpdate(m, oldLock, tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
@@ -286,19 +292,16 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// fed to both buildLockfile and deployAndFinalize so update's lockfile
 	// and deploy filter never disagree.
 	effectiveSubsets := effectiveSkillSubsets(m, nil, nil)
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m))
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
 
-	shownLock := newLock
-	if pkg != "" {
-		// The plan of update <pkg> names the packages it deploys
-		// (measured, issue125 upd2-or).
-		named := listedDeps(result, map[string]bool{pkg: true}, true)
-		shownLock = &lockfile.Lockfile{Dependencies: slices.DeleteFunc(slices.Clone(newLock.Dependencies), func(d lockfile.LockedDep) bool { return !named[d.UniqueKey()] })}
+	planBase := oldLock
+	if existingLock != nil {
+		planBase = lockUnderCurrentKeys(existingLock, m)
 	}
-	printUpdateSummary(oldLock, shownLock)
+	printUpdatePlan(updatePlan(planBase, plannedDeps(newLock, result, pkg), nil))
 
 	chosen := resolveInstallTargets("", m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -309,80 +312,12 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget(false)
 	}
 
-	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil)
+	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone
 // (commands/update.py:379).
 const serviceOnlyDone = "MCP/LSP configuration reconciled. No APM dependencies to update."
-
-// runUpdateDryRun resolves --dry-run's plan against a throwaway scratch
-// ModulesDir (never "apm_modules") and prints it via the same
-// printUpdateSummary heading/format a real update uses, without ever
-// calling buildLockfile or deployAndFinalize -- so apm.lock.yaml,
-// apm_modules/, and every deployed target file stay byte-identical to
-// before the call (register §3.3 D-1, oracle-parity-gates.md Gate 2). The
-// scratch directory is removed before returning; nothing under it is ever
-// visible to the caller.
-//
-// PlanScopedUpdate's frozen argument is hardcoded false: runUpdate already
-// refuses pkg!="" && frozen before resolverCfg is ever built, so this
-// function is only ever reached with pkg!="" when frozen is guaranteed
-// false.
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, pkg string, resolverCfg resolver.ResolverConfig) error {
-	scratchDir, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
-	if err != nil {
-		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
-	}
-	defer os.RemoveAll(scratchDir)
-
-	scratchLoader := newGitPackageLoader(scratchDir)
-	scratchRegLoader := &registry.Loader{
-		Registries:      m.Registries,
-		DefaultRegistry: m.DefaultRegistry,
-		ModulesDir:      scratchDir,
-		Next:            scratchLoader,
-		MaxBytes:        deps.maxArchiveBytes,
-		MaxEntries:      deps.maxEntries,
-	}
-
-	insecure := updateInsecureLoader(m, scratchRegLoader)
-	var result *resolver.ResolutionResult
-	if pkg == "" {
-		result, err = resolver.PlanFullUpdate(m, existingLock, deps.tags, insecure, resolverCfg)
-	} else {
-		result, err = resolver.PlanScopedUpdate(m, existingLock, deps.tags, insecure, resolverCfg, pkg, false)
-	}
-	if err != nil {
-		return fmt.Errorf("update --dry-run: %w", err)
-	}
-	if err := insecure.reportInsecure(result.Deps); err != nil {
-		return err
-	}
-
-	// A minimal, in-memory-only Lockfile carrying just enough
-	// (RepoURL/VirtualPath for UniqueKey, ResolvedTag/ResolvedRef for the
-	// old->new comparison) for printUpdateSummary -- deliberately NOT
-	// buildLockfile's full construction, which resolves commit SHAs and
-	// tree_sha256 from "apm_modules/<key>" (a hardcoded real path, not this
-	// scratch dir) and would either read stale content or fail outright.
-	displayLock := &lockfile.Lockfile{}
-	local := localDirectDeps(m)
-	for _, dep := range result.Deps {
-		ref := dep.ResolvedRef
-		if l, ok := local[dep.Key]; ok {
-			ref = l.LocalDeclaredRef
-		}
-		displayLock.Dependencies = append(displayLock.Dependencies, lockfile.LockedDep{
-			RepoURL:     dep.RepoURL,
-			VirtualPath: dep.VirtualPath,
-			ResolvedTag: dep.ResolvedTag,
-			ResolvedRef: ref,
-		})
-	}
-	printUpdateSummary(existingLock, displayLock)
-	return nil
-}
 
 // directGitSemverUpdateScope returns the apm_modules/<key> keys that must be
 // cleared before re-resolving, so a from-scratch download happens even when
@@ -408,46 +343,6 @@ func directGitSemverUpdateScope(m *manifest.Manifest, pkg string) []string {
 		keys = append(keys, dep.ModuleDir())
 	}
 	return keys
-}
-
-// printUpdateSummary reports which packages changed version and to what,
-// comparing resolved tags (falling back to resolved refs for non-semver
-// pins) between the existing and newly-resolved lockfiles. Unchanged
-// packages are silent; deployAndFinalize's own no-op check reports "Already
-// up to date" when nothing at all changed.
-//
-// ULD-13 (07-11-update-local-deps): when there is at least one change, the
-// summary is prefixed with an "Update plan for apm.yml" heading, mirroring
-// the oracle's render_plan_text heading (apm/src/apm_cli/install/plan.py:333)
-// -- the C2 zero-target gate relies on this heading appearing in stdout
-// before its teaching error so a doomed update's plan is still visible.
-func printUpdateSummary(oldLock, newLock *lockfile.Lockfile) {
-	var items []ux.Item
-	for i := range newLock.Dependencies {
-		nd := &newLock.Dependencies[i]
-		newTag := nd.ResolvedTag
-		if newTag == "" {
-			newTag = nd.ResolvedRef
-		}
-
-		old := oldLock.FindByKey(nd.UniqueKey())
-		if old == nil {
-			items = append(items, ux.Item{Text: fmt.Sprintf("+ %s@%s (new)", nd.UniqueKey(), newTag)})
-			continue
-		}
-		oldTag := old.ResolvedTag
-		if oldTag == "" {
-			oldTag = old.ResolvedRef
-		}
-		if oldTag != newTag {
-			items = append(items, ux.Item{Text: fmt.Sprintf("%s: %s -> %s", nd.UniqueKey(), oldTag, newTag)})
-		}
-	}
-	if len(items) == 0 {
-		return
-	}
-	ux.Section(os.Stdout, "Update plan for apm.yml")
-	ux.List(os.Stdout, items)
 }
 
 // updateInsecureLoader is the HTTP policy of an update, which takes neither

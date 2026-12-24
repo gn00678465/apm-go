@@ -1,5 +1,4 @@
 basis: P25 第 8 節：pack.go:30 整行只有網址，整行拿掉
-known: P25
 -- exit --
 0
 -- stdout --
@@ -12,12 +11,6 @@ known: P25
 home/
 tmp/
 work/author/.claude-plugin/marketplace.json 607084693949917e
-work/author/apm.yml 1af6cce2c6898592
+work/author/apm.yml c3638a4df01cfc23
 work/author/packages/demo/.apm/skills/demo-skill/SKILL.md 6818d84c7da25d06
 work/author/packages/demo/apm.yml 5ba5b0e702a5bd15
--- got-stdout --
- + Built marketplace.json [claude] (1 package(s)) -> {S}{/}work{/}author{/}.claude-plugin{/}marketplace.json
- i Marketplace artifacts ready:
- i   [claude] {S}{/}work{/}author{/}.claude-plugin{/}marketplace.json
- i How consumers install from this marketplace varies by AI assistant.
- i See: https://microsoft.github.io/apm/producer/publish-to-a-marketplace/#consume-from-any-assistant

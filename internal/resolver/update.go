@@ -62,18 +62,7 @@ func PlanScopedUpdate(
 		return nil, fmt.Errorf("package %q not found in manifest", packageName)
 	}
 
-	// Walk ResolvedBy transitively to collect the full subtree rooted at packageName
-	exclude := map[string]bool{packageName: true}
-	changed := true
-	for changed {
-		changed = false
-		for _, dep := range lock.Dependencies {
-			if exclude[dep.ResolvedBy] && !exclude[dep.UniqueKey()] {
-				exclude[dep.UniqueKey()] = true
-				changed = true
-			}
-		}
-	}
+	exclude := LockedSubtree(lock, packageName)
 
 	scopedLock := &lockfile.Lockfile{
 		Version:     lock.Version,
@@ -88,4 +77,18 @@ func PlanScopedUpdate(
 	}
 
 	return Resolve(m, scopedLock, tags, loader, cfg)
+}
+
+func LockedSubtree(lock *lockfile.Lockfile, root string) map[string]bool {
+	keys := map[string]bool{root: true}
+	for changed := true; changed; {
+		changed = false
+		for _, dep := range lock.Dependencies {
+			if keys[dep.ResolvedBy] && !keys[dep.UniqueKey()] {
+				keys[dep.UniqueKey()] = true
+				changed = true
+			}
+		}
+	}
+	return keys
 }

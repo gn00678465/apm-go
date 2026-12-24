@@ -203,8 +203,8 @@ func TestInstall_DeclaredRef_Rewrites(t *testing.T) {
 			if !strings.Contains(out, " + "+tc.pkg+" (updated ref in apm.yml)\n") {
 				t.Errorf("missing the updated line for %q in:\n%s", tc.pkg, out)
 			}
-			if !strings.Contains(out, " + Updated apm.yml dependency entries\n") {
-				t.Errorf("missing the dependency entries line in:\n%s", out)
+			if said := strings.Contains(out, " + Updated apm.yml dependency entries\n"); said != (tc.wantYML != tc.before) {
+				t.Errorf("the dependency entries line is printed: %v, apm.yml is to change: %v\n%s", said, tc.wantYML != tc.before, out)
 			}
 			for _, bad := range []string{"conflicts with already-declared", "No new packages to add", "(already in apm.yml)"} {
 				if strings.Contains(out, bad) {
@@ -249,8 +249,8 @@ func TestInstall_DeclaredRef_NewPackageAndDeclaredPackage(t *testing.T) {
 		!strings.Contains(out, " + Updated apm.yml with 1 new package(s)\n") {
 		t.Errorf("missing lines:\n%s", out)
 	}
-	if strings.Contains(out, "dependency entries") {
-		t.Errorf("a call with a new package prints no dependency entries line:\n%s", out)
+	if strings.Contains(out, "dependency entries") || strings.Contains(out, "No new packages to add") {
+		t.Errorf("a call with a new package prints no line of a call without one:\n%s", out)
 	}
 	if got := readFileT(t, "apm.yml"); got != declaredRefHead+"dependencies:\n  apm:\n    - acme/foo#v2\n    - acme/new#v1\n" {
 		t.Errorf("apm.yml:\n%s", got)
@@ -268,8 +268,8 @@ func TestInstall_DeclaredRef_LocalPackageReinstall(t *testing.T) {
 	declaredRefInstall(t, nil, "./a")
 	before := readFileT(t, "apm.yml")
 	out := declaredRefInstall(t, nil, "./a")
-	if !strings.Contains(out, " + ./a (updated ref in apm.yml)\n") || !strings.Contains(out, " + Updated apm.yml dependency entries\n") {
-		t.Errorf("a local package reinstall reads as the Oracle's:\n%s", out)
+	if !strings.Contains(out, " + ./a (updated ref in apm.yml)\n") || strings.Contains(out, "Updated apm.yml") {
+		t.Errorf("a reinstall that writes nothing into apm.yml:\n%s", out)
 	}
 	if got := readFileT(t, "apm.yml"); got != before {
 		t.Errorf("apm.yml changed:\n%s", got)
