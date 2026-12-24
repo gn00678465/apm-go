@@ -16,6 +16,10 @@ func TestAddMCPServers_LeavesAFileItCannotRead(t *testing.T) {
 		contents := map[string]string{
 			"list of servers": `{"` + f.top + `": [{"name": "mine"}], "own": 1}`,
 			"cut short":       `{"` + f.top + `": {"mine": {"command"`,
+			"null":            "null\n",
+			"null servers":    `{"` + f.top + `": null, "own": 1}`,
+			"text servers":    `{"` + f.top + `": "mine"}`,
+			"list":            `[{"name": "mine"}]`,
 		}
 		if target == "codex" {
 			contents = map[string]string{

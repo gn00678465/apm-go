@@ -41,8 +41,12 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	if err != nil {
 		return added, err
 	}
-	existing, isObject := doc[t.topKey].(map[string]any)
-	if !isObject && doc[t.topKey] != nil {
+	if doc == nil {
+		return added, fmt.Errorf("existing %s holds no object, refusing to overwrite", t.relPath)
+	}
+	servers, declared := doc[t.topKey]
+	existing, isObject := servers.(map[string]any)
+	if declared && !isObject {
 		return added, fmt.Errorf("existing %s has a %q that holds no servers by name, refusing to overwrite", t.relPath, t.topKey)
 	}
 
