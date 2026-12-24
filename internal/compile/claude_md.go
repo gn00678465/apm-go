@@ -85,7 +85,7 @@ func markdownProse(text string) []string {
 		if item := listItemRe.FindString(body); item != "" && fence == "" && (indent < base+4 || !afterBlank) {
 			flush()
 			base = indent + columns(item)
-			indent, body, afterBlank = base, body[len(item):], false
+			indent, body = base, body[len(item):]
 		}
 		mark := fenceRe.FindStringSubmatch(body)
 		if indent >= base+4 {

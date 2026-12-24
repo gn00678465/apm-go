@@ -228,12 +228,6 @@ type skillRooter interface {
 	skillRoot(p Primitive) string
 }
 
-// deploySkillTo recursively copies a skill directory to <root>/<name>/.
-// Adapters with a target-native skill root deploy there instead of the
-// canonical path: claude deploys ONLY to
-// .claude/skills/ (Claude Code does not discover skills from the cross-tool
-// .agents/skills/ canonical path -- see claude.go), and antigravity routes
-// dependency skills into per-package bundle directories.
 func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	destDir := path.Join(root, p.Name)
 	absDestDir := filepath.Join(projectDir, filepath.FromSlash(destDir))
