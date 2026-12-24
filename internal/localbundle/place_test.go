@@ -186,6 +186,37 @@ func TestBundlePlace_LinkInsideSkillDirectory(t *testing.T) {
 	}
 }
 
+func TestBundlePlace_LinkBelowTheCommandsDirectory(t *testing.T) {
+	bundle := map[string]string{"commands/sub/do.md": "DO\n"}
+	for _, tt := range []struct{ to, written string }{{".claude/shared", ".claude/shared/do.md"}, {"outside", ""}} {
+		t.Run(tt.to, func(t *testing.T) {
+			project := t.TempDir()
+			linkDir(t, "symlink", filepath.Join(project, ".claude", "commands", "sub"), filepath.Join(project, filepath.FromSlash(tt.to)))
+			result := integrate(t, instructionBundle(t, bundle), project, Options{}, "claude")
+			want := map[string]string{}
+			if tt.written != "" {
+				want[tt.written] = "DO\n"
+			}
+			if got := filesBelow(t, project); !maps.Equal(got, want) || (len(result.Kept) == 0) != (tt.written != "") {
+				t.Errorf("files = %q, want %q; Kept = %q, Diags = %q", got, want, result.Kept, result.Diags)
+			}
+		})
+	}
+}
+
+func TestBundlePlace_LinkToTheSameContentIsKept(t *testing.T) {
+	const f = ".claude/commands/do.md"
+	project := t.TempDir()
+	mustWriteFile(t, filepath.Join(project, ".claude", "commands", "mine.md"), "DO\n")
+	if err := os.Symlink("mine.md", filepath.Join(project, filepath.FromSlash(f))); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	result := integrate(t, instructionBundle(t, placedBundle), project, Options{}, "claude")
+	if !slices.Equal(result.Kept, []string{f}) || !slices.Equal(result.Diags, []string{keptOther(f)}) || result.Hashes[f] != "" {
+		t.Errorf("Kept = %q, Diags = %q, hash %q", result.Kept, result.Diags, result.Hashes[f])
+	}
+}
+
 func TestBundlePlace_LinkedFileOfEachKind(t *testing.T) {
 	for _, f := range []string{".claude/agents/rev.agent.md", ".claude/commands/do.md", ".claude/skills/sk/SKILL.md", ".claude/hooks.json"} {
 		for _, force := range []bool{false, true} {

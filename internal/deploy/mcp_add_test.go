@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,6 +43,28 @@ func TestAddMCPServers_LeavesAFileItCannotRead(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestAddMCPServers_NamesTheFileItWrote(t *testing.T) {
+	bundle := []Primitive{{Name: "db", Type: TypeMCP, MCP: &manifest.MCPDependency{Name: "db", Transport: "stdio", Command: "one"}}}
+	for target, f := range addMCPFiles {
+		dir := t.TempDir()
+		for _, step := range []string{"new file", "same server"} {
+			if added, err := AddMCPServers(dir, target, bundle, false); err != nil || added.File != f.path {
+				t.Errorf("%s, %s: added %+v, error %v, want the file %s", target, step, added, err, f.path)
+			}
+		}
+		if path.Dir(f.path) == "." {
+			continue
+		}
+		dir = t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, path.Dir(f.path)), []byte("MINE\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if added, err := AddMCPServers(dir, target, bundle, false); err == nil || added.File != "" {
+			t.Errorf("%s, a file at %s: added %+v, error %v", target, path.Dir(f.path), added, err)
 		}
 	}
 }

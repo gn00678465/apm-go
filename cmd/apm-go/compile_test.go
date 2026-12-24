@@ -88,6 +88,22 @@ func TestCompile_ErrorsPrintedOnce(t *testing.T) {
 	}
 }
 
+func TestCompile_ManifestWarningOnlyWithoutAUsageError(t *testing.T) {
+	const warning = "apm.yml has an allowExecutables: block"
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{{[]string{"compile"}, true}, {[]string{"compile", "--target", "nope"}, false}} {
+		dir := chdirTemp(t)
+		writeCompileFile(t, dir, "apm.yml", "name: c\nversion: 1.0.0\ntarget: agent-skills\nallowExecutables: {}\n")
+		writeCompileFile(t, dir, ".apm/instructions/a.instructions.md", "A\n")
+		stdout, stderr, exitCode := runCompileCLI(t, tt.args...)
+		if got := strings.Contains(stdout+stderr, warning); got != tt.want || exitCode != 2 {
+			t.Errorf("%v: exit %d, stdout:\n%s\nstderr:\n%s", tt.args, exitCode, stdout, stderr)
+		}
+	}
+}
+
 // TestCompile_WritesOracleRootFile runs the command on the files
 // tools/parity/cases/compile-instruction/fixture had before issue #76. The
 // expected AGENTS.md is the file the Oracle (v0.33.0) wrote for that fixture

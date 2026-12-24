@@ -191,6 +191,43 @@ func TestBundleUser_FileWhereTheOtherSkillHasADirectory(t *testing.T) {
 	}
 }
 
+func TestBundleUser_DirectoryWhereTheOtherSkillHasAnEmptyFile(t *testing.T) {
+	const mine = ".claude/skills/sk/empty/mine.md"
+	b := newOwnerBox(t, nil)
+	b.run(t, "install", bundleArg)
+	b.write(t, map[string]string{
+		"proj/" + mine:                 "MINE\n",
+		"proj/.apm/skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nOTHER\n",
+		"proj/.apm/skills/sk/empty":    "",
+	})
+	if out := b.run(t, "install"); !strings.Contains(out, " ! 1 file skipped -- local files exist, not managed by APM\n") || strings.Contains(out, "failed") {
+		t.Errorf("output:\n%s", out)
+	}
+	if got := b.read(t, mine); got != "MINE\n" {
+		t.Errorf("%s = %q", mine, got)
+	}
+	b.checkBundle(t, "install", ownerBundleFiles)
+}
+
+func TestBundleUser_FileInThePlaceOfTheSkillDirectory(t *testing.T) {
+	const skill = ".claude/skills/sk"
+	b := newOwnerBox(t, nil)
+	b.run(t, "install", bundleArg)
+	if err := os.RemoveAll(b.path(skill)); err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, map[string]string{
+		"proj/" + skill:                "MINE\n",
+		"proj/.apm/skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nOTHER\n",
+	})
+	for _, args := range [][]string{{"install"}, {"update"}, {"install"}} {
+		out := b.run(t, args...)
+		if got := b.read(t, skill); got != "MINE\n" || strings.Contains(out, "failed") {
+			t.Errorf("%v: %s = %q\n%s", args, skill, got, out)
+		}
+	}
+}
+
 func TestBundleUser_SameFileOfTheProjectOrPackage(t *testing.T) {
 	const rule = ".claude/rules/ts.md"
 	for _, src := range []string{"proj", "dep"} {

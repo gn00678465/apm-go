@@ -245,6 +245,37 @@ func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 	}
 }
 
+func TestBundleOwner_MissingRecordGoesWhenEveryFileIsKept(t *testing.T) {
+	const rule, skill = ".claude/rules/ts.md", ".claude/skills/sk/SKILL.md"
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
+	b.run(t, "install", bundleArg)
+	if err := os.Remove(b.path(rule)); err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, map[string]string{"proj/" + skill: "MINE\n"})
+	next := b.repack(t, "next", map[string]string{"skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nTWO\n"})
+	out := b.run(t, "install", next)
+	if !strings.Contains(out, keptLine(skill)) || !strings.Contains(out, " i apm.lock.yaml no longer records 1 file that is not on disk and not in this bundle\n  - "+rule+"\n") {
+		t.Errorf("output:\n%s", out)
+	}
+	b.checkRecorded(t, "the next bundle", []string{skill})
+}
+
+func TestBundleOwner_SharedSkillKeepsItsTargetInTheLock(t *testing.T) {
+	const skill = ".agents/skills/sk/SKILL.md"
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\n", nil)
+	b.run(t, "install", bundleArg, "--target", "copilot")
+	target := b.lock(t).PathTargets[skill]
+	for _, to := range []string{"codex", "opencode", "copilot"} {
+		b.write(t, map[string]string{"proj/.apm/skills/" + to + "/SKILL.md": "---\nname: " + to + "\ndescription: d\n---\n"})
+		b.run(t, "install", "--target", to)
+		lock := b.lock(t)
+		if got := lock.PathTargets[skill]; got != target || target == "" || !lock.LocalBundleFiles[skill] {
+			t.Errorf("after --target %s the lock gives %s to the target %q, want %q", to, skill, got, target)
+		}
+	}
+}
+
 func TestBundleOwner_MissingFileOfAnotherTargetStaysRecorded(t *testing.T) {
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\n", nil)
 	b.run(t, "install", bundleArg, "--target", "claude,copilot,codex")

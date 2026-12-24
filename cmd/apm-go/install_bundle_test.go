@@ -268,6 +268,25 @@ func TestBundleInstall_StagedInstructionsReachAgentsMD(t *testing.T) {
 	}
 }
 
+func TestBundleInstall_OnlyStagedInstructions(t *testing.T) {
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
+	only := b.repack(t, "only", map[string]string{"instructions/ts.instructions.md": bundleRuleSource})
+	want := " + Installed 0 file(s) from local bundle " + only + "\n ! 1 instruction for codex is not in AGENTS.md yet; run 'apm-go compile' to write AGENTS.md\n"
+	if out := b.run(t, "install", only); out != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestBundleInstall_OnlyMCPServersWritesNoLock(t *testing.T) {
+	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{
+		"only/.mcp.json": `{"mcpServers": {"srv": {"type": "stdio", "command": "echo"}}}`,
+	})
+	b.run(t, "install", b.repack(t, "only", nil))
+	if got := b.files(t); !slices.Equal(got, []string{".mcp.json", "apm.yml"}) {
+		t.Errorf("files %v", got)
+	}
+}
+
 func TestBundleInstall_StagedPathLeavesDeployedFiles(t *testing.T) {
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
 	b.run(t, "install", bundleArg)
