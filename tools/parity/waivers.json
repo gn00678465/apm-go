@@ -948,7 +948,7 @@
     "id": "compile-instruction",
     "fields": ["stdout"],
     "taxonomy": "issue-50-ruling",
-    "reason": "Issue #50 ruling R3 (waiver approved by R18): apm-go keeps its minimal agents-family compiler and its own two-line transcript; the Oracle prints the project analysis, the placement table and the frontmatter warnings. AGENTS.md, exit code and file tree are the same.",
+    "reason": "Issue #50 ruling R3 (waiver approved by R18): apm-go keeps its minimal compiler, which writes the root AGENTS.md alone, and its own short transcript; the Oracle prints the project analysis, the placement table and the frontmatter warnings. AGENTS.md, exit code and file tree are the same.",
     "owner": "gn00678465@gmail.com",
     "eval_plan_ref": ".scratch/parity-runner/issues/32-command-semantics-gaps.md"
   },
