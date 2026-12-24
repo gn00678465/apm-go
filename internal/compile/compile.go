@@ -29,16 +29,12 @@ func FilterTargets(targets []string) []string {
 	return out
 }
 
-// HasCompilableContent reports whether projectDir has anything for compile
-// to read: an apm_modules/ directory, a *.instructions.md at any depth of
-// .apm/, as the Oracle checks (commands/compile/cli.py:601-611; apm-go
-// compiles no agent or constitution), or an instruction that a linked .apm
-// or .apm/instructions gives (linkedAPMInstructions).
 func HasCompilableContent(projectDir string) bool {
 	if info, err := os.Stat(filepath.Join(projectDir, "apm_modules")); err == nil && info.IsDir() {
 		return true
 	}
-	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0
+	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0 ||
+		slices.ContainsFunc(loadLockfile(projectDir).LocalStagedFiles, deploy.IsStagedInstruction)
 }
 
 func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInstruction, []SkippedInstruction, error) {
