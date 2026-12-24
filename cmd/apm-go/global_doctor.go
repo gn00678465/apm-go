@@ -36,6 +36,7 @@ type globalDoctorOutput struct {
 	Findings  []globalDoctorFinding `json:"findings"`
 	Leftovers []string              `json:"leftovers"`
 	Unowned   []string              `json:"unowned"`
+	Kept      []string              `json:"kept"`
 	Cleaned   []string              `json:"cleaned"`
 	Warnings  []string              `json:"warnings"`
 	Fixed     []globalDoctorFix     `json:"fixed"`
@@ -66,9 +67,11 @@ read; a __pycache__ directory and a .DS_Store file do not count. --fix
 repairs the first three kinds and removes apm-go's own leftovers; it never
 removes a directory of the user's and never replaces stored content:
 'apm-go global upgrade' and 'apm-go global install' do that, and delete the
-changes made inside it. It exits 1 when a finding needs attention: one --fix
-can repair, a copy apm-go cannot prove it made, a revision that does not
-satisfy the version constraint, or damaged stored content.`,
+changes made inside it. Content that a replace which did not finish took out
+of the store is listed as kept and stays. It exits 1 when a finding needs
+attention: one --fix can repair, a copy apm-go cannot prove it made, a
+revision that does not satisfy the version constraint, or damaged stored
+content.`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -108,7 +111,7 @@ satisfy the version constraint, or damaged stored content.`,
 }
 
 func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorOutput {
-	out := globalDoctorOutput{Findings: []globalDoctorFinding{}, Leftovers: nonNil(rep.Leftovers), Unowned: nonNil(rep.Unowned), Cleaned: nonNil(rep.Cleaned), Warnings: []string{}, Fixed: []globalDoctorFix{}}
+	out := globalDoctorOutput{Findings: []globalDoctorFinding{}, Leftovers: nonNil(rep.Leftovers), Unowned: nonNil(rep.Unowned), Kept: nonNil(rep.Kept), Cleaned: nonNil(rep.Cleaned), Warnings: []string{}, Fixed: []globalDoctorFix{}}
 	for _, f := range rep.Findings {
 		row := globalDoctorFinding{Kind: f.Kind, Target: f.Key.Target, Skill: f.Key.Skill, Path: f.Path, Detail: f.Detail, Fixable: f.Kind.Fixable()}
 		if f.Kind == globalskill.FindingDiscoveredUnmanaged && linksIntoLegacyModules(f.Path, home) {
@@ -162,7 +165,7 @@ func linksIntoLegacyModules(p, home string) bool {
 }
 
 func printGlobalDoctor(out globalDoctorOutput, fix bool) {
-	if len(out.Findings) == 0 && len(out.Leftovers) == 0 && len(out.Unowned) == 0 {
+	if len(out.Findings) == 0 && len(out.Leftovers) == 0 && len(out.Unowned) == 0 && len(out.Kept) == 0 {
 		ux.Success(os.Stdout, "No problems found")
 	}
 	for _, f := range out.Findings {
@@ -195,6 +198,9 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 	}
 	for _, u := range out.Unowned {
 		ux.Info(os.Stdout, "not apm-go's, left as it is: %s", u)
+	}
+	for _, k := range out.Kept {
+		ux.Warn(os.Stdout, "kept: %s (content taken out of the store by a replace that did not finish; copy what you need, then delete it by hand)", k)
 	}
 	for _, fx := range out.Fixed {
 		if fx.Error != "" {

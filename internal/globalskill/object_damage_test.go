@@ -3,6 +3,7 @@ package globalskill
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -407,6 +408,94 @@ func TestObjectStore_ReplaceKeepsAWholeOrTheOldObjectWhenARenameFails(t *testing
 			}
 			if got := readTree(t, object)["SKILL.md"]; got != "v1" {
 				t.Errorf("the object holds %q", got)
+			}
+		})
+	}
+}
+
+func TestObjectStore_ReplaceDoesNotFollowALinkInTheChangedContent(t *testing.T) {
+	for kind, link := range dirLinkKinds() {
+		t.Run(kind, func(t *testing.T) {
+			env, src, object := damagedEnv(t, true)
+			outside := filepath.Join(env.src, "outside")
+			writeTree(t, outside, map[string]string{"keep.txt": "keep"})
+			link(t, outside, filepath.Join(object, "linked"))
+			res, err := env.svc.Install(InstallRequest{Source: src, Targets: on(tClaude)})
+			if err != nil || res.Skills[0].Replaced != object {
+				t.Fatalf("install = %+v, %v", res.Skills, err)
+			}
+			if got := readTree(t, outside); !reflect.DeepEqual(got, map[string]string{"keep.txt": "keep"}) {
+				t.Errorf("the directory the link names holds %v", got)
+			}
+			if _, err := os.Lstat(filepath.Join(object, "linked")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the object still holds the link: %v", err)
+			}
+		})
+	}
+}
+
+func TestDoctor_KeepsTheContentOfAReplaceThatDidNotFinish(t *testing.T) {
+	injected := errors.New("injected rename failure")
+	for name, tc := range map[string]struct {
+		run  func(s ObjectStore, src string) error
+		kept bool
+	}{
+		"nothing could be moved back": {kept: true, run: func(s ObjectStore, src string) error {
+			n := 0
+			s.rename = func(from, to string) error {
+				if n++; n > 1 {
+					return injected
+				}
+				return os.Rename(from, to)
+			}
+			_, _, err := s.Ingest("demo", src)
+			return err
+		}},
+		"the process stopped between the renames": {kept: true, run: func(s ObjectStore, src string) (err error) {
+			n := 0
+			s.rename = func(from, to string) error {
+				if n++; n > 1 {
+					panic(injected)
+				}
+				return os.Rename(from, to)
+			}
+			s.removeAll = func(string) error { return nil }
+			defer func() { err, _ = recover().(error) }()
+			_, _, err = s.Ingest("demo", src)
+			return err
+		}},
+		"the replace finished and its cleanup failed": {run: func(s ObjectStore, src string) error {
+			s.removeAll = func(string) error { return injected }
+			_, _, err := s.Ingest("demo", src)
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, src, object := damagedEnv(t, true)
+			writeTree(t, object, map[string]string{"SKILL.md": "the user's edit"})
+			if err := tc.run(NewObjectStore(env.svc.Paths), src.Ref); !errors.Is(err, injected) {
+				t.Fatalf("Ingest = %v", err)
+			}
+			stages, err := filepath.Glob(filepath.Join(env.svc.Paths.StagingDir(), "*"))
+			if err != nil || len(stages) != 1 {
+				t.Fatalf("staging holds %v, %v", stages, err)
+			}
+			old := filepath.Join(stages[0], "old")
+			rep, err := env.svc.Doctor(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.kept {
+				if len(rep.Kept) != 0 || !slices.Equal(rep.Cleaned, stages) {
+					t.Errorf("kept = %v, cleaned = %v", rep.Kept, rep.Cleaned)
+				}
+				return
+			}
+			if !slices.Equal(rep.Kept, []string{old}) || len(rep.Leftovers) != 0 || len(rep.Cleaned) != 0 {
+				t.Errorf("kept = %v, leftovers = %v, cleaned = %v, want %s kept", rep.Kept, rep.Leftovers, rep.Cleaned, old)
+			}
+			if got := readTree(t, old)["SKILL.md"]; got != "the user's edit" {
+				t.Errorf("%s holds %q", old, got)
 			}
 		})
 	}

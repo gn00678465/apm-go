@@ -43,6 +43,7 @@ type DoctorReport struct {
 	Findings   []Finding
 	Leftovers  []string
 	Unowned    []string
+	Kept       []string
 	Fixed      *ReconcileReport
 	Cleaned    []string
 	Warnings   []error
@@ -59,11 +60,11 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		if err != nil {
 			return err
 		}
-		leftovers, unowned, err := ss.leftovers(reg)
+		leftovers, unowned, kept, err := ss.leftovers(reg)
 		if err != nil {
 			return err
 		}
-		rep.Leftovers, rep.Unowned = leftovers, unowned
+		rep.Leftovers, rep.Unowned, rep.Kept = leftovers, unowned, kept
 		if fix {
 			var keys []ProjectionKey
 			for _, f := range rep.Findings {
@@ -258,26 +259,26 @@ func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
 	return keys
 }
 
-func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []string, err error) {
+func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned, kept []string, err error) {
 	store, err := projector.Resolve(ss.svc.Paths.Root())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, t := range projector.TargetKeys() {
 		dir, err := reg.SkillsDir(t)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", dir, err)
+			return nil, nil, nil, fmt.Errorf("read %s: %w", dir, err)
 		}
 		real, err := projector.Resolve(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		inStore := projector.Inside(store, real)
 		for _, e := range entries {
@@ -294,16 +295,26 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []str
 	}
 	staging, _, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
 	if err != nil || !ok {
-		return owned, unowned, err
+		return owned, unowned, nil, err
 	}
 	entries, err := os.ReadDir(staging)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", staging, err)
+		return nil, nil, nil, fmt.Errorf("read %s: %w", staging, err)
 	}
 	for _, e := range entries {
-		owned = append(owned, filepath.Join(staging, e.Name()))
+		p := filepath.Join(staging, e.Name())
+		if old := filepath.Join(p, replacedDir); e.IsDir() && !isMissing(old) {
+			kept = append(kept, old)
+			continue
+		}
+		owned = append(owned, p)
 	}
-	return owned, unowned, nil
+	return owned, unowned, kept, nil
+}
+
+func isMissing(p string) bool {
+	_, err := os.Lstat(p)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func driverStage(dir string) bool {

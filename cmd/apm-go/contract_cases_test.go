@@ -108,6 +108,7 @@ var contractScenarios = map[string]contractScenario{
 	"global/rollback/modified":           {argv: args("global", "rollback", "single"), setup: steps(globalUpgraded, func(b *contractBox) { b.remove(globalSingleObject + "/SKILL.md") })},
 	"global/doctor/modified":             {argv: args("global", "doctor"), setup: globalModified},
 	"global/doctor/modified-fix":         {argv: args("global", "doctor", "--fix"), setup: globalModified},
+	"global/doctor/kept":                 {argv: args("global", "doctor", "--fix"), setup: steps(globalInstalled, file("~/.apm/global/staging/stage-1/old/SKILL.md", "My edit.\n"), file("~/.apm/global/staging/stage-2/tree/SKILL.md", "Left over.\n"))},
 	"global/doctor/modified-json":        {argv: args("global", "doctor", "--json"), setup: globalModified},
 	"global/doctor/missing-object":       {argv: args("global", "doctor"), setup: globalNoObject},
 	"global/gc/success":                  {argv: args("global", "gc", "--keep", "0"), setup: globalThird},

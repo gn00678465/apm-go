@@ -185,6 +185,8 @@ M.update({
  'left-by-use-ignores-the-type': [(G+'object_check.go', '		return info.Mode().Type() == fs.ModeDir\n', '		return info != nil\n'), (G+'object_check.go', '		return info.Mode().IsRegular()\n', '		return info != nil\n')],
  'unreadable-object-is-modified': [(G+'object_check.go', '		return fault(ObjectUnreadable, err)\n', '		return fault(ObjectModified, err)\n')],
  'ingest-keeps-a-damaged-object': [(G+'object_store.go', '	case ObjectModified:\n', '	case ObjectModified:\n		if true {\n			return did, nil\n		}\n')],
+ 'doctor-fix-deletes-kept-content': [(G+'doctor.go', 'e.IsDir() && !isMissing(old)', 'e.IsDir() && !isMissing(old) && false')],
+ 'finished-replace-looks-unfinished': [(G+'object_store.go', '		_ = os.Rename(old, filepath.Join(stage, "discard"))\n', '')],
  'replace-deletes-before-it-has-the-new': [(G+'object_store.go', '	if err := s.rename(dest, old); err != nil {\n', '	if err := s.removeAll(dest); err != nil {\n')],
  'install-reuses-a-damaged-object': [(G+'service.go', '	case ObjectMissing, ObjectModified:\n', '	case ObjectMissing:\n		return true, nil\n	case ObjectModified:\n		return false, nil\n	case "never":\n')],
  'reconcile-deploys-a-damaged-object': [(G+'reconciler.go', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil {\n', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil && objectFault(err) != ObjectModified {\n')],

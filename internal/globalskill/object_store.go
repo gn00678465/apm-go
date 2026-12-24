@@ -40,6 +40,8 @@ func (e *StrandedObjectError) Error() string {
 
 func (e *StrandedObjectError) Unwrap() error { return e.Err }
 
+const replacedDir = "old"
+
 type StoreDirError struct {
 	Path string
 	Type fs.FileMode
@@ -176,12 +178,14 @@ func (s ObjectStore) commit(id SkillID, rev projector.Digest, tree string) (did 
 }
 
 func (s ObjectStore) replace(dest, tree string) error {
-	old := filepath.Join(filepath.Dir(tree), "old")
+	stage := filepath.Dir(tree)
+	old := filepath.Join(stage, replacedDir)
 	if err := s.rename(dest, old); err != nil {
 		return fmt.Errorf("replace the content of %s: %w", dest, err)
 	}
 	err := s.rename(tree, dest)
 	if err == nil {
+		_ = os.Rename(old, filepath.Join(stage, "discard"))
 		return nil
 	}
 	if back := s.rename(old, dest); back != nil {

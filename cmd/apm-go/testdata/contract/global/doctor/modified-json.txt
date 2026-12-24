@@ -15,6 +15,7 @@ basis: PRODUCT.md「apm-go global」：doctor 列出的 finding，需要使用�
   ],
   "leftovers": [],
   "unowned": [],
+  "kept": [],
   "cleaned": [],
   "warnings": [],
   "fixed": []

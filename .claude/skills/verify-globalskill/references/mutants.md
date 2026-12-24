@@ -66,6 +66,8 @@ Each row is a change that `../scripts/mutants.py` writes under the same name. `.
 | left-by-use-ignores-the-type | a `__pycache__` that is a file or a link, and a `.DS_Store` that is a directory, count as left by use | `object_check.go`, `leftByUse` | `TestDamagedObject_*`, the cases of another type |
 | unreadable-object-is-modified | an object whose content cannot be read is reported and replaced as a modified one | `object_check.go`, `Check` | `TestDamagedObject_UnreadableContentIsNotJudgedAndNotReplaced` |
 | ingest-keeps-a-damaged-object | `commit` keeps an object with other content and reports success | `object_store.go`, `commit` | `Law 4` and `TestDamagedObject_*` |
+| doctor-fix-deletes-kept-content | `leftovers` takes a staging directory with an `old` in it as a leftover, so `--fix` deletes what the user wrote | `doctor.go`, `leftovers` | `TestDoctor_KeepsTheContentOfAReplaceThatDidNotFinish` |
+| finished-replace-looks-unfinished | `replace` leaves the old content named `old` once the new one is in place | `object_store.go`, `replace` | `TestDoctor_KeepsTheContentOfAReplaceThatDidNotFinish` (`the replace finished and its cleanup failed`) |
 | replace-deletes-before-it-has-the-new | `replace` deletes the old content before the new one is in place | `object_store.go`, `replace` | `TestObjectStore_ReplaceKeepsAWholeOrTheOldObjectWhenARenameFails` |
 | install-reuses-a-damaged-object | `needsObject` asks only whether the active object is there | `service.go`, `needsObject` | `Law 4` and `TestDamagedObject_*` |
 | reconcile-deploys-a-damaged-object | `source` gives a modified object to the driver | `reconciler.go`, `source` | `Law 1`, `reference model` and `TestDamagedObject_*` |
