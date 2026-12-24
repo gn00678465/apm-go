@@ -218,10 +218,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		if e.insecure {
 			insecureDeps[key] = e
 		}
-		if k := e.uniqueKey(); k != "" {
-			if e.Source != "local" {
-				k = placedKey(k)
-			}
+		if k := placedKey(e.uniqueKey()); k != "" {
 			lockKeys[k] = true
 		}
 	}

@@ -66,8 +66,8 @@ func isScratchEntry(scratch, name string) bool {
 }
 
 func entryNumber(name string) (int, bool) {
-	n, err := strconv.Atoi(name)
-	return n, err == nil && n >= 0 && strconv.Itoa(n) == name
+	n, _ := strconv.Atoi(name)
+	return n, n >= 0 && strconv.Itoa(n) == name
 }
 
 func leftScratch(modules string, declared map[string]bool) ([]string, error) {

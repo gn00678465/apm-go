@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -152,6 +153,44 @@ func TestModulesScratch_ChangedBackupIsLeftAlone(t *testing.T) {
 				sameTree(t, strings.Join(command, " "), withoutGitIndex(treeOf(t, store)), before)
 			}
 		})
+	}
+}
+
+func TestLeftScratch(t *testing.T) {
+	dir := chdirTemp(t)
+	const mark = "/" + scratchMarker
+	for _, path := range []string{
+		"-update-backup-1" + mark, "-update-backup-1/0/replaced", "-update-backup-1/0/content/x", "-update-backup-1/1/created",
+		"-update-backup-2.done" + mark,
+		"-uninstall-refresh-1" + mark, "-uninstall-refresh-1/_local/dep/apm.yml",
+		"-uninstall-refresh-2" + mark,
+		"-update-backup-no-marker/0/content/x",
+		"-update-backup-word" + mark, "-update-backup-word/0x/content/x",
+		"-update-backup-padded" + mark, "-update-backup-padded/01/content/x",
+		"-update-backup-negative" + mark, "-update-backup-negative/-1/content/x",
+		"-update-backup-number-file" + mark, "-update-backup-number-file/0",
+		"-update-backup-record-directory" + mark, "-update-backup-record-directory/0/replaced/x",
+		"-update-backup-declared" + mark,
+		"-update-backup-file",
+		"-uninstall-refresh-two" + mark, "-uninstall-refresh-two/_local/a/x", "-uninstall-refresh-two/_local/b/x",
+		"-uninstall-refresh-file" + mark, "-uninstall-refresh-file/_local/x",
+		"-uninstall-refresh-other" + mark, "-uninstall-refresh-other/other/dep/x",
+		"-other-1" + mark,
+	} {
+		writeTestFile(t, "apm_modules/.apm"+path, "")
+	}
+	writeTestFile(t, "outside"+mark, "")
+	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", ".apm-update-backup-link"))
+	left, err := leftScratch("apm_modules", map[string]bool{".APM-update-backup-declared/sub": true, "acme/x": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".apm-uninstall-refresh-1", ".apm-uninstall-refresh-2", ".apm-update-backup-1", ".apm-update-backup-2.done"}
+	for i := range want {
+		want[i] = filepath.Join("apm_modules", want[i])
+	}
+	if !slices.Equal(left, want) {
+		t.Errorf("leftScratch = %q, want %q", left, want)
 	}
 }
 

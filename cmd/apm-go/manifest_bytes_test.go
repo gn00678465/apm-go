@@ -234,3 +234,18 @@ func TestInstall_KeepsTheLayoutOfTheManifest(t *testing.T) {
 	step(head+"  - ./two\n"+tail+"devDependencies:\n  apm:\n    # first\n    - ./one # it\n", "install", "./one", "--dev")
 	step(head+"  - ./two\n  # first\n  - ./one # it\n"+tail+"devDependencies:\n  apm: []\n", "install", "./one")
 }
+
+func TestMatchingEntry(t *testing.T) {
+	seq, err := yamlcore.SafeLoad([]byte("- one\n- not a repo\n- Acme/Two\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pkg, identity string
+		want          int
+	}{{"not a repo", "", 1}, {"absent", "", -1}, {"acme/two#v1", "acme/two", 2}} {
+		if got := matchingEntry(seq.Content[0], c.pkg, c.identity); got != c.want {
+			t.Errorf("matchingEntry(%q, %q) = %d, want %d", c.pkg, c.identity, got, c.want)
+		}
+	}
+}

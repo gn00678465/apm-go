@@ -129,3 +129,16 @@ func TestPatchMappingPath_NewKeyGoesWhereTheTreeHasIt(t *testing.T) {
 		t.Errorf("ok %v, %v\n%s\nwant\n%s", ok, err, out, want)
 	}
 }
+
+func TestPatchMappingPath_ScalarKeepsItsCommentOnce(t *testing.T) {
+	src := []byte("top:\n  apm: old # note\n  other: 1\n")
+	doc, err := SafeLoad(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Content[0].Content[1].Content[1].Value = "new"
+	out, ok, err := PatchMappingPath(src, doc, []string{"top", "apm"})
+	if want := "top:\n  apm: new # note\n  other: 1\n"; err != nil || !ok || string(out) != want {
+		t.Errorf("ok %v, %v, got\n%s\nwant\n%s", ok, err, out, want)
+	}
+}

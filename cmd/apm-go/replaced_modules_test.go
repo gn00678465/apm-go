@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 func writeModules(t *testing.T, files map[string]string) {
@@ -88,6 +89,53 @@ func TestModuleStep_UndoWithoutItsContentKeepsTheEntry(t *testing.T) {
 	}
 	if !pathExists(filepath.Join(step.entry, "replaced")) {
 		t.Error("undo removed the entry")
+	}
+}
+
+func TestReplacedModules_DirectoryThatDidNotMoveStays(t *testing.T) {
+	chdirTemp(t)
+	writeModules(t, map[string]string{"apm_modules/acme/a/old.md": "old\n"})
+	var r replacedModules
+	if err := r.record(moduleStep{dir: filepath.Join("apm_modules", "acme", "a"), replaced: true}); err != nil {
+		t.Fatal(err)
+	}
+	store := r.store
+	if out := captureStdout(t, r.rollback); out != "" || readTestFile(t, "apm_modules/acme/a/old.md") != "old\n" || pathExists(store) {
+		t.Errorf("rollback printed %q; want the directory as it was and no backup", out)
+	}
+}
+
+func TestLeftByStoppedUpdate_DirectoryThatStaysIsNotChecked(t *testing.T) {
+	dir := chdirTemp(t)
+	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/" + scratchMarker: "", "apm_modules/" + updateBackupPrefix + "1/0/created": "acme/a\n", "outside/a/a.md": "a\n"})
+	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", "acme"))
+	for source, fails := range map[string]bool{"local": false, "git": true} {
+		lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "acme/a", Source: source, ResolvedCommit: strings.Repeat("a", 40)}}}
+		left, err := leftByStoppedUpdate(&manifest.Manifest{}, lock)
+		if (err != nil) != fails || len(left.undone) > 0 {
+			t.Errorf("%s: %+v, %v", source, left, err)
+		}
+	}
+}
+
+func TestHoldsLocked_WhatCannotBeJudged(t *testing.T) {
+	chdirTemp(t)
+	if holds, err := hashesToLocked("missing", &lockfile.LockedDep{ContentHash: "sha256:0"}); holds || err != nil {
+		t.Errorf("a missing directory: %v, %v", holds, err)
+	}
+	locked := &lockfile.LockedDep{RepoURL: "acme/a", ResolvedCommit: subdirGitRepo(t, "repo", map[string]string{"a.md": "a"})}
+	gitCmd(t, "repo", "config", "core.autocrlf", "false")
+	if holds, err := holdsLocked("repo", locked); !holds || err != nil {
+		t.Fatalf("the locked commit: %v, %v", holds, err)
+	}
+	release := holdUnreadable(t, filepath.Join("repo", ".git", "index"))
+	if holds, err := holdsLocked("repo", locked); holds || err == nil {
+		t.Errorf("an index that cannot be read: %v, %v", holds, err)
+	}
+	release()
+	t.Setenv("PATH", "")
+	if holds, err := holdsLocked("repo", locked); holds || err == nil {
+		t.Errorf("no git: %v, %v", holds, err)
 	}
 }
 
