@@ -172,18 +172,18 @@ M.update({
  'scratch-cleanup-error-dropped': [(G+'service.go', '\t\treturn &StagingCleanupError{Dir: p.scratch, Err: err}\n', '\t\treturn nil\n')],
  'root-namesake-is-plain-ambiguity': [(G+'install_select.go', '\tif root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {', '\tif false && root && slices.ContainsFunc(found, func(c SkillCandidate) bool { return c.Subpath == v }) {')],
 })
-CHECK = '	whole, err := projector.HashTree(dir)\n	if err == nil && whole == rev {\n		return nil\n	}\n'
+CHECK = '	case whole:\n		return nil\n	}\n'
 M.update({
- 'object-check-trusts-the-name': [(G+'object_check.go', CHECK, '	whole, err := projector.HashTree(dir)\n	if err == nil && whole != "" {\n		return nil\n	}\n')],
+ 'object-check-trusts-the-name': [(G+'object_check.go', CHECK, '	case whole || link == "":\n		return nil\n	}\n')],
  'any-added-file-is-left-by-use': [(G+'object_check.go', CHECK, CHECK + '''	entries, _ := projector.ListTree(dir)
 	for _, e := range entries {
-		if h, herr := projector.HashTreeWithout(dir, func(p string) bool { return p == e.Abs }); herr == nil && h == rev {
+		if ok, _, _ := projector.MatchStoredTree(dir, rev, func(p string) bool { return p == e.Abs }); ok {
 			return nil
 		}
 	}
 ''')],
  'left-by-use-ignores-the-type': [(G+'object_check.go', '		return info.Mode().Type() == fs.ModeDir\n', '		return info != nil\n'), (G+'object_check.go', '		return info.Mode().IsRegular()\n', '		return info != nil\n')],
- 'unreadable-object-is-modified': [(G+'object_check.go', '		return fault(ObjectUnreadable, err)\n', '		return fault(ObjectModified, err)\n')],
+ 'unreadable-object-is-modified': [(G+'object_check.go', '		return fault(ObjectUnreadable, err)\n	case link != "":\n', '		return fault(ObjectModified, err)\n	case link != "":\n')],
  'ingest-keeps-a-damaged-object': [(G+'object_store.go', '	case ObjectModified:\n', '	case ObjectModified:\n		if true {\n			return did, nil\n		}\n')],
  'doctor-fix-deletes-kept-content': [(G+'doctor.go', 'e.IsDir() && !isMissing(old)', 'e.IsDir() && !isMissing(old) && false')],
  'finished-replace-looks-unfinished': [(G+'object_store.go', '		_ = os.Rename(old, filepath.Join(stage, "discard"))\n', '')],
@@ -192,9 +192,19 @@ M.update({
  'reconcile-deploys-a-damaged-object': [(G+'reconciler.go', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil {\n', '	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil && objectFault(err) != ObjectModified {\n')],
  'rollback-takes-a-damaged-object': [(G+'service.go', '		if err := store.Check(id, r.Rev); objectFault(err) != ObjectMissing {\n			return r, err\n', '		if err := store.Check(id, r.Rev); objectFault(err) != ObjectMissing {\n			return r, nil\n')],
  'doctor-hides-a-damaged-object': [(G+'doctor.go', 'errors.As(err, &oe) && oe.Fault == ObjectMissing && rev != active', 'errors.As(err, &oe) && (oe.Fault == ObjectModified || rev != active)')],
- 'doctor-checks-only-the-active-object': [(G+'doctor.go', '		if rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, p); ok {\n', '		if rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, p); ok && false {\n')],
+ 'doctor-checks-only-the-active-object': [(G+'doctor.go', '			if !slices.Contains(revs, rev) {\n', '			if false && !slices.Contains(revs, rev) {\n')],
  'undo-takes-back-an-object-that-was-there': [(G+'install_undo.go', '	if did.New {\n', '	if true {\n')],
  'whole-trusts-a-damaged-object': [(G+'reconciler.go', '			if objectFault(store.Check(rec.SkillID, rev)) == ObjectModified {\n', '			if false && objectFault(store.Check(rec.SkillID, rev)) == ObjectModified {\n')],
+})
+M.update({
+ 'object-check-stops-at-a-link': [(P+'stored_tree.go', '		return false, slices.Min(t.links), err\n', '		return false, slices.Min(t.links), nil\n')],
+ 'object-check-follows-a-link': [(P+'stored_tree.go', 'info, err := os.Lstat(abs)', 'info, err := os.Stat(abs)')],
+ 'doctor-checks-the-old-content-of-a-local-link': [(G+'doctor.go', '		if ss.cfg.Skills[id].Source.Type != SourceLocalLink {\n', '		if true {\n')],
+ 'doctor-fix-leaves-the-records-of-damaged-content': [(G+'object_records.go', '		if damaged >= 0 {\n', '		if damaged >= 0 {\n			continue\n')],
+ 'doctor-fix-marks-what-the-user-took-over': [(G+'object_records.go', 'return inPlace(rec) && putRecord(', 'return putRecord(')],
+ 'install-keeps-the-error-of-the-other-targets': [(G+'object_records.go', '		changed = ss.clearObject(rec, rev) || changed\n		if !replaced', '		if !replaced')],
+ 'install-refreshes-only-the-named-targets': [(G+'object_records.go', '		if !replaced || rec.Mode', '		if true || !replaced || rec.Mode')],
+ 'install-calls-a-copy-refreshed': [(G+'object_records.go', 'rec.Mode == projector.ModeCopy || ', '')],
 })
 for name, edits in M.items():
     d = os.path.join(out, name)
