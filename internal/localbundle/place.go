@@ -31,12 +31,13 @@ func (o Options) place(projectDir, record string, recorded map[string]string, co
 	}
 
 	dest := inProject(projectDir, record)
-	if info, err := os.Stat(dest); err == nil && info.IsDir() {
-		return placeKeep, fmt.Sprintf("keeping %q: a directory is there; move it away and run again to install the bundle's file", record)
-	}
 	info, err := os.Lstat(dest)
 	if os.IsNotExist(err) {
 		return placeWrite, ""
+	}
+	owned := err == nil && o.ownsSkillFile(projectDir, onDisk, info.Mode())
+	if at, err := os.Stat(dest); err == nil && at.IsDir() && !owned {
+		return placeKeep, fmt.Sprintf("keeping %q: a directory is there; move it away and run again to install the bundle's file", record)
 	}
 	if err == nil && info.Mode().IsRegular() {
 		if current, err := os.ReadFile(dest); err == nil {
@@ -49,7 +50,7 @@ func (o Options) place(projectDir, record string, recorded map[string]string, co
 			}
 		}
 	}
-	if o.Force || err == nil && o.ownsSkillFile(projectDir, onDisk, info.Mode()) {
+	if o.Force || owned {
 		return placeWrite, ""
 	}
 	return placeKeep, fmt.Sprintf("keeping %q: a file with other content is there; run again with --force to overwrite it", record)
@@ -71,7 +72,7 @@ func (o Options) ownsSkillFile(projectDir, file string, mode os.FileMode) bool {
 	if _, others := hashOf(projectDir, file, o.Deployed); others {
 		return false
 	}
-	return mode.IsRegular() || mode&os.ModeSymlink != 0 && deploy.CheckDeployWrite(projectDir, file) == nil
+	return mode.IsRegular() || mode&os.ModeSymlink != 0
 }
 
 func fileInTheWayDiag(projectDir, record string) string {

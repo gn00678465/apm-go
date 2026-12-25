@@ -227,6 +227,7 @@ func TestBundleUser_BundleWritesItsSkillFiles(t *testing.T) {
 			b.write(t, map[string]string{"proj/" + file: "EDITED\n"})
 		}},
 		{name: "a symlink in the skill", setup: linked(note), linked: note},
+		{name: "a symlink in the target root", setup: linked(".claude/shared.md"), linked: ".claude/shared.md"},
 		{name: "a symlink out of the project", setup: linked("../outside.md"), linked: "../outside.md", unsafe: true},
 		{name: "a file of the project", setup: owned("proj"), kept: true},
 		{name: "a file of a package", setup: owned("dep"), kept: true},

@@ -253,25 +253,43 @@ func TestBundlePlace_LinkedFileOfEachKind(t *testing.T) {
 }
 
 func TestBundlePlace_LinkedSkillFile(t *testing.T) {
-	const f = ".claude/skills/sk/SKILL.md"
+	const f, unsafe = ".claude/skills/sk/SKILL.md", "skipped unsafe"
 	tests := []struct {
-		name, to       string
-		deployed       bool
-		written, force bool
+		name, file      string
+		chain           []string
+		deployed, force bool
+		diag            string
 	}{
-		{name: "in the skill", to: ".claude/skills/sk/mine.md", written: true},
-		{name: "in the skill, of the project", to: ".claude/skills/sk/mine.md", deployed: true},
-		{name: "in another skill", to: ".claude/skills/other/mine.md"},
-		{name: "in the target root", to: ".claude/shared/mine.md"},
-		{name: "in the target root, --force", to: ".claude/shared/mine.md", force: true, written: true},
+		{name: "in the skill", file: ".claude/skills/sk/mine.md"},
+		{name: "in the skill, of the project", file: ".claude/skills/sk/mine.md", deployed: true, diag: keptOther(f)},
+		{name: "in the skill, of the project, --force", file: ".claude/skills/sk/mine.md", deployed: true, force: true},
+		{name: "in another skill", file: ".claude/skills/other/mine.md"},
+		{name: "in the target root", file: ".claude/shared/mine.md"},
+		{name: "in the target root, of the project", file: ".claude/shared/mine.md", deployed: true, diag: keptOther(f)},
+		{name: "dangling in the target root", file: ".claude/shared/mine.md", chain: []string{".claude/shared/none.md"}},
+		{name: "two links in the target root", file: ".claude/shared/mine.md", chain: []string{".claude/shared/link", ".claude/shared/mine.md"}},
+		{name: "a directory in the target root", file: ".claude/shared/mine.md", chain: []string{".claude/shared"}},
+		{name: "a directory, of the project", file: ".claude/shared/mine.md", chain: []string{".claude/shared"}, deployed: true, force: true, diag: "a directory is there"},
+		{name: "out of the target root", file: "other/mine.md", diag: unsafe},
+		{name: "out of the target root, --force", file: "other/mine.md", force: true, diag: unsafe},
+		{name: "dangling out of the target root", file: "other/mine.md", chain: []string{"other/none.md"}, diag: unsafe},
+		{name: "the second link leads out", file: "other/mine.md", chain: []string{".claude/link", "other/mine.md"}, diag: unsafe},
+		{name: "a directory out of the target root", file: "other/mine.md", chain: []string{"other"}, diag: unsafe},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			project := t.TempDir()
-			mustWriteFile(t, filepath.Join(project, filepath.FromSlash(tt.to)), "MINE\n")
-			mustWriteFile(t, filepath.Join(project, ".claude", "skills", "sk", "ref", "b.md"), "B\n")
-			if err := os.Symlink(filepath.Join(project, filepath.FromSlash(tt.to)), filepath.Join(project, filepath.FromSlash(f))); err != nil {
-				t.Skipf("symlink: %v", err)
+			at := func(rel string) string { return filepath.Join(project, filepath.FromSlash(rel)) }
+			mustWriteFile(t, at(tt.file), "MINE\n")
+			mustWriteFile(t, at(".claude/skills/sk/ref/b.md"), "B\n")
+			links := append([]string{f}, tt.chain...)
+			if tt.chain == nil {
+				links = append(links, tt.file)
+			}
+			for i := len(links) - 1; i > 0; i-- {
+				if err := os.Symlink(at(links[i]), at(links[i-1])); err != nil {
+					t.Skipf("symlink: %v", err)
+				}
 			}
 			opts := Options{Force: tt.force}
 			if tt.deployed {
@@ -279,17 +297,20 @@ func TestBundlePlace_LinkedSkillFile(t *testing.T) {
 			}
 			result := integrate(t, instructionBundle(t, placedBundle), project, opts, "claude")
 			want := maps.Clone(placedFiles["claude"])
-			want[tt.to], want[".claude/skills/sk/ref/b.md"] = "MINE\n", "B\n"
-			var kept, diags []string
-			if !tt.written {
+			want[tt.file], want[".claude/skills/sk/ref/b.md"] = "MINE\n", "B\n"
+			var kept []string
+			if tt.diag != "" {
 				delete(want, f)
-				kept, diags = []string{f}, []string{keptOther(f)}
+				kept = []string{f}
 			}
 			if got := filesBelow(t, project); !maps.Equal(got, want) {
 				t.Errorf("files = %q, want %q", got, want)
 			}
-			if !slices.Equal(result.Kept, kept) || !slices.Equal(result.Diags, diags) || (result.Hashes[f] != "") != tt.written {
-				t.Errorf("Kept = %q, Diags = %q, hash %q", result.Kept, result.Diags, result.Hashes[f])
+			if !slices.Equal(result.Kept, kept) || (result.Hashes[f] != "") != (kept == nil) {
+				t.Errorf("Kept = %q, hash %q", result.Kept, result.Hashes[f])
+			}
+			if len(result.Diags) != len(kept) || !strings.Contains(strings.Join(result.Diags, "\n"), tt.diag) {
+				t.Errorf("Diags = %q, want %q", result.Diags, tt.diag)
 			}
 		})
 	}
