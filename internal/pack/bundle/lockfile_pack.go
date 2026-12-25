@@ -124,20 +124,13 @@ func ParsePackMetadata(root *yaml.Node) (PackMetadata, bool) {
 	return PackMetadata{}, false
 }
 
-// EnrichLockfileForPack serializes lf -- with LocalDeployedFiles/
-// LocalDeployedHashes stripped (findings §3.6 point 3: issue #887, a
-// bundle's embedded lockfile must never carry the packager's own repo
-// content) -- prefixed with a pack: metadata section, mirroring
-// enrich_lockfile_for_pack (bundle/lockfile_enrichment.py:180-276):
-// "pack_section + lockfile_yaml" string concatenation, NOT a merged YAML
-// document -- SerializeLockfile/WriteLockfile stay untouched (design.md:
-// "SerializeLockfile 不動，lockfile_pack.go 獨立包裝層"). original is lf's
-// already-parsed source yaml.Node (for round-trip style preservation via
-// SerializeLockfile), or nil for a from-scratch lockfile.
 func EnrichLockfileForPack(lf *lockfile.Lockfile, meta PackMetadata, original *yaml.Node) ([]byte, error) {
 	stripped := *lf
 	stripped.LocalDeployedFiles = nil
 	stripped.LocalDeployedHashes = nil
+	stripped.LocalStagedFiles = nil
+	stripped.LocalStagedHashes = nil
+	stripped.LocalBundleFiles = nil
 
 	lockDoc, err := lockfile.SerializeLockfile(&stripped, original)
 	if err != nil {

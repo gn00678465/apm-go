@@ -493,7 +493,6 @@ func TestInstallUnmanaged_OpencodeCodex(t *testing.T) {
 			"   + ./m (local)\n" +
 			"  |-- (files unchanged)\n" +
 			" i Added apm_modules/ to .gitignore\n" +
-			" i Instructions installed for opencode, codex. Run 'apm-go compile' to update AGENTS.md.\n" +
 			"   ! 4 files skipped -- local files exist, not managed by APM\n" +
 			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},

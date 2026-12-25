@@ -66,10 +66,6 @@ type ProduceOptions struct {
 	// path for authoring-plus-marketplace projects).
 	SuppressMissingPluginJSONInfo bool
 
-	// Lockfile/LockfileNode: when Lockfile is non-nil, its pack: section
-	// is embedded as apm.lock.yaml inside the bundle (§3.6). nil means no
-	// apm.lock.yaml was found -- skip embedding entirely (mirrors "if
-	// lockfile is not None").
 	Lockfile     *lockfile.Lockfile
 	LockfileNode *yaml.Node
 
@@ -100,14 +96,6 @@ type ProduceResult struct {
 	Files     []string // sorted output-relative file list
 }
 
-// Produce runs BundleProducer end to end, mirroring export_plugin_bundle
-// (plugin_exporter.py:416-675): collect dependency + root-package
-// components (deps first, root last -- §3.2's collection order), merge
-// file_map/hooks/mcp per the documented direction table (§3.2), compute the
-// sorted output file list, sanitize the bundle directory name, dry-run
-// returns early (skipping the security scan entirely), otherwise scan
-// source files (warn-only, never blocks), write everything, and -- when a
-// lockfile was found -- embed a pack: section ahead of apm.lock.yaml.
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	if opts.HasLocalDep {
 		return nil, fmt.Errorf("cannot pack -- apm.yml contains a local path dependency. " +
@@ -284,10 +272,12 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 		return nil, err
 	}
 
-	if opts.Lockfile != nil {
-		if err := embedPackLockfile(bundleRW, opts.Lockfile, opts.LockfileNode, opts.Target, opts.Format); err != nil {
-			return nil, err
-		}
+	lock := opts.Lockfile
+	if lock == nil {
+		lock = &lockfile.Lockfile{Version: "1"}
+	}
+	if err := embedPackLockfile(bundleRW, lock, opts.LockfileNode, opts.Target, opts.Format); err != nil {
+		return nil, err
 	}
 
 	bundlePath := bundleDir

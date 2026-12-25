@@ -473,10 +473,14 @@ func managedPaths(oldLock *lockfile.Lockfile) map[string]bool {
 	return managed
 }
 
-// lockManaged is what a project deploy may write over below root: the paths
-// oldLock records (deploy.Managed).
 func lockManaged(oldLock *lockfile.Lockfile, root string) *deploy.Managed {
-	return &deploy.Managed{Paths: managedPaths(oldLock), Root: root}
+	managed := &deploy.Managed{Paths: managedPaths(oldLock), Root: root, Bundle: map[string]bool{}}
+	if oldLock != nil {
+		for f := range oldLock.LocalBundleFiles {
+			managed.Bundle[normalizeDeployPath(f)] = true
+		}
+	}
+	return managed
 }
 
 func shadowedOutcome(s deploy.Shadowed, managed map[string]bool, force bool) shadowOutcome {

@@ -225,4 +225,36 @@ var brokenBundle = steps(
 	file("b/apm.lock.yaml", "lockfile_version: '1'\npack:\n  format: plugin\n  target: all\n  bundle_files:\n    skills/a/SKILL.md: "+strings.Repeat("0", 64)+"\n    skills/gone/SKILL.md: "+strings.Repeat("1", 64)+"\ndependencies: []\n"),
 )
 
+var bundleBesideUserFiles = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
+	file("p/.claude/agents/rev.agent.md", "MINE.\n"),
+	file("p/.claude/skills/a/SKILL.md", "MINE.\n"),
+	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
+	file("b/agents/rev.agent.md", "REV.\n"),
+	file("b/commands/do.md", "DO.\n"),
+	file("b/skills/a/SKILL.md", "---\nname: a\ndescription: a\n---\nA.\n"),
+)
+
+var bundleBesideUserMCP = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
+	file("p/.mcp.json", "{\"mcpServers\": {\"db\": {\"type\": \"stdio\", \"command\": \"mine\", \"args\": [\"-m\"]}}}\n"),
+	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
+	file("b/commands/do.md", "DO.\n"),
+	file("b/.mcp.json", "{\"mcpServers\": {\"db\": {\"type\": \"stdio\", \"command\": \"theirs\"}}}\n"),
+)
+
+var bundledProject = steps(
+	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
+	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
+	file("b/agents/rev.agent.md", "REV.\n"),
+	file("b/skills/a/SKILL.md", "---\nname: a\ndescription: a\n---\nA.\n"),
+	func(b *contractBox) { b.apmIn("p", "install", "../b") },
+	file("p/.apm/instructions/own.instructions.md", "OWN.\n"),
+	func(b *contractBox) { b.apmIn("p", "install") },
+)
+
 func selfUpdateBinary(b *contractBox) { b.write("~/bin/apm-go", "apm-go 0.1.0\n") }
+
+func ruleProject(targets string) func(*contractBox) {
+	return steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"+targets), file("p/.apm/instructions/a.instructions.md", "Rule.\n"))
+}

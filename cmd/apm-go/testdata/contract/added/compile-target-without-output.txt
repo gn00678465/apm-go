@@ -1,0 +1,18 @@
+basis: P35 第 8 節：沒有能用的 target 時仍是結束碼 2，改成列出可用的名稱（文字待確認）
+exit-2: P35 第 8 節：沒有能用的 target 是結束碼 2；2026-12-23 的決定：找不到 target 不是用法錯誤
+-- exit --
+2
+-- stdout --
+ x compile writes nothing for target(s) agent-skills; it compiles for antigravity, claude, codex, copilot, opencode
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/.apm/instructions/a.instructions.md {file}
+work/p/apm.yml {file}
+-- file work/p/.apm/instructions/a.instructions.md --
+Rule.
+-- file work/p/apm.yml --
+name: p
+version: 1.0.0
+targets: [agent-skills]

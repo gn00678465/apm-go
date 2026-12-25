@@ -240,26 +240,6 @@ func TestHasCompilableContent(t *testing.T) {
 	})
 }
 
-func TestFilterAgentsFamily(t *testing.T) {
-	got := FilterAgentsFamily([]string{"claude", "codex", "copilot", "opencode", "antigravity"})
-	want := []string{"codex", "opencode", "antigravity"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	}
-
-	if got := FilterAgentsFamily([]string{"claude", "copilot"}); len(got) != 0 {
-		t.Errorf("expected no agents-family matches, got %v", got)
-	}
-	if got := FilterAgentsFamily(nil); len(got) != 0 {
-		t.Errorf("expected no matches for nil input, got %v", got)
-	}
-}
-
 // TestRun_WritesAndIsIdempotent exercises the end-to-end Run() orchestration
 // (collect -> render -> stabilize -> write), including the idempotent
 // no-op-on-unchanged-content path (design.md §6).
@@ -341,7 +321,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile yields nil", func(t *testing.T) {
 		dir := t.TempDir()
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})
@@ -349,7 +329,7 @@ func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("invalid YAML yields nil, not an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "not: [valid\n")
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})
@@ -357,7 +337,7 @@ func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile_version yields nil", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "dependencies: []\n")
-		if got := loadLockfileDeps(dir); got != nil {
+		if got := loadLockfile(dir).Dependencies; got != nil {
 			t.Errorf("expected nil, got %v", got)
 		}
 	})
@@ -412,7 +392,7 @@ func TestRun_ProjectDirWithoutContent(t *testing.T) {
 func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	dir := t.TempDir()
 	agentsPath := filepath.Join(dir, "AGENTS.md")
-	const existingContent = "EXISTING HAND-WRITTEN CONTENT\n"
+	const existingContent = v044AgentsMD
 	if err := os.WriteFile(agentsPath, []byte(existingContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +403,7 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 	defer func() { atomicWrite = original }()
 
-	wrote, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
+	wrote, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
 	if err == nil {
 		t.Fatal("expected an error from a simulated atomic-write failure")
 	}

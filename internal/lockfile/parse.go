@@ -2,9 +2,11 @@ package lockfile
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,6 +88,7 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 	}
 
 	lf := &Lockfile{}
+	bundled := map[string]bool{}
 	for i := 0; i < len(root.Content)-1; i += 2 {
 		key := root.Content[i].Value
 		val := root.Content[i+1]
@@ -127,6 +130,25 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					lf.LocalDeployedHashes[val.Content[j].Value] = val.Content[j+1].Value
 				}
 			}
+		case "local_staged_files":
+			if val.Kind == yaml.SequenceNode {
+				for _, item := range val.Content {
+					if err := validatePathComponent("local_staged_files entry", item.Value); err != nil {
+						return nil, err
+					}
+					lf.LocalStagedFiles = append(lf.LocalStagedFiles, item.Value)
+				}
+			}
+		case "local_staged_file_hashes":
+			if val.Kind == yaml.MappingNode {
+				lf.LocalStagedHashes = make(map[string]string)
+				for j := 0; j < len(val.Content)-1; j += 2 {
+					if err := validatePathComponent("local_staged_file_hashes path", val.Content[j].Value); err != nil {
+						return nil, err
+					}
+					lf.LocalStagedHashes[val.Content[j].Value] = val.Content[j+1].Value
+				}
+			}
 		case "mcp_servers":
 			if val.Kind == yaml.SequenceNode {
 				for _, item := range val.Content {
@@ -134,8 +156,6 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 				}
 			}
 		case "deployments":
-			// Only the target of a file row is read; every other value of
-			// the section is derived again when the lock is written.
 			if val.Kind == yaml.SequenceNode {
 				lf.PathTargets = make(map[string]string)
 				for _, row := range val.Content {
@@ -146,6 +166,9 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					kind, target, value := fields["kind"], fields["target"], fields["value"]
 					if kind.val != nil && kind.val.Value == "project-relative" && target.val != nil && value.val != nil {
 						lf.PathTargets[value.val.Value] = target.val.Value
+						if active := fields["active_owner"].val; active != nil && active.Value == bundleOwner {
+							bundled[value.val.Value] = true
+						}
 					}
 				}
 			}
@@ -190,6 +213,19 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 			}
 		}
 	}
+
+	for _, f := range lf.LocalDeployedFiles {
+		if bundled[f] {
+			lf.addBundleFile(f)
+			for i := range lf.Dependencies {
+				dep := &lf.Dependencies[i]
+				dep.DeployedFiles = slices.DeleteFunc(dep.DeployedFiles, func(p string) bool { return p == f })
+				delete(dep.DeployedHashes, f)
+			}
+		}
+	}
+
+	maps.DeleteFunc(lf.LocalStagedHashes, func(f, _ string) bool { return !slices.Contains(lf.LocalStagedFiles, f) })
 
 	if lf.Version == "" {
 		return nil, fmt.Errorf("lockfile: missing lockfile_version")

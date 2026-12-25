@@ -111,7 +111,7 @@ apm-go compile               # 將已安裝的 instructions 編譯為 AGENTS.md
 | `uninstall` | 移除 APM 套件、其整合檔案與 `apm.yml` 條目 |
 | `update` | 重新解析相依至最新符合版本 |
 | `self-update` | 將 apm-go 二進位檔更新至最新穩定版本 |
-| `compile` | 將已安裝的 instructions 編譯為專案 `AGENTS.md` |
+| `compile` | 將已安裝的 instructions 編譯為專案 `AGENTS.md`，target 含 claude 時另外建立匯入它的 `CLAUDE.md`；你自己寫的 `AGENTS.md` 或 `CLAUDE.md` 會保留 |
 | `audit` | 依 `apm.lock.yaml` 重新驗證已部署檔案完整性 |
 | `deps` | 查看已安裝的套件：`list`（套件與 primitive 數量的表格；`-g`、`--all`、`--insecure`）、`tree`（依賴樹；`-g`） |
 | `search` | 在 marketplace 搜尋 plugin（`QUERY@MARKETPLACE`） |

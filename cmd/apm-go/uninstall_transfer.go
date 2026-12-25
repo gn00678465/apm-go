@@ -154,16 +154,17 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 			deployedBy[f] = key
 		}
 	}
+	bundled := slices.Collect(maps.Keys(lock.LocalBundleFiles))
 	take := func(key, p string) {
+		if lock.LocalBundleFiles[p] || len(newNames(".", []string{p}, bundled)) > 0 {
+			return
+		}
 		h.owner[p] = key
 		if hash, ok := trial.PerDep[key].Hashes[p]; ok {
 			h.hashes[p] = hash
 		}
 	}
 	handOver := func(p string) {
-		// A skill is a directory deployed as one unit, so it is handed over
-		// whole: the survivor's own files below it come too, and the removed
-		// package's own files there are not handed over.
 		if dir := deploy.SkillDirOf(p); dir != "" {
 			key, ok := deployedBy[dir]
 			if !ok {
@@ -511,6 +512,7 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		}
 		byOwner[key] = append(byOwner[key], p)
 	}
+	lock.LocalDeployedFiles = lock.OwnDeployedFiles()
 	for key, paths := range byOwner {
 		files, hashes := &lock.LocalDeployedFiles, &lock.LocalDeployedHashes
 		if key != "" {
@@ -570,6 +572,7 @@ func (h *uninstallHandover) record(lock *lockfile.Lockfile) {
 		drop(d.UniqueKey(), &d.DeployedFiles, d.DeployedHashes)
 	}
 	drop("", &lock.LocalDeployedFiles, lock.LocalDeployedHashes)
+	lock.LocalDeployedFiles = mergedPaths(lock.LocalDeployedFiles, slices.Collect(maps.Keys(lock.LocalBundleFiles)))
 }
 
 // wasRecorded reports whether the lock before the uninstall recorded the
@@ -631,7 +634,7 @@ func (h *uninstallHandover) printBlocks(lock *lockfile.Lockfile, root string) {
 		if !received[key] {
 			continue
 		}
-		files, hashes := lock.LocalDeployedFiles, lock.LocalDeployedHashes
+		files, hashes := lock.OwnDeployedFiles(), lock.LocalDeployedHashes
 		if key != "" {
 			dep := lock.FindByKey(key)
 			if dep == nil {

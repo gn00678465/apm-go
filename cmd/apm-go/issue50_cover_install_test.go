@@ -181,28 +181,6 @@ func TestInstall_ChangedRuleBesideUnchangedRule(t *testing.T) {
 	}
 }
 
-// A dependency brought instructions and the target reads them from
-// AGENTS.md: the Oracle's hint (install/phases/finalize.py:147), which it
-// printed for this project, with apm-go's command name.
-func TestInstall_InstructionsForAgentsFamilyTarget_PrintsCompileHint(t *testing.T) {
-	dir := chdirTemp(t)
-	for rel, content := range map[string]string{
-		"apm.yml":     "name: proj\nversion: 1.0.0\ntarget: codex\ndependencies:\n  apm:\n  - ./dep\n",
-		"dep/apm.yml": "name: dep\nversion: 1.0.0\n",
-		"dep/.apm/instructions/a.instructions.md": "# A\n\nA rule.\n",
-	} {
-		writeCompileFile(t, dir, rel, content)
-	}
-
-	got := mustRunCLI(t, "install")
-
-	want := " i Instructions installed for codex. Run 'apm-go compile' to update AGENTS.md.\n" +
-		" + Installed 1 APM dependency in <DUR>.\n"
-	if !strings.HasSuffix(got, want) {
-		t.Errorf("install:\n%s\nwant it to end with:\n%s", got, want)
-	}
-}
-
 // A lock of the project's own content alone is not stamped with a version
 // and keeps the one it has, as Oracle v0.33.0 does for the same two installs.
 func TestInstall_ProjectContentOnly_KeepsLockVersion(t *testing.T) {
