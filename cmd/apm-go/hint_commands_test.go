@@ -13,6 +13,7 @@ type hintRun struct {
 	files   map[string]string
 	before  [][]string
 	breaks  string
+	config  [2]string
 	prints  []string
 	hint    string
 	between [][]string
@@ -65,6 +66,7 @@ func hintRuns() []hintRun {
 		{name: "install -g", files: skill, prints: []string{"install", "-g", "./demo", "--target", "claude"}, hint: "apm-go global install ./demo", command: []string{"global", "install", "./demo", "--target", "claude"}, want: "exit 0"},
 		{name: "update -g", files: skill, before: installed, prints: []string{"update", "-g"}, hint: "apm-go global upgrade --all", command: []string{"global", "upgrade", "--all"}, want: "exit 0"},
 		{name: "stored content the user changed", files: skill, before: installed, breaks: "home/.apm/global/objects/demo/*/SKILL.md", prints: []string{"global", "doctor"}, hint: "apm-go global upgrade demo", command: []string{"global", "upgrade", "demo"}, want: "exit 0", shows: "stored "},
+		{name: "stored content of a skill that now follows its directory", files: skill, before: installed, breaks: "home/.apm/global/objects/demo/*/SKILL.md", config: [2]string{"type: local-copy", "type: local-link"}, prints: []string{"global", "doctor"}, hint: "apm-go global enable demo --target claude", command: []string{"global", "enable", "demo", "--target", "claude"}, want: "exit 0", shows: "Enabled demo for claude"},
 		{name: "uninstall -g", files: skill, before: installed, prints: []string{"uninstall", "-g", "demo"}, hint: "apm-go global uninstall demo", between: installed, command: []string{"global", "uninstall", "demo"}, want: "exit 0"},
 	}
 }
@@ -105,6 +107,16 @@ func TestDocs_HintedCommandsWork(t *testing.T) {
 					t.Fatalf("%s matches %q, %v; want one file", r.breaks, hits, err)
 				}
 				if err := os.WriteFile(hits[0], []byte("changed\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r.config[0] != "" {
+				p := filepath.Join(home, ".apm", "global", "config.yaml")
+				data, err := os.ReadFile(p)
+				if err != nil || strings.Count(string(data), r.config[0]) != 1 {
+					t.Fatalf("%s does not hold %q once, %v:\n%s", p, r.config[0], err, data)
+				}
+				if err := os.WriteFile(p, []byte(strings.Replace(string(data), r.config[0], r.config[1], 1)), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

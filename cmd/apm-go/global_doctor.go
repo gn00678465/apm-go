@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
@@ -88,6 +90,9 @@ content.`,
 				return err
 			}
 			out := globalDoctorReport(rep, home)
+			if err := noteDamagedObjects(svc, out.Findings); err != nil {
+				return err
+			}
 			if asJSON {
 				data, err := json.MarshalIndent(out, "", "  ")
 				if err != nil {
@@ -117,9 +122,6 @@ func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorO
 		if f.Kind == globalskill.FindingDiscoveredUnmanaged && linksIntoLegacyModules(f.Path, home) {
 			row.Legacy, row.Note = true, legacyGlobalNote
 		}
-		if fault, ok := objectFaults[f.Kind]; ok {
-			row.Note = objectRepair(f.Key.Skill, fault)
-		}
 		out.Findings = append(out.Findings, row)
 	}
 	for _, w := range rep.Warnings {
@@ -135,6 +137,58 @@ func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorO
 		}
 	}
 	return out
+}
+
+func noteDamagedObjects(svc globalskill.Service, findings []globalDoctorFinding) error {
+	if !slices.ContainsFunc(findings, func(f globalDoctorFinding) bool { return objectFaults[f.Kind] != "" }) {
+		return nil
+	}
+	cfg, st, err := readGlobalLedger(svc)
+	if err != nil {
+		return err
+	}
+	for i, f := range findings {
+		fault, ok := objectFaults[f.Kind]
+		switch {
+		case !ok:
+		case cfg.Skills[f.Skill].Source.Type == globalskill.SourceLocalLink:
+			findings[i].Note = linkedSkillRepair(cfg, st, f)
+		default:
+			findings[i].Note = objectRepair(f.Skill, fault)
+		}
+	}
+	return nil
+}
+
+func linkedSkillRepair(cfg globalskill.Config, st globalskill.State, f globalDoctorFinding) string {
+	wanted := globalskill.TargetListPolicy{}.Desired(cfg)
+	var link, remove []string
+	for _, t := range projector.TargetKeys() {
+		k := globalskill.ProjectionKey{Target: t, Skill: f.Skill}
+		rec, ok := st.Projections[k]
+		switch {
+		case !ok || !projector.SameLocation(rec.SourcePath, f.Path) && (rec.Pending == nil || !projector.SameLocation(rec.Pending.SourcePath, f.Path)):
+		case wanted[k]:
+			link = append(link, string(t))
+		default:
+			remove = append(remove, string(t))
+		}
+	}
+	var steps []string
+	if len(link) > 0 {
+		step := fmt.Sprintf("run '%s' to deploy the skill's own directory in place of the stored copy", skillCommand("enable", f.Skill, "--target "+strings.Join(link, ",")))
+		if f.Kind == globalskill.FindingModifiedObject {
+			step += ", without the changes made inside that copy"
+		}
+		steps = append(steps, step)
+	}
+	if len(remove) > 0 {
+		steps = append(steps, fmt.Sprintf("run 'apm-go global doctor --fix' to remove it from %s", strings.Join(remove, ", ")))
+	}
+	if len(steps) == 0 {
+		return "no target uses the stored copy any more"
+	}
+	return strings.Join(steps, "; ")
 }
 
 func nonNil(s []string) []string {
