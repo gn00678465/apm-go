@@ -10,15 +10,10 @@ import (
 	"github.com/apm-go/apm/internal/lockfile"
 )
 
-// Managed is what a project deploy may write over (issue #144): Paths, every
-// deploy-root-relative path the lock before the run records, for any bucket,
-// as the Oracle's managed set (install/pipeline.py:723-728), and Root, the
-// deploy root whose files decide whether a path is taken. Root is the real
-// one also for a trial deploy into a temporary directory, so the trial skips
-// what the deploy in place skips.
 type Managed struct {
-	Paths map[string]bool
-	Root  string
+	Paths  map[string]bool
+	Bundle map[string]bool
+	Root   string
 	// NoAdopt leaves what would be adopted as a path left to the user: a
 	// frozen install writes no lock, so an adopted path would be one the
 	// lock does not have, and its check of the deploy against the lock
@@ -64,14 +59,29 @@ func (g *unmanagedGuard) abs(rel string) string {
 	return filepath.Join(g.managed.Root, filepath.FromSlash(rel))
 }
 
-// managedDir tells whether the lock records dir or a path below it: a skill
-// directory one package deployed.
+func (g *unmanagedGuard) recorded(rel string) bool {
+	if g.managed.Paths[rel] {
+		return true
+	}
+	for p := range g.managed.Bundle {
+		if SameFile(g.managed.Root, p, rel) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *unmanagedGuard) managedDir(dir string) bool {
 	if g.managed.Paths[dir] {
 		return true
 	}
+	depth := strings.Count(dir, "/") + 1
 	for p := range g.managed.Paths {
 		if strings.HasPrefix(p, dir+"/") {
+			return true
+		}
+		segs := strings.Split(p, "/")
+		if g.managed.Bundle[p] && len(segs) > depth && SameFile(g.managed.Root, strings.Join(segs[:depth], "/"), dir) {
 			return true
 		}
 	}
@@ -92,7 +102,7 @@ func (g *unmanagedGuard) file(depKey, destPath string, want []byte) placement {
 	}
 	d := placeWrite
 	abs := g.abs(destPath)
-	if _, err := os.Stat(abs); err == nil && !g.managed.Paths[destPath] {
+	if _, err := os.Stat(abs); err == nil && !g.recorded(destPath) {
 		d = placeSkip
 		if info, err := os.Lstat(abs); want != nil && err == nil && info.Mode()&os.ModeSymlink == 0 {
 			got, err := os.ReadFile(abs)

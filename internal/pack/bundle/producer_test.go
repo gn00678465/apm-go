@@ -245,7 +245,7 @@ func TestProduce_EmbedsPackLockfile_WhenLockfileProvided(t *testing.T) {
 	}
 }
 
-func TestProduce_NoLockfile_NoEmbeddedLockfile(t *testing.T) {
+func TestProduce_NoLockfile_EmbedsPackLockfile(t *testing.T) {
 	projectRoot := t.TempDir()
 	mustWriteFile(t, filepath.Join(projectRoot, ".apm", "agents", "foo.md"), "x")
 	opts := baseOpts(t, projectRoot, filepath.Join(projectRoot, "build"))
@@ -255,8 +255,15 @@ func TestProduce_NoLockfile_NoEmbeddedLockfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(filepath.Join(result.BundleDir, "apm.lock.yaml")); !os.IsNotExist(statErr) {
-		t.Errorf("apm.lock.yaml must not be written when no lockfile was found (stat err = %v)", statErr)
+	data, rerr := os.ReadFile(filepath.Join(result.BundleDir, "apm.lock.yaml"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	const agentHash = "    agents/foo.md: 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\n"
+	for _, want := range []string{"pack:\n", "  bundle_files:\n", agentHash, "    plugin.json: ", "\ndependencies: []\n"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("apm.lock.yaml = %s, want it to contain %q", data, want)
+		}
 	}
 }
 

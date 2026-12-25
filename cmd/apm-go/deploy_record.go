@@ -63,6 +63,8 @@ type staleDeployments struct {
 }
 
 func cleanStaleDeployments(m *manifest.Manifest, prevLock, existingLock, newLock *lockfile.Lockfile, orphans []lockfile.LockedDep, deployed *deploy.DeployResult, targets []string, only map[string]bool, root string) staleDeployments {
+	prevLock, existingLock = bundleFilesUnderNewNames(prevLock, existingLock, newLock, root)
+	carryBundleFiles(newLock, existingLock)
 	out := staleDeployments{skillDiags: reconcileStaleSkillDeployments(existingLock, newLock, root)}
 	if existingLock == nil {
 		return out
@@ -92,6 +94,8 @@ func mergeOldRecords(newLock, prevLock, existingLock *lockfile.Lockfile, orphans
 	if existingLock == nil {
 		return
 	}
+	prevLock, existingLock = bundleFilesUnderNewNames(prevLock, existingLock, newLock, root)
+	carryBundleFiles(newLock, existingLock)
 	claimed := claimedPaths(newLock)
 	merge := func(bucket string, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) ([]string, map[string]string) {
 		if failedBuckets[bucket] {
@@ -119,7 +123,7 @@ func mergeOldRecords(newLock, prevLock, existingLock *lockfile.Lockfile, orphans
 	}
 	if len(existingLock.LocalDeployedFiles) > 0 {
 		var oldLocal []string
-		for _, f := range existingLock.LocalDeployedFiles {
+		for _, f := range existingLock.OwnDeployedFiles() {
 			if !deploy.IsMCPConfigPath(f) {
 				oldLocal = append(oldLocal, f)
 			}

@@ -1,6 +1,7 @@
 package lockfile
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 // selfOwner is the owner key of the project's own content.
 const selfOwner = "."
+
+const bundleOwner = "local-bundle"
 
 // legacyTargetPrefixes maps the first directory of a deployed path to the
 // target that owns it (the Oracle's _LEGACY_TARGET_PREFIXES and
@@ -58,13 +61,6 @@ func (d *LockedDep) ownerKey() string {
 	return key
 }
 
-// deploymentRows derives the lock's deployments section from the deployed
-// files of each dependency, the project's own deployed files and the MCP
-// servers of each target, the way the Oracle synthesizes it from the same
-// views (DeploymentLedgerCodec.from_lockfile and rows,
-// core/deployment_ledger.py:232, :656). The target of a file comes from
-// PathTargets when install or the parsed lock named it, else from the path
-// prefix.
 func deploymentRows(lf *Lockfile) *yaml.Node {
 	records := make(map[string]*deploymentRecord)
 	claim := func(owner string, paths []string, hashes map[string]string) {
@@ -90,6 +86,7 @@ func deploymentRows(lf *Lockfile) *yaml.Node {
 		claim(dep.ownerKey(), dep.DeployedFiles, dep.DeployedHashes)
 	}
 	claim(selfOwner, lf.LocalDeployedFiles, lf.LocalDeployedHashes)
+	claim(bundleOwner, sortedKeys(lf.LocalBundleFiles), lf.LocalDeployedHashes)
 	for runtime, servers := range lf.MCPTargetServers {
 		for _, server := range servers {
 			rec := &deploymentRecord{
@@ -160,4 +157,29 @@ func withoutString(items []string, drop string) []string {
 		}
 	}
 	return out
+}
+
+func (l *Lockfile) OwnDeployedFiles() []string {
+	return slices.DeleteFunc(slices.Clone(l.LocalDeployedFiles), func(f string) bool { return l.LocalBundleFiles[f] })
+}
+
+func (l *Lockfile) RecordBundleFile(f, hash string) {
+	if !slices.Contains(l.LocalDeployedFiles, f) {
+		l.LocalDeployedFiles = append(l.LocalDeployedFiles, f)
+		slices.Sort(l.LocalDeployedFiles)
+	}
+	if hash != "" {
+		if l.LocalDeployedHashes == nil {
+			l.LocalDeployedHashes = map[string]string{}
+		}
+		l.LocalDeployedHashes[f] = hash
+	}
+	l.addBundleFile(f)
+}
+
+func (l *Lockfile) addBundleFile(f string) {
+	if l.LocalBundleFiles == nil {
+		l.LocalBundleFiles = map[string]bool{}
+	}
+	l.LocalBundleFiles[f] = true
 }

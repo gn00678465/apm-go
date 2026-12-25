@@ -7,7 +7,7 @@ Row(k, op, named, force, p, q) ==
          \o "|" \o q.manifest \o "|" \o q.disk \o "|" \o q.lock)
 
 Projects == [manifest : Manifests, package : Packages, disk : Disks, lock : Locks,
-             owner : {"apm-go"}]
+             owner : {"apm-go"}, bundle : {"nothing"}, bundled : {"none"}]
 
 ASSUME \A k \in Kinds, p \in Projects :
   /\ \A named, force \in BOOLEAN :

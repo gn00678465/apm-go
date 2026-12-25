@@ -1,0 +1,23 @@
+basis: 2026-12-23 的決定：加 --force 覆寫並記錄；Oracle 1.0.0 實跑相同
+-- exit --
+0
+-- stdout --
+ ! Bundle has no apm.lock.yaml -- skipping integrity check. This bundle may have been produced by an older or non-apm-go tool.
+ + Installed 3 file(s) from local bundle ../b
+../b (local bundle)
+├── 1 agent -> .claude/agents/
+├── 1 command -> .claude/commands/
+└── 1 skill -> .claude/skills/
+-- stderr --
+-- tree --
+home/
+tmp/
+work/b/agents/rev.agent.md 2451dd4d171eeaff
+work/b/commands/do.md 0410550520f7455a
+work/b/plugin.json cae6d255e9811b92
+work/b/skills/a/SKILL.md 40d4e33241a5e8e8
+work/p/.claude/agents/rev.agent.md 2451dd4d171eeaff
+work/p/.claude/commands/do.md 0410550520f7455a
+work/p/.claude/skills/a/SKILL.md 40d4e33241a5e8e8
+work/p/apm.lock.yaml e88d7323e04bfbad
+work/p/apm.yml 7c277f2f69edc7f7

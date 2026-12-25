@@ -6,10 +6,14 @@ import (
 
 func (a *claudeAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
+func (a *claudeAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
+	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosArgs, manifest.ResolveTranslate, claudeMCPEntry)
+}
+
 // WriteMCP writes .mcp.json (apm-cli parity: key mcpServers, type+url for
 // remote transports).
 func (a *claudeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
-	entries, diags := buildMCPEntries(prims, manifest.ResolveBake, manifest.PosArgs, manifest.ResolveTranslate, claudeMCPEntry)
+	entries, diags := a.mcpEntries(prims)
 	if len(prims) == 0 {
 		return nil, nil, diags, nil
 	}

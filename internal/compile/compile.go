@@ -1,8 +1,3 @@
-// Package compile implements apm-go's minimal agents-family subset of the
-// Python oracle's `apm compile`: it reads local + dependency
-// *.instructions.md primitives and compiles them into a single project-root
-// AGENTS.md, for targets whose Python compile_family is "agents"
-// (antigravity, codex, opencode).
 package compile
 
 import (
@@ -11,7 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/apm-go/apm/internal/deploy"
@@ -20,51 +17,26 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// agentsFamilyTargets is apm-go compile's v1 target vocabulary -- the three
-// adapters that mirror Python's compile_family="agents" routing
-// (design.md §1/§2; research/findings.md section C).
-var agentsFamilyTargets = map[string]bool{
-	"antigravity": true,
-	"codex":       true,
-	"opencode":    true,
-}
+var TargetNames = []string{"antigravity", "claude", "codex", "copilot", "opencode"}
 
-// FilterAgentsFamily returns the subset of targets compile supports,
-// preserving input order.
-func FilterAgentsFamily(targets []string) []string {
+func FilterTargets(targets []string) []string {
 	var out []string
 	for _, t := range targets {
-		if agentsFamilyTargets[t] {
+		if slices.Contains(TargetNames, t) {
 			out = append(out, t)
 		}
 	}
 	return out
 }
 
-// HasCompilableContent reports whether projectDir has anything for compile
-// to read: an apm_modules/ directory, a *.instructions.md at any depth of
-// .apm/, as the Oracle checks (commands/compile/cli.py:601-611; apm-go
-// compiles no agent or constitution), or an instruction that a linked .apm
-// or .apm/instructions gives (linkedAPMInstructions).
 func HasCompilableContent(projectDir string) bool {
 	if info, err := os.Stat(filepath.Join(projectDir, "apm_modules")); err == nil && info.IsDir() {
 		return true
 	}
-	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0
+	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0 ||
+		slices.ContainsFunc(loadLockfile(projectDir).LocalStagedFiles, deploy.IsStagedInstruction)
 }
 
-// CollectInstructions gathers every *.instructions.md primitive in
-// priority order -- the project's own, in the order of the Oracle's walk
-// (collectLocalInstructions), then direct dependencies in manifest
-// declaration order, then transitive dependencies in lockfile sorted order
-// (mirrors deploy.Run's collection order) -- resolves same-name conflicts
-// via deploy.ResolvePrimitives (local wins, then first collected wins, as
-// primitives/models.py:193-249 keeps the first), drops any symlinked
-// instruction file of the project's own (linkedAPMInstructions reads
-// through a link; a dependency's come resolved, or fail the collection when
-// they leave the package), and reads and parses each one (readCandidate);
-// one it cannot use takes no part in the conflicts and is returned apart
-// when it is to be reported.
 func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInstruction, []SkippedInstruction, error) {
 	var ordered []deploy.Primitive
 	ordered = append(ordered, collectLocalInstructions(projectDir)...)
@@ -87,7 +59,8 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		ordered = append(ordered, prims...)
 	}
 
-	for _, dep := range sortedTransitiveDeps(loadLockfileDeps(projectDir), directKeys) {
+	lock := loadLockfile(projectDir)
+	for _, dep := range sortedTransitiveDeps(lock.Dependencies, directKeys) {
 		key := dep.UniqueKey()
 		prims, err := deploy.CollectDependencyPrimitives(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir())))
 		if err != nil {
@@ -95,6 +68,12 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		}
 		ordered = append(ordered, prims...)
 	}
+
+	staged, skipped, err := collectStagedInstructions(projectDir, lock)
+	if err != nil {
+		return nil, nil, err
+	}
+	ordered = append(ordered, staged...)
 
 	var instructionPrims []deploy.Primitive
 	for _, p := range ordered {
@@ -108,7 +87,6 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 	// cannot use leaves its name to the next instruction that has it.
 	parsed := make(map[string]ParsedInstruction, len(instructionPrims))
 	var readable []deploy.Primitive
-	var skipped []SkippedInstruction
 	for _, p := range instructionPrims {
 		pi, ok, err := readCandidate(p)
 		if err != nil {
@@ -220,24 +198,20 @@ func filterSymlinks(prims []deploy.Primitive) []deploy.Primitive {
 	return out
 }
 
-// loadLockfileDeps reads projectDir/apm.lock.yaml, if present, and returns
-// its locked dependencies. Any read/parse failure yields no transitive
-// deps rather than failing compile -- a missing or unreadable lockfile
-// simply means no transitive dependencies are known yet.
-func loadLockfileDeps(projectDir string) []lockfile.LockedDep {
+func loadLockfile(projectDir string) *lockfile.Lockfile {
 	data, err := os.ReadFile(filepath.Join(projectDir, "apm.lock.yaml"))
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
 	node, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
 	lock, err := lockfile.ParseLockfile(node)
 	if err != nil {
-		return nil
+		return &lockfile.Lockfile{}
 	}
-	return lock.Dependencies
+	return lock
 }
 
 // sortedTransitiveDeps returns the locked dependencies that are NOT already
@@ -272,9 +246,8 @@ type Result struct {
 	// output-parity gap was "sources are known but never surfaced" -- no
 	// compile decision, ordering, or rendering changes ride along).
 	Sources []string
-	// Skipped are the instructions left out for their frontmatter, for the
-	// command to report.
 	Skipped []SkippedInstruction
+	Kept    *KeptFile
 }
 
 // sourcePaths projects the compiled instructions down to their
@@ -287,17 +260,34 @@ func sourcePaths(instructions []SourcedInstruction) []string {
 	return paths
 }
 
-// Run collects instructions, renders AGENTS.md, stabilizes its Build ID,
-// and writes it idempotently to projectDir/AGENTS.md (design.md §3/§6).
-func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
+func generate(projectDir string, m *manifest.Manifest) (string, *Result, error) {
 	instructions, skipped, err := CollectInstructions(projectDir, m)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	content := StabilizeBuildID(RenderAgentsMD(instructions))
-	wrote, err := WriteAGENTSMD(projectDir, content)
+	return content, &Result{InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
+}
+
+func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
+	content, result, err := generate(projectDir, m)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Wrote: wrote, InstructionCount: len(instructions), Path: "AGENTS.md", Sources: sourcePaths(instructions), Skipped: skipped}, nil
+	if result.Wrote, result.Kept, err = WriteAGENTSMD(projectDir, content); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func AgentsMDOutOfDate(projectDir string, m *manifest.Manifest) bool {
+	existing, exists, kept := readRootFile(projectDir, agentsMDName)
+	if !exists || kept != nil || !hasGeneratedMarker(existing) || !HasCompilableContent(projectDir) {
+		return false
+	}
+	content, result, err := generate(projectDir, m)
+	if err != nil || slices.ContainsFunc(result.Skipped, func(s SkippedInstruction) bool { return errors.Is(s.Err, deploy.ErrStagedMissing) }) {
+		return false
+	}
+	return strings.ReplaceAll(string(existing), "\r\n", "\n") != content
 }

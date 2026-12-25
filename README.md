@@ -111,7 +111,7 @@ apm-go compile               # compile installed instructions into AGENTS.md
 | `uninstall` | Remove APM packages, their integrated files, and `apm.yml` entries |
 | `update` | Re-resolve dependencies to their newest matching version |
 | `self-update` | Update the apm-go binary to the latest stable release |
-| `compile` | Compile installed instructions into a project `AGENTS.md` |
+| `compile` | Compile installed instructions into a project `AGENTS.md`, and for Claude Code a `CLAUDE.md` that imports it; an `AGENTS.md` or `CLAUDE.md` you wrote yourself is kept |
 | `audit` | Re-verify deployed-file integrity against `apm.lock.yaml` |
 | `deps` | Show installed packages: `list` (a table of packages and their primitive counts; `-g`, `--all`, `--insecure`), `tree` (the dependency tree; `-g`) |
 | `search` | Search plugins in a marketplace (`QUERY@MARKETPLACE`) |

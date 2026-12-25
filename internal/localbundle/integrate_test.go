@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestIntegrateLocalBundle_ZeroTargets_NoOpNoError(t *testing.T) {
 	bundleDir := buildTestBundle(t)
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, nil, nil, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, nil, nil, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,24 +24,12 @@ func TestIntegrateLocalBundle_ZeroTargets_NoOpNoError(t *testing.T) {
 	}
 }
 
-// TestIntegrateLocalBundle_DeploysToClaudeTarget locks in the corrected
-// routing architecture (Gate 6b): every bundle file deploys VERBATIM (same
-// relative path, same bytes) under the target's resolved deploy root --
-// NOT re-derived into a deploy.Primitive and re-run through
-// deploy.Adapters["claude"].DeployPrimitive's own naming/extension
-// transform (services.py:702-1057 is a raw per-file copy, never a
-// primitive-transform re-application). Claude's skills primitive has no
-// deploy_root override in Python's KNOWN_TARGETS (targets.py:513), so
-// skills land ONLY under .claude/skills/ for a claude-only install -- not
-// also under the cross-tool .agents/skills/ apm-go's REGULAR (non-bundle)
-// deploy pipeline additionally writes to (claude.go's deploySkillClaude,
-// an apm-go extension local-bundle install does not replicate).
 func TestIntegrateLocalBundle_DeploysToClaudeTarget(t *testing.T) {
 	bundleDir := buildTestBundle(t)
 	meta := bundleTestPackMeta(t, bundleDir)
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +37,7 @@ func TestIntegrateLocalBundle_DeploysToClaudeTarget(t *testing.T) {
 	wantFiles := []string{
 		".claude/agents/foo.md",
 		".claude/commands/greet.md",
-		".claude/instructions/baz.instructions.md",
+		".claude/rules/baz.md",
 		".claude/skills/bar/SKILL.md",
 		".claude/hooks.json",
 		".mcp.json",
@@ -81,17 +70,12 @@ func TestIntegrateLocalBundle_DeploysToClaudeTarget(t *testing.T) {
 		t.Errorf(".claude/agents/foo.md content = %q, want verbatim source copy", data)
 	}
 
-	// The instruction file must be copied verbatim (bundle's own
-	// "instructions/" directory, target's default root, no rename/reformat
-	// into a claude_rules-style ".claude/rules/<name>.md" -- that transform
-	// only applies to apm-go's REGULAR .apm/-source deploy pipeline, not a
-	// local-bundle's already-final files).
-	instrData, err := os.ReadFile(filepath.Join(projectDir, ".claude", "instructions", "baz.instructions.md"))
+	instrData, err := os.ReadFile(filepath.Join(projectDir, ".claude", "rules", "baz.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(instrData), "instruction body") {
-		t.Errorf(".claude/instructions/baz.instructions.md content = %q, want verbatim source copy", instrData)
+	if want := "---\npaths:\n  - \"**/*.go\"\n---\n\ninstruction body"; strings.TrimRight(string(instrData), "\n") != want {
+		t.Errorf(".claude/rules/baz.md = %q, want %q", instrData, want)
 	}
 
 	// hooks.json deploys verbatim to <root>/hooks.json for every target --
@@ -122,7 +106,7 @@ func TestIntegrateLocalBundle_HooksDeployedForSupportingTarget(t *testing.T) {
 	meta := bundleTestPackMeta(t, bundleDir)
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"codex"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"codex"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,21 +131,12 @@ func TestIntegrateLocalBundle_HooksDeployedForSupportingTarget(t *testing.T) {
 		t.Error(".codex/skills must not exist -- codex's skills deploy_root override routes to .agents instead")
 	}
 
-	// codex has no native "instructions" primitive (targets.py:691-710):
-	// the bundle's instructions/baz.instructions.md must be skipped (with a
-	// diagnostic), not silently dropped without explanation and not
-	// deployed to a nonexistent .codex/instructions/ path.
-	if containsString(result.Files, ".codex/instructions/baz.instructions.md") {
-		t.Errorf("Files = %v, codex has no instructions primitive -- must not deploy instructions verbatim", result.Files)
+	staged := "apm_modules/demo/.apm/instructions/baz.instructions.md"
+	if want := []string{staged}; !slices.Equal(result.Staged, want) {
+		t.Errorf("Staged = %v, want %v", result.Staged, want)
 	}
-	foundDiag := false
-	for _, d := range result.Diags {
-		if strings.Contains(d, "instructions") && strings.Contains(d, "codex") {
-			foundDiag = true
-		}
-	}
-	if !foundDiag {
-		t.Errorf("Diags = %v, want a diagnostic explaining the skipped instructions file", result.Diags)
+	if containsString(result.Files, staged) || containsString(result.Files, ".codex/instructions/baz.instructions.md") {
+		t.Errorf("Files = %v, want no instruction among the deployed files", result.Files)
 	}
 }
 
@@ -170,7 +145,7 @@ func TestIntegrateLocalBundle_UnknownTarget_Skipped(t *testing.T) {
 	meta := bundleTestPackMeta(t, bundleDir)
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"not-a-real-target"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"not-a-real-target"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +175,7 @@ func TestIntegrateLocalBundle_NilMeta_FallsBackToDirectoryWalk(t *testing.T) {
 	mustWriteFile(t, filepath.Join(bundleDir, "plugin.json"), `{"name":"demo"}`)
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, nil, []string{"claude"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, nil, []string{"claude"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +203,7 @@ func TestIntegrateLocalBundle_NilMeta_CaseInsensitiveMetadataExcluded(t *testing
 	mustWriteFile(t, filepath.Join(bundleDir, "APM.LOCK.YAML"), "version: \"1\"\n")
 	projectDir := t.TempDir()
 
-	result, err := IntegrateLocalBundle(bundleDir, nil, []string{"claude"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, nil, []string{"claude"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +243,7 @@ func TestIntegrateLocalBundle_JunctionSource_NotDeployed(t *testing.T) {
 
 	projectDir := t.TempDir()
 	meta := &bundle.PackMetadata{BundleFiles: map[string]string{"skills/linked/SKILL.md": "deadbeef"}}
-	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir)
+	result, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,8 +315,7 @@ func TestIntegrateLocalBundle_DoesNotWriteThroughAHardLink(t *testing.T) {
 		t.Skipf("SKIPPED: cannot create a hard link here: %v", err)
 	}
 
-	// Act
-	if _, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir); err != nil {
+	if _, err := IntegrateLocalBundle(bundleDir, meta, []string{"claude"}, projectDir, Options{Force: true}); err != nil {
 		t.Fatalf("IntegrateLocalBundle() error = %v", err)
 	}
 

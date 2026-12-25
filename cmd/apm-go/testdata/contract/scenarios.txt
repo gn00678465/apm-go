@@ -246,6 +246,16 @@ survey validate/noarg
 survey validate/success
 survey validate/warning
 added added/bundle-integrity-failure
+added added/bundle-then-frozen-clone
+added added/bundle-then-install
+added added/bundle-then-install-clone
+added added/bundle-user-files
+added added/bundle-user-files-force
+added added/bundle-user-mcp
+added added/compile-no-target
+added added/compile-own-agents-md
+added added/compile-own-claude-md
+added added/compile-target-without-output
 added added/deps-list-dot-apm
 added added/deps-list-dot-github
 added added/deps-list-dot-github-and-dot-apm
