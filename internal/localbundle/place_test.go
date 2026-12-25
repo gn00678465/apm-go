@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -40,19 +41,25 @@ func TestBundlePlace_UserFileOfEachKind(t *testing.T) {
 	for target, installed := range placedFiles {
 		for f, content := range installed {
 			old := "OLD\n"
+			users := placeKeep
+			if strings.Contains(f, "/skills/") {
+				users = placeWrite
+			}
 			tests := []struct {
 				name, there string
 				opts        Options
 				want        placement
 			}{
-				{"other content", "MINE\n", Options{}, placeKeep},
-				{"CRLF of the same text", content[:len(content)-1] + "\r\n", Options{}, placeKeep},
+				{"other content", "MINE\n", Options{}, users},
+				{"CRLF of the same text", content[:len(content)-1] + "\r\n", Options{}, users},
 				{"other content, --force", "MINE\n", Options{Force: true}, placeWrite},
 				{"other content of the project", "MINE\n", Options{Deployed: map[string]string{f: lockfile.HashBytes([]byte("MINE\n"))}}, placeKeep},
+				{"other content of the project, edited", "MINE\n", Options{Deployed: map[string]string{f: lockfile.HashBytes([]byte(old))}}, placeKeep},
+				{"other content of the project, no hash in the lock", "MINE\n", Options{Deployed: map[string]string{f: ""}}, placeKeep},
 				{"same content", content, Options{}, placeAdopt},
 				{"as the bundle left it", old, Options{Recorded: map[string]string{f: lockfile.HashBytes([]byte(old))}}, placeWrite},
 				{"as the bundle left it, checked out with CRLF", "OLD\r\n", Options{Recorded: map[string]string{f: lockfile.HashBytes([]byte(old))}}, placeWrite},
-				{"edited since the bundle", "EDITED\n", Options{Recorded: map[string]string{f: lockfile.HashBytes([]byte(old))}}, placeKeep},
+				{"edited since the bundle", "EDITED\n", Options{Recorded: map[string]string{f: lockfile.HashBytes([]byte(old))}}, users},
 			}
 			for _, tt := range tests {
 				t.Run(target+"/"+f+"/"+tt.name, func(t *testing.T) {
@@ -110,7 +117,7 @@ func TestBundlePlace_UserFileInSkillStays(t *testing.T) {
 func TestBundlePlace_SharedSkillDirectoryWarnsOnce(t *testing.T) {
 	project := t.TempDir()
 	mustWriteFile(t, filepath.Join(project, ".agents", "skills", "sk", "SKILL.md"), "MINE\n")
-	result := integrate(t, instructionBundle(t, map[string]string{"skills/sk/SKILL.md": "SK\n"}), project, Options{}, "copilot", "codex", "opencode")
+	result := integrate(t, instructionBundle(t, map[string]string{"skills/sk/SKILL.md": "SK\n"}), project, Options{Deployed: map[string]string{".agents/skills/sk/SKILL.md": ""}}, "copilot", "codex", "opencode")
 	if want := []string{keptOther(".agents/skills/sk/SKILL.md")}; !slices.Equal(result.Diags, want) || len(result.Kept) != 1 || len(result.Files) != 0 {
 		t.Errorf("Diags = %q, Kept = %q, Files = %q", result.Diags, result.Kept, result.Files)
 	}
@@ -242,5 +249,103 @@ func TestBundlePlace_LinkedFileOfEachKind(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBundlePlace_LinkedSkillFile(t *testing.T) {
+	const f = ".claude/skills/sk/SKILL.md"
+	tests := []struct {
+		name, to       string
+		deployed       bool
+		written, force bool
+	}{
+		{name: "in the skill", to: ".claude/skills/sk/mine.md", written: true},
+		{name: "in the skill, of the project", to: ".claude/skills/sk/mine.md", deployed: true},
+		{name: "in another skill", to: ".claude/skills/other/mine.md"},
+		{name: "in the target root", to: ".claude/shared/mine.md"},
+		{name: "in the target root, --force", to: ".claude/shared/mine.md", force: true, written: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project := t.TempDir()
+			mustWriteFile(t, filepath.Join(project, filepath.FromSlash(tt.to)), "MINE\n")
+			mustWriteFile(t, filepath.Join(project, ".claude", "skills", "sk", "ref", "b.md"), "B\n")
+			if err := os.Symlink(filepath.Join(project, filepath.FromSlash(tt.to)), filepath.Join(project, filepath.FromSlash(f))); err != nil {
+				t.Skipf("symlink: %v", err)
+			}
+			opts := Options{Force: tt.force}
+			if tt.deployed {
+				opts.Deployed = map[string]string{f: ""}
+			}
+			result := integrate(t, instructionBundle(t, placedBundle), project, opts, "claude")
+			want := maps.Clone(placedFiles["claude"])
+			want[tt.to], want[".claude/skills/sk/ref/b.md"] = "MINE\n", "B\n"
+			var kept, diags []string
+			if !tt.written {
+				delete(want, f)
+				kept, diags = []string{f}, []string{keptOther(f)}
+			}
+			if got := filesBelow(t, project); !maps.Equal(got, want) {
+				t.Errorf("files = %q, want %q", got, want)
+			}
+			if !slices.Equal(result.Kept, kept) || !slices.Equal(result.Diags, diags) || (result.Hashes[f] != "") != tt.written {
+				t.Errorf("Kept = %q, Diags = %q, hash %q", result.Kept, result.Diags, result.Hashes[f])
+			}
+		})
+	}
+}
+
+func TestBundlePlace_FilesThatOnlyLookLikeASkill(t *testing.T) {
+	tests := []struct{ name, bundle, rel, target, record string }{
+		{"a file in skills itself", "p", "skills/README.md", "claude", ".claude/skills/README.md"},
+		{"a skills directory below commands", "p", "commands/skills/a/b.md", "claude", ".claude/commands/skills/a/b.md"},
+		{"a bundle named skills", "skills", "instructions/all.instructions.md", "codex", "apm_modules/skills/.apm/instructions/all.instructions.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := instructionBundle(t, map[string]string{tt.rel: "BUNDLE\n", "plugin.json": `{"name": "` + tt.bundle + `", "version": "1.0.0"}`})
+			project := t.TempDir()
+			mustWriteFile(t, filepath.Join(project, filepath.FromSlash(tt.record)), "MINE\n")
+			result := integrate(t, dir, project, Options{}, tt.target)
+			if got := filesBelow(t, project); !maps.Equal(got, map[string]string{tt.record: "MINE\n"}) || !slices.Equal(result.Diags, []string{keptOther(tt.record)}) {
+				t.Errorf("files = %q, Diags = %q", got, result.Diags)
+			}
+		})
+	}
+}
+
+func TestBundlePlace_SkillsDirectoryInUpperCase(t *testing.T) {
+	const f = ".claude/skills/sk/ref/a.md"
+	for _, there := range []string{"a file", "a linked skill", "a linked skill where the bundle has a file", "a linked directory"} {
+		t.Run(there, func(t *testing.T) {
+			project := t.TempDir()
+			mustWriteFile(t, filepath.Join(project, ".claude", "skills", "keep.md"), "KEEP\n")
+			if _, err := os.Stat(filepath.Join(project, ".claude", "SKILLS")); err != nil {
+				t.Skip("the file system tells SKILLS and skills apart")
+			}
+			want := map[string]string{".claude/skills/keep.md": "KEEP\n"}
+			upper := map[string]string{"SKILLS/sk/ref/a.md": "REF\n"}
+			var diags []string
+			switch there {
+			case "a file":
+				mustWriteFile(t, filepath.Join(project, filepath.FromSlash(f)), "MINE\n")
+				want[f] = "REF\n"
+			case "a linked skill where the bundle has a file":
+				upper = map[string]string{"SKILLS/sk": "REF\n"}
+				fallthrough
+			case "a linked skill":
+				linkDir(t, "junction", filepath.Join(project, ".claude", "skills", "sk"), filepath.Join(project, ".claude", "shared"))
+				diags = []string{`keeping ".claude/skills/sk": it is a symlink, so the bundle's skill is not written there`}
+			case "a linked directory":
+				linkDir(t, "junction", filepath.Join(project, ".claude", "skills", "sk", "ref"), filepath.Join(project, ".claude", "shared"))
+			}
+			result := integrate(t, instructionBundle(t, upper), project, Options{}, "claude")
+			if got := filesBelow(t, project); !maps.Equal(got, want) {
+				t.Errorf("files = %q, want %q", got, want)
+			}
+			if (len(result.Kept) == 0) != (there == "a file") || diags != nil && !slices.Equal(result.Diags, diags) {
+				t.Errorf("Kept = %q, Diags = %q", result.Kept, result.Diags)
+			}
+		})
 	}
 }

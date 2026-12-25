@@ -3,7 +3,6 @@ package deploy
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,7 +24,6 @@ func TestSkillPlacementProperty(t *testing.T) {
 	}
 	rels := []string{"SKILL.md", "ref/a.md", "ref/b.md"}
 	const dir = ".claude/skills/sk"
-	writes := func(rel string) ([]byte, error) { return []byte("NEW " + rel), nil }
 	differs := func(string) bool { return false }
 
 	total := len(states) * len(states) * len(states)
@@ -33,14 +31,12 @@ func TestSkillPlacementProperty(t *testing.T) {
 		picked := []state{states[n%len(states)], states[n/len(states)%len(states)], states[n/len(states)/len(states)]}
 		root := t.TempDir()
 		m := &Managed{Paths: map[string]bool{}, Bundle: map[string]bool{}, Root: root}
-		var project, bundled, users, there bool
+		var recorded, there bool
 		label := ""
 		for i, st := range picked {
 			label += fmt.Sprintf("%s: %s; ", rels[i], st.name)
 			f := dir + "/" + rels[i]
-			project = project || st.project
-			bundled = bundled || st.own
-			users = users || st.onDisk && !st.same && !st.own && !st.project
+			recorded = recorded || st.project || st.own
 			there = there || st.onDisk
 			if st.own || st.project {
 				m.Paths[f] = true
@@ -60,35 +56,63 @@ func TestSkillPlacementProperty(t *testing.T) {
 			}
 		}
 		want := placeWrite
-		if there && !project && (users || !bundled) {
+		if there && !recorded {
 			want = placeSkip
 		}
-		if got := newUnmanagedGuard(m).skill("dep", dir, rels, writes, differs); got != want {
+		if got := newUnmanagedGuard(m).skill("dep", dir, rels, differs); got != want {
 			t.Errorf("%splacement %d, want %d", label, got, want)
 		}
+	}
+}
 
-		wantSkipped := map[string]bool{}
-		for i, st := range picked {
-			if project && bundled && st.onDisk && !st.same && !st.own && !st.project {
-				wantSkipped[rels[i]] = true
-			}
+func TestSkillDirectoryIsManaged(t *testing.T) {
+	const dir = ".claude/skills/sk"
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(root, ".claude", "SKILLS"))
+	folds := err == nil
+	tests := []struct {
+		record          string
+		bundle, managed bool
+	}{
+		{dir, false, true},
+		{dir, true, true},
+		{dir + "/SKILL.md", false, true},
+		{dir + "/ref/a.md", true, true},
+		{dir + "2/SKILL.md", true, false},
+		{".claude/skills/other/SKILL.md", true, false},
+		{".claude/skills", true, false},
+		{".claude/agents/sk.md", true, false},
+		{".agents/skills/sk/SKILL.md", true, false},
+		{".claude/SKILLS/sk/SKILL.md", true, folds},
+		{".claude/skills/SK/SKILL.md", true, folds},
+		{".claude/skills/SK/SKILL.md", false, false},
+	}
+	for _, tt := range tests {
+		m := &Managed{Paths: map[string]bool{tt.record: true}, Bundle: map[string]bool{}, Root: root}
+		if tt.bundle {
+			m.Bundle[tt.record] = true
 		}
-		for _, noAdopt := range []bool{false, true} {
-			m.NoAdopt = noAdopt
-			for i, st := range picked {
-				if noAdopt && project && bundled && st.same {
-					wantSkipped[rels[i]] = true
-				}
-			}
-			g := newUnmanagedGuard(m)
-			for range 2 {
-				if got := g.skippedFiles("dep", dir, rels, writes); !maps.Equal(got, wantSkipped) {
-					t.Errorf("%sno adopt %v: skipped %v, want %v", label, noAdopt, got, wantSkipped)
-				}
-			}
-			if len(g.skipped["dep"]) != len(wantSkipped) {
-				t.Errorf("%sno adopt %v: left to the user %v, want %v", label, noAdopt, g.skipped["dep"], wantSkipped)
-			}
+		if got := newUnmanagedGuard(m).managedDir(dir); got != tt.managed {
+			t.Errorf("the lock records %s (bundle: %v): managed %v, want %v", tt.record, tt.bundle, got, tt.managed)
+		}
+	}
+}
+
+func TestPlaceFile_HookOverTheFileOfTheUser(t *testing.T) {
+	root := t.TempDir()
+	old := activeDeployMode.unmanaged
+	t.Cleanup(func() { activeDeployMode.unmanaged = old })
+	activeDeployMode.unmanaged = newUnmanagedGuard(&Managed{Paths: map[string]bool{}, Root: root})
+	for f, want := range map[string]placement{".codex/hooks.json": placeWrite, ".github/hooks/p-h.json": placeSkip} {
+		abs := filepath.Join(root, filepath.FromSlash(f))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(abs), 0o755), os.WriteFile(abs, []byte("MINE"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		if got := placeFile(Primitive{Type: TypeHooks, Name: "h"}, f); got != want {
+			t.Errorf("%s: placement %d, want %d", f, got, want)
 		}
 	}
 }

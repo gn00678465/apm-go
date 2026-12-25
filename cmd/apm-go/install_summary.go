@@ -518,6 +518,11 @@ func anyManaged(paths []string, managed map[string]bool) bool {
 	return false
 }
 
+// collisionCount is the Oracle's count of files it skipped because a file
+// it does not manage was there (install/pipeline.py:723-728), over the
+// listed packages: each path the deploy left to the user (unmanaged), a
+// skill directory once, and each shadowed primitive that met such a file, a
+// skill once whatever its directories.
 func collisionCount(shadowed []deploy.Shadowed, unmanaged map[string][]string, listed map[string]bool, managed map[string]bool, force bool) int {
 	seen := map[string]bool{}
 	count := 0

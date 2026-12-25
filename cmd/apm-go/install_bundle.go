@@ -64,6 +64,13 @@ func bundleOptions(lf *lockfile.Lockfile, m *manifest.Manifest, force bool) loca
 		Recorded: map[string]string{}, Staged: map[string]string{}, Deployed: map[string]string{},
 		ModuleDirs: declaredModuleDirs(m, lf), Force: force,
 	}
+	files := lf.OwnDeployedFiles()
+	for i := range lf.Dependencies {
+		files = slices.Concat(files, lf.Dependencies[i].DeployedFiles)
+	}
+	for _, f := range files {
+		opts.Deployed[f] = ""
+	}
 	for i := range lf.Dependencies {
 		maps.Copy(opts.Deployed, lf.Dependencies[i].DeployedHashes)
 	}

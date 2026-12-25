@@ -44,7 +44,7 @@ Exit code 0 means every line is `ok`. A known finding (below) counts as `ok` whi
 | `BundleFilesStay` | An `install` or `uninstall` of something that does not ship the path leaves a bundle's file and its record as they are. | The bundle's files disappear with the next `install`. |
 | `InstalledIsDeclared` | After `install <pkg>` says it installed the package, `apm.yml` declares it. | The next `install` removes the package's files. |
 
-Whose file it is follows the ruling in PRODUCT.md, "Files the user put where a primitive deploys" (issue #144): a path the lock records is apm-go's, so an install of a package or of the project writes over the user's edit of it. `install <bundle>` does not: it keeps an edited file of a bundle too, and only `--force` writes over it. A file the user makes at a path that apm-go never wrote, or that apm-go has emptied, is the user's.
+Whose file it is follows the ruling in PRODUCT.md, "Files the user put where a primitive deploys" (issue #144): a path the lock records is apm-go's, so an install of a package or of the project writes over the user's edit of it. `install <bundle>` does not, outside a skill's directory: it keeps an edited agent, command, hook or instruction of a bundle too, and only `--force` writes over it. The directory of a deployed skill is apm-go's: `install`, `update` and `install <bundle>` write over a file of the user's there when the skill has a file of that name. A file the user makes at a path that apm-go never wrote, or that apm-go has emptied, is the user's.
 
 ## How a run stops
 
@@ -93,7 +93,7 @@ Confirmed against the code at commit `e83e4fc`. Move this commit, here and in "W
 | `WriteLock` | `writeLockfileBytes` in `cmd/apm-go/install_report.go`, one rename; `writeUninstallLockfile` in `cmd/apm-go/uninstall.go` |
 | `WriteManifest` | `manifestToWrite` and `writeProjectManifest` in `cmd/apm-go/project_writes.go`; `uninstalledManifest` in `cmd/apm-go/uninstall_writes.go` |
 | `FrozenInstall` | `planFrozenDeploy` and `frozenDeployPlan.run` in `cmd/apm-go/install_frozen_deploy.go`; `errMissingBundleFiles` in `cmd/apm-go/install_bundle.go` |
-| `PlaceBundleFile` | `Options.place` in `internal/localbundle/place.go`, `deployBundleFile` in `internal/localbundle/integrate.go`; `bundleOptions` in `cmd/apm-go/install_bundle.go` |
+| `PlaceBundleFile` | `Options.place` in `internal/localbundle/place.go`, for a file outside a skill's directory; `deployBundleFile` in `internal/localbundle/integrate.go`; `bundleOptions` in `cmd/apm-go/install_bundle.go` |
 | `RecordBundleFile`, `WriteBundleLock` | `recordBundleFiles` and `dropMissingBundleRecords` in `cmd/apm-go/install_bundle.go`; `persistLocalBundleDeployment` in `cmd/apm-go/install.go` |
 | `AfterBundleFailure` | `IntegrateResult.Unfinished` in `internal/localbundle/integrate.go`; `runLocalBundleInstall` in `cmd/apm-go/install.go`, which writes the lock and then returns the error |
 | `bundled` in `WriteLock` | `carryBundleFiles` in `cmd/apm-go/install_bundle.go`, called by `cleanStaleDeployments` and `mergeOldRecords` in `cmd/apm-go/deploy_record.go`; `LocalBundleFiles` in `internal/lockfile` |
@@ -110,7 +110,7 @@ Not covered:
 
 - Two packages that ship the same path, a skill's directory, hooks and the MCP config files of a package install (files that several packages share), and an antigravity or claude rule, which an install writes over by rule.
 - A user, or a second apm-go, that changes the project while a run is going on. apm-go takes no lock in a project.
-- A skill's directory with files of the user's and of a bundle, a lock that gives one path to a package and to a bundle, and the instructions a bundle puts below `apm_modules/`. `cmd/apm-go/install_bundle*_test.go` and the property tests of `internal/lockfile` hold these.
+- A skill's directory, where a file of the user's is written over by rule, a lock that gives one path to a package and to a bundle, and the instructions a bundle puts below `apm_modules/`. `cmd/apm-go/install_bundle*_test.go` and the property tests of `internal/lockfile` hold these.
 - A server of `apm.yml` or a package with the name of one the user wrote: an install writes over it by rule.
 - `update`, which ends in `deployAndFinalize` without `installRun.finish`: its order is the same. Only the bundle conformance check runs it.
 - `install --frozen` in the properties: it writes no lock and no `apm.yml`, so only the conformance check runs it.

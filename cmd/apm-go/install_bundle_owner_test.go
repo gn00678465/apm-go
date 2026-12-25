@@ -251,19 +251,19 @@ func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 }
 
 func TestBundleOwner_MissingRecordGoesWhenEveryFileIsKept(t *testing.T) {
-	const rule, skill = ".claude/rules/ts.md", ".claude/skills/sk/SKILL.md"
+	const rule, agent = ".claude/rules/ts.md", ".claude/agents/rev.agent.md"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
-	b.run(t, "install", bundleArg)
+	b.run(t, "install", b.repack(t, "first", map[string]string{"agents/rev.agent.md": ownerBundleFiles[agent], "instructions/ts.instructions.md": bundleRuleSource}))
 	if err := os.Remove(b.path(rule)); err != nil {
 		t.Fatal(err)
 	}
-	b.write(t, map[string]string{"proj/" + skill: "MINE\n"})
-	next := b.repack(t, "next", map[string]string{"skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nTWO\n"})
+	b.write(t, map[string]string{"proj/" + agent: "MINE\n"})
+	next := b.repack(t, "next", map[string]string{"agents/rev.agent.md": "---\nname: rev\ndescription: d\n---\nTWO\n"})
 	out := b.run(t, "install", next)
-	if !strings.Contains(out, keptLine(skill)) || !strings.Contains(out, " i apm.lock.yaml no longer records 1 file that is not on disk and not in this bundle\n  - "+rule+"\n") {
+	if !strings.Contains(out, keptLine(agent)) || !strings.Contains(out, " i apm.lock.yaml no longer records 1 file that is not on disk and not in this bundle\n  - "+rule+"\n") {
 		t.Errorf("output:\n%s", out)
 	}
-	b.checkRecorded(t, "the next bundle", []string{skill})
+	b.checkRecorded(t, "the next bundle", []string{agent})
 }
 
 func TestBundleOwner_SharedSkillKeepsItsTargetInTheLock(t *testing.T) {

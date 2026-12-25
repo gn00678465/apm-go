@@ -71,6 +71,9 @@ func patternName(name, pattern string) bool {
 	return name == pattern
 }
 
+// walkSkillDir calls visit for each entry of the skill at srcDir that its
+// deploy writes, a directory before what is in it, with its slash-separated
+// path below srcDir, and a symlink as links says.
 func walkSkillDir(srcDir string, links skillLinks, f skillCopyRules, visit func(src, rel string, isDir bool) error) error {
 	planned := map[string]bool{}
 	err := walkSkillTree(srcDir, "", links, f.rootGit, func(_, rel string, isDir bool) error {

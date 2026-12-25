@@ -228,6 +228,12 @@ type skillRooter interface {
 	skillRoot(p Primitive) string
 }
 
+// deploySkillTo recursively copies a skill directory to <root>/<name>/.
+// Adapters with a target-native skill root deploy there instead of the
+// canonical path: claude deploys ONLY to
+// .claude/skills/ (Claude Code does not discover skills from the cross-tool
+// .agents/skills/ canonical path -- see claude.go), and antigravity routes
+// dependency skills into per-package bundle directories.
 func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	destDir := path.Join(root, p.Name)
 	absDestDir := filepath.Join(projectDir, filepath.FromSlash(destDir))
@@ -236,19 +242,15 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	}
 
 	links, filter := skillLinksOf(p), skillCopyRulesOf(p)
-	leave := func(string, bool) bool { return false }
 	if g := activeDeployMode.unmanaged; g != nil {
 		var rels []string
-		srcs := map[string]string{}
-		_ = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
+		_ = walkSkillDir(p.SrcPath, links, filter, func(_, rel string, isDir bool) error {
 			if !isDir {
 				rels = append(rels, rel)
-				srcs[rel] = src
 			}
 			return nil
 		})
-		writes := func(rel string) ([]byte, error) { return skillFileBytes(p, destDir, rel, srcs[rel]) }
-		switch g.skill(p.DepKey, destDir, rels, writes, func(abs string) bool { return skillSameOnDisk(p, destDir, abs) }) {
+		switch g.skill(p.DepKey, destDir, rels, func(abs string) bool { return skillSameOnDisk(p, destDir, abs) }) {
 		case placeSkip:
 			return nil, nil
 		case placeAdopt:
@@ -257,11 +259,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 				deployed[i] = path.Join(destDir, rel)
 			}
 			return deployed, nil
-		}
-		if skipped := g.skippedFiles(p.DepKey, destDir, rels, writes); len(skipped) > 0 {
-			leave = func(rel string, isDir bool) bool {
-				return skipped[rel] || isDir && g.fileAbove(destDir, path.Join(destDir, rel, "x"))
-			}
 		}
 	}
 
@@ -273,7 +270,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	} else {
 		for _, dirs := range []bool{false, true} {
 			err := walkSkillDir(p.SrcPath, links, filter, func(_, rel string, isDir bool) error {
-				if isDir != dirs || leave(rel, isDir) {
+				if isDir != dirs {
 					return nil
 				}
 				if !isDir {
@@ -291,9 +288,6 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	}
 	var deployed []string
 	err = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
-		if leave(rel, isDir) {
-			return nil
-		}
 		dst := filepath.Join(absDestDir, filepath.FromSlash(rel))
 		if isDir {
 			return os.MkdirAll(dst, 0755)

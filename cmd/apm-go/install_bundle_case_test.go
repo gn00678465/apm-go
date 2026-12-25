@@ -311,3 +311,32 @@ func TestBundleCase_LockTakesTheNewNames(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }
+
+func TestBundleCase_SkillsDirectoryInUpperCase(t *testing.T) {
+	const dir = ".claude/skills/sk/"
+	folds := foldsCase(t)
+	for _, owned := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the bundle alone", true: "both"}[owned], func(t *testing.T) {
+			t.Parallel()
+			b := newOwnerBox(t, map[string]string{
+				"upper/plugin.json": "{\"name\": \"upper\", \"version\": \"1.0.0\"}\n", "upper/SKILLS/sk/ref/a.md": "REF\n",
+				"proj/" + dir + "ref/a.md": "MINE\n",
+			})
+			if owned {
+				b.write(t, map[string]string{"proj/" + dir + "SKILL.md": otherSkill, "proj/.apm/skills/sk/SKILL.md": otherSkill})
+				b.run(t, "install")
+			}
+			out := b.run(t, "install", "../upper")
+			if want := map[bool]string{false: "MINE\n", true: "REF\n"}[folds]; b.read(t, dir+"ref/a.md") != want || strings.Contains(out, "keeping") {
+				t.Errorf("ref/a.md = %q, want %q\n%s", b.read(t, dir+"ref/a.md"), want, out)
+			}
+			if !folds {
+				return
+			}
+			b.write(t, map[string]string{"proj/" + dir + "notes.md": "MINE\n", "proj/.apm/skills/sk/SKILL.md": otherSkill, "proj/.apm/skills/sk/notes.md": "THEIRS\n"})
+			b.run(t, "install")
+			b.checkCommandsPass(t, dir+"notes.md", "THEIRS\n")
+			b.checkCommandsPass(t, dir+"ref/a.md", "REF\n")
+		})
+	}
+}

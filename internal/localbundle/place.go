@@ -23,9 +23,10 @@ const (
 )
 
 func (o Options) place(projectDir, record string, recorded map[string]string, content []byte) (placement, string) {
-	if dir := deploy.SkillDirOf(record); dir != "" && path.Dir(record) != dir {
-		if err := deploy.CheckDeployWrite(projectDir, path.Dir(record)); err != nil {
-			return placeKeep, fmt.Sprintf("keeping %q: %v", path.Dir(record), err)
+	onDisk := skillPath(projectDir, record)
+	if dir := deploy.SkillDirOf(onDisk); dir != "" && path.Dir(onDisk) != dir {
+		if err := deploy.CheckDeployWrite(projectDir, path.Dir(onDisk)); err != nil {
+			return placeKeep, fmt.Sprintf("keeping %q: %v", path.Dir(onDisk), err)
 		}
 	}
 
@@ -48,10 +49,29 @@ func (o Options) place(projectDir, record string, recorded map[string]string, co
 			}
 		}
 	}
-	if o.Force {
+	if o.Force || err == nil && o.ownsSkillFile(projectDir, onDisk, info.Mode()) {
 		return placeWrite, ""
 	}
 	return placeKeep, fmt.Sprintf("keeping %q: a file with other content is there; run again with --force to overwrite it", record)
+}
+
+func skillPath(projectDir, record string) string {
+	segs := strings.Split(record, "/")
+	if len(segs) > 2 && deploy.SameFile(projectDir, path.Join(segs[:2]...), segs[0]+"/skills") {
+		segs[1] = "skills"
+	}
+	return strings.Join(segs, "/")
+}
+
+func (o Options) ownsSkillFile(projectDir, file string, mode os.FileMode) bool {
+	segs := strings.Split(file, "/")
+	if len(segs) < 4 || segs[0] == modulesDir || segs[1] != "skills" {
+		return false
+	}
+	if _, others := hashOf(projectDir, file, o.Deployed); others {
+		return false
+	}
+	return mode.IsRegular() || mode&os.ModeSymlink != 0 && deploy.CheckDeployWrite(projectDir, file) == nil
 }
 
 func fileInTheWayDiag(projectDir, record string) string {
@@ -67,7 +87,7 @@ func fileInTheWayDiag(projectDir, record string) string {
 }
 
 func linkedSkillDiag(projectDir, record string) string {
-	dir := deploy.SkillDirOf(record)
+	dir := deploy.SkillDirOf(skillPath(projectDir, record))
 	if dir == "" {
 		return ""
 	}
