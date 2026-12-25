@@ -142,6 +142,7 @@ func (m *model) applyGroup(op oOp) mResult {
 		}
 		m.addMembers(op.Group, []string{op.Skill})
 		r := m.reconcileNamed(product(m.subscribers(op.Group), []string{op.Skill}), op.Force)
+		m.contentIsWhole([]string{op.Skill}, r.scope)
 		r.fetches = reg.fetches
 		return r
 	case opInstallDefault:
@@ -165,6 +166,7 @@ func (m *model) applyGroup(op oOp) mResult {
 			m.enableKey(t, op.Skill)
 		}
 		r := m.reconcileNamed(product(targets, []string{op.Skill}), op.Force)
+		m.contentIsWhole([]string{op.Skill}, r.scope)
 		r.fetches = reg.fetches
 		return r
 	case opEditConfig:

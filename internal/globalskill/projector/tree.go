@@ -23,27 +23,22 @@ type TreeEntry struct {
 	Size int64
 }
 
-func ListTree(root string) ([]TreeEntry, error) { return listTree(root, nil) }
-
-func listTree(root string, skip func(path string) bool) ([]TreeEntry, error) {
+func ListTree(root string) ([]TreeEntry, error) {
 	var out []TreeEntry
-	if err := listDir(root, "", skip, &out); err != nil {
+	if err := listDir(root, "", &out); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(out, func(a, b TreeEntry) int { return strings.Compare(a.Rel, b.Rel) })
 	return out, nil
 }
 
-func listDir(dir, rel string, skip func(string) bool, out *[]TreeEntry) error {
+func listDir(dir, rel string, out *[]TreeEntry) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		abs := filepath.Join(dir, e.Name())
-		if skip != nil && skip(abs) {
-			continue
-		}
 		name := path.Join(rel, e.Name())
 		info, err := os.Stat(abs)
 		if err != nil {
@@ -52,28 +47,34 @@ func listDir(dir, rel string, skip func(string) bool, out *[]TreeEntry) error {
 		switch {
 		case info.IsDir():
 			*out = append(*out, TreeEntry{Rel: name, Abs: abs, Dir: true})
-			if err := listDir(abs, name, skip, out); err != nil {
+			if err := listDir(abs, name, out); err != nil {
 				return err
 			}
 		case info.Mode().IsRegular():
 			*out = append(*out, TreeEntry{Rel: name, Abs: abs, Exec: info.Mode().Perm()&0o111 != 0, Size: info.Size()})
 		default:
-			return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
+			return notInTree(name, info)
 		}
 	}
 	return nil
 }
 
-func HashTree(root string) (Digest, error) { return HashTreeWithout(root, nil) }
+func notInTree(name string, info os.FileInfo) error {
+	return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
+}
 
-func HashTreeWithout(root string, skip func(path string) bool) (Digest, error) {
+func HashTree(root string) (Digest, error) {
 	if err := archive.CheckTree(root, "."); err != nil {
 		return "", err
 	}
-	entries, err := listTree(root, skip)
+	entries, err := ListTree(root)
 	if err != nil {
 		return "", err
 	}
+	return hashEntries(entries)
+}
+
+func hashEntries(entries []TreeEntry) (Digest, error) {
 	h := sha256.New()
 	for _, e := range entries {
 		switch {

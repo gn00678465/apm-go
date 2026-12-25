@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -28,13 +27,20 @@ type ObjectError struct {
 }
 
 func (e *ObjectError) Error() string {
+	if e.Fault == ObjectMissing {
+		return e.what()
+	}
+	return fmt.Sprintf("%s: %v", e.what(), e.Err)
+}
+
+func (e *ObjectError) what() string {
 	switch e.Fault {
 	case ObjectMissing:
 		return fmt.Sprintf("revision %s of skill %s is no longer in the object store", e.Rev, e.Skill)
 	case ObjectModified:
-		return fmt.Sprintf("the stored content of revision %s of skill %s changed since apm-go stored it in %s: %v", e.Rev, e.Skill, e.Path, e.Err)
+		return fmt.Sprintf("the stored content of revision %s of skill %s changed since apm-go stored it in %s", e.Rev, e.Skill, e.Path)
 	}
-	return fmt.Sprintf("cannot read the stored content of revision %s of skill %s in %s, so apm-go cannot check it: %v", e.Rev, e.Skill, e.Path, e.Err)
+	return fmt.Sprintf("cannot read the stored content of revision %s of skill %s in %s, so apm-go cannot check it", e.Rev, e.Skill, e.Path)
 }
 
 func (e *ObjectError) Unwrap() error { return e.Err }
@@ -48,30 +54,25 @@ func objectFault(err error) ObjectFault {
 }
 
 func (s ObjectStore) Check(id SkillID, rev projector.Digest) error {
-	has, err := s.Has(id, rev)
-	if err != nil {
-		return err
-	}
 	dir := s.paths.ObjectDir(id, rev)
 	fault := func(f ObjectFault, err error) error {
 		return &ObjectError{Skill: id, Rev: rev, Path: dir, Fault: f, Err: err}
 	}
-	if !has {
-		return fault(ObjectMissing, nil)
-	}
-	whole, err := projector.HashTree(dir)
-	if err == nil && whole == rev {
-		return nil
-	}
-	if left, leftErr := projector.HashTreeWithout(dir, leftByUse); leftErr == nil && left == rev {
-		return nil
-	}
-	var link *archive.SymlinkError
+	has, err := s.Has(id, rev)
 	switch {
-	case errors.As(err, &link):
-		return fault(ObjectModified, err)
 	case err != nil:
 		return fault(ObjectUnreadable, err)
+	case !has:
+		return fault(ObjectMissing, nil)
+	}
+	whole, link, err := projector.MatchStoredTree(dir, rev, leftByUse)
+	switch {
+	case err != nil:
+		return fault(ObjectUnreadable, err)
+	case link != "":
+		return fault(ObjectModified, fmt.Errorf("%s is a link, and apm-go stores none", link))
+	case whole:
+		return nil
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "SKILL.md")); errors.Is(err, fs.ErrNotExist) {
 		return fault(ObjectModified, errors.New("SKILL.md is missing"))

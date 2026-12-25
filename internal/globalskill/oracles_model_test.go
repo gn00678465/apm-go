@@ -27,9 +27,10 @@ const (
 	dmgExtra   = "a file is added"
 	dmgUsed    = "a __pycache__ directory and a .DS_Store file are added"
 	dmgGone    = "the whole object is deleted"
+	dmgLink    = "a file becomes a link to the same content"
 )
 
-var oDamages = []string{dmgChanged, dmgNoSkill, dmgLost, dmgExtra, dmgUsed, dmgGone}
+var oDamages = []string{dmgChanged, dmgNoSkill, dmgLost, dmgExtra, dmgUsed, dmgGone, dmgLink}
 
 type mKey struct{ t, s string }
 
@@ -63,6 +64,7 @@ type mRec struct {
 	pmode   string
 	nohash  bool
 	pnohash bool
+	blames  int
 }
 
 func (r mRec) pending() mRec {
@@ -75,7 +77,7 @@ func (r mRec) unproven() bool {
 
 func (r mRec) marked(status string) mRec {
 	if !r.unproven() {
-		r.status = status
+		r.status, r.blames = status, 0
 	}
 	return r
 }
@@ -352,7 +354,9 @@ func (m *model) project(k mKey, force bool) {
 	}
 	ver, ok := m.sourceVersion(k.s)
 	if !ok {
-		fail(pError)
+		if has {
+			m.recs[k] = rec.blaming(m.st[k.s].active)
+		}
 		return
 	}
 	at := m.here(k)
@@ -365,9 +369,9 @@ func (m *model) project(k mKey, force bool) {
 			fail(pError)
 			return
 		case matchesRecord(pe, rec.pending()) && !rec.pending().unproven():
-			status := rec.status
+			status, blames := rec.status, rec.blames
 			rec = rec.pending()
-			rec.status = status
+			rec.status, rec.blames = status, blames
 			m.recs[k] = rec
 			newFirst = false
 		default:
@@ -407,9 +411,9 @@ func (m *model) project(k mKey, force bool) {
 				fail(pError)
 				return
 			}
-			status := rec.status
+			status, blames := rec.status, rec.blames
 			rec = p
-			rec.status = status
+			rec.status, rec.blames = status, blames
 			m.recs[k] = rec
 		default:
 			if _, st := m.place(at, ver, nil, force); st != pOK {
@@ -539,6 +543,7 @@ func (m *model) install(op oOp) mResult {
 		m.enableKey(t, op.Skill)
 	}
 	r := m.reconcileNamed(product(op.Targets, []string{op.Skill}), op.Force)
+	m.contentIsWhole([]string{op.Skill}, r.scope)
 	r.fetches = reg.fetches
 	return r
 }
@@ -670,6 +675,7 @@ func (m *model) apply(op oOp) mResult {
 			if len(flagged) > 0 {
 				r.scope = m.reconcile(func(k mKey) bool { return slices.Contains(flagged, k) }, false)
 			}
+			m.markDamaged(flagged)
 		}
 		m.discovered = []string{}
 		for _, t := range oTargets {

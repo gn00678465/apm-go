@@ -642,7 +642,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
 			return claim
 		}
-		next.Status, next.LastError, next.Pending = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it"), rec.Pending
+		next.Status, next.LastError, next.Pending = ProjectionError, errText(unfinishedText), rec.Pending
 		return next
 	}
 	claimed := false
@@ -769,3 +769,5 @@ func samePath(a, b string) bool {
 	}
 	return a == b
 }
+
+const unfinishedText = "apm-go was putting this projection in place and did not finish; a reconcile finishes it"

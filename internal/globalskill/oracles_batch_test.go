@@ -125,6 +125,7 @@ func (m *model) batchInstall(op oOp) mResult {
 		}
 	}
 	r := m.reconcileNamed(product(targets, skills), op.Force)
+	m.contentIsWhole(skills, r.scope)
 	r.fetches = 1
 	return r
 }

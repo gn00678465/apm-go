@@ -508,7 +508,19 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 	res.Reconcile.refresh(ss.st, func(id SkillID) bool {
 		return slices.ContainsFunc(res.Skills, func(sk InstalledSkill) bool { return sk.ID == id && sk.Replaced != "" })
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	cleared := false
+	for _, sk := range res.Skills {
+		if sk.Rev != "" {
+			cleared = ss.refreshOthers(&res.Reconcile, sk.ID, sk.Rev, sk.Replaced != "") || cleared
+		}
+	}
+	if !cleared {
+		return nil
+	}
+	return ss.saveState()
 }
 
 func (ss *session) store(items []installItem, known []bool, res *InstallResult, u *storedObjects) error {

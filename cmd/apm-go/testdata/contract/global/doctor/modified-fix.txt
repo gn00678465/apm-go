@@ -11,7 +11,7 @@ home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66
 home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503/SKILL.md 8d84d606a6b3f13d
 home/.apm/global/objects/single/sha256-03ee91a48ae587fc894ce2a9a89370148a10cdb0f49c3712f52f84726ef07939/SKILL.md 22818b186c49176d
 home/.apm/global/staging/
-home/.apm/global/state.json d332884257118672 (masked: time,sandbox)
+home/.apm/global/state.json 58c67c53d34c08f7 (masked: time,sandbox)
 home/.apm/global/state.lock e3b0c44298fc1c14
 home/.claude/skills/notes -> {S}/home/.apm/global/objects/notes/sha256-a63397bf9fec07e5bb3da64b15cf667e07d5bb0e66f360c31eefaa4bde0a768f
 home/.claude/skills/review -> {S}/home/.apm/global/objects/review/sha256-535d19570bebc425bc5e3dea5a063295c61e951c8d9c3f902412459550e6d503

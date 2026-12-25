@@ -1696,7 +1696,7 @@ func (w *oWorld) recordDiffs(led oLedger) []string {
 			if mrec.status != "ok" && got.version != mrec.version {
 				v = append(v, fmt.Sprintf("Law 4 (Immutable Upgrade & Rollback): the failed projection %s records v%d, it has to keep v%d until a rerun converges", key, got.version, mrec.version))
 			}
-			if got != mrec {
+			if mrec.blames = 0; got != mrec {
 				v = append(v, fmt.Sprintf("reference model: projection %s is %+v, the model expects %+v", key, got, mrec))
 			}
 		}
