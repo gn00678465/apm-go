@@ -29,8 +29,10 @@ ASSUME \A k \in Kinds, p \in BeforeABundle :
 
 Servers == {"absent", "user", "declared", "b1", "b2"}
 
-ServerAfterInstall(declared, recorded, server) ==
-  IF declared THEN "declared" ELSE IF recorded THEN "absent" ELSE server
+ServerAfterInstall(declared, recorded, force, server) ==
+  CASE declared /\ (recorded \/ force \/ server = "absent") -> "declared"
+    [] ~declared /\ recorded -> "absent"
+    [] OTHER -> server
 
 ServerAfterBundle(bundle, force, server) ==
   IF bundle # "refused" /\ (server = "absent" \/ force) THEN bundle ELSE server
@@ -42,8 +44,12 @@ ServerRow(op, declared, recorded, bundle, server, after) ==
   PrintT("SERVER|" \o op \o "|" \o ToString(declared) \o "|" \o ToString(recorded)
          \o "|" \o bundle \o "|" \o server \o "|" \o after)
 
+ASSUME \A declared \in BOOLEAN, server \in Servers \ {"absent"} :
+  ServerAfterInstall(declared, FALSE, FALSE, server) = server
+
 ASSUME \A declared, recorded \in BOOLEAN, server \in Servers :
-  /\ ServerRow("install", declared, recorded, "b1", server, ServerAfterInstall(declared, recorded, server))
+  /\ ServerRow("install", declared, recorded, "b1", server, ServerAfterInstall(declared, recorded, FALSE, server))
+  /\ ServerRow("install --force", declared, recorded, "b1", server, ServerAfterInstall(declared, recorded, TRUE, server))
   /\ \A bundle \in Bundles \cup {"refused"} :
        /\ ServerRow("install BUNDLE", declared, recorded, bundle, server,
                     ServerAfterBundle(bundle, FALSE, server))

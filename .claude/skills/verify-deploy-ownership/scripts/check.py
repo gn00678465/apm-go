@@ -341,9 +341,9 @@ def check_bundle_conformance(out, work):
     log = tlc(out, 'bundle-conformance', 'BundleConformance', 'SPECIFICATION Spec\n' + constants('never', 'none', True))
     rows = {f[:8]: f[8:] for f in (tuple(line.split('|')) for line in re.findall(r'ROW\|([^"\n]+)', log))}
     servers = {f[:5]: f[5] for f in (tuple(line.split('|')) for line in re.findall(r'SERVER\|([^"\n]+)', log))}
-    if len(rows) != 2352 or len(servers) != 140:
+    if len(rows) != 2352 or len(servers) != 160:
         return report(False, f'bundle conformance: the model printed {len(rows)} runs and {len(servers)} runs with a server, '
-                             f'not 2352 and 140; read {out / "bundle-conformance.log"}')
+                             f'not 2352 and 160; read {out / "bundle-conformance.log"}')
     refs = {kind: bundle_references(work, kind) for kind in BUNDLE_FILES}
     server_bundles = {name: make_bundle(work, f'server-{name}', {
         '.mcp.json': '{"mcpServers": {"db": {"type": "stdio", "command": "%s"%s}}}' % (
