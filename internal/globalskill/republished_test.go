@@ -116,8 +116,11 @@ func TestRegistrySkill_AContentTheLedgerHasForTheVersionIsTaken(t *testing.T) {
 	if err := NewStateStore(e.svc.Paths).Save(st); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.svc.Upgrade(UpgradeRequest{Skills: []SkillID{id}})
-	if err != nil || res.Skills[0].Err != nil {
-		t.Errorf("a ledger with two contents of 1.1.0 refuses the one the registry still serves: %v, %v", err, res.Skills[0].Err)
+	for _, served := range []string{"next", "one"} {
+		reg.publish(t, "1.1.0", map[string]string{"SKILL.md": served})
+		res, err := e.svc.Upgrade(UpgradeRequest{Skills: []SkillID{id}})
+		if err != nil || res.Skills[0].Err != nil {
+			t.Errorf("a ledger with two contents of 1.1.0 refuses %q, one of them: %v, %v", served, err, res.Skills[0].Err)
+		}
 	}
 }
