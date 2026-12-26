@@ -43,34 +43,60 @@ var mcpRemoveTargets = []mcpRemoveTarget{
 
 const userCopilotMCPPath = ".copilot/mcp-config.json"
 
-// RemoveMCPServersFromTargets deletes serverNames from every target's MCP
-// config file (claude/codex/copilot/antigravity/opencode), reusing the exact
-// same writeMergedMCPJSON/writeMergedMCPTOML + mergeMCPServers path install's
-// WriteMCP writes through: considered=serverNames with entries={} makes
-// mergeMCPServers drop those names entirely, while every other server --
-// including anything the user hand-edited, and every foreign top-level key --
-// is left byte-for-byte untouched (design.md N7 §7a, un-060~062/065).
-//
-// A target whose config file does not exist, or whose topKey currently has
-// none of serverNames, is left alone entirely (no file is created, nothing is
-// rewritten) -- this mirrors WriteMCP's own "nothing to do, don't touch the
-// file" convention (empty-behavior parity with install: install never writes
-// a target's config file when there is nothing to write, and removal must
-// not either).
-//
-// Returns diagnostics for any target whose existing config file could not be
-// read (permission error) or parsed (malformed) -- that target is skipped
-// (left untouched) rather than aborting removal for every other target.
-func RemoveMCPServersFromTargets(projectDir string, serverNames []string) (diags []string) {
-	if len(serverNames) == 0 {
-		return nil
-	}
+func RemoveMCPServersFromTargets(projectDir string, serverNames []string, recorded map[string]map[string]bool) (diags []string) {
 	for _, t := range mcpRemoveTargets {
-		if _, err := removeMCPServers(projectDir, t, serverNames); err != nil {
+		present, err := MCPServersIn(projectDir, t.target)
+		if err != nil {
+			diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, err))
+			continue
+		}
+		var names []string
+		for _, name := range serverNames {
+			switch {
+			case !present[name]:
+			case recorded[t.target][name]:
+				names = append(names, name)
+			default:
+				diags = append(diags, fmt.Sprintf("keeping MCP server %q in %s: apm.lock.yaml does not record that apm-go wrote it there", name, t.relPath))
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		if _, err := removeMCPServers(projectDir, t, names); err != nil {
 			diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, err))
 		}
 	}
 	return diags
+}
+
+func MCPTargets() []string {
+	targets := make([]string, len(mcpRemoveTargets))
+	for i, t := range mcpRemoveTargets {
+		targets[i] = t.target
+	}
+	return targets
+}
+
+func MCPServersIn(root, target string) (map[string]bool, error) {
+	t, ok := mcpRemoveTargetFor(target)
+	if !ok {
+		return nil, nil
+	}
+	unmarshal := json.Unmarshal
+	if t.isTOML {
+		unmarshal = toml.Unmarshal
+	}
+	doc, err := readExistingMCPRoot(root, t.relPath, unmarshal)
+	if err != nil {
+		return nil, err
+	}
+	servers, _ := doc[t.topKey].(map[string]any)
+	present := make(map[string]bool, len(servers))
+	for name := range servers {
+		present[name] = true
+	}
+	return present, nil
 }
 
 // MCPConfigLabel is the name the Oracle's stale cleanup gives target's MCP

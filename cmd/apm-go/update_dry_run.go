@@ -282,8 +282,8 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if deployed.MCPFailure != nil {
 			out.mcpFailure = deployed.MCPFailure
 			keepMCPState(newLock, r.existingLock)
-		} else if len(deployed.MCPProvenance) > 0 {
-			recordDeployedMCP(newLock, r.m, deployed)
+		} else {
+			recordDeployedMCP(newLock, r.existingLock, r.m, deployed, targets, r.root)
 		}
 		cleanup := cleanStaleDeployments(r.m, oldPrev, oldLock, newLock, kept, deployed, targets, only, r.root)
 		if only == nil {

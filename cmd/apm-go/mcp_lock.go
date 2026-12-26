@@ -172,6 +172,49 @@ func recordMCPState(lock *lockfile.Lockfile, declared map[string]*manifest.MCPDe
 	}
 }
 
+func recordedMCP(lock *lockfile.Lockfile) map[string]map[string]bool {
+	recorded := map[string]map[string]bool{}
+	if lock == nil {
+		return recorded
+	}
+	for target, servers := range lock.MCPTargetServers {
+		recorded[target] = stringSet(servers)
+	}
+	if lock.MCPTargetServers == nil && lock.MCPConfigs == nil {
+		for _, target := range deploy.MCPTargets() {
+			recorded[target] = stringSet(lock.MCPServers)
+		}
+	}
+	return recorded
+}
+
+func keepUnwrittenMCP(lock, old *lockfile.Lockfile, declared, targets []string, root string) {
+	recorded, stillDeclared := recordedMCP(old), stringSet(declared)
+	for _, target := range targets {
+		present, err := deploy.MCPServersIn(root, target)
+		for _, server := range sortedStringSet(recorded[target]) {
+			if !stillDeclared[server] || containsString(lock.MCPTargetServers[target], server) || err == nil && !present[server] {
+				continue
+			}
+			if !containsString(lock.MCPServers, server) {
+				lock.MCPServers = append(lock.MCPServers, server)
+				if config, ok := old.MCPConfigs[server]; ok {
+					lock.MCPConfigs[server] = config
+				}
+				if owners, ok := old.MCPConfigProvenance[server]; ok {
+					if lock.MCPConfigProvenance == nil {
+						lock.MCPConfigProvenance = map[string]lockfile.MCPOwners{}
+					}
+					lock.MCPConfigProvenance[server] = owners
+				}
+			}
+			lock.MCPTargetServers[target] = append(lock.MCPTargetServers[target], server)
+		}
+		sort.Strings(lock.MCPTargetServers[target])
+	}
+	sort.Strings(lock.MCPServers)
+}
+
 func keepMCPState(lock, old *lockfile.Lockfile) {
 	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
 	addMCPState(lock, old)

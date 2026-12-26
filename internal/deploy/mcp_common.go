@@ -279,7 +279,7 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 	}
 	root := map[string]any{}
 	if err := unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("existing %s is not valid, refusing to overwrite: %w", rw.Path(rel), err)
+		return nil, &KeptMCPConfigError{fmt.Errorf("existing %s is not valid, refusing to overwrite: %w", rw.Path(rel), err)}
 	}
 	return root, nil
 }

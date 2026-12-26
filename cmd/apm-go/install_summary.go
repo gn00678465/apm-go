@@ -490,7 +490,7 @@ func managedPaths(oldLock *lockfile.Lockfile) map[string]bool {
 }
 
 func lockManaged(oldLock *lockfile.Lockfile, root string) *deploy.Managed {
-	managed := &deploy.Managed{Paths: managedPaths(oldLock), Root: root, Bundle: map[string]bool{}}
+	managed := &deploy.Managed{Paths: managedPaths(oldLock), Root: root, Bundle: map[string]bool{}, MCP: recordedMCP(oldLock)}
 	if oldLock != nil {
 		for f := range oldLock.LocalBundleFiles {
 			managed.Bundle[normalizeDeployPath(f)] = true

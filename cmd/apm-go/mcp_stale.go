@@ -15,29 +15,6 @@ type staleMCPRemoval struct {
 	names  []string
 }
 
-// staleMCPRemovals compares the old lock with the MCP servers declared for
-// this run (deploy.DeployResult.DeclaredMCPServers) and lists, in the order
-// they are printed, the servers apm-go wrote before that are no longer
-// declared or no longer go to a target: the Oracle's
-// install/mcp/integration.py:256-370, whose new set is the declared servers
-// (:297). A server is declared whatever became of it after: a registry
-// lookup that failed or a write that failed does not make it stale.
-//
-//   - With servers declared: every server the old mcp_target_servers lists
-//     for a target that is no longer active, then every server of the old
-//     mcp_servers that is no longer declared, for every active target.
-//   - With none: every server the old mcp_target_servers lists for a target,
-//     also an active one, that the old mcp_servers has.
-//
-// A lock with no mcp_target_servers key (apm-go v0.3.0) gives the first
-// list nothing, as the Oracle's legacy adoption gives it nothing for a lock
-// with no mcp_configs (install/mcp/ownership.py:47-110).
-//
-// Deviation: a recorded target that is not one of apm-go's MCP targets
-// (the Oracle's cursor) is skipped, since apm-go has no writer for its file,
-// and a name is removed only as written: apm-go keys every config by the
-// full name, so the Oracle's extra removal of the part after the last "/"
-// would only reach an entry apm-go did not write.
 func staleMCPRemovals(targets, declared []string, existingLock *lockfile.Lockfile) []staleMCPRemoval {
 	if existingLock == nil {
 		return nil
@@ -90,8 +67,15 @@ func staleMCPRemovals(targets, declared []string, existingLock *lockfile.Lockfil
 			stale = append(stale, name)
 		}
 	}
+	written := recordedMCP(existingLock)
 	for _, t := range active {
-		add(t, stale)
+		var names []string
+		for _, name := range stale {
+			if written[t][name] {
+				names = append(names, name)
+			}
+		}
+		add(t, names)
 	}
 	return out
 }

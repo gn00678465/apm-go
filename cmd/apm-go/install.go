@@ -2138,12 +2138,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if unfinished != nil {
-			if len(deployResult.MCPProvenance) > 0 {
-				recordDeployedMCP(newLock, m, deployResult)
-			}
+			recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot)
 			addMCPState(newLock, existingLock)
-		} else if len(deployResult.MCPProvenance) > 0 {
-			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
+		} else if targetsByServer := recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot); len(targetsByServer) > 0 {
 			declaredMCP := manifestMCPByName(m)
 
 			if run != nil || serviceOnly {

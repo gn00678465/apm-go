@@ -23,9 +23,6 @@ func TestAuditContent_SkillDirectoryIsNotCountedAsFile(t *testing.T) {
 	}
 }
 
-// apm-go refuses an existing .mcp.json it cannot parse and keeps its bytes;
-// the line ends with encoding/json's own error for the file, as it did
-// before issue #50. (The Oracle rewrites the file; ticket 32 item 26.)
 func TestInstallMCP_MalformedMCPJSON_RefusedAndKept(t *testing.T) {
 	const content = "{not json"
 	dir := chdirTemp(t)
@@ -35,10 +32,11 @@ func TestInstallMCP_MalformedMCPJSON_RefusedAndKept(t *testing.T) {
 	stdout, stderr, exitCode := runCompileCLI(t, "install", "--mcp", "one", "--target", "claude", "--", "npx")
 
 	var v any
-	want := " x deploy to claude: existing .mcp.json is not valid, refusing to overwrite: " +
-		json.Unmarshal([]byte(content), &v).Error() + "\n"
-	if stdout != want || stderr != "" || exitCode != 1 {
-		t.Errorf("stdout = %q, stderr = %q, exit = %d; want stdout %q, empty stderr, exit 1", stdout, stderr, exitCode, want)
+	want := " ! write mcp config for claude failed: existing .mcp.json is not valid, refusing to overwrite: " +
+		json.Unmarshal([]byte(content), &v).Error() + "\n" +
+		" ! MCP server \"one\" declared in apm.yml but not deployed to any target; see diagnostics above\n"
+	if stdout != want || stderr != "" || exitCode != 0 {
+		t.Errorf("stdout = %q, stderr = %q, exit = %d; want stdout %q, empty stderr, exit 0", stdout, stderr, exitCode, want)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
 	if err != nil || string(got) != content {

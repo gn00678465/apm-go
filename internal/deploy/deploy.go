@@ -841,23 +841,19 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
-			adapter, ok := Adapters[target]
-			if !ok {
-				continue
+			recorded := declaredMCP
+			if managed != nil {
+				recorded = managed.MCP[target]
 			}
-			mcpAdapter, ok := adapter.(MCPTarget)
-			if !ok {
-				continue
-			}
-			files, written, mcpWriteDiags, err := mcpAdapter.WriteMCP(mcpWinners, deployDir)
+			files, written, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, o.force)
+			result.Diags = append(result.Diags, mcpWriteDiags...)
+			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			if err != nil {
 				d := fmt.Sprintf("write mcp config for %s failed: %v", target, err)
 				result.Diags = append(result.Diags, d)
 				result.MCPDiags = append(result.MCPDiags, d)
 				continue
 			}
-			result.Diags = append(result.Diags, mcpWriteDiags...)
-			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			for _, f := range files {
 				for _, name := range written {
 					result.MCPProvenance = append(result.MCPProvenance, MCPProv{

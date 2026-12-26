@@ -35,6 +35,7 @@ type TargetAdapter interface {
 type MCPTarget interface {
 	MCPResolveMode() manifest.ResolveMode
 	WriteMCP(prims []Primitive, projectDir string) (files []string, written []string, diags []string, err error)
+	mcpEntries(prims []Primitive) (map[string]map[string]any, []string)
 }
 
 // BundleTarget is implemented by adapters that group a dependency's

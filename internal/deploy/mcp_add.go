@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -14,22 +15,20 @@ type AddedMCP struct {
 	Diags []string
 }
 
-type mcpRenderer interface {
-	MCPTarget
-	mcpEntries(prims []Primitive) (map[string]map[string]any, []string)
+type KeptMCPConfigError struct{ err error }
+
+func (e *KeptMCPConfigError) Error() string { return e.err.Error() }
+func (e *KeptMCPConfigError) Unwrap() error { return e.err }
+
+type mcpPlan struct {
+	same, write, refused map[string]bool
+	kept                 []string
+	diags                []string
 }
 
-func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMCP, error) {
-	adapter, ok := Adapters[target].(mcpRenderer)
-	if !ok {
-		return nil, nil
-	}
-	t, ok := mcpRemoveTargetFor(target)
-	if !ok {
-		return nil, nil
-	}
+func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitive, recorded map[string]bool, force bool) (mcpPlan, error) {
 	entries, diags := adapter.mcpEntries(prims)
-	added := &AddedMCP{Diags: diags}
+	plan := mcpPlan{same: map[string]bool{}, write: map[string]bool{}, refused: map[string]bool{}, diags: diags}
 	unmarshal, managed := json.Unmarshal, managedMCPKeys
 	if t.isTOML {
 		unmarshal = toml.Unmarshal
@@ -39,42 +38,86 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	}
 	doc, err := readExistingMCPRoot(root, t.relPath, unmarshal)
 	if err != nil {
-		return added, err
+		return plan, err
 	}
 	if doc == nil {
-		return added, fmt.Errorf("existing %s holds no object, refusing to overwrite", t.relPath)
+		return plan, &KeptMCPConfigError{fmt.Errorf("existing %s holds no object, refusing to overwrite", t.relPath)}
 	}
 	servers, declared := doc[t.topKey]
 	existing, isObject := servers.(map[string]any)
 	if declared && !isObject {
-		return added, fmt.Errorf("existing %s has a %q that holds no servers by name, refusing to overwrite", t.relPath, t.topKey)
+		return plan, &KeptMCPConfigError{fmt.Errorf("existing %s has a %q that holds no servers by name, refusing to overwrite", t.relPath, t.topKey)}
 	}
-
-	var write []Primitive
 	for _, p := range prims {
-		entry, ok := entries[p.Name]
-		if !ok {
-			continue
-		}
+		entry, usable := entries[p.Name]
 		current, exists := existing[p.Name]
 		switch {
+		case !usable:
+			plan.refused[p.Name] = recorded[p.Name] && exists
 		case exists && sameMCPEntry(current, entry, managed):
-			added.File = t.relPath
-		case exists && !force:
-			added.Kept = append(added.Kept, p.Name)
-			added.Diags = append(added.Diags, fmt.Sprintf("keeping MCP server %q in %s: a server with other content is there; run again with --force to overwrite it", p.Name, t.relPath))
+			plan.same[p.Name] = true
+		case exists && !force && !recorded[p.Name]:
+			plan.kept = append(plan.kept, p.Name)
+			plan.diags = append(plan.diags, fmt.Sprintf("keeping MCP server %q in %s: a server with other content is there; run again with --force to overwrite it", p.Name, t.relPath))
 		default:
-			write = append(write, p)
+			plan.write[p.Name] = true
 		}
 	}
-	if len(write) == 0 {
-		return added, nil
+	return plan, nil
+}
+
+func mcpWriterFor(target string) (MCPTarget, mcpRemoveTarget, bool) {
+	adapter, ok := Adapters[target].(MCPTarget)
+	t, known := mcpRemoveTargetFor(target)
+	return adapter, t, ok && known
+}
+
+func primsNamed(prims []Primitive, sets ...map[string]bool) []Primitive {
+	var out []Primitive
+	for _, p := range prims {
+		if slices.ContainsFunc(sets, func(set map[string]bool) bool { return set[p.Name] }) {
+			out = append(out, p)
+		}
 	}
-	if _, _, _, err := adapter.WriteMCP(write, root); err != nil {
+	return out
+}
+
+func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMCP, error) {
+	adapter, t, ok := mcpWriterFor(target)
+	if !ok {
+		return nil, nil
+	}
+	plan, err := planMCP(root, adapter, t, prims, nil, force)
+	added := &AddedMCP{Kept: plan.kept, Diags: plan.diags}
+	if err != nil {
 		return added, err
 	}
-	added.File = t.relPath
+	if write := primsNamed(prims, plan.write); len(write) > 0 {
+		if _, _, _, err := adapter.WriteMCP(write, root); err != nil {
+			return added, err
+		}
+		added.File = t.relPath
+	} else if len(plan.same) > 0 {
+		added.File = t.relPath
+	}
 	return added, nil
+}
+
+func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, force bool) (files, written, diags []string, err error) {
+	adapter, t, ok := mcpWriterFor(target)
+	if !ok || len(prims) == 0 {
+		return nil, nil, nil, nil
+	}
+	plan, err := planMCP(root, adapter, t, prims, recorded, force)
+	if err != nil {
+		return nil, nil, plan.diags, err
+	}
+	write := primsNamed(prims, plan.same, plan.write, plan.refused)
+	if len(write) == 0 {
+		return nil, nil, plan.diags, nil
+	}
+	files, written, _, err = adapter.WriteMCP(write, root)
+	return files, written, plan.diags, err
 }
 
 func sameMCPEntry(current any, entry map[string]any, managed map[string]bool) bool {

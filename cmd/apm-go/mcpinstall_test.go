@@ -668,7 +668,7 @@ func TestDeployMCPEntry_ClaudeWritesConfig(t *testing.T) {
 	defer os.Chdir(origDir)
 
 	dep := &manifest.MCPDependency{Name: "fetch", Transport: "http", URL: "https://example.com/mcp"}
-	deployed, skipped, _, err := deployMCPEntry([]string{"claude"}, nil, dep, ".")
+	deployed, skipped, _, err := deployMCPEntry([]string{"claude"}, nil, dep, ".", nil, false)
 	if err != nil {
 		t.Fatalf("deployMCPEntry: %v", err)
 	}
@@ -690,7 +690,7 @@ func TestDeployMCPEntry_NonMCPTargetIsSkippedNotErrored(t *testing.T) {
 	defer os.Chdir(origDir)
 
 	dep := &manifest.MCPDependency{Name: "fetch", Transport: "http", URL: "https://example.com/mcp"}
-	_, skipped, _, err := deployMCPEntry([]string{"agent-skills"}, nil, dep, ".")
+	_, skipped, _, err := deployMCPEntry([]string{"agent-skills"}, nil, dep, ".", nil, false)
 	if err != nil {
 		t.Fatalf("deployMCPEntry: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 type Managed struct {
 	Paths  map[string]bool
 	Bundle map[string]bool
+	MCP    map[string]map[string]bool
 	Root   string
 	// NoAdopt leaves what would be adopted as a path left to the user: a
 	// frozen install writes no lock, so an adopted path would be one the
