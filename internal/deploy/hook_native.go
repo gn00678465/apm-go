@@ -31,6 +31,9 @@ func (c hookConfig) sidecar() string {
 var hookConfigs = []hookConfig{
 	{target: "antigravity", path: ".agents/hooks.json", container: "apm", named: true, matcher: "*",
 		flat: func(event string) bool { return event != "PreToolUse" && event != "PostToolUse" }},
+	{target: "claude", path: ".claude/settings.json", container: "hooks", matcher: "*", events: map[string]string{
+		"preToolUse": "PreToolUse", "postToolUse": "PostToolUse", "sessionStart": "SessionStart", "AgentStop": "Stop", "agentStop": "Stop",
+	}},
 	{target: "codex", path: ".codex/hooks.json", container: "hooks"},
 }
 

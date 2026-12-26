@@ -27,6 +27,9 @@ type IntegrateResult struct {
 	StagedHashes map[string]string
 	Diags        []string
 	Kept         []string
+	Slug         string
+	Hooks        []deploy.HookEntry
+	Raw          map[string]bool
 	Unfinished   error
 }
 
@@ -59,13 +62,14 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 	}
 	defer projectRW.Close()
 
-	result := &IntegrateResult{Hashes: map[string]string{}, StagedHashes: map[string]string{}}
+	result := &IntegrateResult{Hashes: map[string]string{}, StagedHashes: map[string]string{}, Raw: map[string]bool{}}
 	if len(targets) == 0 {
 		return result, nil
 	}
 
 	relKeys := bundleDeployFileRels(bundleDir, meta)
 	slug := bundleSlug(bundleDir)
+	result.Slug = slug
 	taken := opts.packageIn(projectDir, slug)
 
 	mcpPrims, mcpDiags := collectBundleMCPPrimitives(bundleDir)
@@ -79,6 +83,13 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 		for _, rel := range relKeys {
 			if taken != "" && stagingTargets[target] && strings.HasPrefix(rel, bundleInstructionsDir) {
 				result.diag(takenDirDiag(slug, taken, StagingTargets(targets)))
+				continue
+			}
+			if deploy.IsBundleHookFile(rel) && target != "copilot" {
+				if err := collectBundleHooks(bundleDir, slug, target, rel, result); err != nil {
+					result.Unfinished = err
+					return result.sorted(), nil
+				}
 				continue
 			}
 			if err := deployBundleFile(bundleDir, rel, routing, target, slug, projectDir, projectRW, opts, result); err != nil {
@@ -132,6 +143,9 @@ func DeployPaths(bundleDir string, meta *bundle.PackMetadata, projectDir string,
 	taken := opts.packageIn(projectDir, slug)
 	for _, rel := range bundleDeployFileRels(bundleDir, meta) {
 		for target, routing := range targetRoutingTable {
+			if deploy.IsBundleHookFile(rel) && target != "copilot" {
+				continue
+			}
 			if dest, refusal := routing.dest(target, slug, rel); refusal == "" && !(dest.staged && taken != "") {
 				paths[path.Join(dest.root, dest.rel)] = true
 			}
@@ -147,6 +161,9 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	}
 	if strings.HasPrefix(rel, bundleInstructionsDir) {
 		return instructionDest(target, root, slug, rel)
+	}
+	if deploy.IsBundleHookFile(rel) {
+		return copilotHookDest(root, slug, rel), ""
 	}
 	if record := path.Join(root, rel); deploy.NamesMCPConfig(record) {
 		return dest, fmt.Sprintf("skipped bundle file %q: %s is an MCP config file, which only the MCP servers of a bundle are written to", rel, record)

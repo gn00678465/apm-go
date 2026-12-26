@@ -1180,16 +1180,24 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	written := len(result.Files) + len(result.Staged)
 	var unfinished error
 	cleaned := false
+	hooks := &deploy.HookOutcome{}
 	if result.Unfinished != nil {
 		unfinished = fmt.Errorf("deploy local bundle: %w", result.Unfinished)
 		if written == 0 {
 			return unfinished
 		}
 	} else {
-		cleaned = cleanRetiredInstructions(lock, targets)
+		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
+		cleaned = cleanRetiredFiles(lock, "hook", localbundle.RetiredHookFiles(targets, lock.LocalDeployedFiles, lock.LocalBundleFiles)) || cleaned
+		before := lock
+		lock, hooks = installBundleHooks(lock, result, targets)
+		if hooks.Err != nil {
+			unfinished = fmt.Errorf("deploy local bundle: %w", hooks.Err)
+		}
+		cleaned = cleaned || len(hooks.Written) > 0 || !lockfile.IsSemanticEqual(before, lock)
 		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta, ".", opts)) || cleaned
 	}
-	if written == 0 && !cleaned {
+	if written == 0 && len(result.Hooks) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))
 		return nil
 	}
@@ -1203,10 +1211,16 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return unfinished
 	}
 
-	ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s%s", len(result.Files), bundleArg, skippedSuffix(result.Kept))
+	if written == 0 && len(result.Hooks) > 0 {
+		ux.Success(os.Stdout, "Installed the hooks of local bundle %s%s", bundleArg, skippedSuffix(result.Kept))
+	} else {
+		ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s%s", len(result.Files), bundleArg, skippedSuffix(result.Kept))
+	}
 	if len(result.Files) > 0 {
 		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
 	}
+	printChangedHooks(cmp.Or(result.Slug, "the bundle"), hooks.Added)
+	printRemovedHooks(hooks, "")
 	printStagedHint(result, targets)
 	return nil
 }
@@ -1217,7 +1231,7 @@ func persistLocalBundleDeployment(result *localbundle.IntegrateResult, lf *lockf
 	lf.LocalStagedFiles = mergedPaths(lf.LocalStagedFiles, result.Staged)
 	lf.LocalStagedHashes = mergedHashes(lf.LocalStagedHashes, result.StagedHashes)
 
-	if existingNode == nil && len(lf.LocalDeployedFiles)+len(lf.LocalStagedFiles) == 0 {
+	if existingNode == nil && len(lf.LocalDeployedFiles)+len(lf.LocalStagedFiles)+len(lf.HookConfigs) == 0 {
 		return nil
 	}
 	outBytes, err := lockfile.WriteLockfile(lf, existingNode)

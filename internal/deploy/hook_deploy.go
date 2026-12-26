@@ -9,8 +9,8 @@ import (
 	"slices"
 )
 
-func projectHookSource(isDependency func(key string) bool) string {
-	name := activeDeployMode.hookPackage
+func ProjectHookSource(projectDir string, isDependency func(key string) bool) string {
+	name := projectHookPackage(projectDir)
 	if own := localHookSource + "/" + name; name != "" && name != localHookPackage && !isDependency(own) {
 		return own
 	}

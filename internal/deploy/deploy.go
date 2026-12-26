@@ -645,7 +645,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 	}
 
-	result.HookSource = projectHookSource(func(key string) bool { return packageNames[key] != "" })
+	result.HookSource = ProjectHookSource(projectDir, func(key string) bool { return packageNames[key] != "" })
 	for _, target := range targets {
 		adapter, ok := Adapters[target]
 		if !ok {

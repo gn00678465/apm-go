@@ -15,19 +15,32 @@ import (
 var placedBundle = map[string]string{
 	"agents/rev.agent.md":             "AGENT\n",
 	"commands/do.md":                  "DO\n",
-	"hooks.json":                      "{\"hooks\": {}}\n",
+	"hooks.json":                      `{"version":1,"hooks":{"Stop":[{"type":"command","command":"echo end"}]}}`,
 	"instructions/ts.instructions.md": "RULE\n",
 	"skills/sk/SKILL.md":              "SK\n",
 	"skills/sk/ref/a.md":              "REF\n",
 }
 
+const placedCopilotHook = `{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "command": "echo end"
+      }
+    ]
+  }
+}
+`
+
 var placedFiles = map[string]map[string]string{
 	"claude": {
-		".claude/agents/rev.agent.md": "AGENT\n", ".claude/commands/do.md": "DO\n", ".claude/hooks.json": "{\"hooks\": {}}\n",
+		".claude/agents/rev.agent.md": "AGENT\n", ".claude/commands/do.md": "DO\n",
 		".claude/rules/ts.md": "RULE\n", ".claude/skills/sk/SKILL.md": "SK\n", ".claude/skills/sk/ref/a.md": "REF\n",
 	},
 	"copilot": {
-		".github/agents/rev.agent.md": "AGENT\n", ".github/commands/do.md": "DO\n", ".github/hooks.json": "{\"hooks\": {}}\n",
+		".github/agents/rev.agent.md": "AGENT\n", ".github/commands/do.md": "DO\n", ".github/hooks/p-hooks.json": placedCopilotHook,
 		".github/instructions/ts.instructions.md": "RULE\n", ".agents/skills/sk/SKILL.md": "SK\n", ".agents/skills/sk/ref/a.md": "REF\n",
 	},
 }
@@ -225,7 +238,7 @@ func TestBundlePlace_LinkToTheSameContentIsKept(t *testing.T) {
 }
 
 func TestBundlePlace_LinkedFileOfEachKind(t *testing.T) {
-	for _, f := range []string{".claude/agents/rev.agent.md", ".claude/commands/do.md", ".claude/skills/sk/SKILL.md", ".claude/hooks.json"} {
+	for _, f := range []string{".claude/agents/rev.agent.md", ".claude/commands/do.md", ".claude/skills/sk/SKILL.md"} {
 		for _, force := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/force %v", f, force), func(t *testing.T) {
 				project := t.TempDir()

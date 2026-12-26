@@ -167,8 +167,7 @@ func bundleFilesUnderNewNames(prevLock, existingLock, newLock *lockfile.Lockfile
 	return withLocalNames(prevLock, names), withLocalNames(existingLock, names)
 }
 
-func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
-	retired := localbundle.RetiredInstructionFiles(targets, lf.LocalDeployedFiles)
+func cleanRetiredFiles(lf *lockfile.Lockfile, kind string, retired []string) bool {
 	if len(retired) == 0 {
 		return false
 	}
@@ -186,7 +185,7 @@ func cleanRetiredInstructions(lf *lockfile.Lockfile, targets []string) bool {
 	}
 	if n := len(removed); n > 0 {
 		sort.Strings(removed)
-		ux.Info(os.Stdout, "Cleaned %d stale instruction %s of an earlier bundle install", n, pluralWord(n, "file", "files"))
+		ux.Info(os.Stdout, "Cleaned %d stale %s %s of an earlier bundle install", n, kind, pluralWord(n, "file", "files"))
 		listPaths(removed)
 	}
 	return dropped

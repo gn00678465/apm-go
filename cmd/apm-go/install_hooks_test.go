@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,10 @@ func hookSourceText(event, command string) string {
 func hookProject(t *testing.T, targets string, deps ...string) string {
 	t.Helper()
 	proj := filepath.Join(bootstrapProject(t, "proj"), "proj")
-	manifest := "name: proj\nversion: 1.0.0\ntargets: [" + targets + "]\ndependencies:\n  apm:\n"
+	manifest := "name: proj\nversion: 1.0.0\ntargets: [" + targets + "]\n"
+	if len(deps) > 0 {
+		manifest += "dependencies:\n  apm:\n"
+	}
 	for _, dep := range deps {
 		manifest += "    - ./" + dep + "\n"
 		writeCompileFile(t, proj, dep+"/apm.yml", "name: "+dep+"\nversion: 1.0.0\n")
@@ -311,6 +315,133 @@ func TestInstallHooks_LockOfAnEarlierRelease(t *testing.T) {
 			t.Errorf("left %s", got)
 		}
 	})
+}
+
+const claudeSettings = ".claude/settings.json"
+
+const userSettings = "{\r\n    \"permissions\": {\"allow\": [\"Bash(ls:*)\"]},\r\n    \"env\": {\"名稱\": \"值\"},\r\n    \"hooks\": {\r\n        \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"echo user\"}]}]\r\n    }\r\n}\r\n"
+
+func TestInstallHooks_ClaudeSettings(t *testing.T) {
+	proj := hookProject(t, "claude", "one")
+	writeCompileFile(t, proj, claudeSettings, userSettings)
+	writeCompileFile(t, proj, "one/.apm/hooks/one.json", `{"hooks":{"preToolUse":[{"type":"command","bash":"echo one","timeoutSec":5}],"agentStop":[{"hooks":[{"type":"command","command":"echo end"}]}]}}`)
+	wantIn(t, run(t, 0, "install"), "|-- 1 hook(s) integrated -> .claude/settings.json", "  |   PreToolUse: runs echo one (one.json)", "  |   Stop: runs echo end (one.json)")
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []map[string]any
+		}
+	}
+	text := hookFile(t, claudeSettings)
+	if err := json.Unmarshal([]byte(text), &settings); err != nil {
+		t.Fatal(err)
+	}
+	pre := settings.Hooks["PreToolUse"]
+	if len(pre) != 1 || pre[0].Matcher != "*" || pre[0].Hooks[0]["command"] != "echo one" || pre[0].Hooks[0]["timeout"] != 5.0 || len(settings.Hooks["Stop"]) != 2 {
+		t.Errorf("settings = %s", text)
+	}
+	wantIn(t, text, "\"env\": {\"名稱\": \"值\"},\r\n")
+	run(t, 0, "audit")
+	run(t, 0, "install", "--frozen")
+	run(t, 0, "uninstall", "./one")
+	if got := hookFile(t, claudeSettings); got != userSettings {
+		t.Errorf("settings = %q, want the user's %q", got, userSettings)
+	}
+}
+
+func TestInstallHooks_ClaudeOnlyContentInstalls(t *testing.T) {
+	proj := filepath.Join(bootstrapProject(t, "proj"), "proj")
+	writeCompileFile(t, proj, "apm.yml", "name: proj\nversion: 1.0.0\ntargets: [claude]\n")
+	writeCompileFile(t, proj, ".apm/hooks/p.json", hookSourceText("Stop", "echo own"))
+	wantIn(t, run(t, 0, "install"), "Stop: runs echo own (p.json)")
+	wantIn(t, hookFile(t, claudeSettings), "echo own")
+}
+
+func hookBundle(t *testing.T, dir, name, command string) string {
+	t.Helper()
+	bundle := filepath.Join(dir, "..", name+"-"+command)
+	writeCompileFile(t, bundle, "plugin.json", `{"name":"`+name+`","version":"1.0.0"}`)
+	writeCompileFile(t, bundle, "hooks.json", hookSourceText("Stop", "echo "+command))
+	return bundle
+}
+
+func TestInstallHooks_Bundle(t *testing.T) {
+	proj := hookProject(t, "claude, codex, copilot", "one")
+	writeCompileFile(t, proj, claudeSettings, userSettings)
+	writeCompileFile(t, proj, codexHooks, hookSourceText("Stop", "echo user"))
+	run(t, 0, "install")
+	first := hookBundle(t, proj, "kit", "first")
+	out := run(t, 0, "install", first)
+	wantIn(t, out, "Hooks of kit written to "+claudeSettings, "Hooks of kit written to "+codexHooks, "Stop: runs echo first (hooks.json)")
+	for _, config := range []string{claudeSettings, codexHooks} {
+		wantIn(t, hookFile(t, config), "echo user", "echo one", "echo first")
+	}
+	wantIn(t, hookFile(t, ".github/hooks/kit-hooks.json"), "echo first", `"version": 1`, "agentStop")
+	for _, old := range []string{".claude/hooks.json", ".github/hooks.json"} {
+		if got := hookFile(t, old); got != "<none>" {
+			t.Errorf("%s = %s", old, got)
+		}
+	}
+	for _, args := range [][]string{{"audit"}, {"install", "--frozen"}, {"install"}, {"update"}} {
+		run(t, 0, args...)
+		wantIn(t, hookFile(t, claudeSettings), "echo first")
+	}
+	wantNotIn(t, run(t, 0, "install", first), "runs echo")
+
+	wantIn(t, run(t, 0, "install", hookBundle(t, proj, "kit", "second")), "Stop: runs echo second")
+	wantNotIn(t, hookFile(t, claudeSettings), "echo first")
+	run(t, 0, "uninstall", "./one")
+	wantIn(t, hookFile(t, claudeSettings), "echo user", "echo second")
+	run(t, 0, "audit")
+
+	if err := os.RemoveAll(".codex"); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(t, run(t, 1, "install", "--frozen"), "cannot restore the hooks of a local bundle")
+}
+
+func TestInstallHooks_BundleOfAnEarlierRelease(t *testing.T) {
+	for _, marked := range []bool{true, false} {
+		t.Run(map[bool]string{true: "marked in the lock", false: "v0.4.4 lock"}[marked], func(t *testing.T) {
+			proj := hookProject(t, "claude, codex, copilot")
+			bundle := hookBundle(t, proj, "kit", "first")
+			raw := hookFile(t, filepath.Join(bundle, "hooks.json"))
+			files := []string{".claude/hooks.json", codexHooks, ".github/hooks.json"}
+			lock := "lockfile_version: '1'\ndependencies: []\nlocal_deployed_files:\n"
+			hashes, rows := "local_deployed_file_hashes:\n", "deployments:\n"
+			for _, f := range files {
+				writeCompileFile(t, proj, f, raw)
+				hash, err := lockfile.HashDeployedFile(filepath.Join(proj, filepath.FromSlash(f)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				lock += "- " + f + "\n"
+				hashes += "  " + f + ": " + hash + "\n"
+				rows += "- kind: project-relative\n  target: x\n  value: " + f + "\n  runtime: null\n  scope: project\n  owners: [., local-bundle]\n  active_owner: local-bundle\n"
+			}
+			lock += hashes
+			if marked {
+				lock += rows
+			}
+			writeCompileFile(t, proj, "apm.lock.yaml", lock)
+			if got := crlfLock(t, proj); marked && len(got.LocalBundleFiles) != 3 {
+				t.Fatalf("bundle files %v", got.LocalBundleFiles)
+			}
+			wantIn(t, run(t, 0, "install", bundle), "stale hook files of an earlier bundle install")
+			for _, gone := range []string{".claude/hooks.json", ".github/hooks.json"} {
+				if got := hookFile(t, gone); got != "<none>" {
+					t.Errorf("%s = %s", gone, got)
+				}
+			}
+			for _, config := range []string{claudeSettings, codexHooks} {
+				if got := strings.Count(hookFile(t, config), "echo first"); got != 1 {
+					t.Errorf("%s: %d hooks, want 1", config, got)
+				}
+			}
+			run(t, 0, "audit")
+			run(t, 0, "install", "--frozen")
+		})
+	}
 }
 
 func TestInstallHooks_SharedLocalSlotWithTheTargetFlag(t *testing.T) {

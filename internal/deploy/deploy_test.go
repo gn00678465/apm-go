@@ -1276,7 +1276,7 @@ func TestNotDeployed_PerTarget(t *testing.T) {
 		mustDeploy    []PrimitiveType
 		mustNotDeploy []PrimitiveType
 	}{
-		{&claudeAdapter{}, []PrimitiveType{TypeInstructions, TypeAgents, TypeSkills, TypeCommands, TypePrompts}, []PrimitiveType{TypeHooks}},
+		{&claudeAdapter{}, []PrimitiveType{TypeInstructions, TypeAgents, TypeSkills, TypeCommands, TypePrompts}, nil},
 		{&codexAdapter{}, []PrimitiveType{TypeAgents, TypeSkills}, []PrimitiveType{TypeInstructions, TypePrompts, TypeCommands}},
 		{&copilotAdapter{}, []PrimitiveType{TypeInstructions, TypePrompts, TypeAgents, TypeSkills, TypeHooks}, []PrimitiveType{TypeCommands}},
 		{&antigravityAdapter{}, []PrimitiveType{TypeInstructions, TypeSkills, TypeAgents}, []PrimitiveType{TypeCommands, TypePrompts}},

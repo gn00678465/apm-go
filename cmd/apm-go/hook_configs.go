@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/localbundle"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -82,9 +83,13 @@ func withoutHookFiles(lock *lockfile.Lockfile, blocked map[string]string) *lockf
 	out := *lock
 	out.Dependencies = slices.Clone(lock.Dependencies)
 	for i := range out.Dependencies {
-		out.Dependencies[i].DeployedFiles = slices.DeleteFunc(slices.Clone(out.Dependencies[i].DeployedFiles), drop)
+		dep := &out.Dependencies[i]
+		dep.DeployedFiles, dep.DeployedHashes = slices.DeleteFunc(slices.Clone(dep.DeployedFiles), drop), maps.Clone(dep.DeployedHashes)
+		maps.DeleteFunc(dep.DeployedHashes, func(f, _ string) bool { return drop(f) })
 	}
 	out.LocalDeployedFiles = slices.DeleteFunc(slices.Clone(lock.LocalDeployedFiles), drop)
+	out.LocalDeployedHashes = maps.Clone(lock.LocalDeployedHashes)
+	maps.DeleteFunc(out.LocalDeployedHashes, func(f, _ string) bool { return drop(f) })
 	out.LocalBundleFiles = maps.Clone(lock.LocalBundleFiles)
 	maps.DeleteFunc(out.LocalBundleFiles, func(f string, _ bool) bool { return drop(f) })
 	out.Reindex()
@@ -215,4 +220,39 @@ func printUninstallDryRunHooks(lock *lockfile.Lockfile, key string) {
 			ux.Info(os.Stdout, "  - the hooks of %s from %s", key, config)
 		}
 	}
+}
+
+func installBundleHooks(lock *lockfile.Lockfile, result *localbundle.IntegrateResult, targets []string) (*lockfile.Lockfile, *deploy.HookOutcome) {
+	marker := deploy.BundleHookSource + result.Slug
+	project := deploy.ProjectHookSource(".", func(key string) bool { return lock.FindByKey(key) != nil })
+	whole := writtenHookFiles(lock, project)
+	other := map[string]string{}
+	for config := range whole {
+		if target, _ := deploy.HookConfigTarget(config); !slices.Contains(targets, target) {
+			delete(whole, config)
+			other[config] = "no target of this install"
+		}
+	}
+	for config, files := range whole {
+		for i, f := range files {
+			if f.Source == project && result.Raw[f.Hash] {
+				whole[config][i].Source = deploy.BundleHookSource
+			}
+		}
+	}
+	out := deploy.ReconcileHooks(".", deploy.HookRequest{
+		Entries: result.Hooks,
+		Keep: func(target, source string) bool {
+			return source != marker && source != deploy.BundleHookSource || !slices.Contains(targets, target)
+		},
+		Recorded: lock.HookConfigs,
+		Whole:    whole,
+	})
+	maps.Copy(other, out.Blocked)
+	next := withoutHookFiles(lock, other)
+	next.HookConfigs = out.Recorded
+	for _, d := range out.Diags {
+		ux.Warn(os.Stderr, "%s", d)
+	}
+	return next, out
 }
