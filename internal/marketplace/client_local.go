@@ -20,12 +20,8 @@ var localManifestProbeOrder = []string{
 	".claude-plugin/marketplace.json",
 }
 
-// fetchLocal reads a KindLocal source's manifest directly from the local
-// working tree named by s.URL (an absolute directory path OR a "file://"
-// URI naming one -- LocalFilesystemPath, ticket 24 AC3, accepts both
-// indefinitely). SourceURL/SourceDigest are left empty: they are provenance
-// for network fetches only (design.md).
-//
+var errNoLocalManifest = errors.New("no marketplace manifest found")
+
 // mkt B5: when the resolved path itself names a file rather than a
 // directory (e.g. a SOURCE that pointed straight at a marketplace.json),
 // that file is read directly with no mkt-003 candidate probing underneath
@@ -50,7 +46,7 @@ func fetchLocal(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest
 		}
 		return manifest, err
 	}
-	return nil, fmt.Errorf("no marketplace manifest found under %q (tried %s)", root, strings.Join(candidates, ", "))
+	return nil, fmt.Errorf("%w under %q (tried %s)", errNoLocalManifest, root, strings.Join(candidates, ", "))
 }
 
 // readLocalManifestFile reads and parses a single manifest file named

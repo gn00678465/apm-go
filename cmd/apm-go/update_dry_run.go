@@ -33,7 +33,7 @@ const (
 	removeRetryWait     = 50 * time.Millisecond
 )
 
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, pkg string, resolverCfg resolver.ResolverConfig) error {
+func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, resolverCfg resolver.ResolverConfig, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
@@ -45,7 +45,7 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 	ctx, cancel := context.WithCancel(context.Background())
 	restoreGit := gitops.UseContext(ctx)
 	run := &updateDryRun{
-		m: m, existingLock: existingLock, pkg: pkg, force: deps.force,
+		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
@@ -131,6 +131,8 @@ func removeScratch(dir string) error {
 type updateDryRun struct {
 	m                *manifest.Manifest
 	existingLock     *lockfile.Lockfile
+	provenance       map[string]*marketplace.Provenance
+	resolveDirect    func() (string, error)
 	pkg              string
 	force            bool
 	modulesDir, root string
@@ -146,6 +148,9 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		oldLock = r.existingLock
 	}
 	var err error
+	if r.pkg, err = r.resolveDirect(); err != nil {
+		return err
+	}
 	if r.left, err = leftByStoppedUpdate(r.m, r.existingLock); err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
 	}
@@ -176,15 +181,14 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		result, err = resolver.PlanScopedUpdate(r.m, oldLock, tags, loader, resolverCfg, r.pkg, false)
 	}
 	if err != nil {
-		return fmt.Errorf("update --dry-run: %w", err)
+		return withoutPrefixOfMarketplaces("update --dry-run", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
 		return err
 	}
-	provenance := make(map[string]*marketplace.Provenance)
-	mergeMarketplaceProvenance(provenance, result.MarketplaceProvenance)
+	mergeMarketplaceProvenance(r.provenance, result.MarketplaceProvenance)
 	subsets := effectiveSkillSubsets(r.m, nil, nil)
-	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, provenance, localDirectDeps(r.m), r.modulesDir)
+	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, localDirectDeps(r.m), r.modulesDir)
 	if err != nil {
 		return err
 	}

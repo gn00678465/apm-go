@@ -31,17 +31,6 @@ const handAuthoredApmYMLWithDictMarketplaceDep = "# Hand-authored project manife
 	"scripts:\n" +
 	"  build: echo hi   # keep me\n"
 
-// TestRunInstall_MarketplaceDictDep_RootResolvedIntoLockfile is F1's core
-// end-to-end regression: an apm.yml dependencies.apm dict-form entry
-// {name, marketplace} (mkt-033) must be resolved by resolver.Resolve's BFS
-// itself into a concrete git dependency and land in apm.lock.yaml. Before
-// the fix, internal/resolver's BFS switch had no KindMarketplace case at
-// all -- it fell into the default (git-literal) case and was "resolved"
-// against its own unresolved "_marketplace/acme/p" RepoURL placeholder,
-// which is not a real repository: this dependency was never actually
-// installed. This test is a BARE `apm install` (no positional CLI package
-// argument at all), so the only path that can possibly resolve the
-// dependency is the BFS-level one this task adds.
 func TestRunInstall_MarketplaceDictDep_RootResolvedIntoLockfile(t *testing.T) {
 	// Arrange
 	dir := t.TempDir()
@@ -103,13 +92,6 @@ func TestRunInstall_MarketplaceDictDep_RootResolvedIntoLockfile(t *testing.T) {
 	}
 }
 
-// TestRunInstall_MarketplaceDictDep_TransitiveResolvedIntoLockfile is F1's
-// transitive-dependency regression (mirroring the Python original's
-// apm_resolver.py:711 transitive resolve_marketplace_plugin call): a
-// dependency fetched partway through BFS (acme/a) declares its OWN
-// dependencies.apm dict-form marketplace entry ({name: q, marketplace:
-// acme2}); that transitive marketplace reference must resolve through the
-// exact same BFS-level path a root one does.
 func TestRunInstall_MarketplaceDictDep_TransitiveResolvedIntoLockfile(t *testing.T) {
 	// Arrange
 	dir := t.TempDir()

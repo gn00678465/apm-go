@@ -72,7 +72,7 @@ func Resolve(
 		// re-enqueue) -- ClassifyReference below will never again see
 		// KindMarketplace for it.
 		if entry.ref.Source == "marketplace" {
-			resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, entry.ref)
+			resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, entry.ref, "")
 			if err != nil {
 				return nil, err
 			}
@@ -190,6 +190,10 @@ func Resolve(
 			continue // leaf package — no transitive deps
 		}
 
+		if err := subManifest.RefuseDependencyMarketplaces(); err != nil {
+			return nil, err
+		}
+
 		// Track and enqueue children
 		var newChildKeys []string
 		for _, subDep := range collectRootDeps(subManifest) {
@@ -219,7 +223,7 @@ func Resolve(
 			// parent re-pin. Resolving here keeps childrenOf/dequeue-time
 			// keys identical, so invalidation actually reaches the child.
 			if subDep.Source == "marketplace" {
-				resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, subDep)
+				resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, subDep, key)
 				if err != nil {
 					return nil, err
 				}
@@ -345,19 +349,16 @@ func invalidateChildren(
 // PackageLoader/TagLister). resolveFn itself returning an unresolved
 // marketplace dep back (Source still "marketplace") is likewise treated as
 // an error rather than looping forever or being silently accepted.
-func resolveMarketplaceEntry(resolveFn MarketplaceResolveFunc, dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+func resolveMarketplaceEntry(resolveFn MarketplaceResolveFunc, dep *manifest.DependencyReference, requiredBy string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 	if resolveFn == nil {
 		return nil, nil, fmt.Errorf(
 			"cannot resolve marketplace dependency %q (marketplace %q): no marketplace resolver configured",
 			dep.MarketplacePluginName, dep.MarketplaceName,
 		)
 	}
-	resolved, provenance, err := resolveFn(dep)
+	resolved, provenance, err := resolveFn(dep, requiredBy)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"resolve marketplace dependency %q (marketplace %q): %w",
-			dep.MarketplacePluginName, dep.MarketplaceName, err,
-		)
+		return nil, nil, err
 	}
 	if resolved == nil {
 		return nil, nil, fmt.Errorf(

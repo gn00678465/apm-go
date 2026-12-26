@@ -36,12 +36,6 @@ const (
 	KindGit    SourceKind = "git"
 )
 
-// MarketplaceSource is a registered marketplace repository, as stored in
-// ~/.apm/marketplaces.json. URL is the canonical location (a local
-// filesystem path or a remote URL/SCP-style SSH remote); Owner/Repo/Host/
-// Branch are convenience mirror fields kept for parity with the Python
-// original's marketplaces.json shape (mkt-001), and Branch is a legacy
-// alias for Ref.
 type MarketplaceSource struct {
 	Name string `json:"name"`
 	URL  string `json:"url,omitempty"`
@@ -310,10 +304,6 @@ type MarketplaceManifest struct {
 	// install-ref subtask's resolver; parsed here for manifest parity).
 	PluginRoot string `json:"-"`
 
-	// SourceURL and SourceDigest are provenance metadata populated by the
-	// fetch layer (client.go, added in a later step), not read from the
-	// manifest JSON.
-	SourceURL    string `json:"-"`
 	SourceDigest string `json:"-"`
 
 	// StructuralErrors are raw manifest-shape diagnostics retained by the

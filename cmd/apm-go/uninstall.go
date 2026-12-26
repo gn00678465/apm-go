@@ -121,25 +121,11 @@ type uninstallPlan struct {
 	apmTargets []uninstallAPMTarget
 	mcpTargets []uninstallMCPTarget
 	// moduleKeyByIdentity is the apm_modules key of each matched target.
-	moduleKeyByIdentity map[string]string
-	// removalKeyByIdentity is the lock key each matched target is removed
-	// under: its apm_modules key, or for a local package whose key another
-	// declaration shares, its identity (see rekeyLocalEntry).
+	moduleKeyByIdentity  map[string]string
 	removalKeyByIdentity map[string]string
 	removedIdentities    map[string]bool
-	// removedModuleKeys is removedIdentities translated through
-	// uninstallRemovalKey into the apm.lock.yaml / apm_modules key space --
-	// identical for git/marketplace targets, "_local/<name>" for
-	// local-path targets. Everything that touches the lockfile or
-	// apm_modules must use this set; removedIdentities stays in
-	// uninstallIdentity's matching space for the apm.yml splice and the
-	// remaining-roots filter.
-	removedModuleKeys map[string]bool
-	// declaredDirs is the apm_modules directory of each removed direct
-	// package, as its apm.yml entry places it: the Oracle removes a direct package from
-	// the directory its entry places it in (commands/uninstall/engine.py:
-	// 750-751,834-835) and a transitive one from its lock entry's (:929).
-	declaredDirs map[string]string
+	removedModuleKeys    map[string]bool
+	declaredDirs         map[string]string
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
 	refresh        map[string][]*manifest.DependencyReference
@@ -194,6 +180,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	// 177-261,846-858). The lock entries of two such local packages share
 	// the key _local/<name>; each is told apart by its declared path, the
 	// Oracle's key for it (models/dependency/identity.py:212-215).
+	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
 	declaredDirs := map[string]string{}
 	refresh := map[string][]*manifest.DependencyReference{}
 	removalKeyByIdentity := map[string]string{}
@@ -201,8 +188,15 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		id, _ := uninstallIdentity(d)
 		key := moduleKeyByIdentity[id]
 		dir := cmp.Or(d.Alias, key)
-		if !d.IsLocal {
+		switch {
+		case d.Source == "marketplace":
+			dir = lockModuleDir(lock, key)
+		case !d.IsLocal:
 			dir = d.ModuleDir()
+		}
+		if d.Source == "marketplace" && remainingRootKeys[key] {
+			removalKeyByIdentity[id] = id
+			continue
 		}
 		survivors := localSurvivorsAt(dir, m, removedIdentities, lock)
 		if len(survivors) > 0 {
@@ -226,7 +220,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 	}
 
-	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
+	remainingRootKeys = uninstallRemainingRootKeys(m, removedIdentities, lock)
 	orphans := resolver.ActualOrphans(lock, removedModuleKeys, remainingRootKeys)
 
 	// CRITICAL #1 fix (applied here so --dry-run's preview matches the real
@@ -267,9 +261,10 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	}
 }
 
-// moduleKey is the name the transcript gives a matched target: its
-// apm_modules key, which is the Oracle's public label of a package.
 func (p *uninstallPlan) moduleKey(t uninstallAPMTarget) string {
+	if strings.HasPrefix(t.IdentityKey, marketplaceKeyPrefix) {
+		return t.IdentityKey
+	}
 	return p.moduleKeyByIdentity[t.IdentityKey]
 }
 
@@ -292,18 +287,10 @@ func (p *uninstallPlan) moduleDir(lock *lockfile.Lockfile, key string) string {
 	return lockModuleDir(lock, key)
 }
 
-// uninstallRemovalKey translates a matched target's identity key (the
-// uninstallIdentity space used to MATCH a PACKAGE argument against apm.yml)
-// into the key space apm.lock.yaml and apm_modules actually use. Git and
-// marketplace identities already ARE that key space and pass through
-// unchanged. A local-path dependency's synthetic "local:<path>" matching key
-// has no on-disk counterpart: install materializes the package under
-// localModulesKey(<source>) == "_local/<name>" and records that key as the
-// lock's repo_url. A relative path resolves against cwd, which is the project
-// root throughout runUninstall exactly as it was throughout runInstall. A lock
-// written before issue #50 names the package _local/<name>-<hash8> instead;
-// when the lock has that entry and not the current one, it is the key.
 func uninstallRemovalKey(identity string, lock *lockfile.Lockfile) string {
+	if row := lockedRowOfIdentity(lock, identity); row != nil {
+		return row.UniqueKey()
+	}
 	path, isLocal := strings.CutPrefix(identity, "local:")
 	if !isLocal {
 		return identity
@@ -494,6 +481,9 @@ func reachableFromRemainingRoots(remainingRootKeys map[string]bool, lock *lockfi
 		queue = queue[1:]
 		deps, _ := deploy.LoadDependencyDeps(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(lockModuleDir(lock, key))))
 		for _, depKey := range deps {
+			if row := lockedRowOfIdentity(lock, depKey); row != nil {
+				depKey = row.UniqueKey()
+			}
 			if lock.FindByKey(depKey) == nil {
 				continue
 			}
@@ -869,6 +859,11 @@ func printUninstallArgument(plan *uninstallPlan, arg *uninstallResolution) {
 	}
 	// The Oracle's words (commands/uninstall/engine.py:686-698).
 	for _, a := range arg.Ambiguous {
+		if a.Locked != nil {
+			ux.Success(os.Stdout, "%s - found in apm.yml", plan.moduleKey(*a.Locked))
+			ux.Error(os.Stderr, "apm.lock.yaml records %d packages for %s, so uninstall cannot tell which one to remove. Nothing was changed. Run 'apm-go install' to regenerate apm.lock.yaml, then retry.", a.Matches, a.Name)
+			continue
+		}
 		if a.Local != "" {
 			ux.Error(os.Stderr, "Local dependency '%s' is ambiguous: it matches %d declarations. Use one exact path from apm.yml to uninstall a single dependency.", a.Local, a.Matches)
 			continue

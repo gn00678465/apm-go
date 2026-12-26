@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -27,6 +28,11 @@ const defaultSourceRef = "main"
 // .github/plugin/marketplace.json -> .claude-plugin/marketplace.json) is
 // the fetch clients' job, not this parser's.
 const defaultManifestPath = "marketplace.json"
+
+var (
+	errSourceShape       = errors.New("is not a recognized SOURCE shape")
+	errSourceCredentials = errors.New("marketplace source URL must not contain embedded credentials")
+)
 
 // ParseMarketplaceSource classifies a raw `marketplace add SOURCE` argument
 // (plus a --host override, "" when not given) into a MarketplaceSource,
@@ -251,7 +257,7 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 	if err != nil || u.User != nil {
 		// credsec: never echo raw here, it may carry the credential this
 		// check just found.
-		return nil, fmt.Errorf("marketplace source URL must not contain embedded credentials")
+		return nil, errSourceCredentials
 	}
 	urlHost := u.Hostname()
 	if urlHost == "" {
@@ -400,7 +406,7 @@ func parseShorthandSource(raw, hostOverride string) (*MarketplaceSource, error) 
 }
 
 func invalidSourceShapeError(raw string) error {
-	return fmt.Errorf("marketplace source %q is not a recognized SOURCE shape (expected a local path, https:// URL, SCP-style SSH remote, OWNER/REPO, or HOST/OWNER/REPO)", raw)
+	return fmt.Errorf("marketplace source %q %w (expected a local path, https:// URL, SCP-style SSH remote, OWNER/REPO, or HOST/OWNER/REPO)", raw, errSourceShape)
 }
 
 // fqdnShapeRe matches a bare hostname shape, mirroring Python's

@@ -1,9 +1,12 @@
 package resolver
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/semver"
@@ -36,7 +39,7 @@ func marketplaceDep(mkt, name string) *manifest.DependencyReference {
 // default-case handling with its placeholder RepoURL.
 func TestResolve_MarketplaceDep_RootResolvedViaInjectedFunc(t *testing.T) {
 	resolveCalls := 0
-	resolveFn := func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+	resolveFn := func(dep *manifest.DependencyReference, _ string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 		resolveCalls++
 		if dep.MarketplaceName != "acme" || dep.MarketplacePluginName != "p" {
 			t.Fatalf("resolveFn called with unexpected dep: %+v", dep)
@@ -81,7 +84,7 @@ func TestResolve_MarketplaceDep_RootResolvedViaInjectedFunc(t *testing.T) {
 // queue seed.
 func TestResolve_MarketplaceDep_TransitiveResolvedViaInjectedFunc(t *testing.T) {
 	var resolvedFor []string
-	resolveFn := func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+	resolveFn := func(dep *manifest.DependencyReference, _ string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 		resolvedFor = append(resolvedFor, dep.MarketplacePluginName+"@"+dep.MarketplaceName)
 		return makeDep("acme/q", "main"),
 			&MarketplaceProvenance{DiscoveredVia: dep.MarketplaceName, MarketplacePluginName: dep.MarketplacePluginName}, nil
@@ -143,7 +146,7 @@ func TestResolve_MarketplaceDep_NilResolverFailsLoud(t *testing.T) {
 // failure (e.g. marketplace.ErrMarketplaceNotFound in production) surfaces
 // as a Resolve error instead of being swallowed.
 func TestResolve_MarketplaceDep_ResolverErrorPropagated(t *testing.T) {
-	resolveFn := func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+	resolveFn := func(dep *manifest.DependencyReference, _ string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 		return nil, nil, fmt.Errorf("marketplace %q is not registered", dep.MarketplaceName)
 	}
 	root := makeManifest("root", marketplaceDep("acme", "p"))
@@ -159,7 +162,7 @@ func TestResolve_MarketplaceDep_ResolverErrorPropagated(t *testing.T) {
 // accepted (mkt-029's invariant: past this point, nothing is ever
 // Source=="marketplace" again).
 func TestResolve_MarketplaceDep_ResolverReturnsUnresolved_Errors(t *testing.T) {
-	resolveFn := func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+	resolveFn := func(dep *manifest.DependencyReference, _ string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 		return dep, nil, nil // still Source=="marketplace" -- buggy resolver
 	}
 	root := makeManifest("root", marketplaceDep("acme", "p"))
@@ -192,7 +195,7 @@ func TestResolve_MarketplaceDep_ResolverReturnsUnresolved_Errors(t *testing.T) {
 // removed, so a re-pinned parent's stale marketplace child survives into
 // the final result.
 func TestResolve_FixpointReExpansion_MarketplaceChild(t *testing.T) {
-	resolveFn := func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+	resolveFn := func(dep *manifest.DependencyReference, _ string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 		switch dep.MarketplacePluginName {
 		case "x":
 			return makeDep("acme/x", "main"),
@@ -255,5 +258,45 @@ func TestResolve_FixpointReExpansion_MarketplaceChild(t *testing.T) {
 	}
 	if hasX {
 		t.Error("acme/x should NOT be in graph (stale marketplace child of A@v1.9.0 -- MI1)")
+	}
+}
+
+func TestResolve_MarketplaceDepNamesThePackageThatAsks(t *testing.T) {
+	var askedBy []string
+	resolveFn := func(dep *manifest.DependencyReference, requiredBy string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+		askedBy = append(askedBy, dep.MarketplacePluginName+" by "+requiredBy)
+		return makeDep("acme/"+dep.MarketplacePluginName, "main"), &MarketplaceProvenance{}, nil
+	}
+	loader := &mockPackageLoader{packages: map[string]*manifest.Manifest{
+		"acme/a@main": makeManifest("a", marketplaceDep("shop", "b")),
+		"acme/b@main": makeManifest("b"),
+	}}
+	root := makeManifest("root", marketplaceDep("shop", "a"))
+	if _, err := Resolve(root, nil, &mockTagLister{}, loader, ResolverConfig{MarketplaceResolve: resolveFn}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(askedBy, ", "), "a by , b by acme/a"; got != want {
+		t.Errorf("asked for %q, want %q", got, want)
+	}
+}
+
+func TestResolve_DependencyWithMarketplacesIsRefusedAtAnyDepth(t *testing.T) {
+	declares := func(name string, deps ...*manifest.DependencyReference) *manifest.Manifest {
+		m := makeManifest(name, deps...)
+		m.Marketplaces = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		return m
+	}
+	for name, packages := range map[string]map[string]*manifest.Manifest{
+		"direct":     {"acme/a@main": declares("a")},
+		"transitive": {"acme/a@main": makeManifest("a", makeDep("acme/b", "main")), "acme/b@main": declares("b")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := declares("root", makeDep("acme/a", "main"))
+			_, err := Resolve(root, nil, &mockTagLister{}, &mockPackageLoader{packages: packages}, ResolverConfig{})
+			var refused *manifest.MarketplacesError
+			if !errors.As(err, &refused) {
+				t.Fatalf("error = %v, want a *manifest.MarketplacesError", err)
+			}
+		})
 	}
 }

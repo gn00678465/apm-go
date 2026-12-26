@@ -102,6 +102,10 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if err != nil {
 		return fmt.Errorf("validate apm.yml: %w", err)
 	}
+	marketplaces, err := newMarketplaceResolver(m)
+	if err != nil {
+		return err
+	}
 
 	// F1 (07-11-update-local-deps): mirror install.go's 1b-2 normalization so
 	// a local/absolute-path dependency is copy-materialized into
@@ -200,21 +204,33 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		}
 	}
 
-	// mkt-029/033/F1: same BFS-level marketplace-dict resolution as
-	// runInstall -- an apm.yml dependencies.apm dict entry
-	// ({name, marketplace, version}) must resolve identically whether
-	// reached via `apm install` or `apm update`.
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: newMarketplaceResolveFunc()}
-
-	// Before the first copy, so a refusal leaves earlier copies as they were.
-	for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
-		if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
+	marketplaces.lock = existingLock
+	marketplaceProvenance := make(map[string]*marketplace.Provenance)
+	resolveDirect := func() error {
+		var err error
+		if pkg, err = marketplaces.resolveRootsForUpdate(m, marketplaceProvenance, pkg); err != nil {
+			return withoutPrefixOfMarketplaces("update", err)
+		}
+		if err := checkInsecureDirect(allDirectDeps(m), false, m.DefaultHost); err != nil {
 			return err
 		}
+		for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
+			if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 
 	if dryRun {
-		return runUpdateDryRun(m, existingLock, deps, pkg, resolverCfg)
+		return runUpdateDryRun(m, existingLock, deps, resolverCfg, marketplaceProvenance, func() (string, error) {
+			err := resolveDirect()
+			return pkg, err
+		})
+	}
+	if err := resolveDirect(); err != nil {
+		return err
 	}
 
 	if err := recoverStoppedUpdate(m, existingLock); err != nil {
@@ -275,13 +291,12 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		result, err = resolver.PlanScopedUpdate(m, oldLock, tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return withoutPrefixOfMarketplaces("update", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
 		return err
 	}
 
-	marketplaceProvenance := make(map[string]*marketplace.Provenance)
 	mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 
 	// AC-B2-5/C2: `update` has no --skill flag and no per-call requested
