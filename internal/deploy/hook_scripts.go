@@ -4,16 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/apm-go/apm/internal/archive"
 )
@@ -36,22 +33,12 @@ type hookRewriter struct {
 	runsIn  string
 	dirs    []string
 	whole   bool
+	apart   bool
+	clash   string
 	scripts []hookScript
 	notes   []string
 	err     error
 }
-
-const pluginRootToken = `\$\{(?:CLAUDE_PLUGIN_ROOT|CURSOR_PLUGIN_ROOT|KIRO_PLUGIN_ROOT|PLUGIN_ROOT)\}`
-
-const pluginRootPath = `[\\/](?:\\[ \t;&|<>()]|[^\s"';&|<>()])+`
-
-var (
-	splitQuoteRe     = regexp.MustCompile(`"(` + pluginRootToken + `)"(` + pluginRootPath + `)|'(` + pluginRootToken + `)'(` + pluginRootPath + `)`)
-	pluginRootPathRe = regexp.MustCompile(pluginRootToken + `(` + pluginRootPath + `)`)
-	pluginRootRefRe  = regexp.MustCompile(pluginRootToken + `[^\s"']*`)
-	shellEscapeRe    = regexp.MustCompile(`\\([ \t;&|<>()])`)
-	powershellRe     = regexp.MustCompile(`(?i)^\s*(?:powershell|pwsh)(?:\.exe)?(?:\s|$)`)
-)
 
 func newHookRewriter(target string, p Primitive) *hookRewriter {
 	r := &hookRewriter{target: target, pkg: hookPackageOf(p), root: p.PackageDir, whole: p.DepKey != "" && !isBundleHook(p)}
@@ -105,14 +92,13 @@ func (r *hookRewriter) entry(raw *orderedObject) *orderedObject {
 	if r == nil {
 		return raw
 	}
-	out := r.commands(raw, "")
+	out := r.commands(raw)
 	if nested, ok := raw.vals["hooks"].([]any); ok {
 		handlers := make([]any, len(nested))
 		for i, item := range nested {
 			handlers[i] = item
 			if handler, ok := item.(*orderedObject); ok {
-				shell, _ := handler.vals["shell"].(string)
-				handlers[i] = r.commands(handler, cmp.Or(shell, "sh"))
+				handlers[i] = r.commands(handler)
 			}
 		}
 		out.set("hooks", handlers)
@@ -132,136 +118,70 @@ func (r *hookRewriter) document(doc *orderedObject) {
 	}
 }
 
-func (r *hookRewriter) commands(raw *orderedObject, shell string) *orderedObject {
+func (r *hookRewriter) commands(raw *orderedObject) *orderedObject {
 	out := newOrderedObject()
+	shell, _ := raw.vals["shell"].(string)
+	args, direct := stringsOf(raw.vals["args"])
 	for _, key := range raw.keys {
 		value := raw.vals[key]
-		if command, ok := value.(string); ok && slices.Contains(hookCommandKeys, key) {
-			source := key
-			if key == "command" {
-				source = shell
-			}
-			value = r.command(command, source)
+		command, ok := value.(string)
+		switch {
+		case key == "args" && direct:
+			value = args
+		case !ok || !slices.Contains(hookCommandKeys, key):
+		case direct && key == "command":
+			words := r.arguments(append([]string{command}, args...))
+			value, args = words[0], words[1:]
+		case key == "powershell" || key == "command" && shell == "powershell":
+			value = r.rewrite(command, powershell)
+		default:
+			value = r.rewrite(command, posixShell)
 		}
 		out.set(key, value)
 	}
-	return out
-}
-
-func (r *hookRewriter) command(command, shell string) string {
-	command = splitQuoteRe.ReplaceAllStringFunc(command, func(m string) string {
-		end := strings.IndexByte(m, '}') + 1
-		return `"` + m[1:end] + m[end+1:] + `"`
-	})
-	powershell := shell == "powershell" || powershellRe.MatchString(command)
-
-	handled := map[string]bool{}
-	command = r.replace(command, pluginRootPathRe.FindAllStringSubmatchIndex(command, -1), powershell, func(m []int) (string, bool) {
-		ref, rel := command[m[0]:m[1]], shellEscapeRe.ReplaceAllString(command[m[2]:m[3]], "$1")
-		handled[ref] = true
-		return r.resolve(ref, strings.TrimLeft(strings.ReplaceAll(rel, `\`, "/"), "/"), []string{"."})
-	})
-	for _, ref := range pluginRootRefRe.FindAllString(command, -1) {
-		if handled[ref] {
-			continue
+	if direct {
+		list := make([]any, len(args))
+		for i, arg := range args {
+			list[i] = arg
 		}
-		if i := strings.Index(command, ref) + len(ref); i < len(command) && (command[i] == '"' || command[i] == '\'') && i+1 < len(command) && strings.ContainsRune(`\/`, rune(command[i+1])) || strings.ContainsAny(ref, `\/`) {
-			r.note("Unresolved plugin-root reference in a hook: %s. Ensure the quote marks match and wrap the complete reference and path in balanced double quotes.", ref)
-		} else {
-			r.note("A plugin-root reference in a hook has no path: %s. Add a package-relative path after the token, or remove the token if no package file is needed.", ref)
-		}
-	}
-	return r.replace(command, relativeRefs(command), powershell, func(m []int) (string, bool) {
-		ref := command[m[0]:m[1]]
-		return r.resolve(ref, strings.ReplaceAll(ref[2:], `\`, "/"), r.dirs)
-	})
-}
-
-func relativeRefs(command string) [][]int {
-	var out [][]int
-	for i := 0; i+2 < len(command); i++ {
-		if command[i] != '.' || command[i+1] != '/' && command[i+1] != '\\' || i > 0 && (command[i-1] == '.' || command[i-1] == '$') {
-			continue
-		}
-		end := strings.IndexFunc(command[i+2:], func(c rune) bool { return unicode.IsSpace(c) || c == '"' || c == '\'' })
-		if end < 0 {
-			end = len(command) - i - 2
-		}
-		if end > 0 {
-			out = append(out, []int{i, i + 2 + end})
-			i += 1 + end
-		}
+		out.set("args", list)
 	}
 	return out
 }
 
-func (r *hookRewriter) replace(command string, matches [][]int, powershell bool, resolve func(m []int) (string, bool)) string {
-	var out strings.Builder
-	last := 0
-	for _, m := range matches {
-		dest, ok := resolve(m)
-		if !ok {
-			continue
-		}
-		quoted := m[0] > 0 && m[1] < len(command) && strings.IndexByte(`"'`, command[m[0]-1]) >= 0 && command[m[1]] == command[m[0]-1]
-		out.WriteString(command[last:m[0]])
-		out.WriteString(r.reference(dest, quoted, powershell))
-		last = m[1]
+func stringsOf(value any) ([]string, bool) {
+	list, ok := value.([]any)
+	out := make([]string, len(list))
+	for i, item := range list {
+		text, isText := item.(string)
+		out[i], ok = text, ok && isText
 	}
-	out.WriteString(command[last:])
-	return out.String()
+	return out, ok
 }
 
-func (r *hookRewriter) reference(dest string, quoted, powershell bool) string {
-	switch {
-	case r.target == "antigravity":
-		return "./" + strings.TrimPrefix(dest, r.runsIn)
-	case r.target != "claude":
-		return dest
-	case strings.ContainsAny(dest, "$`"):
-		r.err = errors.New("the path of a script holds a shell expansion character")
-		return dest
-	case powershell:
-		return "$env:CLAUDE_PROJECT_DIR/" + dest
-	case quoted:
-		return "${CLAUDE_PROJECT_DIR}/" + dest
-	}
-	return `"${CLAUDE_PROJECT_DIR}/` + dest + `"`
-}
-
-func (r *hookRewriter) resolve(ref, rel string, dirs []string) (dest string, ok bool) {
-	missing, escapes := "", true
+func (r *hookRewriter) lookup(rel string, dirs []string) (script hookScript, missing string, ok bool) {
+	rel = strings.TrimLeft(strings.ReplaceAll(rel, `\`, "/"), "/")
 	for _, dir := range dirs {
 		inPackage := path.Join(dir, rel)
-		if inPackage == ".." || strings.HasPrefix(inPackage, "../") || filepath.IsAbs(filepath.FromSlash(rel)) || filepath.VolumeName(filepath.FromSlash(rel)) != "" {
+		if inPackage == ".." || strings.HasPrefix(inPackage, "../") || filepath.VolumeName(filepath.FromSlash(rel)) != "" {
 			continue
 		}
 		found, err := r.find(inPackage)
 		if err != nil {
 			continue
 		}
-		escapes = false
 		info, err := os.Stat(found)
 		if err != nil || !info.Mode().IsRegular() {
 			missing = cmp.Or(missing, inPackage)
 			continue
 		}
 		below := path.Clean(rel)
-		if strings.HasPrefix(below, "../") {
+		if r.apart || strings.HasPrefix(below, "../") {
 			below = inPackage
 		}
-		dest = r.base + "/" + below
-		if !slices.ContainsFunc(r.scripts, func(s hookScript) bool { return s.dest == dest }) {
-			r.scripts = append(r.scripts, hookScript{ref: inPackage, dest: dest})
-		}
-		return dest, true
+		return hookScript{ref: inPackage, dest: r.base + "/" + below}, "", true
 	}
-	if escapes {
-		r.note("Hook path escapes the package: %s. Keep the path inside the package.", ref)
-	} else {
-		r.note("Hook script not found in the package: %s", missing)
-	}
-	return "", false
+	return hookScript{}, missing, false
 }
 
 func (r *hookRewriter) find(rel string) (string, error) {
@@ -274,11 +194,16 @@ func (r *hookRewriter) find(rel string) (string, error) {
 
 func (r *hookRewriter) files() ([]HookFile, error) {
 	var out []HookFile
-	seen := map[string]bool{}
-	add := func(rel, dest string) error {
-		if seen[dest] {
-			return nil
+	seen := map[string]HookFile{}
+	put := func(f HookFile) {
+		if before, ok := seen[hookPlace(f.Rel)]; !ok {
+			seen[hookPlace(f.Rel)] = f
+			out = append(out, f)
+		} else if before.Rel != f.Rel || !bytes.Equal(before.Data, f.Data) {
+			r.clash = f.Rel
 		}
+	}
+	add := func(rel, dest string) error {
 		abs, err := r.find(rel)
 		if err != nil {
 			return err
@@ -291,8 +216,7 @@ func (r *hookRewriter) files() ([]HookFile, error) {
 		if err != nil {
 			return err
 		}
-		seen[dest] = true
-		out = append(out, HookFile{Rel: dest, Data: data, Mode: info.Mode().Perm() | 0o600})
+		put(HookFile{Rel: dest, Data: data, Mode: info.Mode().Perm() | 0o600})
 		return nil
 	}
 	for _, s := range r.scripts {
@@ -331,12 +255,17 @@ func (r *hookRewriter) files() ([]HookFile, error) {
 				return nil, err
 			}
 		}
-		if dest := root.to + "/package.json"; node && r.target != "copilot" && !seen[dest] {
-			seen[dest] = true
-			out = append(out, HookFile{Rel: dest, Data: []byte("{\n  \"type\": \"" + r.moduleType(root.from) + "\"\n}\n"), Mode: 0o644})
+		if dest := root.to + "/package.json"; node && r.target != "copilot" && !r.names(dest) {
+			put(HookFile{Rel: dest, Data: []byte("{\n  \"type\": \"" + r.moduleType(root.from) + "\"\n}\n"), Mode: 0o644})
 		}
 	}
 	return out, nil
+}
+
+func hookPlace(rel string) string { return strings.ToLower(rel) }
+
+func (r *hookRewriter) names(dest string) bool {
+	return slices.ContainsFunc(r.scripts, func(s hookScript) bool { return s.dest == dest })
 }
 
 func (r *hookRewriter) sourceRoot(ref string) string {
@@ -413,17 +342,41 @@ func (r *hookRewriter) moduleType(dir string) string {
 	}
 }
 
-func (r *hookRewriter) deploy(p Primitive, deployDir string) (written []string, taken string, err error) {
-	files, err := r.files()
-	if err != nil {
-		return nil, "", err
+type rewrittenHook struct {
+	scripts *hookRewriter
+	files   []HookFile
+	skipped error
+	err     error
+}
+
+func rewriteHook(target string, p Primitive, placed map[string]hookFileOwner, rewrite func(scripts *hookRewriter) error) rewrittenHook {
+	var out rewrittenHook
+	for _, apart := range []bool{false, true} {
+		r := newHookRewriter(target, p)
+		r.apart = apart
+		out = rewrittenHook{scripts: r}
+		if out.skipped = cmp.Or(rewrite(r), r.err); out.skipped != nil {
+			return out
+		}
+		if out.files, out.err = r.files(); out.err != nil {
+			return out
+		}
+		for _, f := range out.files {
+			if owner, ok := placed[hookPlace(f.Rel)]; ok && owner.depKey == p.DepKey && (owner.rel != f.Rel || !bytes.Equal(owner.data, f.Data)) {
+				r.clash = f.Rel
+			}
+		}
+		if r.clash == "" {
+			return out
+		}
+		out.skipped = fmt.Errorf("two of its files would go to %s", r.clash)
 	}
-	return placeHookFiles(p, files, deployDir)
+	return out
 }
 
 type hookFileOwner struct {
-	depKey string
-	data   []byte
+	depKey, rel string
+	data        []byte
 }
 
 func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []string, taken string, err error) {
@@ -432,8 +385,8 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 		if err := CheckDeployWrite(deployDir, f.Rel); err != nil {
 			return nil, "", err
 		}
-		if owner, ok := activeDeployMode.hookFiles[f.Rel]; ok && owner.depKey != p.DepKey {
-			if !bytes.Equal(owner.data, f.Data) {
+		if owner, ok := activeDeployMode.hookFiles[hookPlace(f.Rel)]; ok && owner.depKey != p.DepKey {
+			if owner.rel != f.Rel || !bytes.Equal(owner.data, f.Data) {
 				return nil, fmt.Sprintf("%s holds a script of %s, whose directory has the same name; give one of the packages an alias in apm.yml", f.Rel, cmp.Or(owner.depKey, "the project")), nil
 			}
 			placed[i] = placeSkip
@@ -452,11 +405,11 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 				return nil, "", err
 			}
 		}
-		if _, ok := activeDeployMode.hookFiles[f.Rel]; ok {
+		if _, ok := activeDeployMode.hookFiles[hookPlace(f.Rel)]; ok {
 			continue
 		}
 		if activeDeployMode.hookFiles != nil {
-			activeDeployMode.hookFiles[f.Rel] = hookFileOwner{p.DepKey, f.Data}
+			activeDeployMode.hookFiles[hookPlace(f.Rel)] = hookFileOwner{p.DepKey, f.Rel, f.Data}
 		}
 		written = append(written, f.Rel)
 	}

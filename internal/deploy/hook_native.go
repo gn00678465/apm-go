@@ -96,7 +96,7 @@ func (h HookEntry) Commands() []string {
 	return out
 }
 
-var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx"}
+var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
 
 type hookEvent struct {
 	in      []string

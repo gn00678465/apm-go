@@ -40,10 +40,19 @@ func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, e
 	if err != nil {
 		return nil, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	scripts := newHookRewriter("copilot", p)
-	data, err := copilotHookBytes(src, scripts)
-	if err != nil {
-		return nil, nil, err
+	var data []byte
+	hook := rewriteHook("copilot", p, activeDeployMode.hookFiles, func(scripts *hookRewriter) (err error) {
+		data, err = copilotHookBytes(src, scripts)
+		return err
+	})
+	if _, known := hook.skipped.(*copilotHookError); hook.skipped != nil && !known {
+		return nil, nil, &copilotHookError{hook.skipped}
+	} else if hook.skipped != nil {
+		return nil, nil, hook.skipped
+	}
+	notes = hook.scripts.notes
+	if hook.err != nil {
+		return nil, notes, hook.err
 	}
 	destPath := copilotHookPath(p)
 	if err := CheckDeployWrite(projectDir, destPath); err != nil {
@@ -52,21 +61,21 @@ func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, e
 	if placeFile(p, destPath) == placeSkip {
 		return nil, nil, nil
 	}
-	files, taken, err := scripts.deploy(p, projectDir)
+	files, taken, err := placeHookFiles(p, hook.files, projectDir)
 	if err != nil {
-		return files, scripts.notes, err
+		return files, notes, err
 	}
 	if taken != "" {
-		return files, append(scripts.notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil
+		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil
 	}
 	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
 	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
 	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	return append(files, destPath), scripts.notes, nil
+	return append(files, destPath), notes, nil
 }
 
 func copilotHookBytes(src []byte, scripts *hookRewriter) ([]byte, error) {
