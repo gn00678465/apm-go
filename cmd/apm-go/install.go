@@ -952,6 +952,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			MaxBytes:        deps.maxArchiveBytes,
 			MaxEntries:      deps.maxEntries,
 			Cached:          lockedRegistryResolution(existingLock, "apm_modules"),
+			LockedHash:      lockedArchiveHash(existingLock),
 		}
 
 		newLocalCopies := absentLocalCopies(m)
@@ -3542,6 +3543,19 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 			return registry.Resolution{}, false
 		}
 		return registry.Resolution{ResolvedURL: entry.ResolvedURL, ResolvedHash: entry.ResolvedHash, Version: entry.Version}, true
+	}
+}
+
+func lockedArchiveHash(lock *lockfile.Lockfile) func(*manifest.DependencyReference, string) string {
+	return func(ref *manifest.DependencyReference, version string) string {
+		if lock == nil {
+			return ""
+		}
+		entry := lock.FindByKey(deploy.DepRefKey(ref))
+		if entry == nil || entry.Source != "registry" || entry.Version != version {
+			return ""
+		}
+		return entry.ResolvedHash
 	}
 }
 

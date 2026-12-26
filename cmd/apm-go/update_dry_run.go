@@ -157,6 +157,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		Next:            gitLoader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
+		LockedHash:      lockedArchiveHash(r.existingLock),
 	}
 	copies := checkoutCopyLoader{next: regLoader, pins: map[string]gitops.Pin{}, run: r, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
 	if pinner, ok := gitLoader.(interface{ PinCheckout(string, gitops.Pin) }); ok {

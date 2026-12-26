@@ -233,6 +233,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
 		Replace:         modules.replace,
+		LockedHash:      lockedArchiveHash(existingLock),
 	}
 	if replacer, ok := deps.loader.(interface{ ReplaceWith(func(string) error) }); ok {
 		replacer.ReplaceWith(modules.replace)
