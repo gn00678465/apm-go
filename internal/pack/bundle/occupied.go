@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -101,9 +102,20 @@ func (c *content) recorded() (map[string]string, bool) {
 	if err != nil || len(doc.Content) == 0 {
 		return nil, false
 	}
-	meta, ok := ParsePackMetadata(doc.Content[0])
-	return meta.BundleFiles, ok && len(meta.BundleFiles) > 0
+	meta, _ := ParsePackMetadata(doc.Content[0])
+	present := false
+	for name, hash := range meta.BundleFiles {
+		if !validOutputRel(name) || !sha256Hex.MatchString(hash) {
+			return nil, false
+		}
+		if _, ok := c.files[name]; ok {
+			present = true
+		}
+	}
+	return meta.BundleFiles, present
 }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 func (c *content) notIn(want map[string]string) []string {
 	entries := append([]string{}, c.foreign...)
