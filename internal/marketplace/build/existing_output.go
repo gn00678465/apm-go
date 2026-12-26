@@ -3,13 +3,13 @@ package build
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/apm-go/apm/internal/rootfs"
 )
 
 type ExistingOutput struct {
@@ -27,7 +27,7 @@ func (o ExistingOutput) Same(raw []byte, exists bool) bool {
 
 func JudgeExistingOutput(path string, newDoc any) ExistingOutput {
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if rootfs.IsAbsent(err) {
 		return ExistingOutput{}
 	}
 	if err != nil {

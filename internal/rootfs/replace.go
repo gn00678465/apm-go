@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 var replaceHook = func(step, path string) {}
@@ -60,6 +61,10 @@ func (rw *RootWriter) moveToFree(from, rel string) error {
 		return err
 	}
 	return rw.Rename(from, rel)
+}
+
+func IsAbsent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func (rw *RootWriter) CheckWritable(rel string) error {

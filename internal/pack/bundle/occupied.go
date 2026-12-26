@@ -73,7 +73,7 @@ func (b *Bundle) Occupied() ([]Occupied, error) {
 	check := func(rel string, judge judge) error {
 		full := path.Join(outRel, rel)
 		info, err := rw.Lstat(full)
-		if errors.Is(err, fs.ErrNotExist) {
+		if rootfs.IsAbsent(err) {
 			b.absent[rel] = true
 			return nil
 		}

@@ -326,9 +326,7 @@ func resolveSymlinks(path string) (string, error) {
 		candidate := filepath.Join(resolved, part)
 		info, err := os.Lstat(candidate)
 		if err != nil {
-			if os.IsNotExist(err) {
-				// This component and everything after it is new; nothing
-				// that does not exist can redirect anywhere.
+			if rootfs.IsAbsent(err) {
 				resolved = candidate
 				continue
 			}

@@ -752,3 +752,20 @@ func writeOutput(t *testing.T, rw *rootfs.RootWriter, rel string, doc any) error
 	}
 	return errors.Join(batch.Finish()...)
 }
+
+func TestOutputBelowAFileIsInsideTheRootAndNotThere(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "out"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"out/market.json", "out/deep/market.json"} {
+		path, err := EnsureWithinRoot(root, rel)
+		if err != nil {
+			t.Errorf("%s: %v, want it to be taken as a path that does not exist", rel, err)
+			continue
+		}
+		if got := JudgeExistingOutput(path, map[string]any{"name": "demo"}); got.Reason != "" {
+			t.Errorf("%s: judged as content that is there: %s", rel, got.Reason)
+		}
+	}
+}
