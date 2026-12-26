@@ -47,6 +47,9 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 	market := func(source string) string {
 		return "name: p\nversion: 1.0.0\nmarketplace:\n  owner: {name: o}\n  packages:\n    - name: a\n      description: d\n      source: " + inYAML(source) + "\n      ref: v1.0.0\n"
 	}
+	declared := func(source string) string {
+		return "name: p\nversion: 1.0.0\ntargets: [claude]\nmarketplaces:\n  - name: demo\n    source: " + inYAML(source) + "\n"
+	}
 	lock := "lockfile_version: '1'\ndependencies:\n- repo_url: foo/bar\n  host: 127.0.0.1\n  port: 2\n  resolved_commit: " + strings.Repeat("a", 40) + "\n  resolved_ref: main\n  deployed_files: []\n"
 	registered, err := json.Marshal(map[string]any{"marketplaces": []map[string]string{{"name": "demo", "url": url, "ref": "main", "path": "marketplace.json", "host": "127.0.0.1:2"}}})
 	if err != nil {
@@ -114,6 +117,10 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		{argv: args("install", "--mcp", "m", "--env", "K="+url, "--", "node"), manifest: market("./x")},
 		{argv: args("marketplace", "add", url, "-n", "demo"), reaches: true},
 		{argv: args("marketplace", "add", url, "extra")},
+		{argv: args("marketplace", "add", url, "--ref", "main")},
+		{argv: args("marketplace", "add", strings.Replace(url, "foo/bar", "foo/bar/tree/dev", 1))},
+		{argv: args("install", "x@demo"), manifest: declared(url), reaches: true},
+		{argv: args("install", "x@demo"), manifest: declared(strings.Replace(url, "foo/bar", "foo/bar/tree/dev", 1))},
 		{argv: args("marketplace", "update"), home: markets, reaches: true},
 		{argv: args("marketplace", "update", "demo"), home: markets, reaches: true},
 		{argv: args("marketplace", "browse", "demo"), home: markets, reaches: true},
@@ -198,6 +205,7 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 		{"credentials of a rewritten URL", plain, rewrite("https://u:" + urlSecret + "@127.0.0.1:1/"), false},
 		{"credentials", "https://u:" + urlSecret + "@127.0.0.1:2/foo/bar.git", nil, false},
 		{"query", plain + "?token=" + urlSecret, nil, false},
+		{"password with a hash", "https://u:" + urlSecret + "#x@127.0.0.1:2/foo/bar.git", nil, false},
 		{"password with a slash", "https://u:" + urlSecret + "/x@127.0.0.1:2/foo/bar.git", nil, false},
 		{"password with no scheme and a colon", "bob:" + urlSecret + "@127.0.0.1:foo/bar.git", nil, false},
 		{"password with no scheme and a slash", "bob:" + urlSecret + "@127.0.0.1/foo/bar", nil, false},
@@ -252,7 +260,7 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 					return
 				}
 				noSecretIn(t, c.argv, res.text())
-				if c.asks && strings.HasPrefix(form.url, "https://") && !strings.Contains(res.text(), "invalid port") && !strings.Contains(res.text(), "cannot check "+plain+" for a newer commit: ") {
+				if c.asks && strings.HasPrefix(form.url, "https://") && !strings.Contains(res.text(), "invalid port") && !strings.Contains(res.text(), "url-form requires host/owner/repo") && !strings.Contains(res.text(), "cannot check "+plain+" for a newer commit: ") {
 					t.Errorf("%q does not ask the remote, so it proves nothing:\n%s", c.argv, res.text())
 				}
 				if form.reaches && c.reaches && !strings.Contains(res.text(), "127.0.0.1:1") {

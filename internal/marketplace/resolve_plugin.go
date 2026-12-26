@@ -340,8 +340,13 @@ func extractInRepoPathAndRef(plugin *MarketplacePlugin, pluginRoot string) (path
 // ".git" suffix); falls back to synthesising "https://{host}/{owner}/
 // {repo}.git" from the legacy mirror fields.
 func marketplaceHTTPSGitURL(src *MarketplaceSource) string {
-	u := strings.TrimSpace(src.URL)
+	u := strings.TrimRight(strings.TrimSpace(src.URL), "/")
 	lower := strings.ToLower(u)
+	if parsed, err := url.Parse(u); err == nil && strings.HasPrefix(lower, "https://") {
+		if page := repositoryPage(u, parsed); page != nil {
+			u = page.Repository
+		}
+	}
 	if u != "" && (strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") ||
 		strings.HasPrefix(lower, "git://") || strings.HasPrefix(lower, "ssh://")) {
 		if strings.HasSuffix(u, ".git") {
