@@ -75,9 +75,9 @@ func RemovePackagesFromManifest(src []byte, doc *yaml.Node, identities map[strin
 // seqRemovalPlan describes which elements of one apm.yml dependency sequence
 // (dependencies.apm or devDependencies.apm) are to be removed.
 type seqRemovalPlan struct {
-	keyLine int   // source line of the sequence's own key (e.g. "apm:")
-	total   int   // total elements currently in the sequence
-	indices []int // matched element indices
+	keyLine int // source line of the sequence's own key (e.g. "apm:")
+	total   int // total elements currently in the sequence
+	indices []int
 }
 
 // planSequenceRemoval walks path (e.g. ["dependencies","apm"]) within root,
