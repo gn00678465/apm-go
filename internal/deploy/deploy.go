@@ -674,7 +674,9 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				files, notes, err = deployPromptCommand(p, deployDir, c.commandPath(p.Name), target)
 			} else if target == "copilot" && p.Type == TypeHooks {
 				var texts []string
-				files, texts, err = deployCopilotHook(p, deployDir)
+				var changed []HookEntry
+				files, texts, changed, err = deployCopilotHook(p, deployDir)
+				result.ChangedHooks = append(result.ChangedHooks, changed...)
 				for _, text := range texts {
 					noteHook(p, text)
 				}

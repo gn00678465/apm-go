@@ -47,16 +47,24 @@ func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, pro
 	}
 	result.Raw[lockfile.HashBytes(lockfile.CanonicalDeployedBytes(hook.Source))] = true
 	for i, f := range hook.Files {
+		native := i == len(hook.Files)-1 && target == "copilot"
+		var old []byte
+		if native {
+			old, _ = projectRW.ReadFile(f.Rel)
+		}
 		root, below, _ := strings.Cut(f.Rel, "/")
 		if err := writeBundleFile(rel, bundleDest{root: root, rel: below}, f.Data, f.Mode, target, projectDir, projectRW, opts, result); err != nil {
 			return err
 		}
 		if slices.Contains(result.Kept, f.Rel) {
-			if i == len(hook.Files)-1 && target == "copilot" {
+			if native {
 				return nil
 			}
 			result.diag(fmt.Sprintf("the bundle's hooks of %s are not installed for %s, because %s is not the bundle's file", rel, target, f.Rel))
 			return nil
+		}
+		if native {
+			result.ChangedHooks = append(result.ChangedHooks, deploy.ChangedCopilotHooks(deploy.HookEntry{Config: f.Rel, File: path.Base(rel)}, f.Data, old)...)
 		}
 	}
 	result.Hooks = append(result.Hooks, hook.Entries...)

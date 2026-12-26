@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -132,4 +133,42 @@ func TestInstallHooks_CopilotFilesOfBundles(t *testing.T) {
 	wantIn(t, hookFile(t, other), "echo other")
 	run(t, 0, "audit")
 	run(t, 0, "install", "--frozen")
+}
+
+func TestInstallHooks_CopilotPrintsWhatAHookRuns(t *testing.T) {
+	proj := hookProject(t, "copilot", "one")
+	for _, command := range []string{"install", "update"} {
+		text := "echo  '" + command + "'"
+		writeCompileFile(t, proj, "one/.apm/hooks/one.json", `{"hooks":{"Stop":[{"type":"command","bash":"`+text+`"},{"type":"command","bash":"echo same"}]}}`)
+		out := run(t, 0, command)
+		wantIn(t, out, "agentStop: runs "+text+" (one.json)")
+		if strings.Contains(out, "runs echo same") != (command == "install") {
+			t.Errorf("%s:\n%s", command, out)
+		}
+		wantNotIn(t, run(t, 0, command), "runs echo")
+	}
+	first := bundleOf(t, proj, "v1", map[string]string{"hooks/more.json": hookSourceText("Stop", "echo first")})
+	wantIn(t, run(t, 0, "install", first), "Hooks of kit written to .github/hooks/kit-more.json", "agentStop: runs echo first (more.json)")
+	wantNotIn(t, run(t, 0, "install", first), "runs echo")
+	wantIn(t, run(t, 0, "install", bundleOf(t, proj, "v2", map[string]string{"hooks/more.json": hookSourceText("Stop", "echo second")})), "agentStop: runs echo second (more.json)")
+
+	writeCompileFile(t, proj, ".github/hooks/kit-more.json", "mine")
+	out := run(t, 0, "install", first)
+	if strings.Count(out, `keeping ".github/hooks/kit-more.json"`) != 1 || strings.Contains(out, "runs echo") {
+		t.Errorf("a changed copilot hook:\n%s", out)
+	}
+	wantIn(t, run(t, 0, "install", first, "--force"), "agentStop: runs echo first (more.json)")
+}
+
+func TestInstallHooks_CopilotHookOfAStoppedBundleInstallIsPrinted(t *testing.T) {
+	const skill = ".agents/skills/sk/SKILL.md"
+	proj := hookProject(t, "copilot")
+	files := map[string]string{"skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nONE\n"}
+	run(t, 0, "install", bundleOf(t, proj, "v1", files))
+	files = map[string]string{"skills/sk/SKILL.md": files["skills/sk/SKILL.md"] + "TWO\n", "hooks/more.json": hookSourceText("Stop", "echo first")}
+	second := bundleOf(t, proj, "v2", files)
+	allow := refuseWrites(t, filepath.FromSlash(skill))
+	defer allow()
+	wantIn(t, run(t, 1, "install", second), "agentStop: runs echo first (more.json)", "installed in part")
+	wantIn(t, hookFile(t, ".github/hooks/kit-more.json"), "echo first")
 }

@@ -1183,6 +1183,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	var unfinished error
 	cleaned := false
 	hooks := &deploy.HookOutcome{}
+	printHooks := func() {
+		printChangedHooks(cmp.Or(result.Slug, "the bundle"), slices.Concat(result.ChangedHooks, hooks.Added))
+	}
 	if result.Unfinished != nil {
 		unfinished = fmt.Errorf("deploy local bundle: %w", result.Unfinished)
 		if written == 0 {
@@ -1205,9 +1208,11 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	}
 
 	if err := persistLocalBundleDeployment(result, lock, lockNode); err != nil {
+		printHooks()
 		return errors.Join(unfinished, err)
 	}
 	if unfinished != nil {
+		printHooks()
 		ux.Warn(os.Stderr, "the bundle is installed in part: %d %s recorded in apm.lock.yaml; fix the error below and run the same command again",
 			written, pluralWord(written, "file", "files"))
 		return unfinished
@@ -1221,7 +1226,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	if len(result.Files) > 0 {
 		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
 	}
-	printChangedHooks(cmp.Or(result.Slug, "the bundle"), hooks.Added)
+	printHooks()
 	printRemovedHooks(hooks, "")
 	printStagedHint(result, targets)
 	return nil

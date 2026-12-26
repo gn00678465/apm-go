@@ -29,6 +29,7 @@ type IntegrateResult struct {
 	Kept         []string
 	Slug         string
 	Hooks        []deploy.HookEntry
+	ChangedHooks []deploy.HookEntry
 	hookFiles    map[string]bool
 	Raw          map[string]bool
 	Unfinished   error
