@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/apm-go/apm/internal/deploy"
@@ -69,16 +70,11 @@ func rekeyLocalEntry(lock *lockfile.Lockfile, key, path, id, dir string) {
 	}
 }
 
-// localRefreshes holds the copies staged for the shared directories a real
-// uninstall refreshes, by directory below apm_modules, and, once they are in
-// place, the original directories kept as backups until the uninstall
-// commits.
 type localRefreshes struct {
-	staged    map[string]string
-	cleanup   []string
-	activated []string
-	backups   map[string]string
-	parents   []string
+	staged  map[string]string
+	cleanup []string
+	modules replacedModules
+	parents []string
 }
 
 // stageLocalRefreshes copies the one declaration that stays in each shared
@@ -87,8 +83,18 @@ type localRefreshes struct {
 // declaration would still share, a copy that fails, or a copy that is no
 // package ends the uninstall with nothing changed.
 func stageLocalRefreshes(plan *uninstallPlan) (*localRefreshes, error) {
-	r := &localRefreshes{staged: map[string]string{}, backups: map[string]string{}}
-	for _, dir := range sortedStringSet(stringKeys(plan.refresh)) {
+	lock, err := lockFingerprint()
+	if err != nil {
+		return nil, fmt.Errorf("Error uninstalling packages: read apm.lock.yaml: %w", err)
+	}
+	r := &localRefreshes{staged: map[string]string{}, modules: replacedModules{prefix: uninstallBackupPrefix, lock: lock}}
+	dirs := sortedStringSet(stringKeys(plan.refresh))
+	for _, dir := range dirs {
+		if err := checkOldRefreshBackup(dir); err != nil {
+			return nil, err
+		}
+	}
+	for _, dir := range dirs {
 		r.parents = append(r.parents, absentParents(filepath.Join("apm_modules", filepath.FromSlash(dir)))...)
 		survivors := plan.refresh[dir]
 		label := plan.refreshLabel(dir)
@@ -151,15 +157,24 @@ func stageLocalCopy(d *manifest.DependencyReference, cleanup *[]string) (string,
 	return staged, nil
 }
 
-// activate puts each staged copy in place of its shared directory, keeping
-// the original as a backup beside it, as the Oracle's
-// _activate_staged_local_refresh does (commands/uninstall/engine.py:262-289).
-// When one fails, every directory already replaced gets its original back and
-// the error is returned.
-func (r *localRefreshes) activate() error {
-	if r == nil {
+func checkOldRefreshBackup(dir string) error {
+	dest := path.Join("apm_modules", dir)
+	backup := path.Join(path.Dir(dest), "."+path.Base(dest)+".apm-uninstall-backup")
+	there, err := present(filepath.FromSlash(backup))
+	if err != nil {
+		return fmt.Errorf("Error uninstalling packages: read %s: %w", backup, err)
+	}
+	if !there {
 		return nil
 	}
+	advice := fmt.Sprintf("Delete it if you do not need it, or move it out of apm_modules, and run the same command again. If %s is not complete, first put %s in its place.", dest, backup)
+	if there, err := present(filepath.FromSlash(dest)); err == nil && !there {
+		advice = fmt.Sprintf("%s is missing: rename %s to %s, and run the same command again.", dest, backup, dest)
+	}
+	return fmt.Errorf("Error uninstalling packages: %s is in the way. An apm-go up to v0.4.4 keeps the content of %s there while uninstall replaces it, and leaves it when it is stopped; nothing shows that this one is apm-go's, so it is not deleted. %s No changes were made.", backup, dest, advice)
+}
+
+func (r *localRefreshes) activate() error {
 	for _, dir := range sortedStringSet(stringKeys(r.staged)) {
 		if err := r.activateOne(dir); err != nil {
 			r.rollback()
@@ -174,71 +189,33 @@ func (r *localRefreshes) activateOne(dir string) error {
 		return err
 	}
 	dest := filepath.Join("apm_modules", filepath.FromSlash(dir))
-	backup := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".apm-uninstall-backup")
-	if _, err := os.Lstat(backup); err == nil {
-		return fmt.Errorf("refresh backup %s already exists", backup)
-	} else if !os.IsNotExist(err) {
+	if err := beforeProjectWrite("apm_modules/" + dir); err != nil {
+		return err
+	}
+	if err := r.modules.replace(dest); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	hadDest := true
-	if err := os.Rename(dest, backup); err != nil {
-		if !os.IsNotExist(err) {
-			return err
-		}
-		hadDest = false
-	}
-	if err := os.Rename(r.staged[dir], dest); err != nil {
-		if hadDest {
-			_ = os.Rename(backup, dest)
-		}
+	if err := beforeProjectWrite("new apm_modules/" + dir); err != nil {
 		return err
 	}
-	r.activated = append(r.activated, dir)
-	if hadDest {
-		r.backups[dir] = backup
-	}
-	return nil
+	return os.Rename(r.staged[dir], dest)
 }
 
-// rollback gives each replaced directory its original back, the last
-// replaced first.
 func (r *localRefreshes) rollback() {
-	if r == nil {
-		return
-	}
-	for i := len(r.activated) - 1; i >= 0; i-- {
-		dir := r.activated[i]
-		dest := filepath.Join("apm_modules", filepath.FromSlash(dir))
-		err := os.RemoveAll(dest)
-		if backup, ok := r.backups[dir]; ok && err == nil {
-			err = os.Rename(backup, dest)
-		}
-		if err != nil {
-			ux.Warn(os.Stderr, "Could not restore apm_modules/%s: %v", dir, err)
-		}
-	}
-	r.activated, r.backups = nil, map[string]string{}
+	r.modules.rollback()
 	r.discard()
 }
 
 func (r *localRefreshes) commit() {
-	if r == nil {
-		return
-	}
-	for _, backup := range r.backups {
-		_ = os.RemoveAll(backup)
-	}
-	r.backups = map[string]string{}
+	_ = beforeProjectWrite("backup of apm_modules")
+	r.modules.commit()
 	r.discard()
 }
 
 func (r *localRefreshes) discard() {
-	if r == nil {
-		return
-	}
 	for _, root := range r.cleanup {
 		_ = dropScratch(root)
 	}

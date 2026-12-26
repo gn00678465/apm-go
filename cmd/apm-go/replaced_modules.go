@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +23,8 @@ import (
 )
 
 type replacedModules struct {
+	prefix  string
+	lock    string
 	store   string
 	newRoot bool
 	steps   []moduleStep
@@ -28,6 +32,7 @@ type replacedModules struct {
 
 type moduleStep struct {
 	dir, entry string
+	lock       string
 	replaced   bool
 	parents    []string
 }
@@ -72,7 +77,7 @@ func (r *replacedModules) record(step moduleStep) error {
 		if err := os.MkdirAll("apm_modules", 0o755); err != nil {
 			return err
 		}
-		if r.store, err = newScratch(updateBackupPrefix); err != nil {
+		if r.store, err = newScratch(cmp.Or(r.prefix, updateBackupPrefix)); err != nil {
 			return err
 		}
 	}
@@ -84,7 +89,11 @@ func (r *replacedModules) record(step moduleStep) error {
 	if err := os.Mkdir(step.entry, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(step.entry, step.kind()), []byte(filepath.ToSlash(rel)+"\n"), 0o644); err != nil {
+	text := filepath.ToSlash(rel) + "\n"
+	if step.lock = r.lock; step.lock != "" {
+		text += step.lock + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(step.entry, step.kind()), []byte(text), 0o644); err != nil {
 		return err
 	}
 	r.steps = append(r.steps, step)
@@ -112,7 +121,7 @@ func (r *replacedModules) rollback() {
 				continue
 			}
 			restored = false
-			ux.Warn(os.Stderr, "could not restore %s: %v; what it held before this update is in %s", dir, err, filepath.ToSlash(step.content()))
+			ux.Warn(os.Stderr, "could not restore %s: %v; what it held before this %s is in %s", dir, err, step.command(), filepath.ToSlash(step.content()))
 		}
 	}
 	r.steps = nil
@@ -123,6 +132,8 @@ func (r *replacedModules) rollback() {
 		}
 	}
 }
+
+func (s moduleStep) command() string { return stoppedCommand(filepath.Base(filepath.Dir(s.entry))) }
 
 func (s moduleStep) check() error {
 	rel, err := filepath.Rel("apm_modules", s.dir)
@@ -160,7 +171,7 @@ func (r *replacedModules) dropStore() {
 	if r.store == "" {
 		return
 	}
-	if done := strings.TrimSuffix(r.store, updateBackupDone) + updateBackupDone; os.Rename(r.store, done) == nil {
+	if done := strings.TrimSuffix(r.store, backupDone) + backupDone; os.Rename(r.store, done) == nil {
 		r.store = done
 	}
 	if err := dropScratch(r.store); err != nil {
@@ -169,8 +180,8 @@ func (r *replacedModules) dropStore() {
 	r.store = ""
 }
 
-func recoverStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) error {
-	left, err := leftByStoppedUpdate(m, lock)
+func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) error {
+	left, err := leftByStopped(m, lock, commands...)
 	if err != nil {
 		return err
 	}
@@ -179,7 +190,7 @@ func recoverStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) error {
 			return restoreError(step, err)
 		}
 		if step.replaced {
-			ux.Info(os.Stdout, "Restored %s, which a stopped update had replaced", filepath.ToSlash(step.dir))
+			ux.Info(os.Stdout, "Restored %s, which a stopped %s had replaced", filepath.ToSlash(step.dir), step.command())
 		}
 	}
 	for _, store := range left.stores {
@@ -189,7 +200,7 @@ func recoverStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) error {
 }
 
 func restoreError(step moduleStep, err error) error {
-	return fmt.Errorf("restore %s, which a stopped update replaced: %w", filepath.ToSlash(step.dir), err)
+	return fmt.Errorf("restore %s, which a stopped %s replaced: %w", filepath.ToSlash(step.dir), step.command(), err)
 }
 
 type leftModules struct {
@@ -197,14 +208,19 @@ type leftModules struct {
 	undone []moduleStep
 }
 
-func leftByStoppedUpdate(m *manifest.Manifest, lock *lockfile.Lockfile) (left leftModules, err error) {
+func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) (left leftModules, err error) {
 	if left.stores, err = leftScratch("apm_modules", declaredModuleDirs(m, lock)); err != nil {
 		return leftModules{}, err
+	}
+	if len(commands) > 0 {
+		left.stores = slices.DeleteFunc(left.stores, func(store string) bool {
+			return !slices.Contains(commands, stoppedCommand(filepath.Base(store)))
+		})
 	}
 	for _, store := range left.stores {
 		steps, err := leftSteps(store)
 		if err != nil {
-			return leftModules{}, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(store), err)
+			return leftModules{}, leftError(store, err)
 		}
 		for _, step := range slices.Backward(steps) {
 			undoes, err := step.undoes(left.at(step.dir), lock)
@@ -237,7 +253,7 @@ func (l leftModules) at(dir string) string {
 }
 
 func leftSteps(store string) ([]moduleStep, error) {
-	if name := filepath.Base(store); !strings.HasPrefix(name, updateBackupPrefix) || strings.HasSuffix(name, updateBackupDone) {
+	if name := filepath.Base(store); !isBackup(name) || strings.HasSuffix(name, backupDone) {
 		return nil, nil
 	}
 	entries, err := os.ReadDir(store)
@@ -266,6 +282,7 @@ func leftSteps(store string) ([]moduleStep, error) {
 			if !whole || rel == "" {
 				continue
 			}
+			rel, step.lock, _ = strings.Cut(rel, "\n")
 			step.dir = filepath.Join("apm_modules", filepath.FromSlash(rel))
 			for dir := filepath.Dir(step.dir); archive.Contained("apm_modules", dir) && dir != "apm_modules"; dir = filepath.Dir(dir) {
 				step.parents = append(step.parents, dir)
@@ -277,6 +294,9 @@ func leftSteps(store string) ([]moduleStep, error) {
 }
 
 func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error) {
+	if s.lock != "" {
+		return s.undoesUninstall(current)
+	}
 	locked := lockedAt(lock, s.dir)
 	if locked == nil {
 		return !s.replaced, nil
@@ -293,6 +313,25 @@ func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error
 		return true, nil
 	}
 	return backsUpLocked(s.content(), locked)
+}
+
+func (s moduleStep) undoesUninstall(current string) (bool, error) {
+	if there, err := present(s.content()); s.replaced && !there {
+		return false, err
+	}
+	if there, err := present(current); !there {
+		return err == nil, err
+	}
+	lock, err := lockFingerprint()
+	return err == nil && lock == s.lock, err
+}
+
+func lockFingerprint() (string, error) {
+	data, err := os.ReadFile("apm.lock.yaml")
+	if os.IsNotExist(err) {
+		return "no apm.lock.yaml", nil
+	}
+	return fmt.Sprintf("apm.lock.yaml %x", sha256.Sum256(data)), err
 }
 
 func lockedAt(lock *lockfile.Lockfile, dir string) *lockfile.LockedDep {

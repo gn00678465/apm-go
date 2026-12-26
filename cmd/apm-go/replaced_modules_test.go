@@ -111,7 +111,7 @@ func TestLeftByStoppedUpdate_DirectoryThatStaysIsNotChecked(t *testing.T) {
 	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", "acme"))
 	for source, fails := range map[string]bool{"local": false, "git": true} {
 		lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "acme/a", Source: source, ResolvedCommit: strings.Repeat("a", 40)}}}
-		left, err := leftByStoppedUpdate(&manifest.Manifest{}, lock)
+		left, err := leftByStopped(&manifest.Manifest{}, lock)
 		if (err != nil) != fails || len(left.undone) > 0 {
 			t.Errorf("%s: %+v, %v", source, left, err)
 		}
@@ -143,7 +143,7 @@ func TestLeftSteps(t *testing.T) {
 	chdirTemp(t)
 	files := map[string]string{"1/replaced": "acme/a\n", "2/created": "other/x/b\n", "4/replaced": "acme/b\n", "5/replaced": "acme/unfinished", "6/created": "\n", "9/replaced": "acme/after-a-gap\n"}
 	steps := map[string][][]string{}
-	for _, name := range []string{updateBackupPrefix + "1", updateBackupPrefix + "2" + updateBackupDone, uninstallRefreshPrefix + "3"} {
+	for _, name := range []string{updateBackupPrefix + "1", updateBackupPrefix + "2" + backupDone, uninstallRefreshPrefix + "3"} {
 		store := filepath.Join("apm_modules", name)
 		for path, text := range files {
 			writeTestFile(t, filepath.Join(store, filepath.FromSlash(path)), text)

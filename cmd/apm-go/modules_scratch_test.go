@@ -286,7 +286,7 @@ func TestStoppedUpdate_RemovalThatStoppedGoesOn(t *testing.T) {
 			t.Errorf("install does not name what it could not remove:\n%s", out)
 		}
 	}
-	if left := p.scratch(); len(left) != 1 || strings.HasSuffix(left[0], updateBackupDone+updateBackupDone) {
+	if left := p.scratch(); len(left) != 1 || strings.HasSuffix(left[0], backupDone+backupDone) {
 		t.Fatalf("install left %q, want the backup it could not remove", left)
 	}
 	if got, want := p.dryRunText(), dryRunPlan(p.removeRow()); got != want {

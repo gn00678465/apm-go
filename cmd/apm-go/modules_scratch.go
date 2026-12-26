@@ -17,7 +17,8 @@ import (
 
 const (
 	updateBackupPrefix     = ".apm-update-backup-"
-	updateBackupDone       = ".done"
+	backupDone             = ".done"
+	uninstallBackupPrefix  = ".apm-uninstall-backup-"
 	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
 	scratchMarker          = ".apm-go-scratch"
 	scratchMarkerText      = "This directory belongs to apm-go, which removes it\n"
@@ -60,16 +61,29 @@ func dropScratch(dir string) error {
 }
 
 func isScratchName(name string) bool {
-	number, ok := strings.CutPrefix(strings.TrimSuffix(name, updateBackupDone), updateBackupPrefix)
-	if !ok {
-		number, ok = strings.CutPrefix(name, uninstallRefreshPrefix)
+	number, ok := strings.CutPrefix(name, uninstallRefreshPrefix)
+	for _, prefix := range []string{updateBackupPrefix, uninstallBackupPrefix} {
+		if !ok {
+			number, ok = strings.CutPrefix(strings.TrimSuffix(name, backupDone), prefix)
+		}
 	}
 	n, err := strconv.ParseUint(number, 10, 32)
 	return ok && err == nil && strconv.FormatUint(n, 10) == number
 }
 
-func isScratchEntry(scratch, name string) bool {
+func isBackup(scratch string) bool {
+	return strings.HasPrefix(scratch, updateBackupPrefix) || strings.HasPrefix(scratch, uninstallBackupPrefix)
+}
+
+func stoppedCommand(scratch string) string {
 	if strings.HasPrefix(scratch, updateBackupPrefix) {
+		return "update"
+	}
+	return "uninstall"
+}
+
+func isScratchEntry(scratch, name string) bool {
+	if isBackup(scratch) {
 		_, ok := entryNumber(name)
 		return ok
 	}
@@ -90,7 +104,7 @@ func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	for _, e := range entries {
 		own, err := isOwnScratch(modules, e, declared)
 		if err != nil {
-			return nil, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(filepath.Join(modules, e.Name())), err)
+			return nil, leftError(filepath.Join(modules, e.Name()), err)
 		}
 		if own {
 			left = append(left, filepath.Join(modules, e.Name()))
@@ -99,9 +113,13 @@ func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	return left, nil
 }
 
+func leftError(scratch string, err error) error {
+	return fmt.Errorf("read what a stopped %s left in %s: %w", stoppedCommand(filepath.Base(scratch)), filepath.ToSlash(scratch), err)
+}
+
 func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool, error) {
 	name := e.Name()
-	backup := strings.HasPrefix(name, updateBackupPrefix)
+	backup := isBackup(name)
 	if !e.IsDir() || !isScratchName(name) || holdsPackage(declared, name) {
 		return false, nil
 	}

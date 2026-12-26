@@ -72,6 +72,12 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 	}
 	defer func() { runErr = withoutLockedCredentials(runErr, lock) }()
 
+	if !opts.DryRun {
+		if err := recoverStopped(m, lock, "uninstall"); err != nil {
+			return err
+		}
+	}
+
 	// The transcript of the Oracle (commands/uninstall/cli.py:285-288,
 	// engine.py:676-681), issue #50 ruling R10.
 	ux.Progress(os.Stdout, "Uninstalling %d package(s)...", len(args))

@@ -398,7 +398,7 @@ func TestStoppedUpdate_DryRunSaysWhatUpdateDoes(t *testing.T) {
 	t.Run("only a backup that was being removed", func(t *testing.T) {
 		t.Parallel()
 		p := newRestoreProject(t)
-		store := "apm_modules/" + updateBackupPrefix + "1" + updateBackupDone
+		store := "apm_modules/" + updateBackupPrefix + "1" + backupDone
 		p.write(map[string]string{store + "/" + scratchMarker: scratchMarkerText, store + "/0/replaced": "acme/other\n"})
 		if got, want := p.dryRunText(), dryRunPlan(p.removeRow()); got != want {
 			t.Errorf("update --dry-run:\n%s\nwant:\n%s", got, want)

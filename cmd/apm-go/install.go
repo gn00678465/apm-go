@@ -651,7 +651,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	}
 	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
 	if !frozen {
-		if err := recoverStoppedUpdate(m, existingLock); err != nil {
+		if err := recoverStopped(m, existingLock); err != nil {
 			return err
 		}
 	}
