@@ -170,7 +170,6 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	// 177-261,846-858). The lock entries of two such local packages share
 	// the key _local/<name>; each is told apart by its declared path, the
 	// Oracle's key for it (models/dependency/identity.py:212-215).
-	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
 	stays := requestsThatStay(m, removedIdentities, lock)
 	var kept []keptPackage
 	declaredDirs := map[string]string{}
@@ -213,7 +212,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 	}
 
-	remainingRootKeys = uninstallRemainingRootKeys(m, removedIdentities, lock)
+	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
 	orphans := resolver.ActualOrphans(lock, removedModuleKeys, remainingRootKeys)
 
 	for _, k := range sortedStringSet(orphans) {
