@@ -2139,13 +2139,7 @@ func TestPackCmd_DependenciesTruthinessMatrix(t *testing.T) {
 		{"mapping of empty lists", "dependencies:\n  apm: []\n  mcp: []\n", ""},
 		{"mapping with entries", "dependencies:\n  apm:\n    - owner/repo\n", ""},
 
-		// apm-go's manifest schema rejects these two shapes before pack's
-		// producer detection is reached, with a more specific message.
-		// Explicit null is None upstream too (no bundle), so the outcome
-		// (exit 1) agrees. An empty sequence is non-null upstream, so
-		// v0.28's producer would start and then fail parsing the list as a
-		// dependencies mapping -- both exit 1, apm-go just says why earlier.
-		{"explicit null", "dependencies:\n", "apm.yml: dependencies must be a mapping"},
+		{"explicit null", "dependencies:\n", wantNothingToPack},
 		{"empty sequence", "dependencies: []\n", "apm.yml: dependencies must be a mapping"},
 	}
 	for _, tt := range tests {

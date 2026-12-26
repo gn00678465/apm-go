@@ -2591,7 +2591,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 		sectionKey, otherSectionKey = "devDependencies", "dependencies"
 	}
 
-	apmSeq, _ := findOrCreateApmSeq(root, sectionKey)
+	apmSeq, _ := findOrCreateDepSeq(root, sectionKey, "apm")
 
 	// Index existing entries two ways: by canonical identity (codex
 	// C3/H2 -- locates the SAME already-declared dependency even across a
@@ -2760,18 +2760,18 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 	return edits, nil
 }
 
-func findOrCreateApmSeq(root *yamllib.Node, sectionKey string) (seq *yamllib.Node, path []string) {
+func findOrCreateDepSeq(root *yamllib.Node, sectionKey, list string) (seq *yamllib.Node, path []string) {
 	at := len(root.Content)
 	for i := 0; i < len(root.Content)-1; i += 2 {
-		if sectionKey == "devDependencies" && root.Content[i].Value == "includes" {
+		if list == "apm" && sectionKey == "devDependencies" && root.Content[i].Value == "includes" {
 			at = i + 2
 		}
 	}
 	section, inPlace := childOrNew(root, sectionKey, at, yamllib.MappingNode, "!!map")
 	inPlace = inPlace && section.Style&yamllib.FlowStyle == 0
-	seq, _ = childOrNew(section, "apm", len(section.Content), yamllib.SequenceNode, "!!seq")
+	seq, _ = childOrNew(section, list, len(section.Content), yamllib.SequenceNode, "!!seq")
 	if inPlace {
-		return seq, []string{sectionKey, "apm"}
+		return seq, []string{sectionKey, list}
 	}
 	return seq, []string{sectionKey}
 }

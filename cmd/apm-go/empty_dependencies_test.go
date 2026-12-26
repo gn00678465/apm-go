@@ -1,0 +1,158 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+const emptyDepsHead = "name: p\nversion: 1.0.0\ntargets: [claude]\n"
+
+var elapsedTime = regexp.MustCompile(`\d+(\.\d+)?m?s\b`)
+
+func emptyDepsProject(t *testing.T, sections string) *dryRunProject {
+	t.Helper()
+	return newDryRunProject(t, map[string]string{
+		"apm.yml":                               emptyDepsHead + sections,
+		"lib/apm.yml":                           "name: lib\nversion: 1.0.0\n",
+		"lib/.apm/agents/ag.agent.md":           "---\nname: ag\ndescription: d\n---\nagent\n",
+		".apm/agents/own.agent.md":              "---\nname: own\ndescription: d\n---\nown\n",
+		".apm/instructions/own.instructions.md": "own rule\n",
+	})
+}
+
+func TestEmptyDependencyKeys_CountAsNoDependencies(t *testing.T) {
+	commands := [][]string{
+		{"install"}, {"install", "--frozen"}, {"update", "--dry-run"}, {"update"}, {"compile"},
+		{"deps", "list"}, {"deps", "tree"}, {"audit"}, {"uninstall", "./lib"}, {"pack", "--dry-run"},
+	}
+	for name, tc := range map[string]struct{ section, same string }{
+		"dependencies":             {"dependencies:\n", ""},
+		"dependencies null":        {"dependencies: null\n", ""},
+		"dependencies.apm":         {"dependencies:\n  apm:\n", "dependencies:\n  apm: []\n"},
+		"dependencies.mcp":         {"dependencies:\n  apm: []\n  mcp: ~\n", "dependencies:\n  apm: []\n  mcp: []\n"},
+		"devDependencies":          {"devDependencies:\n", ""},
+		"devDependencies.apm":      {"devDependencies:\n  apm:\n", "devDependencies:\n  apm: []\n"},
+		"devDependencies.mcp":      {"devDependencies:\n  mcp:\n", "devDependencies:\n  mcp: []\n"},
+		"both lists of a section":  {"dependencies:\n  apm:\n  mcp:\n", "dependencies:\n  apm: []\n  mcp: []\n"},
+		"both sections":            {"dependencies:\ndevDependencies:\n", ""},
+		"a list beside a full one": {"dependencies:\n  apm: [./lib]\n  mcp:\n", "dependencies:\n  apm: [./lib]\n  mcp: []\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			empty, same := emptyDepsProject(t, tc.section), emptyDepsProject(t, tc.same)
+			for _, args := range commands {
+				got, want := empty.run(args...), same.run(args...)
+				if got.code != want.code {
+					t.Errorf("%s: exit = %d, want %d\n%s", strings.Join(args, " "), got.code, want.code, got.text())
+				}
+				clean := func(p *dryRunProject, r childResult) string {
+					return elapsedTime.ReplaceAllString(strings.NewReplacer(p.dir, "<dir>", strings.ReplaceAll(p.dir, "\\", "/"), "<dir>").Replace(r.text()), "<t>")
+				}
+				if g, w := clean(empty, got), clean(same, want); g != w {
+					t.Errorf("%s printed\n%s\nwant\n%s", strings.Join(args, " "), g, w)
+				}
+			}
+			if got, want := empty.file("apm.lock.yaml"), same.file("apm.lock.yaml"); got != want {
+				t.Errorf("apm.lock.yaml =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestEmptyDependencyKeys_OfADependencyCountAsNoDependencies(t *testing.T) {
+	t.Parallel()
+	for _, section := range []string{"dependencies:\n", "dependencies:\n  apm:\n  mcp:\n", "devDependencies:\n", "devDependencies:\n  apm:\n"} {
+		p := emptyDepsProject(t, "dependencies:\n  apm:\n    - ./lib\n")
+		p.write(map[string]string{"lib/apm.yml": "name: lib\nversion: 1.0.0\n" + section})
+		for _, args := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}, {"deps", "list"}, {"compile"}, {"uninstall", "./lib"}} {
+			if res := p.run(args...); res.code != 0 {
+				t.Errorf("%q: %s: exit = %d\n%s", section, strings.Join(args, " "), res.code, res.text())
+			}
+		}
+	}
+}
+
+func TestEmptyDependencyKeys_AreFilledInPlace(t *testing.T) {
+	pkg, dev := []string{"install", "./lib"}, []string{"install", "./lib", "--dev"}
+	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
+	mcpDev := append(append([]string{}, mcp...), "--dev")
+	server := func(indent string) string {
+		return strings.ReplaceAll("- name: srv\n  registry: false\n  transport: http\n  url: https://example.com/mcp\n", "\n", "\n"+indent)
+	}
+	entry := func(indent string) string { return strings.TrimRight(indent+server(indent), " ") }
+	const tail = "\n# the scripts\nscripts:   {}  # none\n\n# the end\n"
+	for name, tc := range map[string]struct {
+		args          []string
+		before, after string
+	}{
+		"package into dependencies":                 {pkg, "dependencies: # none yet\n", "dependencies: # none yet\n  apm:\n    - ./lib\n"},
+		"package into a null":                       {pkg, "dependencies: null # none yet\n", "dependencies: # none yet\n  apm:\n    - ./lib\n"},
+		"package into dependencies.apm":             {pkg, "dependencies:\n  # packages\n  apm: # none\n  # servers\n  mcp:\n", "dependencies:\n  # packages\n  apm: # none\n    - ./lib\n  # servers\n  mcp:\n"},
+		"package into devDependencies":              {dev, "devDependencies:\n", "devDependencies:\n  apm:\n    - ./lib\n"},
+		"package into devDependencies.apm":          {dev, "dependencies:\ndevDependencies:\n  apm:\n", "dependencies:\ndevDependencies:\n  apm:\n    - ./lib\n"},
+		"server into dependencies":                  {mcp, "dependencies: # none yet\n", "dependencies: # none yet\n  mcp:\n" + entry("  ")},
+		"server into a null":                        {mcp, "dependencies: ~ # none yet\n", "dependencies: # none yet\n  mcp:\n" + entry("  ")},
+		"server into dependencies.mcp":              {mcp, "dependencies:\n  apm:\n  # servers\n  mcp: # none\n", "dependencies:\n  apm:\n  # servers\n  mcp: # none\n" + entry("  ")},
+		"server into devDependencies":               {mcpDev, "devDependencies:\n", "devDependencies:\n  mcp:\n" + entry("  ")},
+		"server into devDependencies.mcp":           {mcpDev, "devDependencies:\n  mcp:\n", "devDependencies:\n  mcp:\n" + entry("  ")},
+		"server into an inline section":             {mcp, "dependencies: {}\n", "dependencies: {mcp: [{name: srv, registry: false, transport: http, url: 'https://example.com/mcp'}]}\n"},
+		"server into an inline section with a list": {mcp, "dependencies: {apm: [], mcp: []}\n", "dependencies: {apm: [], mcp: [{name: srv, registry: false, transport: http, url: 'https://example.com/mcp'}]}\n"},
+	} {
+		for _, crlf := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: "/CRLF"}[crlf], func(t *testing.T) {
+				t.Parallel()
+				before, after := emptyDepsHead+tc.before+tail, emptyDepsHead+tc.after+tail
+				if crlf {
+					before, after = strings.ReplaceAll(before, "\n", "\r\n"), strings.ReplaceAll(after, "\n", "\r\n")
+				}
+				p := emptyDepsProject(t, "")
+				p.write(map[string]string{"apm.yml": before})
+				if res := p.run(tc.args...); res.code != 0 {
+					t.Fatalf("exit = %d\n%s", res.code, res.text())
+				}
+				if got := p.file("apm.yml"); got != after {
+					t.Errorf("apm.yml =\n%q\nwant\n%q", got, after)
+				}
+			})
+		}
+	}
+}
+
+func TestEmptyDependencyKeys_UninstallLeavesThemAsTheyAre(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ arg, before, after string }{
+		"a dev package": {"./lib", "dependencies: # none\ndevDependencies:\n  apm:\n    - ./lib\n  mcp:\n", "dependencies: # none\ndevDependencies:\n  mcp:\n"},
+		"a package":     {"./lib", "dependencies:\n  apm:\n    - ./lib\n  mcp: # none\ndevDependencies:\n", "dependencies:\n  apm: []\n  mcp: # none\ndevDependencies:\n"},
+		"an MCP server": {"srv", "dependencies:\n  apm: # none\n  mcp:\n    - name: srv\n      registry: false\n      transport: http\n      url: https://example.com/mcp\ndevDependencies:\n", "dependencies:\n  apm: # none\n  mcp: []\ndevDependencies:\n"},
+	} {
+		p := emptyDepsProject(t, tc.before)
+		p.install()
+		if res := p.run("uninstall", tc.arg); res.code != 0 {
+			t.Errorf("%s: exit = %d\n%s", name, res.code, res.text())
+		}
+		if got, want := p.file("apm.yml"), emptyDepsHead+tc.after; got != want {
+			t.Errorf("%s: apm.yml =\n%s\nwant\n%s", name, got, want)
+		}
+	}
+}
+
+func TestDependencyBlocks_AWrongTypeNamesItsField(t *testing.T) {
+	t.Parallel()
+	for section, want := range map[string]string{
+		"dependencies: []\n":              "dependencies must be a mapping",
+		"dependencies: text\n":            "dependencies must be a mapping",
+		"dependencies: ''\n":              "dependencies must be a mapping",
+		"dependencies:\n  apm: text\n":    "dependencies.apm must be a list",
+		"dependencies:\n  mcp: {}\n":      "dependencies.mcp must be a list",
+		"devDependencies: []\n":           "devDependencies must be a mapping",
+		"devDependencies:\n  apm: {}\n":   "devDependencies.apm must be a list",
+		"devDependencies:\n  mcp: text\n": "devDependencies.mcp must be a list",
+	} {
+		p := emptyDepsProject(t, section)
+		res := p.run("install")
+		if res.code != 1 || !strings.Contains(res.text(), " "+want) {
+			t.Errorf("%q: exit = %d, want 1 and %q\n%s", section, res.code, want, res.text())
+		}
+	}
+}

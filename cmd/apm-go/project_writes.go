@@ -121,7 +121,7 @@ func (e manifestEdit) apply(src []byte) []byte {
 			src, root = out, doc.Content[0]
 		}
 	}
-	seq, path := findOrCreateApmSeq(root, e.section)
+	seq, path := findOrCreateDepSeq(root, e.section, "apm")
 	switch {
 	case e.op == yamlcore.SeqAdd:
 		seq.Content = append(seq.Content, e.entry)
