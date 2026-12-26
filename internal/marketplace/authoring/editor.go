@@ -181,7 +181,7 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 		seq.Style = 0
 		mutateFallback(seq)
 		var patchOk bool
-		out, patchOk, err = yamlcore.PatchMappingPath(src, doc, fullPath)
+		out, patchOk, err = yamlcore.RebuildSequence(src, doc, fullPath)
 		if err != nil {
 			return false, err
 		}

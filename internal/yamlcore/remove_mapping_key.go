@@ -1,7 +1,8 @@
 package yamlcore
 
 import (
-	"bytes"
+	"math"
+	"slices"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -10,49 +11,57 @@ func RemoveMappingKey(src []byte, doc *yaml.Node, path []string) (out []byte, ok
 	if len(path) == 0 {
 		return nil, false, nil
 	}
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	if root.Kind != yaml.MappingNode {
-		return nil, false, nil
+	want := cloneNode(doc)
+	cur, left := doc, want
+	if cur.Kind == yaml.DocumentNode && len(cur.Content) > 0 {
+		cur, left = cur.Content[0], left.Content[0]
 	}
 
 	var frames []pathFrame
-	cur := root
 	for i, key := range path {
+		if cur.Kind != yaml.MappingNode {
+			return nil, false, nil
+		}
 		idx := findMappingKeyIndex(cur, key)
 		if idx == -1 || cur.Content[idx].Line == 0 {
 			return nil, false, nil
 		}
-		isLast := i == len(path)-1
-		if isLast {
-			frames = append(frames, pathFrame{mapping: cur, keyIdx: idx})
-			return removeKeySpan(src, frames)
-		}
-		valNode := cur.Content[idx+1]
-		if valNode.Kind != yaml.MappingNode {
-			return nil, false, nil
-		}
 		frames = append(frames, pathFrame{mapping: cur, keyIdx: idx})
-		cur = valNode
+		if i == len(path)-1 {
+			left.Content = slices.Delete(left.Content, idx, idx+2)
+			break
+		}
+		cur, left = cur.Content[idx+1], left.Content[idx+1]
 	}
-	return nil, false, nil
-}
-
-func removeKeySpan(src []byte, frames []pathFrame) ([]byte, bool, error) {
-	level := len(frames) - 1
-	f := frames[level]
-	keyNode := f.mapping.Content[f.keyIdx]
-
-	start, _ := commentAbove(src, keyNode.Line, indentLimit(f.keyIdx, keyNode.Column-1))
-	end := spanEndOffset(src, frames, level)
-	if end < start {
+	if out, ok = removePair(src, frames); !ok || !holds(out, want) {
 		return nil, false, nil
 	}
+	return out, true, nil
+}
 
-	var buf bytes.Buffer
-	buf.Write(src[:start])
-	buf.Write(src[end:])
-	return buf.Bytes(), true, nil
+func removePair(src []byte, frames []pathFrame) ([]byte, bool) {
+	level := len(frames) - 1
+	f := frames[level]
+	l := &layout{src: src}
+	if isFlow(f.mapping) {
+		cuts, ok := l.flowCuts(f.mapping, f.keyIdx/2)
+		if !ok {
+			return nil, false
+		}
+		return cut(src, cuts), true
+	}
+	pairs, ok := l.pairs(f.mapping, f.mapping.Column-1)
+	if !ok {
+		return nil, false
+	}
+	floor, indent := 0, math.MaxInt
+	if i := f.keyIdx / 2; i > 0 {
+		floor, indent = nextLine(src, pairs[i-1].end), f.mapping.Column-1
+	}
+	start := commentAbove(src, lineStartOffset(src, f.mapping.Content[f.keyIdx].Line), floor, indent)
+	end := spanEndOffset(src, frames, level)
+	if end < start {
+		return nil, false
+	}
+	return slices.Concat(src[:start], src[end:]), true
 }

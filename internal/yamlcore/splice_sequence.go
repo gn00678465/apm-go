@@ -3,8 +3,6 @@ package yamlcore
 import (
 	"bytes"
 	"fmt"
-	"math"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -33,12 +31,26 @@ func SpliceSequenceElement(src []byte, doc *yaml.Node, path []string, op SeqOp, 
 
 	switch op {
 	case SeqAdd:
-		return spliceAdd(src, seq, newNode)
+		out, ok, err = spliceAdd(src, seq, newNode)
 	case SeqSet:
-		return spliceSet(src, seq, idx, newNode)
+		out, ok, err = spliceSet(src, seq, idx, newNode)
 	default:
 		return nil, false, fmt.Errorf("yamlcore: unknown SeqOp %d", op)
 	}
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	want := cloneNode(doc)
+	left, _ := locateSequence(want, path)
+	if op == SeqAdd {
+		left.Content = append(left.Content, newNode)
+	} else {
+		left.Content[idx] = newNode
+	}
+	if !holds(out, want) {
+		return nil, false, nil
+	}
+	return out, true, nil
 }
 
 func locateSequence(doc *yaml.Node, path []string) (seq *yaml.Node, ok bool) {
@@ -79,83 +91,6 @@ func dashIndent(seq *yaml.Node) int {
 	return seq.Column - 1
 }
 
-// lineBytes returns the raw bytes of the given 1-based source line
-// (including its line terminator, if present), and whether that line
-// exists in src at all -- false once line is past the last line src has.
-func lineBytes(src []byte, line int) ([]byte, bool) {
-	start := lineStartOffset(src, line)
-	if start >= len(src) {
-		return nil, false
-	}
-	end := lineStartOffset(src, line+1)
-	return src[start:end], true
-}
-
-// lineIsDashAt reports whether source line (1-based) begins with exactly
-// indent spaces followed by a '-' byte -- i.e. this line itself carries a
-// block sequence item's "-" marker at the given (0-based) column.
-func lineIsDashAt(src []byte, line, indent int) bool {
-	b, ok := lineBytes(src, line)
-	if !ok || len(b) <= indent {
-		return false
-	}
-	for i := 0; i < indent; i++ {
-		if b[i] != ' ' {
-			return false
-		}
-	}
-	return b[indent] == '-'
-}
-
-func dashLine(src []byte, seq *yaml.Node, i int) int {
-	for line := seq.Content[i].Line; line > 0; line-- {
-		if lineIsDashAt(src, line, dashIndent(seq)) {
-			return line
-		}
-	}
-	return seq.Content[i].Line
-}
-
-func elementContentEnd(src []byte, seq *yaml.Node, i int) int {
-	line := dashLine(src, seq, i) + 1
-	end := line
-	for ; ; line++ {
-		b, ok := lineBytes(src, line)
-		if !ok {
-			return lineStartOffset(src, end)
-		}
-		text := bytes.TrimSpace(b)
-		if len(text) == 0 {
-			continue
-		}
-		if len(b)-len(bytes.TrimLeft(b, " ")) <= dashIndent(seq) {
-			return lineStartOffset(src, end)
-		}
-		end = line + 1
-	}
-}
-
-func indentLimit(idx, indent int) int {
-	if idx == 0 {
-		return math.MaxInt
-	}
-	return indent
-}
-
-func commentAbove(src []byte, line, limit int) (start int, text string) {
-	var lines []string
-	for ; line > 1; line-- {
-		b, _ := lineBytes(src, line-1)
-		indent := len(b) - len(bytes.TrimLeft(b, " "))
-		if b = bytes.TrimSpace(b); len(b) == 0 || b[0] != '#' || indent > limit {
-			break
-		}
-		lines = append(lines, string(b))
-	}
-	slices.Reverse(lines)
-	return lineStartOffset(src, line), strings.Join(lines, "\n")
-}
-
 // renderSequenceItem renders item as a single block-sequence entry at the
 // given indent (spaces before the "-" marker): "<indent>- key: value\n
 // <indent+2>...\n" for a mapping item. It delegates the actual value
@@ -172,6 +107,12 @@ func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
 	}
 	text := strings.TrimRight(string(rendered), "\n")
 	lines := strings.Split(text, "\n")
+	var above string
+	if item.HeadComment != "" {
+		for line := range strings.SplitSeq(item.HeadComment, "\n") {
+			above += strings.Repeat(" ", indent) + strings.TrimSpace(line) + "\n"
+		}
+	}
 	dashPrefix := strings.Repeat(" ", indent) + "- "
 	contPrefix := strings.Repeat(" ", indent+2)
 	for i, l := range lines {
@@ -184,7 +125,7 @@ func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
 			lines[i] = contPrefix + l
 		}
 	}
-	return []byte(strings.Join(lines, "\n") + "\n"), nil
+	return []byte(above + strings.Join(lines, "\n") + "\n"), nil
 }
 
 func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, error) {
@@ -200,15 +141,13 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	if err != nil {
 		return nil, false, err
 	}
-	var fragment []byte
-	if newNode.HeadComment != "" {
-		for line := range strings.SplitSeq(newNode.HeadComment, "\n") {
-			fragment = append(fragment, strings.Repeat(" ", indent)+line+"\n"...)
-		}
-	}
-	fragment = matchLineEndings(src, append(fragment, item...))
+	fragment := matchLineEndings(src, item)
 
-	insertAt := elementContentEnd(src, seq, len(seq.Content)-1)
+	items, ok := (&layout{src: src}).items(seq)
+	if !ok {
+		return nil, false, nil
+	}
+	insertAt := items[len(items)-1].end
 
 	var buf bytes.Buffer
 	buf.Write(src[:insertAt])
@@ -224,19 +163,6 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	return buf.Bytes(), true, nil
 }
 
-func dropCommentsOutside(n *yaml.Node, element []byte) {
-	var inside []string
-	for line := range strings.SplitSeq(n.FootComment, "\n") {
-		if bytes.Contains(element, []byte(line)) {
-			inside = append(inside, line)
-		}
-	}
-	n.FootComment = strings.TrimSpace(strings.Join(inside, "\n"))
-	for _, child := range n.Content {
-		dropCommentsOutside(child, element)
-	}
-}
-
 func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte, bool, error) {
 	if idx < 0 || idx >= len(seq.Content) {
 		return nil, false, fmt.Errorf("yamlcore: sequence index %d out of range (length %d)", idx, len(seq.Content))
@@ -244,8 +170,16 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 	if newNode == nil {
 		return nil, false, fmt.Errorf("yamlcore: SpliceSequenceElement set requires a non-nil newNode")
 	}
-	start, end := lineStartOffset(src, dashLine(src, seq, idx)), elementContentEnd(src, seq, idx)
-	dropCommentsOutside(newNode, src[start:end])
+	l := &layout{src: src}
+	items, ok := l.items(seq)
+	if !ok {
+		return nil, false, nil
+	}
+	start, end := lineStart(src, items[idx].value.start), items[idx].end
+	inside := l.comments(start, end)
+	eachComment(newNode, func(comment *string) {
+		*comment = keepLines(*comment, &inside)
+	})
 	fragment, err := renderSequenceItem(newNode, dashIndent(seq))
 	if err != nil {
 		return nil, false, err

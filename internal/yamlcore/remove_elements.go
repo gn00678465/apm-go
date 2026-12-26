@@ -3,7 +3,9 @@ package yamlcore
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -23,45 +25,58 @@ func takeElements(src []byte, doc *yaml.Node, path []string, indices []int, take
 			return nil, false, fmt.Errorf("yamlcore: sequence index %d out of range (length %d)", idx, len(seq.Content))
 		}
 	}
+	want := cloneNode(doc)
+	left, _ := locateSequence(want, path)
 	out := src
-	if isFlow(seq) {
-		left := *seq
-		left.Content = slices.Clone(seq.Content)
-		for _, idx := range slices.Backward(indices) {
-			if out, ok = takeFlowElement(out, seq, idx, taken); !ok {
-				return RebuildSequenceValueDropping(src, doc, path, indices)
-			}
-			left.Content = slices.Delete(left.Content, idx, idx+1)
-		}
-		if !holdsSequence(out, path, &left) {
-			return RebuildSequenceValueDropping(src, doc, path, indices)
-		}
-		return out, true, nil
-	}
+	var owned []string
 	for _, idx := range slices.Backward(indices) {
-		out = takeBlockElement(out, seq, idx, taken)
+		left.Content = slices.Delete(left.Content, idx, idx+1)
 	}
-	if len(indices) < len(seq.Content) {
+	steps := [][]int{indices}
+	if isFlow(seq) {
+		steps = nil
+		for _, idx := range slices.Backward(indices) {
+			steps = append(steps, []int{idx})
+		}
+	}
+	for _, step := range steps {
+		var comments []string
+		if out, comments, ok = cutElements(out, path, step, taken); !ok {
+			return nil, false, nil
+		}
+		owned = append(owned, comments...)
+	}
+	if len(left.Content) == 0 && !isFlow(seq) {
+		if out, ok, _ = emptySequence(out, path); !ok {
+			return nil, false, nil
+		}
+	}
+	if holds(out, want) {
 		return out, true, nil
 	}
-	return emptySequence(out, path)
+	return rebuildSequence(src, want, path, owned)
 }
 
-func isFlow(seq *yaml.Node) bool {
-	return seq.Style&yaml.FlowStyle != 0
+func isFlow(n *yaml.Node) bool {
+	return n.Style&yaml.FlowStyle != 0
 }
 
-func holdsSequence(src []byte, path []string, want *yaml.Node) bool {
+func holds(src []byte, want *yaml.Node) bool {
 	doc, err := SafeLoad(src)
-	if err != nil {
-		return false
-	}
-	seq, ok := locateSequence(doc, path)
-	return ok && SameValue(seq, want)
+	return err == nil && SameValue(doc, want)
 }
 
 func SameValue(a, b *yaml.Node) bool {
-	return a.Kind == b.Kind && a.ShortTag() == b.ShortTag() && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, SameValue)
+	return a.Kind == b.Kind && a.ShortTag() == b.ShortTag() && (a.Value == b.Value || a.ShortTag() == "!!null") && slices.EqualFunc(a.Content, b.Content, SameValue)
+}
+
+func cloneNode(n *yaml.Node) *yaml.Node {
+	c := *n
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		c.Content[i] = cloneNode(child)
+	}
+	return &c
 }
 
 func emptySequence(src []byte, path []string) ([]byte, bool, error) {
@@ -84,126 +99,229 @@ func emptySequence(src []byte, path []string) ([]byte, bool, error) {
 	return PatchMappingPath(src, doc, path)
 }
 
-func takeBlockElement(src []byte, seq *yaml.Node, idx int, taken *yaml.Node) []byte {
-	start, comment := commentAbove(src, dashLine(src, seq, idx), indentLimit(idx, dashIndent(seq)))
-	end := elementContentEnd(src, seq, idx)
-	if taken != nil {
-		taken.HeadComment = comment
-		dropCommentsOutside(taken, src[start:end])
+func cutElements(src []byte, path []string, indices []int, taken *yaml.Node) (out []byte, owned []string, ok bool) {
+	doc, err := SafeLoad(src)
+	if err != nil {
+		return nil, nil, false
 	}
-	return slices.Concat(src[:start], src[end:])
+	seq, ok := locateSequence(doc, path)
+	if !ok {
+		return nil, nil, false
+	}
+	l := &layout{src: src}
+	var cuts []span
+	if isFlow(seq) {
+		cuts, ok = l.flowCuts(seq, indices[0])
+	} else {
+		var items []element
+		if items, ok = l.items(seq); ok {
+			for _, idx := range indices {
+				cuts = append(cuts, items[idx].span)
+			}
+		}
+	}
+	if !ok {
+		return nil, nil, false
+	}
+	for _, cut := range cuts {
+		owned = append(owned, l.comments(cut.start, cut.end)...)
+	}
+	if taken != nil {
+		giveComments(taken, seq.Content[indices[0]], owned, len(l.comments(cuts[0].start, min(cuts[0].end, l.valueStart(cuts[0].start)))))
+	}
+	return cut(src, cuts), owned, true
 }
 
-type flowElement struct {
-	start, end, comma int
+func (l *layout) valueStart(at int) int {
+	return lineStart(l.src, l.gap(at))
 }
 
-func takeFlowElement(src []byte, seq *yaml.Node, idx int, taken *yaml.Node) ([]byte, bool) {
-	open, ok := nodeOffset(src, seq)
-	if !ok || src[open] != '[' {
+func cut(src []byte, cuts []span) []byte {
+	var out []byte
+	at := 0
+	for _, c := range cuts {
+		out = append(out, src[at:c.start]...)
+		at = c.end
+	}
+	return append(out, src[at:]...)
+}
+
+func (l *layout) flowCuts(n *yaml.Node, idx int) ([]span, bool) {
+	open, ok := nodeOffset(l.src, n)
+	if !ok {
 		return nil, false
 	}
-	elements, closing, ok := flowElements(src, open)
+	if n.Style&yaml.TaggedStyle != 0 {
+		open += bytes.IndexAny(l.src[open:], "[{")
+	}
+	elements, end, ok := l.flow(n, open)
 	if !ok || idx >= len(elements) {
 		return nil, false
 	}
-	e := elements[idx]
-	lineStart := bytes.LastIndexByte(src[:e.start], '\n') + 1
-	lineEnd := len(src)
-	if i := bytes.IndexByte(src[e.end:], '\n'); i >= 0 {
-		lineEnd = e.end + i
-	}
-	after := idx > 0 && elements[idx-1].end > lineStart
-	before := idx+1 < len(elements) && elements[idx+1].start < lineEnd
-
-	comment, kept := "", ""
-	from, to := e.start, e.end
-	switch {
-	case after && e.comma >= 0:
-		from, to = elements[idx-1].comma+1, e.comma+1
-	case after:
-		from = elements[idx-1].comma
-	case before:
-		to = elements[idx+1].start
-	default:
-		if e.comma >= 0 && e.comma < lineEnd {
-			to = e.comma + 1
-		}
-		rest := bytes.TrimSpace(src[to:lineEnd])
-		toLineEnd := len(rest) == 0 || rest[0] == '#'
-		if toLineEnd {
-			to = lineEnd - len(src[to:lineEnd]) + len(bytes.TrimRight(src[to:lineEnd], "\r"))
-		}
-		if indent := src[lineStart:e.start]; len(bytes.TrimSpace(indent)) == 0 {
-			line := bytes.Count(src[:e.start], []byte("\n")) + 1
-			from, comment = commentAbove(src, line, indentLimit(0, 0))
-			if toLineEnd {
-				to = min(lineEnd+1, len(src))
-			} else {
-				kept = string(indent)
-			}
+	cuts := l.elementCuts(elements, open, idx)
+	if len(elements) == 1 {
+		rest := span{open + 1, end - 1}
+		if len(bytes.TrimSpace(cut(l.src[:rest.end], cuts)[rest.start:])) == 0 {
+			return []span{rest}, true
 		}
 	}
-	if taken != nil {
-		taken.HeadComment = comment
-		dropCommentsOutside(taken, src[from:to])
-	}
-	if len(elements) == 1 && len(bytes.TrimSpace(slices.Concat(src[open+1:from], src[to:closing]))) == 0 {
-		from, to, kept = open+1, closing, ""
-	}
-	return slices.Concat(src[:from], []byte(kept), src[to:]), true
+	return cuts, true
 }
 
-func flowElements(src []byte, open int) (elements []flowElement, closing int, ok bool) {
-	cur := flowElement{start: -1, comma: -1}
-	depth, valueStart, afterJSON := 0, true, false
-	for i := open + 1; i < len(src); i++ {
-		c := src[i]
-		switch {
-		case bytes.IndexByte([]byte(" \t\r\n"), c) >= 0:
-			continue
-		case c == '#' && bytes.IndexByte([]byte(" \t\r\n"), src[i-1]) >= 0:
-			for i+1 < len(src) && src[i+1] != '\n' {
-				i++
-			}
-			continue
-		case c == ',' && depth == 0:
-			cur.comma = i
-			elements = append(elements, cur)
-			cur = flowElement{start: -1, comma: -1}
-			valueStart, afterJSON = true, false
-			continue
-		case c == ']' && depth == 0:
-			if cur.start >= 0 {
-				elements = append(elements, cur)
-			}
-			return elements, i, true
-		}
-		if cur.start < 0 {
-			cur.start = i
-		}
-		switch {
-		case (c == '\'' || c == '"') && valueStart:
-			width := quotedWidth(src[i:])
-			if width == 0 {
-				return nil, 0, false
-			}
-			i += width - 1
-			valueStart, afterJSON = false, true
-		case c == '[' || c == '{':
-			depth++
-			valueStart, afterJSON = true, false
-		case c == ']' || c == '}':
-			depth--
-			valueStart, afterJSON = false, true
-		case c == ',':
-			valueStart, afterJSON = true, false
-		case c == ':' && (afterJSON || i+1 < len(src) && bytes.IndexByte([]byte(" \t\r\n,[]{}"), src[i+1]) >= 0):
-			valueStart, afterJSON = true, false
-		default:
-			valueStart, afterJSON = false, false
-		}
-		cur.end = i + 1
+func (l *layout) elementCuts(elements []element, open, idx int) []span {
+	src, e := l.src, elements[idx]
+	first, last := lineStart(src, e.start), lineEnd(src, e.end)
+	floor, previousComma := nextLine(src, open), -1
+	besidePrevious := false
+	if idx > 0 {
+		previous := elements[idx-1]
+		floor = nextLine(src, previous.end)
+		besidePrevious = previous.end > first
+		previousComma = previous.comma
 	}
-	return nil, 0, false
+	besideNext := idx+1 < len(elements) && elements[idx+1].start < last
+
+	main := e.span
+	var comma []span
+	switch {
+	case e.comma >= 0 && e.comma < last:
+		main.end = e.comma + 1
+		if besidePrevious {
+			main.start = previousComma + 1
+		}
+	case previousComma >= first && (e.comma < 0 || !besidePrevious):
+		main.start = previousComma
+	case e.comma >= 0:
+		comma = []span{l.commaCut(e.comma)}
+		if besidePrevious {
+			main.start = previousComma + 1
+		}
+	}
+	switch {
+	case besidePrevious:
+		return append([]span{main}, comma...)
+	case besideNext:
+		main.end = elements[idx+1].start
+		return []span{main}
+	}
+	rest := bytes.TrimSpace(src[main.end:last])
+	toLineEnd := len(rest) == 0 || rest[0] == '#'
+	fromLineStart := len(bytes.TrimSpace(src[first:main.start])) == 0
+	switch {
+	case fromLineStart && toLineEnd:
+		main = span{commentAbove(src, first, floor, math.MaxInt), nextLine(src, main.end)}
+	case fromLineStart:
+		if above := commentAbove(src, first, floor, math.MaxInt); above < first {
+			return append([]span{{above, first}, main}, comma...)
+		}
+	case toLineEnd:
+		main.start -= len(src[first:main.start]) - len(bytes.TrimRight(src[first:main.start], " \t"))
+		main.end = last
+		if last > 0 && src[last-1] == '\r' {
+			main.end--
+		}
+	}
+	return append([]span{main}, comma...)
+}
+
+func (l *layout) commaCut(at int) span {
+	after := at + 1
+	for after < len(l.src) && (l.src[after] == ' ' || l.src[after] == '\t') {
+		after++
+	}
+	if end := lineEnd(l.src, at); len(bytes.TrimSpace(l.src[after:end])) == 0 {
+		return span{lineStart(l.src, at), nextLine(l.src, at)}
+	}
+	return span{at, after}
+}
+
+func giveComments(taken, original *yaml.Node, owned []string, above int) {
+	head, inside := owned[:above], slices.Clone(owned[above:])
+	lost := slices.Clone(inside)
+	eachComment(original, func(comment *string) {
+		*comment = keepLines(*comment, &lost)
+	})
+	eachComment(taken, func(comment *string) {
+		*comment = keepLines(*comment, &inside)
+	})
+	taken.HeadComment = strings.Join(slices.DeleteFunc(append(append(slices.Clone(head), lost...), taken.HeadComment), func(s string) bool { return s == "" }), "\n")
+}
+
+func eachComment(n *yaml.Node, visit func(comment *string)) {
+	visit(&n.HeadComment)
+	visit(&n.LineComment)
+	visit(&n.FootComment)
+	for _, child := range n.Content {
+		eachComment(child, visit)
+	}
+}
+
+func keepLines(comment string, owned *[]string) string {
+	var kept []string
+	for line := range strings.SplitSeq(comment, "\n") {
+		if i := slices.Index(*owned, strings.TrimSpace(line)); i >= 0 {
+			*owned = slices.Delete(*owned, i, i+1)
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+func RebuildSequence(src []byte, want *yaml.Node, path []string) ([]byte, bool, error) {
+	if _, ok := locateSequence(want, path); !ok {
+		return PatchMappingPath(src, want, path)
+	}
+	return rebuildSequence(src, want, path, nil)
+}
+
+func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string) ([]byte, bool, error) {
+	comments, ok := documentComments(src)
+	if !ok {
+		return nil, false, nil
+	}
+	kept := without(comments, owned)
+	if len(owned) > 0 {
+		left := slices.Clone(kept)
+		eachComment(want, func(comment *string) {
+			*comment = keepLines(*comment, &left)
+		})
+	}
+	for range 2 {
+		out, ok, err := PatchMappingPath(src, want, path)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		written, _ := documentComments(out)
+		lost := without(kept, written)
+		if len(lost) == 0 {
+			return out, true, nil
+		}
+		seq, _ := locateSequence(want, path)
+		if len(seq.Content) == 0 {
+			break
+		}
+		seq.Style &^= yaml.FlowStyle
+		seq.Content[0].HeadComment = strings.TrimSpace(strings.Join(lost, "\n") + "\n" + seq.Content[0].HeadComment)
+	}
+	return nil, false, nil
+}
+
+func without(comments, removed []string) []string {
+	comments = slices.Clone(comments)
+	for _, comment := range removed {
+		if i := slices.Index(comments, comment); i >= 0 {
+			comments = slices.Delete(comments, i, i+1)
+		}
+	}
+	return comments
+}
+
+func documentComments(src []byte) ([]string, bool) {
+	doc, err := SafeLoad(src)
+	if err != nil {
+		return nil, false
+	}
+	l := &layout{src: src}
+	_, ok := l.node(doc.Content[0], -1)
+	return l.comments(0, len(src)), ok
 }

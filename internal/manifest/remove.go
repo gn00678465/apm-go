@@ -2,7 +2,6 @@ package manifest
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -27,45 +26,28 @@ func RemovePackagesFromManifest(src []byte, doc *yaml.Node, identities map[strin
 	prodPlan := planSequenceRemoval(root, []string{"dependencies", "apm"}, identities, removed)
 	devPlan := planSequenceRemoval(root, []string{"devDependencies", "apm"}, identities, removed)
 
-	type pendingOp struct {
-		line int
-		run  func(cur []byte) ([]byte, error)
-	}
-	var ops []pendingOp
+	var ops []func(cur []byte) ([]byte, error)
 
 	if prodPlan != nil {
 		plan := prodPlan
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return removeSeqIndices(cur, doc, []string{"dependencies", "apm"}, plan.indices)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return removeSeqIndices(cur, doc, []string{"dependencies", "apm"}, plan.indices)
 		})
 	}
 	if devPlan != nil {
 		plan := devPlan
 		deleteWholeWrapper := len(plan.indices) == plan.total && devMappingHasOnlyApmKey(root)
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return applyDevRemoval(cur, doc, plan, deleteWholeWrapper)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return applyDevRemoval(cur, doc, plan, deleteWholeWrapper)
 		})
 	}
 
-	// Process the physically LATER section of the document first: each
-	// splice op is computed against doc's ORIGINAL (never re-parsed) Line
-	// numbers, so once an earlier op shrinks the byte stream, any op
-	// targeting content further down the file would be looking up stale
-	// line offsets. Sections whose start line is larger are processed
-	// first, so every subsequent op still targets untouched, byte-identical
-	// content up to its own start line.
-	sort.Slice(ops, func(i, j int) bool { return ops[i].line > ops[j].line })
-
 	cur := src
 	for _, op := range ops {
-		cur, err = op.run(cur)
-		if err != nil {
+		if doc, err = yamlcore.SafeLoad(cur); err != nil {
+			return nil, nil, err
+		}
+		if cur, err = op(cur); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -75,7 +57,6 @@ func RemovePackagesFromManifest(src []byte, doc *yaml.Node, identities map[strin
 // seqRemovalPlan describes which elements of one apm.yml dependency sequence
 // (dependencies.apm or devDependencies.apm) are to be removed.
 type seqRemovalPlan struct {
-	keyLine int // source line of the sequence's own key (e.g. "apm:")
 	total   int // total elements currently in the sequence
 	indices []int
 }
@@ -99,7 +80,7 @@ func planSequenceRemoval(root *yaml.Node, path []string, identities map[string]b
 			if val.Kind != yaml.SequenceNode {
 				return nil
 			}
-			plan := &seqRemovalPlan{keyLine: cur.Content[idx].Line, total: len(val.Content)}
+			plan := &seqRemovalPlan{total: len(val.Content)}
 			for elIdx, entry := range val.Content {
 				ref, perr := parseApmSeqEntry(entry, elIdx)
 				if perr != nil {

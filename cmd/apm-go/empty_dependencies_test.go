@@ -137,6 +137,58 @@ func TestEmptyDependencyKeys_UninstallLeavesThemAsTheyAre(t *testing.T) {
 	}
 }
 
+func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
+	stdio := func(name string) string {
+		return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + name + "\n"
+	}
+	inline := func(name string) string {
+		return "{name: " + name + ", registry: false, transport: stdio, command: " + name + "}"
+	}
+	for name, tc := range map[string]struct{ arg, before, after string }{
+		"a comment between the fields of the last server": {"a",
+			"dependencies:\n  mcp:\n" + stdio("b") + stdio("a") + "    # args for a\n      args: [only-a]\n",
+			"dependencies:\n  mcp:\n" + stdio("b")},
+		"a deep comment after a blank line": {"a",
+			"dependencies:\n  mcp:\n" + stdio("a") + "\n      # list note\n\n" + stdio("c"),
+			"dependencies:\n  mcp:\n\n      # list note\n\n" + stdio("c")},
+		"a comma on the next line": {"a",
+			"dependencies:\n  mcp: [\n    " + inline("b") + ", # keep b\n    " + inline("a") + " # about a\n    , " + inline("c") + "]\n",
+			"dependencies:\n  mcp: [\n    " + inline("b") + ", # keep b\n    " + inline("c") + "]\n"},
+		"the last package of a section in braces": {"./lib",
+			"dependencies: {\n  apm: [ ./lib ], # keep this\n  mcp: null\n  } # hi\n",
+			"dependencies: {\n  apm: [], # keep this\n  mcp: null\n  } # hi\n"},
+		"the last development package beside a server in braces": {"./lib",
+			"devDependencies: {mcp: [" + inline("b") + "], apm: [./lib]} # hi\n",
+			"devDependencies: {mcp: [" + inline("b") + "]} # hi\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := emptyDepsProject(t, tc.before)
+			p.install()
+			if res := p.run("uninstall", tc.arg); res.code != 0 {
+				t.Fatalf("exit = %d\n%s", res.code, res.text())
+			}
+			if got, want := p.file("apm.yml"), emptyDepsHead+tc.after; got != want {
+				t.Errorf("apm.yml =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestUninstall_AListItCannotEditChangesNoFile(t *testing.T) {
+	t.Parallel()
+	p := emptyDepsProject(t, "dependencies:\n  apm: !!seq # tagged\n    - ./lib\n    - ./other\n")
+	p.write(map[string]string{"other/apm.yml": "name: other\nversion: 1.0.0\n"})
+	p.install()
+	manifest, lock, agent := p.file("apm.yml"), p.file("apm.lock.yaml"), p.file(".claude/agents/ag.md")
+	if res := p.run("uninstall", "./lib"); res.code != 1 || !strings.Contains(res.text(), " x ") {
+		t.Errorf("exit = %d, want 1\n%s", res.code, res.text())
+	}
+	if p.file("apm.yml") != manifest || p.file("apm.lock.yaml") != lock || p.file(".claude/agents/ag.md") != agent {
+		t.Errorf("a file changed: apm.yml =\n%s", p.file("apm.yml"))
+	}
+}
+
 func TestDependencyBlocks_AWrongTypeNamesItsField(t *testing.T) {
 	t.Parallel()
 	for section, want := range map[string]string{

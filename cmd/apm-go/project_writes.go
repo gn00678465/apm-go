@@ -121,7 +121,7 @@ func (e manifestEdit) apply(src []byte) []byte {
 	case e.op == yamlcore.SeqSet:
 		seq.Content[e.idx] = e.entry
 	}
-	out, _, _ := yamlcore.PatchMappingPath(src, doc, path)
+	out, _, _ := yamlcore.RebuildSequence(src, doc, path)
 	return out
 }
 

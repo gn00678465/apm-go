@@ -15,24 +15,6 @@ type pathFrame struct {
 	keyIdx  int
 }
 
-// PatchMappingPath re-serializes only the value at the given dotted
-// mapping key path within doc (e.g. []string{"dependencies", "mcp"}),
-// splicing the change into the original src bytes so every other byte of
-// src is preserved verbatim -- including hand-authored multi-line
-// flow-style formatting elsewhere in the document that a full SafeDump
-// re-encode cannot reproduce (SafeDump's Node model does not retain the
-// original line-wrapping of untouched flow collections).
-//
-// doc must be the *yaml.Node tree produced by SafeLoad(src), possibly
-// already mutated in place along path (e.g. via a find-or-create helper
-// that appends to a sequence's Content). Newly created nodes are detected
-// by Line == 0 (SafeLoad-parsed nodes always have Line >= 1).
-//
-// Only supports a document whose root, and every mapping named by path
-// except the final segment, is a block-style YAML mapping -- the normal
-// shape for apm.yml. Returns ok=false when this doesn't hold (or the walk
-// hits anything unexpected); callers must fall back to a full SafeDump in
-// that case.
 func PatchMappingPath(src []byte, doc *yaml.Node, path []string) (out []byte, ok bool, err error) {
 	return patchMappingPath(src, doc, path, SafeDump)
 }
@@ -48,6 +30,13 @@ func PatchMappingPathCompact(src []byte, doc *yaml.Node, path []string) (out []b
 type dumpFunc func(*yaml.Node) ([]byte, error)
 
 func patchMappingPath(src []byte, doc *yaml.Node, path []string, dump dumpFunc) (out []byte, ok bool, err error) {
+	if out, ok, err = patchPath(src, doc, path, dump); err != nil || !ok || !holds(out, doc) {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+func patchPath(src []byte, doc *yaml.Node, path []string, dump dumpFunc) (out []byte, ok bool, err error) {
 	if len(path) == 0 {
 		return nil, false, nil
 	}
@@ -187,10 +176,11 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 
 func onOneLine(src []byte, keyNode *yaml.Node) bool {
 	for line := keyNode.Line + 1; ; line++ {
-		b, ok := lineBytes(src, line)
-		if !ok {
+		start := lineStartOffset(src, line)
+		if start >= len(src) {
 			return true
 		}
+		b := src[start:nextLine(src, start)]
 		text := bytes.TrimSpace(b)
 		if len(text) == 0 || text[0] == '#' {
 			continue

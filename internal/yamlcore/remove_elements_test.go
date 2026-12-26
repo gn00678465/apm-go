@@ -3,11 +3,10 @@ package yamlcore
 import (
 	"fmt"
 	"math/rand"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v4"
 )
 
 func TestSpliceSequenceElement_RemovedElementTakesItsOwnComments(t *testing.T) {
@@ -73,75 +72,224 @@ func TestRemoveMappingKey_TakesTheCommentsAboveTheKey(t *testing.T) {
 	}
 }
 
+var noteText = regexp.MustCompile(`# note \d+,`)
+
 type ownedText struct {
-	owner int
-	text  string
+	owner        int
+	text         string
+	leadingComma bool
 }
 
-func randomList(r *rand.Rand, n int) (key string, list []ownedText, end string) {
-	pick := func(options ...string) string { return options[r.Intn(len(options))] }
-	flow := r.Intn(2) == 0
-	in := pick("", "  ", "    ")
-	if flow {
-		in = pick("  ", "      ")
+const listNote = -1
+
+type listWriter struct {
+	r     *rand.Rand
+	in    string
+	parts []ownedText
+	notes int
+	below string
+}
+
+func (w *listWriter) pick(options ...string) string { return options[w.r.Intn(len(options))] }
+
+func (w *listWriter) maybe(n int) bool { return w.r.Intn(n) == 0 }
+
+func (w *listWriter) add(owner int, format string, args ...any) {
+	w.parts = append(w.parts, ownedText{owner: owner, text: fmt.Sprintf(format, args...)})
+}
+
+func (w *listWriter) comment(owner int) string {
+	w.notes++
+	return fmt.Sprintf("# note %d, of [%d]: {x", w.notes, owner)
+}
+
+func (w *listWriter) value(i int) string {
+	quote := w.pick("", "'", "\"")
+	return fmt.Sprintf("%sp%d%s", quote, i, quote)
+}
+
+func (w *listWriter) tail(i int) string {
+	return w.pick("", "", "  ", " ", "\t") + w.pick("", " "+w.comment(i))
+}
+
+func (w *listWriter) quotedLines(deep string) string {
+	return w.pick(
+		fmt.Sprintf("\"one\n%s# two\n\n%s  - three, ] \\\" }\"", deep, deep),
+		fmt.Sprintf("'one: ''\n%s# two\n%s- three'", deep, deep),
+		fmt.Sprintf("one\n%s  two#x\n%s three", deep, deep),
+	)
+}
+
+func (w *listWriter) flowMap(i int, deep, low string) string {
+	return w.pick(
+		fmt.Sprintf("{git: p%d, ref: 'a, ]'}", i),
+		fmt.Sprintf("{git: p%d,\n%sref: \"x # }\"}", i, low),
+		fmt.Sprintf("{git: p%d, %s\n%s%s\n\n%s  skills: [x, y] %s\n%s}", i, w.comment(i), low, w.comment(i), deep, w.comment(i), low),
+		fmt.Sprintf("{git: p%d\n%s, note: 'a\n%s  # b'\n%s}", i, low, deep, deep),
+		fmt.Sprintf("{\"git\":p%d, a b: , c}", i),
+	)
+}
+
+func (w *listWriter) blockElement(i int) {
+	w.below = w.in + "    "
+	dash := w.in + "-" + w.pick(" ", "   ")
+	deep := strings.Repeat(" ", len(dash))
+	low := w.pick(w.in, w.in+" ", deep)
+	inside := func() string {
+		return w.pick("", "", "\n", low+w.comment(i)+"\n", low+w.comment(i)+"\n\n", "\n"+low+w.comment(i)+"\n", w.in+"\t"+w.comment(i)+"\n")
 	}
-	notes := 0
-	note := func(owner int, always bool) {
-		for always || r.Intn(3) == 0 {
-			always = false
-			notes++
-			list = append(list, ownedText{owner, fmt.Sprintf("%s# note %d, of [%d]\n", in, notes, owner)})
-		}
+	start := dash
+	if w.maybe(4) {
+		start = w.in + "-" + w.tail(i) + "\n" + inside() + deep
 	}
-	key = "apm:" + pick("", " # the key", "   # the key: x") + "\n"
-	if flow {
-		key = "apm: ["
-		list = append(list, ownedText{-1, pick("", " # the bracket") + "\n"})
-	}
-	for i := range n {
-		if r.Intn(3) == 0 {
-			note(-1, true)
-			list = append(list, ownedText{-1, "\n"})
-		}
-		note(i, false)
-		tail := pick("", "", " # end", "   # end, of ["+fmt.Sprint(i)+"]")
-		name := pick("", "'", "\"")
-		if flow {
-			comma := ","
-			if i == n-1 && r.Intn(2) == 0 {
-				comma = ""
-			}
-			value := pick(name+"p"+fmt.Sprint(i)+name, fmt.Sprintf("{git: p%d, ref: 'a, ]'}", i), fmt.Sprintf("{git: p%d,\n%s  skills: [x, y]}", i, in))
-			list = append(list, ownedText{i, in + value + comma + tail + "\n"})
-		} else {
-			dash := in + "-" + pick(" ", "   ")
-			deep := strings.Repeat(" ", len(dash))
-			switch r.Intn(3) {
+	field := func(text string) string { return deep + text + "\n" }
+	switch w.r.Intn(4) {
+	case 0:
+		w.add(i, "%s%s%s\n", start, w.value(i), w.tail(i))
+	case 1:
+		w.add(i, "%s%s%s\n", start, w.flowMap(i, deep, w.in+" "), w.tail(i))
+	default:
+		text := fmt.Sprintf("%sgit: p%d%s\n", start, i, w.tail(i))
+		for range w.r.Intn(4) {
+			text += inside()
+			w.notes++
+			key := fmt.Sprintf("k%d: ", w.notes)
+			w.below = w.in + "    "
+			switch w.r.Intn(6) {
 			case 0:
-				list = append(list, ownedText{i, fmt.Sprintf("%s%sp%d%s%s\n", dash, name, i, name, tail)})
+				text += field(key + "v1" + w.tail(i))
 			case 1:
-				list = append(list, ownedText{i, fmt.Sprintf("%sgit: p%d%s\n%s# inside\n\n%sref: v1\n", dash, i, tail, deep, deep)})
+				w.below = w.in
+				text += field(fmt.Sprintf("%s%s%s\n%s  # text\n\n%s  - text", key, w.pick("|", ">", "|-", ">-", "|2"), w.pick("", " "+w.comment(i)), deep, deep))
+			case 2:
+				text += field(key + w.quotedLines(deep))
+			case 3:
+				text += field(key + w.flowMap(i, deep, w.in+" "))
+			case 4:
+				list := deep + w.pick("", "  ")
+				text += field(fmt.Sprintf("%s\n%s- a\n%s%s- b", key, list, inside(), list))
 			default:
-				list = append(list, ownedText{i, fmt.Sprintf("%sgit: p%d\n%snote: |%s\n%s  # text\n%s# inside\n", dash, i, deep, "", deep, deep)})
+				text += field(key)
 			}
 		}
-		if r.Intn(4) == 0 {
-			list = append(list, ownedText{-1, "\n"})
+		w.add(i, "%s", text)
+	}
+	for w.maybe(4) {
+		w.add(i, "%s%s\n", w.pick(w.in+" ", deep, w.in+"\t"), w.comment(i))
+	}
+}
+
+func (w *listWriter) blockList(n int) {
+	loose := true
+	w.below = w.in + "    "
+	for i := range n {
+		if w.maybe(3) {
+			w.add(listNote, "%s%s\n", w.pick(w.in, "\n"+w.in, "\n"+w.below, "\n"+w.below+"\t"), w.comment(listNote))
+			w.add(listNote, "%s\n", w.pick("", " "))
+			loose = true
+		}
+		for w.maybe(3) {
+			at := w.in
+			if loose {
+				at = w.pick(w.in, w.below+" ")
+			}
+			w.add(i, "%s%s\n", at, w.comment(i))
+			loose = true
+		}
+		w.blockElement(i)
+		loose = false
+		if w.maybe(4) {
+			w.add(listNote, "\n")
+			loose = true
 		}
 	}
-	if flow {
-		end = pick("", "  ") + "]" + pick("", " # closed") + "\n"
-	} else if r.Intn(3) == 0 {
-		note(-1, true)
+	if w.maybe(3) {
+		w.add(listNote, "%s%s\n", w.pick(w.in, "\n"+w.below+"  "), w.comment(listNote))
 	}
-	return key, list, end
+}
+
+func (w *listWriter) flowValue(i int) string {
+	if w.maybe(3) {
+		return w.value(i)
+	}
+	if w.maybe(4) {
+		return w.quotedLines(w.in)
+	}
+	return w.flowMap(i, w.in+"  ", w.in)
+}
+
+func (w *listWriter) flowList(n int) {
+	leading := w.maybe(4)
+	w.add(listNote, "%s\n", w.pick("", " "+w.comment(listNote)))
+	for i := range n {
+		if w.maybe(3) {
+			w.add(listNote, "%s%s\n\n", w.in, w.comment(listNote))
+		}
+		for w.maybe(3) {
+			w.add(i, "%s%s\n", w.pick(w.in, "", w.in+"  "), w.comment(i))
+		}
+		w.add(i, "%s", w.in)
+		if leading && i > 0 {
+			w.parts = append(w.parts, ownedText{i, ", ", true})
+		}
+		w.add(i, "%s", w.flowValue(i))
+		switch last := i == n-1; {
+		case leading || last && w.maybe(2):
+			w.add(i, "%s\n", w.tail(i))
+		case w.maybe(3):
+			w.add(i, "%s\n", w.tail(i))
+			for w.maybe(3) {
+				w.add(listNote, "%s%s\n", w.in, w.comment(listNote))
+			}
+			if w.maybe(2) {
+				w.add(i, "%s,%s\n", w.in, w.pick("", "  "))
+			} else {
+				w.add(listNote, "%s", w.in)
+				w.add(i, ", ")
+				w.add(listNote, "%s\n", w.comment(listNote))
+			}
+		default:
+			w.add(i, "%s,%s\n", w.pick("", " "), w.tail(i))
+		}
+		if w.maybe(4) {
+			w.add(listNote, "\n")
+		}
+	}
+}
+
+func (w *listWriter) text(drop []int) string {
+	var b strings.Builder
+	first := 0
+	for slices.Contains(drop, first) {
+		first++
+	}
+	for _, part := range w.parts {
+		if !slices.Contains(drop, part.owner) && !(part.leadingComma && part.owner == first) {
+			b.WriteString(part.text)
+		}
+	}
+	return b.String()
 }
 
 func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing.T) {
 	r := rand.New(rand.NewSource(85))
-	for run := range 6000 {
+	refused, rebuilt := 0, 0
+	for run := range 20000 {
+		w := &listWriter{r: r}
 		n := 2 + r.Intn(3)
-		key, list, end := randomList(r, n)
+		key := "name: x\napm:"
+		end := ""
+		if w.maybe(2) {
+			w.in = w.pick("  ", "      ")
+			key += " ["
+			w.flowList(n)
+			end = w.pick("", "  ") + "]" + w.pick("", " # closed") + "\n"
+		} else {
+			w.in = w.pick("", "  ", "    ")
+			key += w.pick("", " # the key", "   # the key: x") + "\n"
+			w.blockList(n)
+		}
+		end += "# about mcp\nmcp: 1\n"
 		var drop []int
 		for i := range n {
 			if r.Intn(3) == 0 && len(drop) < n-1 {
@@ -151,33 +299,113 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 		if len(drop) == 0 {
 			drop = []int{r.Intn(n)}
 		}
-		src, want := "name: x\n"+key, "name: x\n"+key
-		for _, part := range list {
-			src += part.text
-			if !slices.Contains(drop, part.owner) {
-				want += part.text
-			}
-		}
-		tail := end + "# about mcp\nmcp: 1\n"
-		src, want = src+tail, want+tail
+		src, want := key+w.text(nil)+end, key+w.text(drop)+end
 		if r.Intn(3) == 0 {
 			src, want = strings.ReplaceAll(src, "\n", "\r\n"), strings.ReplaceAll(want, "\n", "\r\n")
 		}
 		doc, err := SafeLoad([]byte(src))
 		if err != nil {
-			t.Fatalf("run %d: %v\n%s", run, err, src)
+			if refused++; refused > 2000 {
+				t.Fatalf("run %d: %v\n%s", run, err, src)
+			}
+			continue
 		}
 		r.Shuffle(len(drop), func(i, j int) { drop[i], drop[j] = drop[j], drop[i] })
 		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm"}, drop)
+		expected := cloneNode(doc)
+		seq := expected.Content[0].Content[3]
+		for _, i := range slices.Backward(slices.Sorted(slices.Values(drop))) {
+			seq.Content = slices.Delete(seq.Content, i, i+1)
+		}
+		if ok && !holds([]byte(want), expected) {
+			rebuilt++
+			for _, part := range w.parts {
+				for _, note := range noteText.FindAllString(part.text, -1) {
+					if strings.Contains(string(out), note) == slices.Contains(drop, part.owner) {
+						t.Fatalf("run %d, drop %v: %q\n%s\ngot\n%s", run, drop, note, src, out)
+					}
+				}
+			}
+			if !holds(out, expected) {
+				t.Fatalf("run %d, drop %v: another list\n%s\ngot\n%s", run, drop, src, out)
+			}
+			continue
+		}
 		if err != nil || !ok || string(out) != want {
 			t.Fatalf("run %d, drop %v: ok %v, %v\n%s\ngot\n%s\nwant\n%s", run, drop, ok, err, src, out, want)
 		}
-		left, err := SafeLoad(out)
+		if !holds(out, expected) {
+			t.Fatalf("run %d, drop %v: another list\n%s\ngot\n%s", run, drop, src, out)
+		}
+	}
+	if rebuilt > 100 {
+		t.Errorf("%d lists were written again", rebuilt)
+	}
+}
+
+func TestRemoveSequenceElements_ElementsOnOneLineKeepTheOthers(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	pick := func(options ...string) string { return options[r.Intn(len(options))] }
+	bare := strings.NewReplacer(" ", "", "\n", "", ",", "")
+	for run := range 5000 {
+		n := 1 + r.Intn(4)
+		texts := make([]string, n)
+		var list strings.Builder
+		for i := range n {
+			texts[i] = fmt.Sprintf(pick("p%d", "'p%d, ]'", "{git: p%d, ref: x}", "[p%d, x]"), i)
+			list.WriteString(pick("", " ", "\n  ") + texts[i])
+			if i < n-1 || r.Intn(3) == 0 {
+				list.WriteString(pick("", " ", "\n  ") + "," + pick(" ", " ", "\n", "\n\n  "))
+			}
+		}
+		src := "apm: {list: [" + list.String() + pick("", " ", "\n  ") + "], z: 1} # end\n"
+		drop := []int{r.Intn(n)}
+		if other := r.Intn(n); other != drop[0] {
+			drop = append(drop, other)
+		}
+		doc, err := SafeLoad([]byte(src))
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("run %d: %v\n%s", run, err, src)
 		}
-		if seq := left.Content[0].Content[3]; seq.Kind != yaml.SequenceNode || len(seq.Content) != n-len(drop) {
-			t.Fatalf("run %d: %d elements left of %d after %v\n%s", run, len(seq.Content), n, drop, out)
+		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm", "list"}, drop)
+		want := src
+		for _, i := range drop {
+			want = strings.Replace(want, texts[i], "", 1)
 		}
+		if err != nil || !ok || bare.Replace(string(out)) != bare.Replace(want) {
+			t.Fatalf("run %d, drop %v: ok %v, %v\n%s\ngot\n%s", run, drop, ok, err, src, out)
+		}
+		if left, err := SafeLoad(out); err != nil || len(left.Content[0].Content[1].Content[1].Content) != n-len(drop) {
+			t.Fatalf("run %d, drop %v: %v\n%s\ngot\n%s", run, drop, err, src, out)
+		}
+	}
+}
+
+func TestRemoveSequenceElements_TextBeforeTheElementDoesNotGrow(t *testing.T) {
+	for name, src := range map[string]string{
+		"a blank line after the element": "a:\n  - |+\n    x\n  - b\n\nz: 1 # z\n",
+		"a comment after the element":    "a:\n  - |\n    x\n  - b\n\n    # note\n\n  - c\nz: 1 # z\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := SafeLoad([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := cloneNode(doc)
+			list := want.Content[0].Content[1]
+			list.Content = append(list.Content[:1:1], list.Content[2:]...)
+			out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"a"}, []int{1})
+			if err != nil || !ok {
+				t.Fatalf("ok %v, %v", ok, err)
+			}
+			if got, err := SafeLoad(out); err != nil || !SameValue(got, want) {
+				t.Errorf("%v; the list is another one:\n%s", err, out)
+			}
+			for _, comment := range []string{"# note", "# z"} {
+				if strings.Count(string(out), comment) != strings.Count(src, comment) {
+					t.Errorf("%q is not there once:\n%s", comment, out)
+				}
+			}
+		})
 	}
 }

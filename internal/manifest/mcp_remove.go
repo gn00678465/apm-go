@@ -2,7 +2,6 @@ package manifest
 
 import (
 	"fmt"
-	"sort"
 
 	"go.yaml.in/yaml/v4"
 
@@ -26,41 +25,28 @@ func RemoveMCPServersFromManifest(src []byte, doc *yaml.Node, serverNames map[st
 	prodPlan := planMCPSeqRemoval(root, []string{"dependencies", "mcp"}, serverNames, removed)
 	devPlan := planMCPSeqRemoval(root, []string{"devDependencies", "mcp"}, serverNames, removed)
 
-	type pendingOp struct {
-		line int
-		run  func(cur []byte) ([]byte, error)
-	}
-	var ops []pendingOp
+	var ops []func(cur []byte) ([]byte, error)
 
 	if prodPlan != nil {
 		plan := prodPlan
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return removeSeqIndices(cur, doc, []string{"dependencies", "mcp"}, plan.indices)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return removeSeqIndices(cur, doc, []string{"dependencies", "mcp"}, plan.indices)
 		})
 	}
 	if devPlan != nil {
 		plan := devPlan
 		deleteWholeWrapper := len(plan.indices) == plan.total && devMappingHasOnlyKey(root, "mcp")
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return applyDevMCPRemoval(cur, doc, plan, deleteWholeWrapper)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return applyDevMCPRemoval(cur, doc, plan, deleteWholeWrapper)
 		})
 	}
 
-	// Same ordering rule as RemovePackagesFromManifest: process the
-	// physically LATER section of the document first, since each splice op
-	// is computed against doc's ORIGINAL Line numbers.
-	sort.Slice(ops, func(i, j int) bool { return ops[i].line > ops[j].line })
-
 	cur := src
 	for _, op := range ops {
-		cur, err = op.run(cur)
-		if err != nil {
+		if doc, err = yamlcore.SafeLoad(cur); err != nil {
+			return nil, nil, err
+		}
+		if cur, err = op(cur); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -84,7 +70,7 @@ func planMCPSeqRemoval(root *yaml.Node, path []string, serverNames map[string]bo
 			if val.Kind != yaml.SequenceNode {
 				return nil
 			}
-			plan := &seqRemovalPlan{keyLine: cur.Content[idx].Line, total: len(val.Content)}
+			plan := &seqRemovalPlan{total: len(val.Content)}
 			for elIdx, entry := range val.Content {
 				m, perr := ParseMCPEntry(entry)
 				if perr != nil {
