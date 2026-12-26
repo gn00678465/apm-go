@@ -292,7 +292,8 @@ func readTarGzEntries(f fs.File, _ int64, each func(name string, r io.Reader) er
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			_, err := io.Copy(io.Discard, gz)
+			return err
 		}
 		if err != nil {
 			return err
