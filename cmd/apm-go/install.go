@@ -213,6 +213,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			refused.printEnd()
 			runErr = withSilentExitCode(1, runErr)
 		}
+		var skillList *skillListError
+		if errors.As(runErr, &skillList) {
+			removeNewLocalCopies(newModuleDirs)
+		}
 		var mcpFailed *mcpFailedError
 		if errors.As(runErr, &mcpFailed) {
 			removeNewLocalCopies(newModuleDirs)
@@ -393,6 +397,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	indexDeclaredSection(m.ParsedDeps, false)
 	indexDeclaredSection(m.ParsedDevDeps, true)
 	persistPackages := make([]newPackage, 0, len(packages))
+	plugins := requestedPlugins{}
 	// appendedThisCall tracks a dep key ALREADY appended to m.ParsedDeps
 	// during THIS loop -- kept separate from `existing` (which must keep
 	// meaning "declared before this call" for the R9/R10c "already in
@@ -523,6 +528,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			requestedKeys[key] = true
 			if provenance != nil {
 				marketplaceProvenance[key] = provenance
+				plugins.add(key, foldedRefByKey[key], ref)
 			}
 			// mi-fix (MI2): compare against the same key computed above
 			// (deploy.DepRefKey), not the bare ref.RepoURL. existing itself is
@@ -1037,6 +1043,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// below, so apm.yml, apm.lock.yaml, and the actual deploy filter can
 	// never disagree about which skills a dependency gets (BUG-2).
 	effectiveSubsets := effectiveSkillSubsets(m, requestedKeys, skillSubset)
+	offered, err := skillsOffered(result.Deps, marketplaceProvenance, "apm_modules")
+	if err != nil {
+		return err
+	}
+	applyOfferedSkills(effectiveSubsets, offered, m, result.Deps, skillRequest{requestedKeys, existing, skillSubset, existingLock, marketplaceProvenance})
 
 	// H3 (design.md §1.2f, prd.md B2-6): a brand-new --skill name THIS call
 	// introduces must be validated against the requested dependency's actual
@@ -1044,7 +1055,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// deploy.Run's target-directory writes all still lie ahead of this point.
 	// A typo'd name fails the whole install closed with zero partial state,
 	// rather than silently persisting a subset that deploys 0 files.
-	if err := validateNewSkillNames(result, requestedKeys, skillSubset); err != nil {
+	if err := validateNewSkillNames(result, requestedKeys, skillSubset, offered); err != nil {
 		return err
 	}
 
@@ -1436,7 +1447,7 @@ func persistedSkillSubsets(m *manifest.Manifest) (subsets map[string][]string, d
 // it refreshed the same way. Moving resolution into a temp dir just for
 // this check would be a cross-cutting architectural change for no
 // account-state benefit.
-func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[string]bool, cliSubset []string) error {
+func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[string]bool, cliSubset []string, offered map[string]offeredSkills) error {
 	if len(cliSubset) == 0 || containsSkillWildcard(cliSubset) {
 		return nil
 	}
@@ -1455,8 +1466,16 @@ func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[
 	}
 
 	availableAnywhere := make(map[string]bool)
+	var offers strings.Builder
 	for _, dep := range result.Deps {
 		if !requestedKeys[dep.Key] {
+			continue
+		}
+		if plugin, ok := offered[dep.Key]; ok {
+			for _, name := range plugin.names {
+				availableAnywhere[name] = true
+			}
+			fmt.Fprintf(&offers, "; %s offers %s", plugin.plugin, strings.Join(plugin.names, ", "))
 			continue
 		}
 		prims, err := deploy.CollectDependencyPrimitives(dep.Key, filepath.Join("apm_modules", filepath.FromSlash(dep.ModuleDir())))
@@ -1478,7 +1497,11 @@ func validateNewSkillNames(result *resolver.ResolutionResult, requestedKeys map[
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return fmt.Errorf("--skill %s: unknown skill(s) %s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "))
+		err := fmt.Errorf("--skill %s: unknown skill(s) %s%s", strings.Join(cliSubset, ", "), strings.Join(unknown, ", "), &offers)
+		if offers.Len() > 0 {
+			return &skillListError{err}
+		}
+		return err
 	}
 	return nil
 }
@@ -1688,31 +1711,6 @@ func unionSortedSkills(existing, add []string) []string {
 	return merged
 }
 
-// resolvedDepCanonicalKey mirrors deploy.CanonicalDepKey for a resolved
-// dependency (resolver.ResolvedDep), which carries only RepoURL/VirtualPath
-// -- no separately-tracked Owner/Repo/Host. Feeding just those two fields
-// into a DependencyReference hits CanonicalRepoIdentity's "bare literal"
-// branch, which case-folds a default-host git RepoURL exactly the same way
-// a fully-populated manifest reference does -- the only shape a --skill
-// subset is ever recorded against (the source matrix rejects skills: for
-// registry/marketplace/local dict forms at parse time).
-func resolvedDepCanonicalKey(dep resolver.ResolvedDep) string {
-	// Re-parse the RepoURL so a host-qualified spelling
-	// ("git.internal/Acme/Repo") recovers its Host/Owner/Repo structure and
-	// CanonicalRepoIdentity applies its host-aware case rules -- feeding the
-	// raw string into the bare-literal branch would blanket-lowercase it,
-	// which diverges from the manifest-refs side for a case-sensitive
-	// self-hosted repo (final codex gate finding: the lockfile lookup would
-	// miss the subset effectiveSkillSubsets recorded, splitting apm.yml,
-	// apm.lock.yaml, and the deploy filter three ways).
-	if ref, err := manifest.ParseDepString(dep.RepoURL); err == nil {
-		ref.VirtualPath = dep.VirtualPath
-		return deploy.CanonicalDepKey(ref)
-	}
-	ref := &manifest.DependencyReference{RepoURL: dep.RepoURL, VirtualPath: dep.VirtualPath}
-	return deploy.CanonicalDepKey(ref)
-}
-
 // hasMarketplaceProvenance reports whether any of the four mkt-031
 // marketplace provenance fields are populated on a locked dependency, used by
 // buildLockfile's mkt-032 carry-forward to decide whether an existing
@@ -1843,7 +1841,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		// requestedKeys, so a bare `apm install`/`apm update` (empty
 		// requestedKeys) silently forgot every already-persisted subset the
 		// very next time the lockfile was rebuilt from scratch.
-		if identity := resolvedDepCanonicalKey(dep); identity != "" {
+		if identity := dep.Identity(); identity != "" {
 			if subset, ok := effectiveSubsets[identity]; ok {
 				ld.SkillSubset = subset
 			}

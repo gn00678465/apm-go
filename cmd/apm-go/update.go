@@ -307,6 +307,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// fed to both buildLockfile and deployAndFinalize so update's lockfile
 	// and deploy filter never disagree.
 	effectiveSubsets := effectiveSkillSubsets(m, nil, nil)
+	offered, err := skillsOffered(result.Deps, marketplaceProvenance, "apm_modules")
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	applyOfferedSkills(effectiveSubsets, offered, m, result.Deps, skillRequest{})
 	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m), "apm_modules")
 	if err != nil {
 		return err

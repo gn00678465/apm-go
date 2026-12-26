@@ -76,6 +76,22 @@ type ResolvedDep struct {
 	Alias         string
 	Insecure      bool
 	AllowInsecure bool
+	OfferedSkills []string
+}
+
+func (d ResolvedDep) Identity() string {
+	ref, err := manifest.ParseDepString(d.RepoURL)
+	if err != nil {
+		ref = &manifest.DependencyReference{RepoURL: d.RepoURL}
+	}
+	if d.Host != "" {
+		ref.Host = d.Host
+	}
+	id := manifest.CanonicalRepoIdentity(ref)
+	if id == "" || d.VirtualPath == "" {
+		return id
+	}
+	return id + "/" + d.VirtualPath
 }
 
 func (d ResolvedDep) ModuleDir() string {
@@ -87,6 +103,7 @@ type ConstraintEntry struct {
 	Chain      []string // chain from root: ["owner/repo@^1.2.0", "owner/bar@^2.0.0"]
 	Constraint string   // the ref/range for this entry
 	Depth      int
+	Skills     []string
 }
 
 // ResolutionResult is the output of the resolver.

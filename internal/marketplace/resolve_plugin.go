@@ -38,6 +38,7 @@ type Resolution struct {
 	// are expected to surface each entry (e.g. print to stderr) but must
 	// never treat a non-empty Warnings as a resolution failure.
 	Warnings []string
+	Skills   []string
 }
 
 var ErrMarketplaceNotFound = errors.New("marketplace is not registered")
@@ -69,6 +70,11 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		)
 	}
 
+	skills, err := pluginSkills(plugin)
+	if err != nil {
+		return nil, fmt.Errorf("marketplace %q: %w", mktName, err)
+	}
+
 	pinnedAs := mktName
 	if opts.Declared.find(mktName) != nil {
 		pinnedAs += "@" + src.URL
@@ -90,7 +96,7 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 			if err != nil {
 				return nil, err
 			}
-			return &Resolution{Canonical: canonical, Provenance: provenance}, nil
+			return &Resolution{Canonical: canonical, Provenance: provenance, Skills: skills}, nil
 		}
 	}
 
@@ -140,7 +146,7 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 	// must never surface here, let alone abort resolution.
 	warnings = append(warnings, detectShadowWarnings(ctx, plugin.Name, mktName)...)
 
-	return &Resolution{Canonical: canonical, DepRef: depRef, Provenance: provenance, Warnings: warnings}, nil
+	return &Resolution{Canonical: canonical, DepRef: depRef, Provenance: provenance, Warnings: warnings, Skills: skills}, nil
 }
 
 // isPropagatableRef reports whether ref is a marketplace-registered ref

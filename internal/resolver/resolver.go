@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -96,6 +97,7 @@ func Resolve(
 			Chain:      entry.chain,
 			Constraint: entry.ref.Reference,
 			Depth:      entry.depth,
+			Skills:     entry.ref.OfferedSkills,
 		}
 		constraints[key] = append(constraints[key], ce)
 
@@ -296,6 +298,7 @@ func Resolve(
 		if len(cs) > 0 {
 			dep.Constraint = cs[0].Constraint
 			dep.ResolvedBy = findTightestParent(cs)
+			dep.OfferedSkills = offeredSkills(cs)
 		}
 
 		switch dep.Kind {
@@ -312,6 +315,21 @@ func Resolve(
 	}
 
 	return result, nil
+}
+
+func offeredSkills(entries []ConstraintEntry) []string {
+	var skills []string
+	for _, e := range entries {
+		if e.Depth > 1 && entries[0].Depth == 1 {
+			continue
+		}
+		if len(e.Skills) == 0 {
+			return nil
+		}
+		skills = append(skills, e.Skills...)
+	}
+	slices.Sort(skills)
+	return slices.Compact(skills)
 }
 
 // invalidateChildren recursively removes stale children when a parent re-pins.

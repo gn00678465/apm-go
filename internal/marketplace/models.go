@@ -276,6 +276,8 @@ type MarketplacePlugin struct {
 	// JSON itself.
 	SourceMarketplace string `json:"-"`
 
+	Skills json.RawMessage `json:"-"`
+
 	// Registry is parsed from the manifest's "registry" key for parity
 	// with the Python original's field, but nothing in apm-go dispatches
 	// on it: the dedicated-registry routing it names was shipped as a
@@ -1445,6 +1447,7 @@ func parsePluginEntry(obj map[string]json.RawMessage) (plugin MarketplacePlugin,
 		Version:     rawStringField(obj["version"]),
 		Tags:        rawStringSliceField(obj["tags"]),
 		Registry:    rawStringField(obj["registry"]),
+		Skills:      obj["skills"],
 	}, true, ""
 }
 

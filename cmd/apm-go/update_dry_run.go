@@ -188,6 +188,11 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 	}
 	mergeMarketplaceProvenance(r.provenance, result.MarketplaceProvenance)
 	subsets := effectiveSkillSubsets(r.m, nil, nil)
+	offered, err := skillsOffered(result.Deps, r.provenance, r.modulesDir)
+	if err != nil {
+		return fmt.Errorf("update --dry-run: %w", err)
+	}
+	applyOfferedSkills(subsets, offered, r.m, result.Deps, skillRequest{})
 	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, localDirectDeps(r.m), r.modulesDir)
 	if err != nil {
 		return err

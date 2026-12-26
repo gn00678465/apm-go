@@ -114,11 +114,14 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	for _, w := range res.Warnings {
 		r.say(func() { ux.Warn(os.Stderr, "%s", w) })
 	}
-	if res.DepRef != nil {
-		return res.DepRef, res.Provenance, nil
+	resolved := res.DepRef
+	if resolved == nil {
+		if resolved, err = depRefFromMarketplaceCanonical(res.Canonical); err != nil {
+			return nil, nil, err
+		}
 	}
-	resolved, err := depRefFromMarketplaceCanonical(res.Canonical)
-	return resolved, res.Provenance, err
+	resolved.OfferedSkills = res.Skills
+	return resolved, res.Provenance, nil
 }
 
 func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[string]*marketplace.Provenance) error {
@@ -138,6 +141,7 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 			}
 			normalizeLocalDep(resolved)
 			if r.frozen {
+				resolved.SkillSubset = lockedMarketplaceRow(r.lock, dep).SkillSubset
 				if err := checkFrozenLocalCatalog(dep, resolved, lockedMarketplaceRow(r.lock, dep)); err != nil {
 					return err
 				}
@@ -204,7 +208,7 @@ func useLockedMarketplaceRefs(m *manifest.Manifest, lock *lockfile.Lockfile) {
 			switch row := lockedMarketplaceRow(lock, dep); {
 			case row == nil:
 			case row.Source == "local":
-				deps[i] = &manifest.DependencyReference{RepoURL: row.LocalPath, Source: "git"}
+				deps[i] = &manifest.DependencyReference{RepoURL: row.LocalPath, Source: "git", SkillSubset: row.SkillSubset}
 			default:
 				deps[i] = lockedMarketplaceRef(row)
 			}
@@ -241,6 +245,8 @@ func lockedMarketplaceRef(row *lockfile.LockedDep) *manifest.DependencyReference
 		Source:            "git",
 		Alias:             row.Alias,
 		SchemeUnknown:     !row.IsInsecure,
+		SkillSubset:       row.SkillSubset,
+		OfferedSkills:     row.SkillSubset,
 	}
 	if row.IsInsecure {
 		ref.Scheme, ref.AllowInsecure = "http", row.AllowInsecure

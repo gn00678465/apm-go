@@ -127,7 +127,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		result.Deps = append(result.Deps, lockedResolvedDep(d))
 	}
 	var filter *deploy.SkillFilter
-	if subsets := effectiveSkillSubsets(m, nil, nil); len(subsets) > 0 {
+	subsets := effectiveSkillSubsets(m, nil, nil)
+	addTransitiveSubsets(subsets, m, lock)
+	if len(subsets) > 0 {
 		filter = &deploy.SkillFilter{Subsets: subsets}
 	}
 	trialDir, err := os.MkdirTemp("", "apm-go-frozen-*")

@@ -116,7 +116,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		result.Deps = append(result.Deps, lockedResolvedDep(d))
 	}
 	var filter *deploy.SkillFilter
-	if subsets, _ := persistedSkillSubsets(m); len(subsets) > 0 {
+	subsets, _ := persistedSkillSubsets(m)
+	addTransitiveSubsets(subsets, m, lock)
+	if len(subsets) > 0 {
 		filter = &deploy.SkillFilter{Subsets: subsets}
 	}
 	trialDir, err := os.MkdirTemp("", "apm-go-uninstall-*")

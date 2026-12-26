@@ -63,6 +63,8 @@ type DependencyReference struct {
 
 	SSHUser string
 
+	OfferedSkills []string
+
 	// Marketplace* fields (mkt-033) are only ever set for Source=="marketplace"
 	// -- an apm.yml dependencies.apm dict entry of the form {name, marketplace,
 	// version} straight out of ParseDepDict, still unresolved. RepoURL for
