@@ -172,7 +172,10 @@ func TestSanitizeValue_ListContext_FlagValueSeparateElements(t *testing.T) {
 
 func TestReadMCPServers_FileAbsent_ReturnsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	got := ReadMCPServers(dir)
+	got, err := ReadMCPServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.IsEmptyObject() {
 		t.Errorf("got = %+v, want empty object for absent .mcp.json", got)
 	}
@@ -184,7 +187,10 @@ func TestReadMCPServers_ValidFile_ReturnsServersPreservingOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadMCPServers(dir)
+	got, err := ReadMCPServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got.O) != 2 || got.O[0].Key != "zebra" || got.O[1].Key != "apple" {
 		t.Fatalf("got order = %+v, want zebra, apple", got.O)
 	}
@@ -195,7 +201,10 @@ func TestReadMCPServers_MalformedJSON_ReturnsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{not valid json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadMCPServers(dir)
+	got, err := ReadMCPServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.IsEmptyObject() {
 		t.Errorf("got = %+v, want empty object for malformed .mcp.json", got)
 	}
@@ -206,7 +215,10 @@ func TestReadMCPServers_NonObjectMCPServersValue_ReturnsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":[1,2,3]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadMCPServers(dir)
+	got, err := ReadMCPServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.IsEmptyObject() {
 		t.Errorf("got = %+v, want empty object when mcpServers is not an object", got)
 	}
@@ -225,7 +237,10 @@ func TestReadMCPServers_Symlink_ReturnsEmpty(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
-	got := ReadMCPServers(dir)
+	got, err := ReadMCPServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.IsEmptyObject() {
 		t.Errorf("got = %+v, want empty object for a symlinked .mcp.json", got)
 	}

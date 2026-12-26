@@ -42,7 +42,10 @@ func Produce(w io.Writer, batch *rootfs.Batch, root *yaml.Node, targets []string
 		}
 
 		if ecosystem == "claude" {
-			servers := bundle.ReadMCPServers(batch.Root().Dir())
+			servers, err := bundle.ReadMCPServers(batch.Root().Dir())
+			if err != nil {
+				return out, err
+			}
 			sanitized, dropped := bundle.SanitizeServers(servers)
 			bundle.PrintSecretWarning(w, dropped)
 			m.MCPServers = &sanitized

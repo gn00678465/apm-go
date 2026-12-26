@@ -224,10 +224,10 @@ func (b *Bundle) judgeDirectory(rw *rootfs.RootWriter, dir string, info os.FileI
 
 func (b *Bundle) planned() (map[string]string, error) {
 	planned := map[string]string{}
-	for name, src := range bundleSources(b.fileMap) {
-		data, err := os.ReadFile(src)
+	for _, name := range b.fileMap.Keys() {
+		data, _, err := b.fileMap.read(name)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", src, err)
+			return nil, err
 		}
 		planned[name] = contentHashes(data)[0]
 	}
