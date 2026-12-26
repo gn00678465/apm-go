@@ -2,17 +2,13 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
@@ -26,73 +22,27 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
-const (
-	interruptedExitCode = 130
-	interruptGrace      = time.Second
-	removeRetries       = 40
-	removeRetryWait     = 50 * time.Millisecond
-)
-
 func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, pkg string, resolverCfg resolver.ResolverConfig) error {
-	interrupts := make(chan os.Signal, 2)
-	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(interrupts)
 	scratch, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
 	if err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
 	restoreTemp := useTempDir(scratch)
-	ctx, cancel := context.WithCancel(context.Background())
-	restoreGit := gitops.UseContext(ctx)
+	defer func() {
+		restoreTemp()
+		if err := gitops.RemoveTemp(scratch); err != nil {
+			ux.Warn(os.Stdout, "could not remove the temporary directory %s: %v; delete it by hand", scratch, err)
+		}
+	}()
 	run := &updateDryRun{
 		m: m, existingLock: existingLock, pkg: pkg, force: deps.force,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
-	done := make(chan error, 1)
-	go func() {
-		if err := os.Mkdir(run.root, 0o755); err != nil {
-			done <- fmt.Errorf("update --dry-run: create scratch directory: %w", err)
-			return
-		}
-		done <- run.preview(deps, resolverCfg)
-	}()
-
-	interrupted := false
-	select {
-	case err = <-done:
-	case <-interrupts:
-		interrupted = true
-		go func() {
-			<-interrupts
-			os.Exit(interruptedExitCode)
-		}()
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(interruptGrace):
-		}
+	if err := os.Mkdir(run.root, 0o755); err != nil {
+		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
-	cancel()
-	if !interrupted {
-		restoreGit()
-		restoreTemp()
-	}
-	rerr := removeScratch(scratch)
-	if interrupted {
-		select {
-		case <-done:
-		case <-time.After(2 * removeRetryWait):
-		}
-		rerr = removeScratch(scratch)
-	}
-	if rerr != nil {
-		ux.Warn(os.Stdout, "could not remove the temporary directory %s: %v; delete it by hand", scratch, rerr)
-	}
-	if interrupted {
-		return withSilentExitCode(interruptedExitCode, errors.New("interrupted"))
-	}
-	if err != nil {
+	if err := run.preview(deps, resolverCfg); err != nil {
 		return projectPathsError(err, scratch)
 	}
 	return nil
@@ -115,16 +65,6 @@ func useTempDir(dir string) (restore func()) {
 		for _, f := range undo {
 			f()
 		}
-	}
-}
-
-func removeScratch(dir string) error {
-	for try := 1; ; try++ {
-		err := os.RemoveAll(dir)
-		if err == nil || try == removeRetries {
-			return err
-		}
-		time.Sleep(removeRetryWait)
 	}
 }
 
@@ -204,6 +144,9 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		return nil
 	}
 	outcome, err := r.trial(result, newLock, prevLock, subsets, chosen.targets)
+	if ierr := gitops.Interrupted(); ierr != nil {
+		return ierr
+	}
 	if err != nil {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
 		return err
@@ -252,7 +195,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if len(subsets) > 0 {
 			filter = &deploy.SkillFilter{Subsets: subsets}
 		}
-		opts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithModulesDir(r.modulesDir)}
+		opts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithModulesDir(r.modulesDir), deploy.WithStop(gitops.Interrupted)}
 		if r.force {
 			opts = append(opts, deploy.WithForce())
 		}

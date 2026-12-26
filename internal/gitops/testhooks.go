@@ -23,3 +23,9 @@ func EmptyGitConfigProbe(context.Context, ConfigProbe) ([]byte, int, error) {
 func FailingGitConfigProbe(context.Context, ConfigProbe) ([]byte, int, error) {
 	return nil, 1, nil
 }
+
+func SetBeginWriteHookForTest(hook func()) (restore func()) {
+	prev := afterBeginWrite
+	afterBeginWrite = hook
+	return func() { afterBeginWrite = prev }
+}

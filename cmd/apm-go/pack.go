@@ -10,6 +10,7 @@ import (
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
@@ -412,6 +413,10 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 	}
 	stopWarnings, err := stopForOccupied(cmd, occupied, opts)
 	if err != nil {
+		return err
+	}
+
+	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
 
@@ -942,6 +947,9 @@ func prepareMarketplace(opts packOptions) (*marketplacePlan, error) {
 		SkipRemoteMetadata: !anyUsesRemoteMetadata(plan.activeOutputs) &&
 			!(opts.checkClean && anyUsesRemoteMetadata(configuredOutputs)),
 	})
+	if ierr := gitops.Interrupted(); ierr != nil {
+		return nil, ierr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1345,6 +1353,9 @@ func runReleaseGates(cmd *cobra.Command, plan *marketplacePlan, opts packOptions
 				ProjectRoot:        ".",
 				SkipRemoteMetadata: !anyUsesRemoteMetadata(configuredMarketplaceOutputs(cfg)),
 			})
+			if ierr := gitops.Interrupted(); ierr != nil {
+				return gates, ierr
+			}
 			if rerr != nil {
 				return gates, rerr
 			}

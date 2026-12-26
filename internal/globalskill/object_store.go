@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -19,7 +20,7 @@ type ObjectStore struct {
 }
 
 func NewObjectStore(p Paths) ObjectStore {
-	return ObjectStore{paths: p, rename: os.Rename, removeAll: os.RemoveAll}
+	return ObjectStore{paths: p, rename: os.Rename, removeAll: gitops.RemoveTemp}
 }
 
 type Stored struct {

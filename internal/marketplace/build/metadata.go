@@ -117,9 +117,9 @@ func (gitMetadataFetcher) FetchMetadata(source, ref, subdir string) (string, str
 	if err != nil {
 		return "", "", fmt.Errorf("create temp clone directory: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer gitops.RemoveTemp(tmpDir)
 
-	ctx, cancel := context.WithTimeout(context.Background(), metadataFetchTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), metadataFetchTimeout)
 	defer cancel()
 
 	if err := cloneAtRef(ctx, cloneURL, ref, tmpDir); err != nil {

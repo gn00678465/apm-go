@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 type LockTimeoutError struct {
@@ -43,6 +45,10 @@ func AcquireLock(path string, timeout time.Duration) (*FileLock, error) {
 		}
 		if held {
 			return &FileLock{f: f}, nil
+		}
+		if err := gitops.Interrupted(); err != nil {
+			f.Close()
+			return nil, err
 		}
 		left := time.Until(deadline)
 		if left <= 0 {

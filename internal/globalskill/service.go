@@ -46,7 +46,7 @@ func NewService(home string) (Service, error) {
 		Policy:       TargetListPolicy{},
 		LockTimeout:  30 * time.Second,
 		rename:       os.Rename,
-		removeAll:    os.RemoveAll,
+		removeAll:    gitops.RemoveTemp,
 	}, nil
 }
 
@@ -74,6 +74,9 @@ func (s Service) locked(fn func(*session) error) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Release()) }()
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	cfg, err := NewConfigStore(s.Paths).Load()
 	if err != nil {
 		return err
@@ -397,7 +400,7 @@ func (p openedPackage) close() error {
 	}
 	removeAll := p.removeAll
 	if removeAll == nil {
-		removeAll = os.RemoveAll
+		removeAll = gitops.RemoveTemp
 	}
 	if err := removeAll(p.scratch); err != nil {
 		return &StagingCleanupError{Dir: p.scratch, Err: err}
@@ -742,11 +745,14 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 		return got, res, err
 	}
 	defer func() {
-		if rmErr := os.RemoveAll(scratch); rmErr != nil {
+		if rmErr := gitops.RemoveTemp(scratch); rmErr != nil {
 			got.warnings = append(got.warnings, &StagingCleanupError{Dir: scratch, Err: rmErr})
 		}
 	}()
 	res, err = f.Fetch(src, scratch)
+	if ierr := gitops.Interrupted(); ierr != nil {
+		return got, res, ierr
+	}
 	if err != nil {
 		return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
 	}
@@ -964,6 +970,9 @@ func (s Service) Upgrade(req UpgradeRequest) (res UpgradeResult, err error) {
 			}
 		}
 		for _, id := range ids {
+			if err := gitops.Interrupted(); err != nil {
+				return err
+			}
 			var u SkillUpgrade
 			var err error
 			if req.Check {
@@ -972,6 +981,9 @@ func (s Service) Upgrade(req UpgradeRequest) (res UpgradeResult, err error) {
 				var warnings []error
 				u, warnings, err = ss.upgrade(id)
 				res.Warnings = append(res.Warnings, warnings...)
+			}
+			if errors.Is(err, gitops.ErrInterrupted) {
+				return err
 			}
 			res.Skills = append(res.Skills, u)
 			if err != nil {
@@ -996,6 +1008,9 @@ func (ss *session) check(id SkillID) (SkillUpgrade, error) {
 		return u, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
 	remote, err := f.Check(src)
+	if ierr := gitops.Interrupted(); ierr != nil {
+		return u, ierr
+	}
 	var unmatched *NoMatchingVersionError
 	if errors.As(err, &unmatched) {
 		u.Err = err
@@ -1032,6 +1047,9 @@ func (ss *session) upgrade(id SkillID) (SkillUpgrade, []error, error) {
 	}
 	got, res, err := ss.fetch(id, src)
 	warnings := got.warnings
+	if err != nil && gitops.Interrupted() != nil {
+		return u, warnings, gitops.ErrInterrupted
+	}
 	var unmatched *NoMatchingVersionError
 	if errors.As(err, &unmatched) {
 		u.Err = err

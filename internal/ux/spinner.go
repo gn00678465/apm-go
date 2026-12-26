@@ -114,6 +114,8 @@ func (s *Spin) Fail(msg string) {
 	Error(s.w, "%s", msg)
 }
 
+func (s *Spin) Stop() { s.finish() }
+
 // finish stops the animation goroutine (if any) and waits for it to clear
 // its line before the caller prints the final Success/Fail line. It is
 // idempotent and safe to call more than once (e.g. a deferred Fail after an

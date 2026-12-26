@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -50,6 +51,9 @@ func marketplacePackageUpdateCmd() *cobra.Command {
 				Lister:  authoring.DefaultRefLister,
 				Objects: authoring.DefaultSubdirObjectReader,
 			})
+			if ierr := gitops.Interrupted(); ierr != nil {
+				return ierr
+			}
 			var unresolved *authoring.UpdateResolutionError
 			if errors.As(err, &unresolved) {
 				// One status line per package; the root handler would print

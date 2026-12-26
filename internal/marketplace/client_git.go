@@ -47,7 +47,7 @@ func fetchGit(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, 
 	if err != nil {
 		return nil, fmt.Errorf("create temp clone directory: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer gitops.RemoveTemp(tmpDir)
 
 	if err := shallowCloneGit(ctx, s.URL, ref, tmpDir); err != nil {
 		var policy rewriteCheckError

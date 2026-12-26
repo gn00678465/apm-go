@@ -90,6 +90,9 @@ func marketplaceInitCmd() *cobra.Command {
 				return err
 			}
 
+			if err := gitops.BeginWrite(); err != nil {
+				return err
+			}
 			if err := writeProjectManifest(out); err != nil {
 				return err
 			}
@@ -308,6 +311,9 @@ func marketplaceCheckCmd() *cobra.Command {
 				Prober:   authoring.DefaultCommitProber,
 				Manifest: authoring.DefaultManifestVersionFetcher,
 			}, offline)
+			if err := gitops.Interrupted(); err != nil {
+				return err
+			}
 			failed := 0
 			// Upstream's Entry Health Check table (__init__.py:1246-1287):
 			// one row per entry -- passing entries included -- with the
@@ -415,6 +421,9 @@ func marketplaceOutdatedCmd() *cobra.Command {
 				Lister:  authoring.DefaultRefLister,
 				Objects: authoring.DefaultSubdirObjectReader,
 			}, offline, includePrerelease, loadCurrentMarketplaceVersions())
+			if err := gitops.Interrupted(); err != nil {
+				return err
+			}
 
 			w := cmd.OutOrStdout()
 			upgradable, failed := 0, 0

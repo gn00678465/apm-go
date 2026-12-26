@@ -243,6 +243,11 @@ type runOptions struct {
 	only       map[string]bool
 	force      bool
 	modulesDir string
+	stop       func() error
+}
+
+func WithStop(stop func() error) RunOption {
+	return func(o *runOptions) { o.stop = stop }
 }
 
 func WithModulesDir(dir string) RunOption {
@@ -619,6 +624,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 
 	if err := checkInstructions(targets, ordered, winnersByTarget, deployDir); err != nil {
 		return nil, err
+	}
+
+	if o.stop != nil {
+		if err := o.stop(); err != nil {
+			return nil, err
+		}
 	}
 
 	// 4. Deploy to each target

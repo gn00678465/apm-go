@@ -10,6 +10,7 @@ import (
 
 	"github.com/apm-go/apm/internal/compile"
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -58,6 +59,9 @@ func runCompile(targetFlag, projectDir string) error {
 
 	manifest.PrintWarnings(diags)
 	warnUnreadableLock(os.Stdout, projectDir, lockErr)
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	result, err := compile.Run(projectDir, m)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)

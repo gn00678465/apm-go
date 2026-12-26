@@ -152,7 +152,7 @@ func (s moduleStep) undo() error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(s.dir); err != nil {
+	if err := gitops.RemoveTemp(s.dir); err != nil {
 		return err
 	}
 	if s.replaced {

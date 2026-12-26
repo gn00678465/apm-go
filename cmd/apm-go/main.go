@@ -102,10 +102,7 @@ func main() {
 	ux.SetTextFilter(gitops.SanitizeMessage)
 	gitops.RememberArguments(append(os.Args[1:], os.Getenv("MCP_REGISTRY_URL"))...)
 	root := buildRootCmd()
-	cmd, err := executeRoot(root, os.Args[1:])
-	if err != nil {
-		os.Exit(renderRootError(cmd, err))
-	}
+	os.Exit(runUntilInterrupted(func() (*cobra.Command, error) { return executeRoot(root, os.Args[1:]) }))
 }
 
 func validateCmd() *cobra.Command {

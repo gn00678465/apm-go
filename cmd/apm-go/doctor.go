@@ -136,6 +136,9 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 		checkNetwork(deps),
 		checkAuth(deps),
 	}
+	if err := gitops.Interrupted(); err != nil {
+		return err
+	}
 	cfgCheck, cfg := checkMarketplaceConfig()
 	checks = append(checks, cfgCheck)
 	if cfg != nil {
@@ -154,7 +157,7 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 
 // checkGit: doctor.py:112-140.
 func checkGit(deps doctorDeps) doctorCheck {
-	ctx, cancel := context.WithTimeout(context.Background(), doctorTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), doctorTimeout)
 	defer cancel()
 	r := deps.runGit(ctx, "--version")
 	c := doctorCheck{name: "git"}
@@ -185,7 +188,7 @@ func checkNetwork(deps doctorDeps) doctorCheck {
 		c.detail = err.Error()
 		return c
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), doctorTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), doctorTimeout)
 	defer cancel()
 	r := deps.runGit(ctx, "ls-remote", remote, "HEAD")
 	switch {

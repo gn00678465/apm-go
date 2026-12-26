@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/resolver"
@@ -38,7 +38,7 @@ import (
 // introduced.
 func newMarketplaceResolveFunc() resolver.MarketplaceResolveFunc {
 	return func(dep *manifest.DependencyReference) (*manifest.DependencyReference, *resolver.MarketplaceProvenance, error) {
-		res, err := marketplace.ResolvePlugin(context.Background(), dep.MarketplacePluginName, dep.MarketplaceName,
+		res, err := marketplace.ResolvePlugin(gitops.CommandContext(), dep.MarketplacePluginName, dep.MarketplaceName,
 			marketplace.ResolveOptions{VersionSpec: dep.MarketplaceVersionSpec})
 		if err != nil {
 			return nil, nil, err

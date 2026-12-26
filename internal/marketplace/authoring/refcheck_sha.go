@@ -188,7 +188,7 @@ func (gitSubdirObjectReader) SubdirObjectID(source, commit, subdir string) (stri
 // objectIDAtFetchHead returns the object id of relPath at FETCH_HEAD in the
 // scratch repo dir; found is false when the commit has no such path.
 func objectIDAtFetchHead(dir, relPath string) (id string, found bool, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), listRefsTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), listRefsTimeout)
 	defer cancel()
 	cmd := newRevParseCmd(ctx, dir, relPath)
 	var stderr bytes.Buffer
@@ -269,7 +269,7 @@ func fetchRefIntoScratch(source, ref string) (dir string, cleanup func(), err er
 	scratchDir := dir
 	cleanup = func() { removeScratch(scratchDir) }
 
-	ctx, cancel := context.WithTimeout(context.Background(), listRefsTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), listRefsTimeout)
 	defer cancel()
 
 	initCmd := exec.CommandContext(ctx, "git", "init", "-q", "--bare", "--", dir)
@@ -355,7 +355,7 @@ func isRefNotOnRemote(stderr string) bool {
 // repo dir, nil when the path does not exist at that commit, or an error
 // for anything else (including a file over manifestReadMaxBytes).
 func showAtFetchHead(dir, relPath string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), listRefsTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), listRefsTimeout)
 	defer cancel()
 	cmd := newShowCmd(ctx, dir, relPath)
 	var stderr bytes.Buffer

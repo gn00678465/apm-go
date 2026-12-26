@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -208,6 +207,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// manifestBefore is apm.yml as it was before the run, when it existed.
 	var manifestBefore []byte
 	defer func() {
+		if runErr != nil && gitops.Interrupted() != nil && !gitops.Writing() {
+			removeStoppedModuleDirs(newModuleDirs)
+			restoreManifest(manifestBefore)
+			return
+		}
 		var refused *installRefusedError
 		if errors.As(runErr, &refused) {
 			removeNewLocalCopies(newModuleDirs)
@@ -580,6 +584,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 	}
+	if err := gitops.Interrupted(); err != nil {
+		return err
+	}
 	if announce {
 		// core/command_logger.py:302-315.
 		if invalid == len(packages) {
@@ -685,6 +692,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return err
 		}
 
+		newModuleDirs = absentLockedDirs(existingLock, m)
+
 		// (A2) Registry archives: verify bytes' SHA-256 before extraction
 		// (req-lk-013), then safe-extract enforcing path/link/size/entry guards
 		// (req-sc-002/004). Offline archive located in CWD by repo basename.
@@ -726,15 +735,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 					continue
 				}
 				return fmt.Errorf("frozen install: cannot materialize registry dependency %q (no local archive and no resolved_url)", dep.UniqueKey())
-			}
-
-			// A trust anchor exists: (re)materialize from verified bytes so the
-			// cache provably matches resolved_hash, replacing any pre-existing tree.
-			// Hash is verified BEFORE any extraction (req-lk-013).
-			if materialized {
-				if err := os.RemoveAll(destDir); err != nil {
-					return fmt.Errorf("frozen install: reset %s: %w", destDir, err)
-				}
 			}
 
 			if hasLocal {
@@ -964,6 +964,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 			fetched.pin = pinner.PinCheckout
 		}
+		defer func() {
+			if newModuleDirs == nil {
+				newModuleDirs = fetched.keys
+			}
+		}()
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
 			MarketplaceResolve: newMarketplaceResolveFunc(),
 		})
@@ -1168,6 +1173,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		return err
 	}
 	opts := bundleOptions(lock, m, force)
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", opts)
 	if err != nil {
 		return fmt.Errorf("deploy local bundle: %w", err)
@@ -1998,7 +2006,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 
 		beforeDeploy := hashesOnDisk(existingLock, detectRoot)
-		runOpts := []deploy.RunOption{deploy.WithOnly(only)}
+		runOpts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithStop(gitops.BeginWrite)}
 		if force {
 			runOpts = append(runOpts, deploy.WithForce())
 		}
@@ -2219,6 +2227,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
 
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
@@ -3068,7 +3079,7 @@ func resolvePositionalPackage(pkg string) (*manifest.DependencyReference, *marke
 		return d, nil, err
 	}
 
-	res, err := marketplace.ResolvePlugin(context.Background(), plugin, mkt, marketplace.ResolveOptions{VersionSpec: ref})
+	res, err := marketplace.ResolvePlugin(gitops.CommandContext(), plugin, mkt, marketplace.ResolveOptions{VersionSpec: ref})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -3375,6 +3386,34 @@ func absentLocalCopies(m *manifest.Manifest) []string {
 		}
 		dir := deploy.DepRefDir(d)
 		if _, err := os.Lstat(filepath.Join("apm_modules", filepath.FromSlash(dir))); os.IsNotExist(err) {
+			absent = append(absent, dir)
+		}
+	}
+	return absent
+}
+
+func removeStoppedModuleDirs(dirs []string) {
+	for _, dir := range dirs {
+		path := filepath.Join("apm_modules", filepath.FromSlash(dir))
+		err := deploy.CheckModuleDir(".", dir)
+		if err == nil {
+			err = gitops.RemoveTemp(path)
+		}
+		if err != nil {
+			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
+			continue
+		}
+		for parent := filepath.Dir(path); parent != "." && os.Remove(parent) == nil; {
+			parent = filepath.Dir(parent)
+		}
+	}
+}
+
+func absentLockedDirs(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
+	absent := absentLocalCopies(m)
+	for i := range lock.Dependencies {
+		dir := lock.Dependencies[i].ModuleDir()
+		if _, err := os.Lstat(filepath.Join("apm_modules", filepath.FromSlash(dir))); os.IsNotExist(err) && !slices.Contains(absent, dir) {
 			absent = append(absent, dir)
 		}
 	}

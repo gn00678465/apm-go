@@ -12,6 +12,7 @@ import (
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/pluginjson"
 	"github.com/apm-go/apm/internal/ux"
@@ -400,6 +401,9 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 		return fmt.Errorf("generated manifest fails validation: %w", err)
 	}
 
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	if !mode.plugin {
 		if err := writeProjectManifest(out); err != nil {
 			return err

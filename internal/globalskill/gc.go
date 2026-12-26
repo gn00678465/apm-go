@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -155,7 +156,7 @@ func (ss *session) deleteObject(store ObjectStore, dir string) (string, error) {
 		rename = os.Rename
 	}
 	if removeAll == nil {
-		removeAll = os.RemoveAll
+		removeAll = gitops.RemoveTemp
 	}
 	stage, err := store.CreateStaging()
 	if err != nil {

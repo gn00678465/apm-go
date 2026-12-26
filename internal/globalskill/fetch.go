@@ -118,13 +118,13 @@ func (GitFetcher) Check(src Source) (string, error) {
 }
 
 func runRemoteGit(remote string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(gitops.CommandContext(), "git", args...)
 	gitops.ApplyCloneEnv(cmd, remote)
 	return runGit(cmd)
 }
 
 func runLocalGit(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(gitops.CommandContext(), "git", append([]string{"-C", dir}, args...)...)
 	gitops.ApplySecureGitEnv(cmd)
 	return runGit(cmd)
 }

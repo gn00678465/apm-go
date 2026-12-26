@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
@@ -134,12 +135,12 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	if err != nil {
 		return fmt.Errorf("frozen install: create trial deploy directory: %w", err)
 	}
-	defer os.RemoveAll(trialDir)
+	defer gitops.RemoveTemp(trialDir)
 	// Whether a path is the user's is read in the real deploy root, so the
 	// trial leaves out what the deploy in place leaves.
 	managed := lockManaged(lock, ".")
 	managed.NoAdopt = true
-	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed)
+	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed, deploy.WithStop(gitops.Interrupted))
 	if err == nil {
 		err = trial.Unfinished
 	}
@@ -162,7 +163,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return err
 	}
 
-	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
+	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed, deploy.WithStop(gitops.BeginWrite))
 	if err == nil {
 		err = deployed.Unfinished
 	}

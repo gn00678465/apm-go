@@ -61,7 +61,7 @@ func (gitRefLister) ListRemoteRefs(source string) ([]RemoteRef, error) {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), listRefsTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), listRefsTimeout)
 	defer cancel()
 
 	cmd := newListRefsCmd(ctx, cloneURL)

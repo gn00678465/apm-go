@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
@@ -137,7 +138,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		}
 	}
 	h.order = append(h.order, "")
-	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, lockManaged(lock, "."))
+	trial, err := deploy.Run(targets, ".", m, result, filter, trialDir, lockManaged(lock, "."), deploy.WithStop(gitops.Interrupted))
 	if err == nil {
 		err = trial.Unfinished
 	}
@@ -281,7 +282,7 @@ func refreshTargets(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
 
 func (h *uninstallHandover) close() {
 	if h != nil {
-		os.RemoveAll(h.trialDir)
+		_ = gitops.RemoveTemp(h.trialDir)
 	}
 }
 

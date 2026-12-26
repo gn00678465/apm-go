@@ -12,6 +12,7 @@ import (
 	yamllib "go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
@@ -82,6 +83,9 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 	// engine.py:676-681), issue #50 ruling R10.
 	ux.Progress(os.Stdout, "Uninstalling %d package(s)...", len(args))
 	plan := prepareUninstallPlan(args, m, lock, opts.DryRun)
+	if err := gitops.Interrupted(); err != nil {
+		return err
+	}
 	if err := plan.resolution.Invalid; err != nil {
 		return fmt.Errorf("Error uninstalling packages: %w", err)
 	}
@@ -396,10 +400,14 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	}
 	removeRoot := "."
 	handover, err := planUninstallHandover(lock, left, allRemovalKeys, plan.refreshedKeys(lock))
+	defer handover.close()
+	if serr := gitops.BeginWrite(); serr != nil {
+		refreshes.rollback()
+		return serr
+	}
 	if err != nil {
 		warnReintegrationSkipped(err)
 	}
-	defer handover.close()
 	if err := beforeProjectWrite("deployed files"); err != nil {
 		refreshes.rollback()
 		return uninstallFilesError(err)

@@ -1,11 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/ux"
@@ -55,6 +55,9 @@ func marketplaceAuditCmd() *cobra.Command {
 			if err == nil || isSilentExit(err) || errors.As(err, &strictErr) {
 				return err
 			}
+			if ierr := gitops.Interrupted(); ierr != nil {
+				return ierr
+			}
 			w := cmd.OutOrStdout()
 			ux.Error(w, "%s", err)
 			ux.Info(w, "Run with --verbose for details.")
@@ -91,7 +94,7 @@ func runMarketplaceAudit(cmd *cobra.Command, name string, strict, verbose bool) 
 	// Mirrors upstream audit.py:36-40's progress lines around the
 	// fetch.
 	ux.Info(w, "Auditing marketplace %q...", name)
-	m, err := marketplace.Fetch(context.Background(), src)
+	m, err := marketplace.Fetch(gitops.CommandContext(), src)
 	if err != nil {
 		return fmt.Errorf("could not reach marketplace %q: %w", name, err)
 	}
@@ -112,6 +115,9 @@ func runMarketplaceAudit(cmd *cobra.Command, name string, strict, verbose bool) 
 		localRoot = marketplace.LocalFilesystemPath(src.URL)
 	}
 	reports := authoring.RunAudit(m, name, src.Host, localRoot, authoring.DefaultApmYMLFetcher)
+	if err := gitops.Interrupted(); err != nil {
+		return err
+	}
 
 	// Upstream audit.py:49-56: the section header is suppressed on
 	// an all-clean default run, where it would hang above an empty

@@ -164,3 +164,26 @@ func TestSpinner_MultipleUpdatesThenSuccess(t *testing.T) {
 		t.Fatalf("spinner output %q missing final success message", buf.String())
 	}
 }
+
+func TestSpinner_StopLeavesAnEmptyLine(t *testing.T) {
+	setRichMode(t, true)
+	t.Setenv("CLICOLOR_FORCE", "1")
+	var buf bytes.Buffer
+	runWithTimeout(t, time.Second, func() {
+		sp := Spinner(&buf, "downloading")
+		sp.Stop()
+		sp.Stop()
+	})
+	if out := buf.String(); !strings.Contains(out, "downloading") || !strings.HasSuffix(out, "\r\x1b[K") || strings.Contains(out, "\x1b[?25l") || strings.Contains(out, "\n") {
+		t.Errorf("a stopped spinner leaves %q, want the line cleared, the cursor at its start and never hidden", out)
+	}
+
+	setRichMode(t, false)
+	buf.Reset()
+	sp := Spinner(&buf, "downloading")
+	before := buf.String()
+	sp.Stop()
+	if buf.String() != before {
+		t.Errorf("Stop without an animation printed %q", buf.String()[len(before):])
+	}
+}

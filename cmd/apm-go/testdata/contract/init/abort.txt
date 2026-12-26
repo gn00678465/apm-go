@@ -25,7 +25,7 @@ home/
 tmp/
 work/tui/apm.yml bddd659f784bc575
 -- terminal-exit --
-1
+130
 -- terminal-screen --
 {windows}[#8b949e]T[/]  [#8aa0ff bold]Setting up your APM project[/]
 {windows}[#8b949e]|  Press ^C at any time to quit.[/]
@@ -42,9 +42,7 @@ work/tui/apm.yml bddd659f784bc575
 {unix}[#8b949e]│  Press ^C at any time to quit.[/]
 {unix}[#8b949e]│[/]
 {unix}[#8b949e]│[/]   [#2dd4bf bold]>[/] [#2dd4bf]Created project directory: tui[/]
- [#f85149 bold]x[/] [#f85149]read project metadata: user aborted[/]
 -- terminal-streams --
-stdout error | x read project metadata: user aborted
 -- terminal-tree --
 home/
 tmp/

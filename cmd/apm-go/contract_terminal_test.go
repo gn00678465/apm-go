@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ const (
 	keyDown  = "\x1b[B"
 	keySpace = " "
 	keyCtrlC = "\x03"
+	makeFile = "make the file "
 )
 
 type termOutput struct {
@@ -76,6 +78,12 @@ func (o *termOutput) drive(script []termStep, done <-chan struct{}, send func(st
 		o.mu.Lock()
 		o.sent = len(o.raw)
 		o.mu.Unlock()
+		if path, ok := strings.CutPrefix(step.send, makeFile); ok {
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				panic(err)
+			}
+			continue
+		}
 		send(step.send)
 	}
 }

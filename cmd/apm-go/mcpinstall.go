@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +14,7 @@ import (
 	yamllib "go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/mcpregistry"
@@ -144,6 +144,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		ux.Warn(os.Stderr, "%s", d)
 	}
 
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	if status != "unchanged" {
 		// A list apm-go starts gets the Oracle's layout; a list the user
 		// already indented keeps theirs.
@@ -505,7 +508,7 @@ func resolveFromRegistry(opts mcpInstallOpts) (deployDep *manifest.MCPDependency
 	if cerr != nil {
 		return nil, nil, fmt.Errorf("--registry: %w", cerr)
 	}
-	dep, requiredHeaders, rerr := mcpregistry.ResolveDeployable(context.Background(), client, opts.Name, opts.Version, opts.Transport)
+	dep, requiredHeaders, rerr := mcpregistry.ResolveDeployable(gitops.CommandContext(), client, opts.Name, opts.Version, opts.Transport)
 	if rerr != nil {
 		return nil, nil, rerr
 	}
@@ -516,7 +519,11 @@ func resolveFromRegistry(opts mcpInstallOpts) (deployDep *manifest.MCPDependency
 		// a bare registry reference, keeping secrets out of a committed file.
 		// Only when nothing was collected (non-interactive, or left blank) do
 		// we fall back to the guidance diagnostic.
-		if hdrs := promptRegistryHeaders(requiredHeaders); len(hdrs) > 0 {
+		hdrs, err := promptRegistryHeaders(requiredHeaders)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(hdrs) > 0 {
 			dep.Headers = hdrs
 		} else {
 			diags = append(diags, fmt.Sprintf(

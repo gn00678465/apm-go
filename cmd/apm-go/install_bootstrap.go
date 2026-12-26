@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -83,7 +84,9 @@ func removeCreatedManifest() {
 		}
 		return
 	}
-	ux.Info(os.Stdout, "Removed apm.yml created by the failed install.")
+	if gitops.Interrupted() == nil {
+		ux.Info(os.Stdout, "Removed apm.yml created by the failed install.")
+	}
 }
 
 // restoreManifest writes back the apm.yml a failed install changed, as the
@@ -100,7 +103,9 @@ func restoreManifest(before []byte) {
 		ux.Warn(os.Stdout, "Failed to restore apm.yml. Inspect apm.yml before retrying.")
 		return
 	}
-	ux.Info(os.Stdout, "apm.yml restored to its previous state.")
+	if gitops.Interrupted() == nil {
+		ux.Info(os.Stdout, "apm.yml restored to its previous state.")
+	}
 }
 
 // errNoManifest is an install with no package and no apm.yml: the Oracle's

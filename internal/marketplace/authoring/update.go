@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/semver"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
@@ -186,6 +187,9 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 	}
 	if dryRun {
 		return nil
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
 	}
 	return WriteFileKeepingModeAndOwner(path, out)
 }

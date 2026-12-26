@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -13,6 +16,7 @@ import (
 type silentServer struct {
 	net.Listener
 	reached chan struct{}
+	open    atomic.Int32
 }
 
 func newSilentServer(t *testing.T) *silentServer {
@@ -32,6 +36,11 @@ func newSilentServer(t *testing.T) *silentServer {
 				return
 			}
 			conns = append(conns, c)
+			s.open.Add(1)
+			go func() {
+				_, _ = io.Copy(io.Discard, c)
+				s.open.Add(-1)
+			}()
 			select {
 			case s.reached <- struct{}{}:
 			default:
@@ -50,28 +59,10 @@ func newSilentServer(t *testing.T) *silentServer {
 
 func (p *dryRunProject) runUntilReached(srv *silentServer, mode string, args ...string) (cmd *exec.Cmd, stopped chan struct{}, out *bytes.Buffer) {
 	p.t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	cmd, stopped, out = exec.Command(exe, args...), make(chan struct{}), &bytes.Buffer{}
-	cmd.Dir = p.dir
-	cmd.Env = append(isolatedEnv(p.home, p.env...), childProcessEnv+"="+mode,
-		"MCP_REGISTRY_URL=http://"+srv.Addr().String(), "MCP_REGISTRY_ALLOW_HTTP=1")
-	cmd.Stdout, cmd.Stderr = out, out
-	cmd.WaitDelay = time.Second
-	inOwnGroup(cmd)
-	if err := cmd.Start(); err != nil {
-		p.t.Fatal(err)
-	}
-	go func() {
-		_ = cmd.Wait()
-		close(stopped)
-	}()
-	p.t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-stopped
-	})
+	env := p.env
+	p.env = append(env[:len(env):len(env)], "MCP_REGISTRY_URL=http://"+srv.Addr().String(), "MCP_REGISTRY_ALLOW_HTTP=1")
+	cmd, stopped, out = p.start(mode, args...)
+	p.env = env
 	select {
 	case <-srv.reached:
 	case <-stopped:
@@ -96,7 +87,7 @@ func (p *dryRunProject) installedFrom(addr string) {
 		"\n  resolved_commit: " + commit + "\n  resolved_ref: main\n  package_type: apm_package\n"})
 }
 
-func TestUpdate_InterruptedIsRestoredByInstall(t *testing.T) {
+func TestUpdate_InterruptedPutsBackWhatItReplaced(t *testing.T) {
 	for how, interrupt := range interruptions {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
@@ -113,8 +104,13 @@ func TestUpdate_InterruptedIsRestoredByInstall(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("update went on after the interrupt")
 			}
-			if cmd.ProcessState.Success() || len(p.scratch()) != 1 || p.file("apm.lock.yaml") != lock {
+			if cmd.ProcessState.ExitCode() != 130 || strings.Contains(out.String(), " x ") || len(p.scratch()) > 0 || p.file("apm.lock.yaml") != lock {
 				t.Fatalf("the interrupted update: %v, backups %q\n%s", cmd.ProcessState, p.scratch(), out.String())
+			}
+			for _, repo := range []string{"acme/remote", "acme/other"} {
+				if got := p.head(repo); got != p.first[repo] {
+					t.Errorf("the interrupted update left %s at %s, want %s", repo, got, p.first[repo])
+				}
 			}
 			p.write(map[string]string{"apm.yml": manifest})
 			text := p.succeeds("install")

@@ -65,7 +65,7 @@ func (gitRefLister) ListRefs(source string) ([]semver.TagInfo, error) {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), listRefsTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), listRefsTimeout)
 	defer cancel()
 
 	cmd := newListRefsCmd(ctx, cloneURL)

@@ -178,7 +178,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for subdirectory clone: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer RemoveTemp(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, repo, insecureHTTP); err != nil {
@@ -227,7 +227,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRe
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for virtual file clone: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer RemoveTemp(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
