@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -105,11 +106,17 @@ func parseDeclaration(item *yaml.Node) (*declaration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("source '%s' is not valid: %w", shownSource(written), manifest.WithoutCredentials(err, written))
 	}
-	if source.Kind() == KindLocal && strings.HasPrefix(written, ".") {
+	if source.Kind() == KindLocal && !isFixedLocalPath(written) {
 		return nil, fmt.Errorf("local source '%s' must be an absolute path or start with '~/'", manifest.ASCIIText(written))
 	}
 	source.Name = name
 	return &declaration{name: name, written: written, source: source}, nil
+}
+
+func isFixedLocalPath(written string) bool {
+	path := LocalFilesystemPath(written)
+	return filepath.IsAbs(path) || strings.HasPrefix(path, "/") || path == "~" || strings.HasPrefix(path, "~/") ||
+		runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`)
 }
 
 func IsAlias(name string) bool { return aliasRe.MatchString(name) }

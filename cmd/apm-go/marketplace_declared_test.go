@@ -393,6 +393,18 @@ func TestBadDeclarationIsRefusedBeforeAnything(t *testing.T) {
 	mustNotExist(t, filepath.Join(config, "marketplaces.json"), "build")
 }
 
+func TestRelativeFileURLIsRefusedBeforeAnything(t *testing.T) {
+	declaringProject(t)
+	writeTestFile(t, "catalog/marketplace.json", demoFromLocal)
+	for _, source := range []string{"file://./catalog", "file://catalog"} {
+		writeDeclaring(t, "marketplaces:\n  - name: shop\n    source: "+source+"\n", demoObjectEntry)
+		want := "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: local source '" + source + "' must be an absolute path or start with '~/'\n"
+		for _, argv := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}, {"update", "--dry-run"}} {
+			wantRefusal(t, want, argv...)
+		}
+	}
+}
+
 func TestMarketplaceCommandsReadTheRegistryAlone(t *testing.T) {
 	declaringProject(t)
 	writeDeclaring(t, declareShop("acme/cat-a"), demoObjectEntry)

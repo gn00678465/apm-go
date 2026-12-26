@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,6 +94,46 @@ func TestParseDeclarationsRefusesUnusableSources(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s: the error shows the password: %v", source, err)
+		}
+	}
+}
+
+func TestLocalDeclarationNeedsAPathThatDoesNotDependOnTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	disk := filepath.ToSlash(t.TempDir())
+	parse := func(source string) (*Declarations, error) {
+		return ParseDeclarations(declarationNode(t, "marketplaces:\n  - name: shop\n    source: '"+source+"'\n"), nil)
+	}
+	accepted := map[string]string{
+		"~/catalog":        filepath.Join(home, "catalog"),
+		"file://~/catalog": filepath.Join(home, "catalog"),
+		disk:               filepath.FromSlash(disk),
+		"file://" + disk:   filepath.FromSlash(disk),
+	}
+	refused := []string{"./a", "../a", ".github/a", "~a/b", "file://./a", "file://../a", "file://a", "file://a/b", "file://.", "file://", "file://~a/b"}
+	if runtime.GOOS == "windows" {
+		accepted["file:///"+disk] = filepath.FromSlash(disk)
+		accepted[`~\catalog`] = filepath.Join(home, "catalog")
+		refused = append(refused, `.\a`, `file://.\a`, "file://C:a")
+	} else {
+		refused = append(refused, "C:/a", "file://C:/a", `~\catalog`)
+	}
+	for source, want := range accepted {
+		d, err := parse(source)
+		if err != nil {
+			t.Errorf("%s: %v", source, err)
+			continue
+		}
+		if got := LocalFilesystemPath(d.find("shop").source.URL); got != want {
+			t.Errorf("%s names %s, want %s", source, got, want)
+		}
+	}
+	for _, source := range refused {
+		want := "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: local source '" + source + "' must be an absolute path or start with '~/'"
+		if _, err := parse(source); err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want %s", source, err, want)
 		}
 	}
 }
