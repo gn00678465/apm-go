@@ -69,3 +69,7 @@ func TestRemoveStaleMCPServers_JunctionIsRefused(t *testing.T) {
 func TestRun_CopilotHookIsNotWrittenThroughAJunction(t *testing.T) {
 	checkCopilotHookStaysInside(t, junction, ".github/hooks", "outside")
 }
+
+func TestReconcileHooks_JunctionTargetRoot(t *testing.T) {
+	linkedHookDirectory(t, junction)
+}

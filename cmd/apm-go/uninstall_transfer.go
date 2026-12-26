@@ -29,6 +29,7 @@ import (
 // file, redeploys the remaining packages to other targets, and records no
 // owner for it (commands/uninstall/engine.py:1106-1419).
 type uninstallHandover struct {
+	hooks    []deploy.HookEntry
 	trialDir string
 	// owner maps each handed-over lock path to the bucket that deploys it in
 	// the trial: a lock key, or "" for the project's own content.
@@ -79,6 +80,11 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		if dep := lock.FindByKey(key); dep != nil {
 			refreshedOld[key] = dep.DeployedFiles
 			refreshedPaths = append(refreshedPaths, dep.DeployedFiles...)
+		}
+		for config, sources := range lock.HookConfigs {
+			if sources[key] != "" {
+				governed = append(governed, config)
+			}
 		}
 	}
 	governed = append(governed, refreshedPaths...)
@@ -145,11 +151,11 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		h.close()
 		return nil, err
 	}
-	h.notes = trial.CommandNotes
+	h.notes, h.hooks = trial.CommandNotes, trial.Hooks
 
 	deployedBy := map[string]string{}
 	for key, dr := range trial.PerDep {
-		files, _ := dr.Recorded()
+		files := dr.Files
 		for _, f := range withSkillDirs(files) {
 			deployedBy[f] = key
 		}
@@ -200,7 +206,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		active := refreshTargets(lock, m)
 		for key := range refreshed {
 			if dr, ok := trial.PerDep[key]; ok {
-				files, _ := dr.Recorded()
+				files := dr.Files
 				for _, f := range withSkillDirs(files) {
 					if deploy.TargetsGovernPath(active, deploy.DependencyBucket, f) {
 						handOver(f)
@@ -208,6 +214,10 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 				}
 			}
 		}
+		h.hooks = slices.DeleteFunc(h.hooks, func(e deploy.HookEntry) bool {
+			target, _ := deploy.HookConfigTarget(e.Config)
+			return refreshed[e.DepKey] && !slices.Contains(active, target)
+		})
 		for p, key := range h.owner {
 			if refreshed[key] || slices.Contains(refreshedPaths, p) || anyBelow(refreshedPaths, p) {
 				h.refreshing[p] = true
@@ -274,6 +284,9 @@ func refreshTargets(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
 	}
 	for _, p := range lock.LocalDeployedFiles {
 		note(deploy.LocalBucket, p)
+	}
+	for config := range lock.HookConfigs {
+		note(deploy.LocalBucket, config)
 	}
 	sort.Strings(targets)
 	return targets

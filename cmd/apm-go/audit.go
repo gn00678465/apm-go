@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"github.com/apm-go/apm/internal/deploy"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -88,6 +91,10 @@ unimplemented subsystems.`,
 			// deployed-file set.
 			ux.Running(cmd.OutOrStdout(), "Scanning installed packages and deployed files...")
 			viol := lockfile.VerifyDeployedState(lock, ".")
+			hooks := deploy.CheckHooks(".", lock.HookConfigs)
+			for _, v := range hooks {
+				ux.Error(cmd.ErrOrStderr(), "hook violation: %s; %s", v, v.Repair)
+			}
 			if len(viol) > 0 {
 				for _, v := range viol {
 					observed := v.Observed
@@ -100,7 +107,11 @@ unimplemented subsystems.`,
 				return fmt.Errorf("audit failed: %d content-integrity violation(s) (first: %s)", len(viol), viol[0].Path)
 			}
 
-			count := 0
+			if len(hooks) > 0 {
+				return fmt.Errorf("audit failed: %d hook violation(s) (first: %s)", len(hooks), hooks[0].Config)
+			}
+
+			count := len(lock.HookConfigs)
 			for i := range lock.Dependencies {
 				count += len(lock.Dependencies[i].DeployedHashes)
 			}
@@ -163,6 +174,12 @@ func printAuditVerifiedFiles(w io.Writer, lock *lockfile.Lockfile) {
 		sort.Strings(paths)
 		for _, p := range paths {
 			items = append(items, ux.Item{Level: 1, Text: p})
+		}
+	}
+	if len(lock.HookConfigs) > 0 {
+		items = append(items, ux.Item{Text: "(hooks)"})
+		for _, config := range slices.Sorted(maps.Keys(lock.HookConfigs)) {
+			items = append(items, ux.Item{Level: 1, Text: config})
 		}
 	}
 	if len(items) == 0 {

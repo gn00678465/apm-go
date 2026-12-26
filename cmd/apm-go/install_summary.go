@@ -60,7 +60,7 @@ func summaryKindOf(f string) string {
 	case "skill":
 		return "skills"
 	}
-	if path.Base(f) == "hooks.json" || strings.Contains(f, "/hooks/") {
+	if _, ok := deploy.HookConfigTarget(f); ok || path.Base(f) == "hooks.json" || strings.Contains(f, "/hooks/") {
 		return "hooks"
 	}
 	return "files"
@@ -89,7 +89,7 @@ func summaryTargetOf(f string) string {
 func summaryDir(f, kind string) string {
 	switch kind {
 	case "hooks":
-		if path.Base(f) == "hooks.json" {
+		if _, ok := deploy.HookConfigTarget(f); ok || path.Base(f) == "hooks.json" {
 			return f
 		}
 		return path.Dir(f) + "/"
@@ -141,13 +141,14 @@ func printSummaryLine(phrase string, paths []string, verbose bool) {
 // (deploy.DeployResult.Adopted), and the paths of its shadowed primitives
 // that count as adopted or integrated, a skill's by its name.
 type blockFiles struct {
-	files      []string
-	hashes     map[string]string
-	found      map[string]bool
-	adopted    []string
-	integrated []string
-	skills     map[string][]string
-	rootSkill  *deploy.RootSkill
+	files               []string
+	hashes              map[string]string
+	found               map[string]bool
+	adopted             []string
+	integrated          []string
+	skills              map[string][]string
+	rootSkill           *deploy.RootSkill
+	hooks, changedHooks []deploy.HookEntry
 	// unmanaged are the paths the deploy left to the user.
 	unmanaged []string
 }
@@ -181,6 +182,13 @@ func printSummaryLines(b blockFiles, before map[string]string, verbose bool) int
 			t.adopted++
 		} else {
 			t.integrated++
+		}
+	}
+	hookFiles := map[string]bool{}
+	for _, h := range b.hooks {
+		if _, shared := deploy.HookConfigTarget(h.Config); shared && !hookFiles[h.Config+"\x00"+h.File] {
+			hookFiles[h.Config+"\x00"+h.File] = true
+			note(h.Config, false)
 		}
 	}
 	skillNames := map[string]bool{}
@@ -268,6 +276,11 @@ func printSummaryLines(b blockFiles, before map[string]string, verbose bool) int
 		}
 		total += integrated
 		printSummaryLine(phrase, dirs, verbose)
+		if kind == "hooks" {
+			for _, action := range hookActions(b.changedHooks) {
+				ux.Plain(os.Stdout, "  |   %s", action)
+			}
+		}
 	}
 
 	roots := make([]string, 0, len(skillRoots))

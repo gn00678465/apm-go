@@ -18,8 +18,6 @@ func (a *codexAdapter) DeployPrimitive(p Primitive, projectDir string) ([]string
 		return deploySkillTo(p, projectDir, a.skillRoot(p))
 	case TypeAgents:
 		return deployCodexAgentTOML(p, projectDir)
-	case TypeHooks:
-		return deployFileToPath(p, ".codex/hooks.json", projectDir)
 	default:
 		return nil, nil
 	}

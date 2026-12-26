@@ -154,8 +154,9 @@ var installKindLabels = map[string]string{
 // the last line: each local package, each package this run fetched, and the
 // project's own content when a file of it was integrated
 // (install/sources.py:74,395, install/phases/integrate.py:385).
-func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.DeployResult, oldLock, newLock *lockfile.Lockfile, before map[string]string, skipped, listed map[string]bool) int {
+func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.DeployResult, hooks *deploy.HookOutcome, oldLock, newLock *lockfile.Lockfile, before map[string]string, skipped, listed map[string]bool) int {
 	managed := managedPaths(oldLock)
+	changed := changedHooks(dr, hooks)
 	shadow := map[string]*blockFiles{}
 	for _, s := range dr.Shadowed {
 		b := shadow[s.DepKey]
@@ -186,6 +187,12 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 			b.rootSkill = &rs
 		}
 		b.unmanaged = dr.Unmanaged[key]
+		for _, h := range dr.Hooks {
+			if h.DepKey == key && hooks.Blocked[h.Config] == "" {
+				b.hooks = append(b.hooks, h)
+			}
+		}
+		b.changedHooks = changed[key]
 		return b
 	}
 	count := 0
@@ -208,7 +215,7 @@ func (r *installRun) printBlocks(result *resolver.ResolutionResult, dr *deploy.D
 		}
 	}
 	_, deployed := dr.PerDep[""]
-	if info, err := os.Stat(".apm"); deployed || len(dr.RejectedPaths[""]) > 0 || (err == nil && info.IsDir()) {
+	if info, err := os.Stat(".apm"); deployed || dr.HasHooks("") || len(dr.RejectedPaths[""]) > 0 || (err == nil && info.IsDir()) {
 		ux.SuccessAt(os.Stdout, "  ", "<project root> (local)")
 		if printSummaryLines(files(""), before, r.verbose) > 0 {
 			count++
@@ -417,7 +424,7 @@ func (r *installRun) finish(o installOutcome) error {
 	lock.APMVersion = apmVersionFor(lock, existingVersion, hasVersion, r.noProvenance)
 
 	// With nothing to record and no lock yet, the Oracle writes no file.
-	empty := len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0
+	empty := len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0 && len(lock.HookConfigs) == 0
 	unchanged := o.existingLock != nil && lockfile.IsSemanticEqual(o.existingLock, lock) &&
 		lockIsCanonical(o.existingLock, o.existingNode)
 	lockCurrent := unchanged && hasVersion == wantsAPMVersion(lock, hasVersion, r.noProvenance)

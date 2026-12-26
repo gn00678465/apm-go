@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -1701,6 +1702,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		Version: lockfile.DetermineVersion(toLockDeps(result.Deps), existingVersion),
 	}
 	if existingLock != nil {
+		newLock.HookConfigs = existingLock.HookConfigs
 		newLock.LocalStagedFiles = existingLock.LocalStagedFiles
 		newLock.LocalStagedHashes = existingLock.LocalStagedHashes
 	}
@@ -1955,6 +1957,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		prevLock = lockUnderCurrentKeys(existingLock, m)
 		orphans = orphanDeps(prevLock, newLock)
 	}
+	oldPrev, oldLock := prevLock, existingLock
 
 	// 6. Deploy primitives to targets
 	for _, d := range targetDiags {
@@ -2015,7 +2018,18 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			unfinished = fmt.Errorf("deploy: %w", deployResult.Unfinished)
 		}
 		// A path left to the user is content the Oracle integrated too.
-		apmPhase = len(result.Deps) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
+		hooks := &deploy.HookOutcome{}
+		if unfinished == nil {
+			hooks = reconcileHooks(m, prevLock, newLock, deployResult, targets, only, ".")
+			if hooks.Err != nil {
+				unfinished = fmt.Errorf("deploy: %w", hooks.Err)
+			}
+			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
+			if oldPrev != nil {
+				orphans = orphanDeps(oldPrev, newLock)
+			}
+		}
+		apmPhase = len(result.Deps) > 0 || len(deployResult.Hooks) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
 		if run != nil && apmPhase {
 			printTargets()
 			printSkillSubset()
@@ -2073,16 +2087,22 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			// Warn about resolved dependencies that deployed zero files to
 			// any target -- otherwise the summary reads as success even when
 			// a dependency's primitives went entirely undiscovered.
+			changed := changedHooks(deployResult, hooks)
+			for _, key := range slices.Sorted(maps.Keys(changed)) {
+				printChangedHooks(hookSourceLabel(cmp.Or(key, deployResult.HookSource), deployResult.HookSource), changed[key])
+			}
 			for _, dep := range result.Deps {
-				if _, ok := deployResult.PerDep[dep.Key]; !ok && !skipped[dep.Key] && len(deployResult.RejectedPaths[dep.Key]) == 0 && (only == nil || only[dep.Key]) {
+				if _, ok := deployResult.PerDep[dep.Key]; !ok && !deployResult.HasHooks(dep.Key) && !skipped[dep.Key] && len(deployResult.RejectedPaths[dep.Key]) == 0 && (only == nil || only[dep.Key]) {
 					ux.Warn(os.Stderr, "%s deployed 0 files to any target", dep.Key)
 				}
 			}
 		} else if apmPhase {
-			apmInstalled = run.printBlocks(result, deployResult, existingLock, newLock, beforeDeploy, skipped,
+			apmInstalled = run.printBlocks(result, deployResult, hooks, existingLock, newLock, beforeDeploy, skipped,
 				listedDeps(result, requestedKeys, scoped))
 			updateGitignoreForApmModules()
 		}
+
+		printRemovedHooks(hooks, deployResult.HookSource)
 
 		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
@@ -2142,7 +2162,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// hash recorded for it. A user-modified file, a file some OTHER
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
-		cleanup := cleanStaleDeployments(m, prevLock, existingLock, newLock, orphans, deployResult, targets, only, ".")
+		cleanup := cleanStaleDeployments(m, oldPrev, oldLock, newLock, orphans, deployResult, targets, only, ".")
 		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
@@ -2219,7 +2239,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
-	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
+	mergeOldRecords(newLock, oldPrev, oldLock, orphans, failedBuckets, refused, targets, ".")
 
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	warnMissingBundleFiles(run, newLock)

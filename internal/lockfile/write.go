@@ -33,7 +33,7 @@ var topFieldOrder = []string{
 	"deployments", "mcp_servers", "mcp_configs", "mcp_target_servers",
 	"mcp_config_provenance", "lsp_servers", "lsp_configs", "lsp_target_servers",
 	"lsp_config_provenance", "local_deployed_files", "local_deployed_file_hashes",
-	"local_staged_files", "local_staged_file_hashes",
+	"local_staged_files", "local_staged_file_hashes", "hook_configs",
 }
 
 // WriteLockfile serializes a Lockfile to the bytes of apm.lock.yaml. The
@@ -93,6 +93,14 @@ func SerializeLockfile(lf *Lockfile, original *yaml.Node) (*yaml.Node, error) {
 				m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 				for _, name := range sortedKeys(lf.MCPConfigs) {
 					addNode(m, name, pyyamlQuoted(lf.MCPConfigs[name]))
+				}
+				addNode(root, key, m)
+			}
+		case "hook_configs":
+			if len(lf.HookConfigs) > 0 {
+				m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+				for _, config := range sortedKeys(lf.HookConfigs) {
+					addNode(m, config, stringMap(lf.HookConfigs[config]))
 				}
 				addNode(root, key, m)
 			}
@@ -280,6 +288,9 @@ func IsSemanticEqual(a, b *Lockfile) bool {
 		return false
 	}
 	if !slicesEqual(a.MCPServers, b.MCPServers) {
+		return false
+	}
+	if !maps.EqualFunc(a.HookConfigs, b.HookConfigs, maps.Equal[map[string]string]) {
 		return false
 	}
 	if !mcpConfigsEqual(a.MCPConfigs, b.MCPConfigs) || !targetServersEqual(a.MCPTargetServers, b.MCPTargetServers) ||

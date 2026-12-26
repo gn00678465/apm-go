@@ -117,6 +117,7 @@ type Lockfile struct {
 	// the transport.
 	MCPConfigs       map[string]*yaml.Node
 	MCPTargetServers map[string][]string
+	HookConfigs      map[string]map[string]string
 	// MCPConfigProvenance names, by server, the package whose apm.yml
 	// declares an MCP server a dependency brought (the Oracle's
 	// mcp_config_provenance, deps/lockfile.py:768).

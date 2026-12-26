@@ -220,6 +220,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 }
 
 type dryRunOutcome struct {
+	hookSource string
 	targets    []string
 	orphans    []lockfile.LockedDep
 	moduleDirs []string
@@ -246,6 +247,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		out.orphans = nil
 	}
 	var failed, refused map[string]bool
+	oldPrev, oldLock := prevLock, r.existingLock
 	if len(targets) > 0 {
 		r.copyDeployed()
 		var filter *deploy.SkillFilter
@@ -267,6 +269,15 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
 		failed, refused = deployed.FailedBuckets, rejectedSet(deployed.RejectedPaths)
+		hooks := reconcileHooks(r.m, prevLock, newLock, deployed, targets, only, r.root)
+		if hooks.Err != nil {
+			return nil, fmt.Errorf("deploy: %w", hooks.Err)
+		}
+		out.hookSource = deployed.HookSource
+		oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(r.existingLock, hooks.Blocked)
+		if r.existingLock != nil {
+			kept = orphanDeps(oldPrev, newLock)
+		}
 		recordDeployed(newLock, prevLock, deployed, only)
 		if deployed.MCPFailure != nil {
 			out.mcpFailure = deployed.MCPFailure
@@ -274,7 +285,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		} else if len(deployed.MCPProvenance) > 0 {
 			recordDeployedMCP(newLock, r.m, deployed)
 		}
-		cleanup := cleanStaleDeployments(r.m, prevLock, r.existingLock, newLock, kept, deployed, targets, only, r.root)
+		cleanup := cleanStaleDeployments(r.m, oldPrev, oldLock, newLock, kept, deployed, targets, only, r.root)
 		if only == nil {
 			kept = cleanup.orphans.kept
 		}
@@ -288,7 +299,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			return nil, err
 		}
 	}
-	mergeOldRecords(newLock, prevLock, r.existingLock, kept, failed, refused, targets, r.root)
+	mergeOldRecords(newLock, oldPrev, oldLock, kept, failed, refused, targets, r.root)
 	newLock.PathTargets = pathTargets(newLock, r.existingLock, targets)
 	return out, nil
 }
@@ -314,7 +325,8 @@ func (r *updateDryRun) rows(prevLock, newLock *lockfile.Lockfile, planned []lock
 		}
 		return planRow{ux.SymbolUpdate, planName(dep) + " (local files changed)"}, differs
 	})
-	if changed(deploy.LocalBucket, prevLock.LocalDeployedFiles, prevLock.LocalDeployedHashes, newLock.LocalDeployedFiles, newLock.LocalDeployedHashes) {
+	if changed(deploy.LocalBucket, prevLock.LocalDeployedFiles, prevLock.LocalDeployedHashes, newLock.LocalDeployedFiles, newLock.LocalDeployedHashes) ||
+		hooksChanged(prevLock, newLock, outcome.hookSource) {
 		rows = append(rows, planRow{ux.SymbolUpdate, "<project root> (local files changed)"})
 	}
 	for i := range outcome.orphans {
@@ -457,7 +469,7 @@ func shortCommit(commit string) string {
 }
 
 func (r *updateDryRun) copyDeployed() {
-	paths := deploy.MCPConfigPaths()
+	paths := append(deploy.MCPConfigPaths(), deploy.HookFilePaths()...)
 	for f := range managedPaths(r.existingLock) {
 		if archive.ContainedKey(".", f) && !deploy.TakenOver(".", f) {
 			paths = append(paths, f)

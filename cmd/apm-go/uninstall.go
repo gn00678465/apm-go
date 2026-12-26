@@ -410,6 +410,11 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		refreshes.rollback()
 		return uninstallFilesError(fmt.Errorf("could not remove %s", strings.Join(unremoved, ", ")))
 	}
+	hooks, err := removeUninstallHooks(lock, allRemovalKeys, plan.refreshedKeys(lock), handover)
+	if err != nil {
+		refreshes.rollback()
+		return uninstallFilesError(err)
+	}
 	if verbose && len(removedFiles) > 0 {
 		items := make([]ux.Item, len(removedFiles))
 		for i, f := range removedFiles {
@@ -459,6 +464,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	removedModuleDirs, leftModuleDirs := removeUninstallModuleDirs(removals)
 
 	printUninstallSummary(plan, orphans, removedModuleDirs, leftModuleDirs, cleaned, keptFiles, func() {
+		printRemovedHooks(hooks, "")
 		handover.printBlocks(lock, removeRoot)
 		warnStaleAgentsMD()
 	})
@@ -746,7 +752,7 @@ var lockModeledTopKeys = map[string]bool{
 	"lockfile_version": true, "generated_at": true, "apm_version": true,
 	"dependencies": true, "deployments": true, "mcp_servers": true,
 	"mcp_configs": true, "mcp_target_servers": true, "mcp_config_provenance": true,
-	"local_deployed_files": true, "local_deployed_file_hashes": true,
+	"local_deployed_files": true, "local_deployed_file_hashes": true, "hook_configs": true,
 }
 
 // lockHasUnmodeledKey reports whether the lock document has a top-level key
@@ -804,7 +810,7 @@ func writeUninstallLockfile(lock *lockfile.Lockfile, lockNode *yamllib.Node, rem
 		}
 	}
 
-	if len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0 && len(lock.MCPTargetServers) == 0 && !lockHasUnmodeledKey(lockNode) {
+	if len(lock.Dependencies) == 0 && len(lock.LocalDeployedFiles) == 0 && len(lock.MCPServers) == 0 && len(lock.MCPTargetServers) == 0 && len(lock.HookConfigs) == 0 && !lockHasUnmodeledKey(lockNode) {
 		return removeUninstallLockfile()
 	}
 	out, err := lockfile.WriteLockfile(lock, lockNode)
@@ -900,6 +906,12 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 				ux.Info(os.Stdout, "  - %s from apm_modules/", key)
 			}
 		}
+	}
+	for _, key := range sortedStringSet(plan.removedModuleKeys) {
+		printUninstallDryRunHooks(lock, key)
+	}
+	for _, key := range sortedStringSet(plan.orphans) {
+		printUninstallDryRunHooks(lock, key)
 	}
 	for _, t := range plan.mcpTargets {
 		ux.Info(os.Stdout, "  - %s from apm.yml", t.Name)

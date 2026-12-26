@@ -1,0 +1,218 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/ux"
+)
+
+func reconcileHooks(m *manifest.Manifest, existingLock, newLock *lockfile.Lockfile, deployed *deploy.DeployResult, targets []string, only map[string]bool, root string) *deploy.HookOutcome {
+	declared := map[string]bool{}
+	if len(m.Target) > 0 {
+		names, _ := deploy.ResolveTargets("", m.Target, "")
+		declared = stringSet(names)
+	}
+	keep := func(target, source string) bool {
+		key := source
+		if source == deployed.HookSource {
+			key = ""
+		}
+		switch {
+		case strings.HasPrefix(source, deploy.BundleHookSource):
+			return true
+		case only != nil && key != "" && !only[key], deployed.FailedBuckets[key]:
+			return true
+		case slices.Contains(targets, target), key != "" && newLock.FindByKey(key) == nil:
+			return false
+		}
+		return len(declared) == 0 || declared[target]
+	}
+	out := deploy.ReconcileHooks(root, deploy.HookRequest{
+		LinkRoot: ".",
+		Entries:  deployed.Hooks, Keep: keep, Recorded: hookRecords(existingLock), Whole: writtenHookFiles(existingLock, deployed.HookSource),
+	})
+	newLock.HookConfigs = out.Recorded
+	deployed.Diags = append(deployed.Diags, out.Diags...)
+	return out
+}
+
+func hookRecords(lock *lockfile.Lockfile) map[string]map[string]string {
+	if lock == nil {
+		return nil
+	}
+	return lock.HookConfigs
+}
+
+func writtenHookFiles(lock *lockfile.Lockfile, projectSource string) map[string][]deploy.WrittenHookFile {
+	if lock == nil {
+		return nil
+	}
+	out := map[string][]deploy.WrittenHookFile{}
+	note := func(source string, hashes map[string]string, files []string) {
+		for _, f := range files {
+			if _, ok := deploy.HookConfigTarget(normalizeDeployPath(f)); ok && hashes[f] != "" {
+				out[normalizeDeployPath(f)] = append(out[normalizeDeployPath(f)], deploy.WrittenHookFile{Source: source, Hash: hashes[f]})
+			}
+		}
+	}
+	for _, dep := range lock.Dependencies {
+		note(dep.UniqueKey(), dep.DeployedHashes, dep.DeployedFiles)
+	}
+	note(projectSource, lock.LocalDeployedHashes, lock.OwnDeployedFiles())
+	note(deploy.BundleHookSource, lock.LocalDeployedHashes, slices.Sorted(maps.Keys(lock.LocalBundleFiles)))
+	return out
+}
+
+func withoutHookFiles(lock *lockfile.Lockfile, blocked map[string]string) *lockfile.Lockfile {
+	if lock == nil {
+		return nil
+	}
+	drop := func(f string) bool {
+		_, isHooks := deploy.HookConfigTarget(normalizeDeployPath(f))
+		return isHooks && blocked[normalizeDeployPath(f)] == ""
+	}
+	out := *lock
+	out.Dependencies = slices.Clone(lock.Dependencies)
+	for i := range out.Dependencies {
+		out.Dependencies[i].DeployedFiles = slices.DeleteFunc(slices.Clone(out.Dependencies[i].DeployedFiles), drop)
+	}
+	out.LocalDeployedFiles = slices.DeleteFunc(slices.Clone(lock.LocalDeployedFiles), drop)
+	out.LocalBundleFiles = maps.Clone(lock.LocalBundleFiles)
+	maps.DeleteFunc(out.LocalBundleFiles, func(f string, _ bool) bool { return drop(f) })
+	out.Reindex()
+	return &out
+}
+
+func hookSourceLabel(source, projectSource string) string {
+	if source == projectSource {
+		return "the project"
+	}
+	return strings.TrimPrefix(source, deploy.BundleHookSource)
+}
+
+func hookActions(entries []deploy.HookEntry) []string {
+	var out []string
+	for _, h := range entries {
+		commands := h.Commands()
+		if len(commands) == 0 {
+			commands = []string{"a hook without a command"}
+		}
+		for _, command := range commands {
+			line := onOneLine(fmt.Sprintf("%s: runs %s (%s)", h.Event, command, h.File))
+			if !slices.Contains(out, line) {
+				out = append(out, line)
+			}
+		}
+	}
+	return out
+}
+
+func changedHooks(deployed *deploy.DeployResult, out *deploy.HookOutcome) map[string][]deploy.HookEntry {
+	changed := map[string][]deploy.HookEntry{}
+	for _, h := range slices.Concat(deployed.ChangedHooks, out.Added) {
+		changed[h.DepKey] = append(changed[h.DepKey], h)
+	}
+	return changed
+}
+
+func printChangedHooks(label string, entries []deploy.HookEntry) {
+	var configs []string
+	for _, h := range entries {
+		if !slices.Contains(configs, h.Config) {
+			configs = append(configs, h.Config)
+		}
+	}
+	for _, config := range configs {
+		ux.Info(os.Stdout, "Hooks of %s written to %s:", label, config)
+		var items []ux.Item
+		for _, action := range hookActions(slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return h.Config != config })) {
+			items = append(items, ux.Item{Text: action})
+		}
+		ux.List(os.Stdout, items)
+	}
+}
+
+func printRemovedHooks(out *deploy.HookOutcome, projectSource string) {
+	for _, config := range slices.Sorted(maps.Keys(out.Removed)) {
+		for _, source := range out.Removed[config] {
+			ux.Info(os.Stdout, "Removed the hooks of %s from %s", hookSourceLabel(source, projectSource), config)
+		}
+	}
+}
+
+func hooksChanged(old, now *lockfile.Lockfile, source string) bool {
+	return slices.ContainsFunc(deploy.HookFilePaths(), func(config string) bool {
+		return old.HookConfigs[config][source] != now.HookConfigs[config][source]
+	})
+}
+
+func frozenHookError(v deploy.HookViolation) error {
+	if strings.HasPrefix(v.Source, deploy.BundleHookSource) && v.Missing {
+		return fmt.Errorf("frozen install: %s: %s. A frozen install cannot restore the hooks of a local bundle: run 'apm-go install <bundle>' with that bundle, or commit %s with its %s", v.Config, v.Reason, v.Config, "apm-hooks.json")
+	}
+	return fmt.Errorf("frozen install: %s: %s; %s", v.Config, v.Reason, v.Repair)
+}
+
+func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) ([]deploy.HookEntry, error) {
+	whole := writtenHookFiles(lock, "")
+	entries = slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return len(whole[h.Config]) > 0 })
+	planned := deploy.HookHashes(entries)
+	for _, config := range slices.Sorted(maps.Keys(planned)) {
+		for _, source := range slices.Sorted(maps.Keys(planned[config])) {
+			if hash := planned[config][source]; hash != lock.HookConfigs[config][source] {
+				return nil, fmt.Errorf("frozen install: %s: the hooks of %s are not those apm.lock.yaml records (expected %s, observed %s); an ordinary 'apm-go install' writes them and the lock again",
+					config, source, cmp.Or(lock.HookConfigs[config][source], notInLockfile), hash)
+			}
+		}
+	}
+	for _, v := range p.missingHooks {
+		if planned[v.Config][v.Source] == "" {
+			return nil, frozenHookError(v)
+		}
+	}
+	return entries, nil
+}
+
+func removeUninstallHooks(lock *lockfile.Lockfile, removed, refreshed map[string]bool, trial *uninstallHandover) (*deploy.HookOutcome, error) {
+	if lock == nil {
+		return &deploy.HookOutcome{}, nil
+	}
+	dropped, _ := collectUninstallDeployedProvenance(lock, removed)
+	var entries []deploy.HookEntry
+	if trial != nil {
+		for _, h := range trial.hooks {
+			if refreshed[h.DepKey] || slices.Contains(dropped, h.Config) {
+				entries = append(entries, h)
+			}
+		}
+	}
+	out := deploy.ReconcileHooks(".", deploy.HookRequest{
+		Entries:  entries,
+		Keep:     func(_, source string) bool { return !removed[source] && !refreshed[source] },
+		Recorded: lock.HookConfigs,
+	})
+	lock.HookConfigs = out.Recorded
+	for _, d := range out.Diags {
+		ux.Warn(os.Stderr, "%s", d)
+	}
+	return out, out.Err
+}
+
+func printUninstallDryRunHooks(lock *lockfile.Lockfile, key string) {
+	if lock == nil {
+		return
+	}
+	for _, config := range slices.Sorted(maps.Keys(lock.HookConfigs)) {
+		if lock.HookConfigs[config][key] != "" {
+			ux.Info(os.Stdout, "  - the hooks of %s from %s", key, config)
+		}
+	}
+}

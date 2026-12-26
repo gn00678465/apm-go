@@ -179,14 +179,9 @@ func (g *unmanagedGuard) hash(deployDir, rel string) (string, error) {
 	return lockfile.HashDeployedFile(filepath.Join(deployDir, rel))
 }
 
-// placeFile decides, for a project deploy, whether p's deploy writes the
-// single file destPath. A hook that is not copilot's own file
-// (.codex/hooks.json, antigravity's hooks.json) is a file several primitives
-// merge into, never one the user put there, and is always written. An
-// adopted agent, prompt or instruction counts as adopted (noteAdopted).
 func placeFile(p Primitive, destPath string) placement {
 	g := activeDeployMode.unmanaged
-	if g == nil || p.Type == TypeHooks && !strings.HasPrefix(destPath, ".github/hooks/") {
+	if g == nil {
 		return placeWrite
 	}
 	var want []byte

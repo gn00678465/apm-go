@@ -92,11 +92,9 @@ func shadowedContent(adapter TargetAdapter, p Primitive, destRel string) (same, 
 		return nil, nil, false, err
 	}
 	switch _, commander := adapter.(promptCommander); {
-	case p.Type == TypeHooks && adapter.Name() == "copilot":
+	case p.Type == TypeHooks:
 		deployed, err = copilotHookBytes(src)
 		return nil, deployed, false, err
-	case p.Type == TypeHooks:
-		return src, src, false, nil
 	case writesRule(adapter, p) && adapter.Name() == "claude":
 		rule, err := claudeRule(p, destRel)
 		return rule, rule, false, err
