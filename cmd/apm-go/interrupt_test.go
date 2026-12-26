@@ -479,16 +479,12 @@ func (p *dryRunProject) start(mode string, args ...string) (cmd *exec.Cmd, stopp
 	return cmd, stopped, out
 }
 
-func (p *dryRunProject) interruptedAt(at, how string, args ...string) (code int, text string) {
+func (p *dryRunProject) interruptedAt(limit time.Duration, at, how string, args ...string) (code int, text string) {
 	p.t.Helper()
 	env := p.env
 	p.env = append(env[:len(env):len(env)], childInterruptEnv+"="+at, childInterruptEnv+"_HOW="+how)
 	cmd, stopped, out := p.start(childAsShipped, args...)
 	p.env = env
-	limit := stopLimit
-	if at == "write" {
-		limit = finishLimit
-	}
 	endsWithin(p.t, limit, strings.Join(args, " "), stopped)
 	return cmd.ProcessState.ExitCode(), out.String()
 }
@@ -521,7 +517,7 @@ func TestInterrupt_WhileACommandWrites(t *testing.T) {
 				p := newDryRunProject(t, nil)
 				tc.setup(p)
 				before := p.result()
-				code, text := p.interruptedAt("start", how, tc.args...)
+				code, text := p.interruptedAt(stopLimit, "start", how, tc.args...)
 				p.noTemporaryFiles("an interrupt at the start")
 				if code != 130 {
 					t.Errorf("an interrupt at the start: exit = %d, want 130\n%s", code, text)
@@ -530,7 +526,11 @@ func TestInterrupt_WhileACommandWrites(t *testing.T) {
 				if strings.Contains(text, late) {
 					t.Errorf("a command that stopped says that it finished:\n%s", text)
 				}
-				code, text = p.interruptedAt("write", how, tc.args...)
+				limit := finishLimit
+				if tc.stops {
+					limit = stopLimit
+				}
+				code, text = p.interruptedAt(limit, "write", how, tc.args...)
 				p.noTemporaryFiles("an interrupt while it writes")
 				if tc.stops {
 					if code != 130 || strings.Contains(text, late) || strings.Contains(text, " + ") {
@@ -563,7 +563,7 @@ func TestInterrupt_SecondEndsAtOnce(t *testing.T) {
 			p := newDryRunProject(t, nil)
 			withDeps("  apm:\n    - ./lib/a\n")(p, "")
 			start := time.Now()
-			code, text := p.interruptedAt("write twice", how, "install")
+			code, text := p.interruptedAt(stopLimit, "write twice", how, "install")
 			if took := time.Since(start); code != 130 || took > 15*time.Second {
 				t.Errorf("exit = %d after %s, want 130 at once\n%s", code, took, text)
 			}
