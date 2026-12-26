@@ -8,9 +8,7 @@ import (
 	"strings"
 )
 
-// claudeFrontmatterRE mirrors the Python oracle's frontmatter regex
-// (instruction_integrator.py: `^---\s*\n(.*?)\n---\s*\n?` with DOTALL).
-var claudeFrontmatterRE = regexp.MustCompile(`(?s)^---\s*\n(.*?)\n---\s*\n?`)
+var claudeFrontmatterRE = regexp.MustCompile(`(?s)^\x{feff}?---\s*\n(.*?)\n---\s*\n?`)
 
 // convertToClaudeRules converts APM instruction content to Claude Code
 // rules .md format, mirroring the Python oracle _convert_to_claude_rules
