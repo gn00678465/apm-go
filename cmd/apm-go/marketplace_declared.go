@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -122,6 +123,7 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 }
 
 func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[string]*marketplace.Provenance) error {
+	entries := map[string]*manifest.DependencyReference{}
 	for _, deps := range [][]*manifest.DependencyReference{m.ParsedDeps, m.ParsedDevDeps} {
 		for i, dep := range deps {
 			if dep.Source != "marketplace" {
@@ -142,11 +144,32 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 					return err
 				}
 			}
-			mergeMarketplaceProvenance(provenance, map[string]*resolver.MarketplaceProvenance{deploy.DepRefKey(resolved): found})
+			selected := deploy.CanonicalDepKey(resolved) + "\x00" + resolved.LocalSourcePath
+			if first := entries[selected]; first != nil && !sameMarketplaceEntry(first, dep) {
+				return errSharedPackage(first, dep, resolved)
+			}
+			entries[selected] = dep
+			key := deploy.DepRefKey(resolved)
+			delete(provenance, key)
+			mergeMarketplaceProvenance(provenance, map[string]*resolver.MarketplaceProvenance{key: found})
 			deps[i] = resolved
 		}
 	}
 	return nil
+}
+
+func marketplaceLabel(dep *manifest.DependencyReference) string {
+	return dep.MarketplacePluginName + "@" + dep.MarketplaceName
+}
+
+func sameMarketplaceEntry(a, b *manifest.DependencyReference) bool {
+	return strings.EqualFold(marketplaceLabel(a), marketplaceLabel(b))
+}
+
+func errSharedPackage(first, second, resolved *manifest.DependencyReference) error {
+	source := cmp.Or(resolved.LocalDeclaredPath, deploy.DepRefKey(resolved))
+	return &manifest.MarketplacesError{Text: fmt.Sprintf("%s and %s in apm.yml are the same package, %s, and apm.lock.yaml records one marketplace entry for a package. Nothing was changed. Keep one of them in apm.yml, then run 'apm-go install'.",
+		marketplaceLabel(first), marketplaceLabel(second), manifest.SafeSource(source))}
 }
 
 func checkFrozenLocalCatalog(dep, resolved *manifest.DependencyReference, row *lockfile.LockedDep) error {
