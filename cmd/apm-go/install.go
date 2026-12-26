@@ -392,7 +392,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	}
 	indexDeclaredSection(m.ParsedDeps, false)
 	indexDeclaredSection(m.ParsedDevDeps, true)
-	persistPackages := make([]string, 0, len(packages))
+	persistPackages := make([]newPackage, 0, len(packages))
 	// appendedThisCall tracks a dep key ALREADY appended to m.ParsedDeps
 	// during THIS loop -- kept separate from `existing` (which must keep
 	// meaning "declared before this call" for the R9/R10c "already in
@@ -481,7 +481,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				}
 				persistPkg = canonical
 			}
-			persistPackages = append(persistPackages, persistPkg)
+			persistPackages = append(persistPackages, newPackageFor(persistPkg, ref, provenance != nil))
 
 			// Normalize a local/absolute-path dependency into its
 			// copy-materialized apm_modules form. Done AFTER persistPkg so the
@@ -494,6 +494,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				return err
 			}
 			key := deploy.DepRefKey(ref)
+			if provenance != nil {
+				if err := checkSameRemoteDeclared(pkg, ref, m); err != nil {
+					return err
+				}
+			}
 			// BUG-1: fold this pkg onto the first-declared dep key sharing
 			// its canonical repo identity -- whether that first declaration
 			// came from apm.yml (existingByIdentity was seeded above) or an
@@ -837,6 +842,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				}
 				if dep.IsInsecure {
 					ref.Scheme, ref.AllowInsecure, ref.HTTPApproved = "http", dep.AllowInsecure, approvedHTTP[dep.UniqueKey()]
+				} else {
+					useDeclaredScheme(ref, &dep, m)
 				}
 				// Frozen mode already has the authoritative locked commit;
 				// prefer it over resolved_ref (which may name a mutable
@@ -1935,7 +1942,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []string, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun, modules *replacedModules) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []newPackage, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun, modules *replacedModules) error {
 	detectRoot := "."
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -2594,7 +2601,7 @@ func toLockDeps(deps []resolver.ResolvedDep) []lockfile.LockedDep {
 // by 07-29-targets-init-shape's buildManifestNode (design.md §11 "鍵序約束").
 // A freshly-created dependencies key keeps its prior append-at-end placement
 // unchanged (AC44: the non-dev path must stay byte-identical).
-func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSubsets map[string][]string, dev bool) ([]manifestEdit, error) {
+func persistPackagesToManifest(doc *yamllib.Node, packages []newPackage, effectiveSubsets map[string][]string, dev bool) ([]manifestEdit, error) {
 	root := doc
 	if root.Kind == yamllib.DocumentNode && len(root.Content) > 0 {
 		root = root.Content[0]
@@ -2672,8 +2679,8 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 		edits = append(edits, manifestEdit{yamlcore.SeqTake, otherSectionKey, idx, nil})
 		return entry
 	}
-	for _, pkg := range packages {
-		identity := canonicalIdentityForDepString(pkg)
+	for _, p := range packages {
+		pkg, identity := p.text, p.identity()
 
 		if identity != "" {
 			if idx, ok := existingByIdentity[identity]; ok {
@@ -2686,7 +2693,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 				before := cloneNode(apmSeq.Content[idx])
 				if !refSet[identity] {
 					refSet[identity] = true
-					if ref, ok := refOfDepString(pkg); ok {
+					if ref, ok := p.reference(); ok {
 						setEntryRef(apmSeq, idx, ref)
 					}
 				}
@@ -2726,27 +2733,12 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []string, effectiveSu
 			// skills: field is adjusted, via the SAME setEntrySkillSubset
 			// helper the same-section update path above already uses.
 			apmSeq.Content = append(apmSeq.Content, movedEntry)
-			if ref, ok := refOfDepString(pkg); ok {
+			if ref, ok := p.reference(); ok {
 				setEntryRef(apmSeq, len(apmSeq.Content)-1, ref)
 			}
 			setEntrySkillSubset(apmSeq, len(apmSeq.Content)-1, subset)
-		case len(subset) > 0:
-			apmSeq.Content = append(apmSeq.Content, newGitSkillEntry(pkg, subset))
-		case isInsecureDepString(pkg):
-			// An http:// package install takes only with --allow-insecure
-			// is declared as an object with allow_insecure: true
-			// (models/dependency/reference.py:1956-1969).
-			apmSeq.Content = append(apmSeq.Content, insecureGitEntry(pkg))
 		default:
-			// String form. A local path is written without the whitespace
-			// around it, as newGitSkillEntry writes it.
-			value := pkg
-			if ref, err := manifest.ParseDepString(pkg); err == nil && ref.IsLocal {
-				value = ref.LocalPath
-			}
-			apmSeq.Content = append(apmSeq.Content,
-				&yamllib.Node{Kind: yamllib.ScalarNode, Value: value, Tag: "!!str"},
-			)
+			apmSeq.Content = append(apmSeq.Content, p.entry(subset))
 		}
 		appended = true
 		edits = append(edits, manifestEdit{yamlcore.SeqAdd, sectionKey, len(apmSeq.Content) - 1, cloneNode(apmSeq.Content[len(apmSeq.Content)-1])})

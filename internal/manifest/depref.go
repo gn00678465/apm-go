@@ -54,25 +54,13 @@ type DependencyReference struct {
 	// HTTPApproved is set by install's HTTP policy on an http:// dependency
 	// it lets through; gitops adds http to the transports of that
 	// dependency's clone alone. Runtime-only, like LocalSourcePath.
-	HTTPApproved bool
-	Port         int
-	Scheme       string // "https", "http", "ssh", "git" (SCP)
-	Source       string // "git", "registry", "local", "marketplace", "" (inferred)
-	RegistryName string // registry name for source=="registry" (empty = use default)
+	HTTPApproved  bool
+	Port          int
+	Scheme        string // "https", "http", "ssh", "git" (SCP)
+	SchemeUnknown bool
+	Source        string // "git", "registry", "local", "marketplace", "" (inferred)
+	RegistryName  string // registry name for source=="registry" (empty = use default)
 
-	// SSHUser is the parsed userinfo for an ssh:// or SCP-form dependency
-	// whose git remote needs a non-default user (e.g. an EMU/self-hosted
-	// GHE SSH account) -- ticket 11 attempt 5, matching the Oracle's
-	// DependencyReference.ssh_user (reference.py's _parse_ssh_protocol_url/
-	// _parse_ssh_url both return one, validated by validate_ssh_user).
-	// "" means the implicit default "git", kept empty (not "git") so every
-	// existing caller/serialization this field's introduction doesn't
-	// change stays byte-identical. NOT wired into the actual git-clone URL
-	// builder (internal/gitops/clone.go hardcodes "git@") -- that is a
-	// materialize-time concern, out of this ticket's Structure-validation
-	// scope; the field exists so ParseDepString's accept/reject boundary
-	// (what this ticket's fixtures exercise) matches the Oracle instead of
-	// silently discarding information the Oracle's own parse() carries.
 	SSHUser string
 
 	// Marketplace* fields (mkt-033) are only ever set for Source=="marketplace"
@@ -1548,8 +1536,6 @@ func (d *DependencyReference) ValidateResolved() error {
 	return nil
 }
 
-// ToCanonical returns the canonical form of a dependency reference.
-// GROUNDWORK: no CLI caller in Phase 1; normalize stays byte-exact.
 func (d *DependencyReference) ToCanonical(defaultHost string) string {
 	if d.IsLocal {
 		return d.LocalPath
@@ -1566,6 +1552,9 @@ func (d *DependencyReference) ToCanonical(defaultHost string) string {
 	var sb strings.Builder
 	if d.Host != "" && !strings.EqualFold(d.Host, defaultHost) {
 		sb.WriteString(d.Host)
+		if d.Port > 0 {
+			sb.WriteString(":" + strconv.Itoa(d.Port))
+		}
 		sb.WriteByte('/')
 	}
 	sb.WriteString(d.Owner)
@@ -1580,6 +1569,37 @@ func (d *DependencyReference) ToCanonical(defaultHost string) string {
 		sb.WriteString(d.Reference)
 	}
 	return sb.String()
+}
+
+func (d *DependencyReference) CloneURL(defaultHost string) string {
+	path := d.RepoURL
+	if path == "" {
+		path = d.Owner + "/" + d.Repo
+	}
+	if d.ArtifactoryPrefix != "" {
+		path = d.ArtifactoryPrefix + "/" + path
+	}
+	host := d.Host
+	if host == "" {
+		host = defaultHost
+	}
+	user := d.SSHUser
+	if user == "" {
+		user = "git"
+	}
+	if d.Scheme == "git" {
+		return user + "@" + host + ":" + path + ".git"
+	}
+	if d.Port > 0 {
+		host += ":" + strconv.Itoa(d.Port)
+	}
+	switch d.Scheme {
+	case "http":
+		return "http://" + host + "/" + path + ".git"
+	case "ssh":
+		return "ssh://" + user + "@" + host + "/" + path + ".git"
+	}
+	return "https://" + host + "/" + path + ".git"
 }
 
 // IdentityKey returns the identity used to compare a dependency reference

@@ -240,6 +240,7 @@ func lockedMarketplaceRef(row *lockfile.LockedDep) *manifest.DependencyReference
 		Reference:         row.ResolvedRef,
 		Source:            "git",
 		Alias:             row.Alias,
+		SchemeUnknown:     !row.IsInsecure,
 	}
 	if row.IsInsecure {
 		ref.Scheme, ref.AllowInsecure = "http", row.AllowInsecure

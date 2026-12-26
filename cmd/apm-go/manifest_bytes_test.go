@@ -118,7 +118,7 @@ func manifestBytesAfter(t *testing.T, c manifestBytesCase) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := installOutcome{node: doc, packages: c.packages, effectiveSubsets: c.subsets, dev: c.dev}.manifestToWrite([]byte(c.src))
+	out, err := installOutcome{node: doc, packages: packageTexts(c.packages...), effectiveSubsets: c.subsets, dev: c.dev}.manifestToWrite([]byte(c.src))
 	if err != nil {
 		t.Fatal(err)
 	}

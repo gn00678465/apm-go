@@ -86,12 +86,8 @@ func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplac
 		switch sourceType {
 		case "":
 			return "", fmt.Errorf("plugin %q has dict source with no 'type' and no inferrable 'repo' field", plugin.Name)
-		case "github":
-			return resolveGitHubSource(plugin.Name, src)
-		case "url":
-			return resolveURLSource(plugin.Name, src)
-		case "git-subdir", "gitlab":
-			return resolveGitSubdirSource(plugin.Name, src)
+		case "github", "url", "git-subdir", "gitlab":
+			return resolveShorthandSource(plugin.Name, src, sourceType)
 		case "npm":
 			return "", fmt.Errorf("plugin %q uses npm source type which is not supported by APM; APM requires Git-based sources (ask the marketplace maintainer to add a 'github' source)", plugin.Name)
 		default:
@@ -160,92 +156,31 @@ func resolveLocalRelativeSource(source string, mkt *MarketplaceSource) (string, 
 	return root, nil
 }
 
-// resolveGitHubSource resolves a dict source whose coerced type is "github"
-// to "owner/repo[/path][#ref]" -- mirrors _resolve_github_source
-// (resolver.py:514-536). Accepts a "path" field (the Copilot CLI format) as
-// a virtual subdirectory, in addition to "repo"'s "repository" alias.
-func resolveGitHubSource(pluginName string, src map[string]any) (string, error) {
-	repo := stringField(src, "repo")
-	if repo == "" {
-		repo = stringField(src, "repository")
-	}
-	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid github source: 'repo' (or 'repository') field must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
-	}
-	ref := stringField(src, "ref")
-	path := strings.Trim(stringField(src, "path"), "/")
-
-	base := repo
-	if path != "" {
-		if err := validateRelativeSourcePath(path, "github source path"); err != nil {
-			return "", err
-		}
-		base = repo + "/" + path
-	}
-	if ref != "" {
-		return base + "#" + ref, nil
-	}
-	return base, nil
-}
-
-// resolveURLSource resolves a dict source whose coerced type is "url" by
-// delegating to manifest.ParseDepString to extract an owner/repo coordinate
-// from any Git URL shape it accepts (HTTPS, SCP-style SSH) -- mirrors
-// _resolve_url_source (resolver.py:539-559). The URL's host is deliberately
-// NOT preserved in the canonical, matching the Python original (tracked
-// upstream as #1010, not a Go-side gap to fix here).
-func resolveURLSource(pluginName string, src map[string]any) (string, error) {
-	rawURL := stringField(src, "url")
-	if rawURL == "" {
+func resolveShorthandSource(pluginName string, src map[string]any, sourceType string) (string, error) {
+	repo := pluginLocator(src, sourceType)
+	if repo == "" && sourceType == "url" {
 		return "", fmt.Errorf("plugin %q has a url source with an empty 'url' field", pluginName)
-	}
-	dep, err := manifest.ParseDepString(rawURL)
-	if err != nil {
-		return "", fmt.Errorf("plugin %q: cannot resolve url source %q: %w", pluginName, manifest.SafeSource(rawURL), err)
-	}
-	if dep.IsLocal {
-		return "", fmt.Errorf("plugin %q: url source %q resolves to a local path, not a git coordinate", pluginName, rawURL)
-	}
-	if dep.Reference != "" {
-		return dep.RepoURL + "#" + dep.Reference, nil
-	}
-	return dep.RepoURL, nil
-}
-
-// resolveGitSubdirSource resolves a dict source whose coerced type is
-// "git-subdir" or "gitlab" to "owner/repo[/subdir][#ref]" -- mirrors
-// _resolve_git_subdir_source (resolver.py:562-587); GitLab-native manifest
-// entries share this resolver with git-subdir, per the Python original's
-// own comment ("GitLab-native marketplace entries mirror git-subdir").
-func resolveGitSubdirSource(pluginName string, src map[string]any) (string, error) {
-	repo := stringField(src, "repo")
-	if repo == "" {
-		repo = stringField(src, "url")
 	}
 	if strings.Contains(repo, "://") {
 		return "", fmt.Errorf("plugin %q has invalid git-subdir source: expected 'owner/repo' but got a URL %q; use source type 'url' for full URL references", pluginName, manifest.SafeSource(repo))
 	}
-	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: 'repo' (or 'url') must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
+	if !strings.Contains(repo, "/") {
+		return "", fmt.Errorf("plugin %q has invalid %s source: the repository must be 'owner/repo', got %q", pluginName, sourceType, manifest.SafeSource(repo))
 	}
-	ref := stringField(src, "ref")
-	subdir := stringField(src, "subdir")
-	if subdir == "" {
-		subdir = stringField(src, "path")
+	if ref, err := manifest.ParseDepString(repo); err == nil && ref.IsLocal {
+		return "", fmt.Errorf("plugin %q: %s source %q resolves to a local path, not a git coordinate", pluginName, sourceType, repo)
 	}
-	subdir = strings.Trim(subdir, "/")
-
-	base := repo
+	subdir, err := pluginSubdirectory(pluginName, src, sourceType)
+	if err != nil {
+		return "", err
+	}
 	if subdir != "" {
-		if err := validateRelativeSourcePath(subdir, "git-subdir source path"); err != nil {
-			return "", err
-		}
-		base = repo + "/" + subdir
+		repo += "/" + subdir
 	}
-	if ref != "" {
-		return base + "#" + ref, nil
+	if ref := pluginRef(src, sourceType); ref != "" {
+		repo += "#" + ref
 	}
-	return base, nil
+	return repo, nil
 }
 
 // validateRelativeSourcePath rejects a "."/".." path-traversal segment

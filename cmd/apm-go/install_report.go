@@ -380,7 +380,7 @@ func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string) map
 // installOutcome is what deployAndFinalize hands to finish.
 type installOutcome struct {
 	node                        *yamllib.Node
-	packages                    []string
+	packages                    []newPackage
 	effectiveSubsets            map[string][]string
 	dev                         bool
 	result                      *resolver.ResolutionResult

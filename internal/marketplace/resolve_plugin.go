@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 type Provenance struct {
@@ -94,25 +94,22 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		}
 	}
 
-	// mkt-026: plugin.Source shape -> canonical dependency string.
-	canonical, err := resolvePluginSource(plugin, src.Owner, src.Repo)
+	depRef, err := remotePluginSource(plugin)
 	if err != nil {
 		return nil, err
 	}
-
-	// mkt-027: non-GitHub-family host + in-marketplace plugin
-	// -> structured {git, path, ref} DepRef, avoiding the nested-group path
-	// ambiguity a bare "owner/repo/subdir" canonical would carry on hosts
-	// like self-managed GitLab.
-	var depRef *manifest.DependencyReference
-	if sourceNeedsExplicitGitPath(src) && isInMarketplaceSource(plugin, src) {
+	var canonical string
+	if depRef == nil {
+		if canonical, err = resolvePluginSource(plugin, src.Owner, src.Repo); err != nil {
+			return nil, err
+		}
+	}
+	inMarketplace := isInMarketplaceSource(plugin, src)
+	if depRef == nil && inMarketplace && sourceNeedsExplicitGitPath(src) {
 		inRepoPath, pathRef, err := extractInRepoPathAndRef(plugin, manifestDoc.PluginRoot)
 		if err != nil {
 			return nil, err
 		}
-		// Oracle src/apm_cli/marketplace/resolver.py:924-939 skips an empty
-		// in_repo_path. Root plugins still need the registered host, so apm-go
-		// builds a git DepRef for them.
 		effectiveRef := pathRef
 		if effectiveRef == "" && isPropagatableRef(src.Ref) {
 			effectiveRef = src.Ref
@@ -121,7 +118,9 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		if err != nil {
 			return nil, err
 		}
-		canonical = depRef.ToCanonical(defaultCanonicalHost())
+	}
+	if dict, ok := plugin.Source.(map[string]any); ok && depRef == nil && !inMarketplace && coercePluginType(dict) == "gitlab" {
+		return nil, fmt.Errorf("plugin %q in marketplace %q has a gitlab source %q that names no host; ask the marketplace maintainer to write it as <host>/<owner>/<repo>, for example gitlab.com/%s", plugin.Name, mktName, pluginLocator(dict, "gitlab"), pluginLocator(dict, "gitlab"))
 	}
 
 	// mkt-028: cross-repo dependency-confusion fail-closed gate. Computed
@@ -157,17 +156,18 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		}
 	}
 
-	// mkt-021/033: version_spec override (the CLI's "#REF" suffix, or an
-	// apm.yml dict form's "version:" field). Skipped entirely when DepRef is
-	// already set -- a structured DepRef already carries mkt-027's own
-	// path/ref decision -- mirroring the Python original's `if version_spec
-	// and dep_ref is None`.
-	if opts.VersionSpec != "" && depRef == nil {
-		var err error
-		canonical, err = applyVersionSpec(canonical, opts.VersionSpec, opts.tagLister())
+	if opts.VersionSpec != "" {
+		if depRef != nil {
+			depRef.Reference, err = refForVersionSpec(opts.VersionSpec, func() ([]semver.TagInfo, error) { return tagsOf(opts.tagLister(), depRef) })
+		} else {
+			canonical, err = applyVersionSpec(canonical, opts.VersionSpec, opts.tagLister())
+		}
 		if err != nil {
 			return nil, err
 		}
+	}
+	if depRef != nil {
+		canonical = depRef.ToCanonical("")
 	}
 
 	// mkt-034: two advisory security checks, run against the FINAL canonical
@@ -212,15 +212,6 @@ func findPluginCaseInsensitive(plugins []MarketplacePlugin, name string) *Market
 		}
 	}
 	return nil
-}
-
-// defaultCanonicalHost mirrors the Python original's default_host()
-// (utils/github_host.py:8-10): GITHUB_HOST when set, else "github.com".
-func defaultCanonicalHost() string {
-	if h := os.Getenv(githubHostEnvVar); h != "" {
-		return h
-	}
-	return "github.com"
 }
 
 // sourceNeedsExplicitGitPath reports whether an in-marketplace subdirectory
@@ -283,9 +274,9 @@ func isInMarketplaceSource(plugin *MarketplacePlugin, src *MarketplaceSource) bo
 	case string:
 		return true
 	case map[string]any:
-		switch coercePluginType(s) {
-		case "github", "git-subdir", "gitlab":
-			return repoFieldMatchesMarketplace(stringField(s, "repo"), src.Owner, src.Repo, src.Host)
+		switch sourceType := coercePluginType(s); sourceType {
+		case "github", "url", "git-subdir", "gitlab":
+			return repoFieldMatchesMarketplace(pluginLocator(s, sourceType), src.Owner, src.Repo, src.Host)
 		default:
 			return false
 		}
@@ -386,33 +377,9 @@ func extractInRepoPathAndRef(plugin *MarketplacePlugin, pluginRoot string) (path
 		}
 		return rel, "", nil
 	case map[string]any:
-		ref = strings.TrimSpace(stringField(src, "ref"))
-		switch coercePluginType(src) {
-		case "github":
-			p := strings.Trim(stringField(src, "path"), "/")
-			if p == "" {
-				return "", ref, nil
-			}
-			if err := validateRelativeSourcePath(p, "github source path"); err != nil {
-				return "", "", err
-			}
-			return p, ref, nil
-		case "git-subdir", "gitlab":
-			sub := stringField(src, "subdir")
-			if sub == "" {
-				sub = stringField(src, "path")
-			}
-			sub = strings.Trim(sub, "/")
-			if sub == "" {
-				return "", ref, nil
-			}
-			if err := validateRelativeSourcePath(sub, "git-subdir source path"); err != nil {
-				return "", "", err
-			}
-			return sub, ref, nil
-		default:
-			return "", "", nil
-		}
+		sourceType := coercePluginType(src)
+		path, err = pluginSubdirectory(plugin.Name, src, sourceType)
+		return path, pluginRef(src, sourceType), err
 	default:
 		return "", "", nil
 	}
@@ -465,24 +432,10 @@ func gitLabInMarketplaceDependencyReference(src *MarketplaceSource, inRepoPath, 
 	}
 	d.Source = "git"
 	if inRepoPath != "" {
-		d.VirtualPath = inRepoPath
-		d.VirtualType = virtualPathKind(inRepoPath)
+		d.VirtualPath, d.VirtualType = inRepoPath, manifest.VirtualTypeOf(inRepoPath)
 	}
 	if ref != "" {
 		d.Reference = ref
 	}
 	return d, nil
-}
-
-// virtualPathKind classifies a virtual path as "file" or "subdirectory",
-// mirroring internal/manifest/depref.go's unexported classifyVirtualPath
-// (not exported across the package boundary, so this duplicates its small
-// constant extension list rather than reaching into manifest internals).
-func virtualPathKind(vp string) string {
-	for _, ext := range []string{".prompt.md", ".instructions.md", ".agent.md", ".chatmode.md"} {
-		if strings.HasSuffix(vp, ext) {
-			return "file"
-		}
-	}
-	return "subdirectory"
 }

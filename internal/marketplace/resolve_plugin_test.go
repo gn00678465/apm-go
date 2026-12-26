@@ -516,9 +516,9 @@ func TestIsInMarketplaceSource(t *testing.T) {
 			false,
 		},
 		{
-			"dict source with url type never counts as in-marketplace",
+			"dict source with url type naming the marketplace repo",
 			&MarketplacePlugin{Source: map[string]any{"type": "url", "url": "https://gitlab.com/acme-owner/acme-repo"}},
-			false,
+			true,
 		},
 	}
 	for _, tt := range tests {
@@ -721,12 +721,7 @@ func TestResolvePlugin_VersionSpec_SuppressesRegisteredRefPropagation(t *testing
 	}
 }
 
-// TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet covers the other guard
-// mkt-021/033 required: mkt-027's structured DepRef already carries its own
-// path/ref decision, so a version_spec must not be layered on top of it --
-// mirrors the Python original's `if version_spec and dep_ref is None` guard.
-// panicTagLister proves ListTags is never reached.
-func TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet(t *testing.T) {
+func TestResolvePlugin_VersionSpec_ReplacesTheRefOfADepRef(t *testing.T) {
 	// Arrange
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -754,11 +749,11 @@ func TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet(t *testing.T) {
 	if got.DepRef == nil {
 		t.Fatalf("ResolvePlugin() DepRef = nil, want a structured DepRef (test setup regression)")
 	}
-	if got.DepRef.Reference != "" {
-		t.Errorf("ResolvePlugin() DepRef.Reference = %q, want empty -- version_spec must not apply when DepRef is already structured", got.DepRef.Reference)
+	if got.DepRef.Reference != "v9.0.0" {
+		t.Errorf("ResolvePlugin() DepRef.Reference = %q, want the user's v9.0.0", got.DepRef.Reference)
 	}
-	if got.Canonical != "gitlab.com/acme-owner/acme-repo/plugins/p" {
-		t.Errorf("ResolvePlugin() Canonical = %q, want the plain mkt-027 canonical, unaffected by version_spec", got.Canonical)
+	if got.Canonical != "gitlab.com/acme-owner/acme-repo/plugins/p#v9.0.0" {
+		t.Errorf("ResolvePlugin() Canonical = %q, want it to carry the user's ref", got.Canonical)
 	}
 }
 

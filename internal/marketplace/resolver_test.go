@@ -90,18 +90,11 @@ func TestResolvePluginSource_FiveShapes(t *testing.T) {
 			wantCanonical: "owner/repo/pkg/a",
 		},
 		{
-			name: "url dict source resolves via manifest.ParseDepString, drops host",
+			name: "url dict source that is a shorthand",
 			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
-				"type": "url", "url": "https://github.com/owner/repo#v2.0",
+				"type": "url", "url": "owner/repo", "path": "pkg/a",
 			}},
-			wantCanonical: "owner/repo#v2.0",
-		},
-		{
-			name: "url dict source without ref",
-			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
-				"type": "url", "url": "https://gitlab.example.com/owner/repo",
-			}},
-			wantCanonical: "owner/repo",
+			wantCanonical: "owner/repo/pkg/a",
 		},
 	}
 	for _, tt := range tests {

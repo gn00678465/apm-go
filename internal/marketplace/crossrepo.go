@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
@@ -51,7 +52,7 @@ type CrossRepoMisconfigRisk struct {
 
 func (r *CrossRepoMisconfigRisk) Error() string {
 	return fmt.Sprintf(
-		"bare `repo: %s` on enterprise marketplace %q is ambiguous -- it silently defaults to github.com, which a dependency-confusion attacker could pre-register; host-qualify the plugin's repo field in marketplace.json to one of:\n"+
+		"bare repository `%s` on enterprise marketplace %q is ambiguous -- it silently defaults to github.com, which a dependency-confusion attacker could pre-register; host-qualify the plugin's repository in marketplace.json to one of:\n"+
 			"  - %q (an enterprise dependency on this marketplace)\n"+
 			"  - \"github.com/%s\" (a declared cross-host dependency on public github.com)",
 		r.BareRepoField, r.MarketplaceHost, r.SuggestedQualifiedRepo, r.BareRepoField,
@@ -91,7 +92,8 @@ func detectCrossRepoMisconfigRisk(plugin *MarketplacePlugin, src *MarketplaceSou
 	if !ok {
 		return nil
 	}
-	if coercePluginType(dictSrc) != "github" {
+	sourceType := coercePluginType(dictSrc)
+	if !slices.Contains([]string{"github", "url", "git-subdir", "gitlab"}, sourceType) {
 		return nil
 	}
 	if isInMarketplaceSource(plugin, src) {
@@ -101,11 +103,7 @@ func detectCrossRepoMisconfigRisk(plugin *MarketplacePlugin, src *MarketplaceSou
 		return nil
 	}
 
-	repo := stringField(dictSrc, "repo")
-	if repo == "" {
-		repo = stringField(dictSrc, "repository")
-	}
-	bare := strings.TrimPrefix(strings.TrimSpace(repo), "/")
+	bare := strings.TrimPrefix(pluginLocator(dictSrc, sourceType), "/")
 	if !strings.Contains(bare, "/") {
 		return nil
 	}

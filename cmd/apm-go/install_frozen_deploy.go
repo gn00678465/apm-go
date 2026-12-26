@@ -297,3 +297,15 @@ func lockedResolvedDep(d *lockfile.LockedDep) resolver.ResolvedDep {
 		AllowInsecure:     d.AllowInsecure,
 	}
 }
+
+func useDeclaredScheme(ref *manifest.DependencyReference, row *lockfile.LockedDep, m *manifest.Manifest) {
+	for _, d := range allDirectDeps(m) {
+		if !d.SchemeUnknown && deploy.DepRefKey(d) == deploy.DepRefKey(ref) && hostLabel(d) == hostLabel(ref) {
+			if d.Scheme == "ssh" || d.Scheme == "git" {
+				ref.Scheme, ref.SSHUser = d.Scheme, d.SSHUser
+			}
+			return
+		}
+	}
+	ref.SchemeUnknown = row.DiscoveredVia != ""
+}
