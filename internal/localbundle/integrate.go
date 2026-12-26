@@ -29,6 +29,7 @@ type IntegrateResult struct {
 	Kept         []string
 	Slug         string
 	Hooks        []deploy.HookEntry
+	hookFiles    map[string]bool
 	Raw          map[string]bool
 	Unfinished   error
 }
@@ -62,7 +63,7 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 	}
 	defer projectRW.Close()
 
-	result := &IntegrateResult{Hashes: map[string]string{}, StagedHashes: map[string]string{}, Raw: map[string]bool{}}
+	result := &IntegrateResult{Hashes: map[string]string{}, StagedHashes: map[string]string{}, Raw: map[string]bool{}, hookFiles: map[string]bool{}}
 	if len(targets) == 0 {
 		return result, nil
 	}
@@ -91,6 +92,7 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 				continue
 			}
 			if isBundleHookPart(rel) {
+				result.hookFiles[rel] = true
 				if err := integrateBundleHook(hooks[rel], target, projectDir, projectRW, opts, result); err != nil {
 					result.Unfinished = err
 					return result.sorted(), nil

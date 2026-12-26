@@ -107,3 +107,29 @@ func TestInstallHookScripts_TwoHookFilesNameOnePlace(t *testing.T) {
 		check(t)
 	})
 }
+
+func TestInstallHooks_CopilotFilesOfBundles(t *testing.T) {
+	const own, other = ".github/hooks/kit-more.json", ".github/hooks/other-more.json"
+	proj := hookProject(t, "copilot")
+	otherBundle := bundleOf(t, proj, "other", map[string]string{"hooks/more.json": hookSourceText("Stop", "echo other")})
+	writeCompileFile(t, otherBundle, "plugin.json", `{"name":"other","version":"1.0.0"}`)
+	run(t, 0, "install", otherBundle)
+	files := map[string]string{"hooks/more.json": hookSourceText("Stop", "echo first"), "hooks/keep.json": hookSourceText("Stop", "echo keep")}
+	first := bundleOf(t, proj, "v1", files)
+	for range 3 {
+		wantNotIn(t, run(t, 0, "install", first), "stale", "keeping")
+		wantIn(t, hookFile(t, own), "echo first")
+		wantIn(t, hookFile(t, other), "echo other")
+	}
+	files["hooks/more.json"] = hookSourceText("Stop", "echo second")
+	wantNotIn(t, run(t, 0, "install", bundleOf(t, proj, "v2", files)), "stale", "keeping")
+	wantIn(t, hookFile(t, own), "echo second")
+
+	wantIn(t, run(t, 0, "install", bundleOf(t, proj, "v3", map[string]string{"hooks/keep.json": files["hooks/keep.json"]})), "stale hook file", own)
+	if got := hookFile(t, own); got != "<none>" {
+		t.Errorf("the hook the bundle no longer has stays: %s", got)
+	}
+	wantIn(t, hookFile(t, other), "echo other")
+	run(t, 0, "audit")
+	run(t, 0, "install", "--frozen")
+}

@@ -3,6 +3,7 @@ package localbundle
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,7 +63,7 @@ func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, pro
 	return nil
 }
 
-func RetiredHookFiles(targets, recorded []string, fromBundle map[string]bool) []string {
+func (r *IntegrateResult) RetiredHookFiles(targets, recorded []string, fromBundle map[string]bool) []string {
 	var files []string
 	for _, target := range targets {
 		root := targetRoutingTable[target].RootDir
@@ -71,10 +72,12 @@ func RetiredHookFiles(targets, recorded []string, fromBundle map[string]bool) []
 		}
 		for _, f := range recorded {
 			rel, below := strings.CutPrefix(f, root+"/")
-			if _, shared := deploy.HookConfigTarget(f); !below || shared && deploy.HasHookConfig(target) || !deploy.IsBundleHookFile(rel) {
+			_, installed := r.Hashes[f]
+			if _, shared := deploy.HookConfigTarget(f); !below || installed || slices.Contains(r.Kept, f) || shared && deploy.HasHookConfig(target) || !deploy.IsBundleHookFile(rel) {
 				continue
 			}
-			if target != "copilot" || rel == "hooks.json" || fromBundle[f] {
+			own := r.hookFiles[rel] || strings.HasPrefix(path.Base(rel), r.Slug+"-")
+			if target != "copilot" || rel == "hooks.json" || fromBundle[f] && own {
 				files = append(files, f)
 			}
 		}
