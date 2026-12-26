@@ -177,8 +177,12 @@ func resolveShorthandSource(pluginName string, src map[string]any, sourceType st
 	if subdir != "" {
 		repo += "/" + subdir
 	}
-	if ref := pluginRef(src, sourceType); ref != "" {
-		repo += "#" + ref
+	pin, err := pluginPin(pluginName, src)
+	if err != nil {
+		return "", err
+	}
+	if pin != "" {
+		repo += "#" + pin
 	}
 	return repo, nil
 }

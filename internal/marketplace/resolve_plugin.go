@@ -379,7 +379,11 @@ func extractInRepoPathAndRef(plugin *MarketplacePlugin, pluginRoot string) (path
 	case map[string]any:
 		sourceType := coercePluginType(src)
 		path, err = pluginSubdirectory(plugin.Name, src, sourceType)
-		return path, pluginRef(src, sourceType), err
+		if err != nil {
+			return "", "", err
+		}
+		ref, err = pluginPin(plugin.Name, src)
+		return path, ref, err
 	default:
 		return "", "", nil
 	}

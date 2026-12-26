@@ -1,11 +1,15 @@
 package marketplace
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
 )
+
+var fullCommitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 func remotePluginSource(plugin *MarketplacePlugin) (*manifest.DependencyReference, error) {
 	src, ok := plugin.Source.(map[string]any)
@@ -41,7 +45,11 @@ func remotePluginSource(plugin *MarketplacePlugin) (*manifest.DependencyReferenc
 	if subdir != "" {
 		ref.VirtualPath, ref.VirtualType = subdir, manifest.VirtualTypeOf(subdir)
 	}
-	if pin := pluginRef(src, sourceType); pin != "" {
+	pin, err := pluginPin(plugin.Name, src)
+	if err != nil {
+		return nil, err
+	}
+	if pin != "" {
 		ref.Reference = pin
 	}
 	return ref, nil
@@ -63,11 +71,36 @@ func pluginLocator(src map[string]any, sourceType string) string {
 	return ""
 }
 
-func pluginRef(src map[string]any, sourceType string) string {
-	if sourceType == "url" {
-		return ""
+func pluginPin(pluginName string, src map[string]any) (string, error) {
+	switch sha := src["sha"].(type) {
+	case nil:
+	case string:
+		if sha == "" {
+			break
+		}
+		if pin := strings.TrimSpace(sha); fullCommitSHA.MatchString(pin) {
+			return pin, nil
+		}
+		return "", fmt.Errorf("plugin %q has the source sha %q: expected a full 40-character commit SHA; ask the marketplace maintainer to correct it", pluginName, sha)
+	default:
+		return "", fmt.Errorf("plugin %q has the source sha %s: expected a full 40-character commit SHA; ask the marketplace maintainer to correct it", pluginName, jsonText(sha))
 	}
-	return strings.TrimSpace(stringField(src, "ref"))
+	switch ref := src["ref"].(type) {
+	case nil:
+		return "", nil
+	case string:
+		return strings.TrimSpace(ref), nil
+	default:
+		return "", fmt.Errorf("plugin %q has a source whose 'ref' must be a string, got %s", pluginName, jsonText(ref))
+	}
+}
+
+func jsonText(value any) string {
+	text, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprint(value)
+	}
+	return string(text)
 }
 
 func locatorNamesHost(locator string) bool {

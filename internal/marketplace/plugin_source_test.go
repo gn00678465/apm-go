@@ -146,3 +146,58 @@ func TestTheUsersVersionIsAskedOfThePluginsOwnRemote(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginSourceIsPinnedByItsRefOrSHA(t *testing.T) {
+	const sha = "0123456789abcdef0123456789ABCDEF01234567"
+	catalogRepo := MarketplaceSource{Name: "own", URL: "https://github.com/acme/in", Owner: "acme", Repo: "in", Host: "github.com", Ref: "stable"}
+	for name, locator := range map[string]string{
+		"url":              `"source":"url","url":"https://github.com/acme/in"`,
+		"url, own host":    `"source":"url","url":"https://git.example.com/acme/in"`,
+		"url, shorthand":   `"source":"url","url":"acme/in"`,
+		"url, fragment":    `"source":"url","url":"https://github.com/acme/in#other"`,
+		"github":           `"source":"github","repo":"acme/in"`,
+		"github, own host": `"source":"github","repo":"git.example.com/acme/in"`,
+		"git-subdir":       `"source":"git-subdir","repo":"acme/in","path":"sub"`,
+		"gitlab":           `"source":"gitlab","repo":"gitlab.com/acme/in"`,
+	} {
+		for _, tt := range []struct{ pin, version, want, refused string }{
+			{pin: `"ref":"v1.0.0"`, want: "v1.0.0"},
+			{pin: `"sha":" ` + sha + ` "`, want: sha},
+			{pin: `"ref":"v1.0.0","sha":"` + sha + `"`, want: sha},
+			{pin: `"ref":"v1.0.0","sha":""`, want: "v1.0.0"},
+			{pin: `"ref":"v1.0.0","sha":null`, want: "v1.0.0"},
+			{pin: `"ref":"v1.0.0","sha":"` + sha + `"`, version: "1.2.4", want: "1.2.4"},
+			{pin: `"sha":"0123456"`, refused: `sha "0123456"`},
+			{pin: `"sha":"` + sha[:39] + `g"`, refused: "expected a full 40-character commit SHA"},
+			{pin: `"sha":1234567`, refused: "sha 1234567"},
+			{pin: `"ref":1`, refused: "'ref' must be a string"},
+		} {
+			t.Run(name+" "+tt.pin+" "+tt.version, func(t *testing.T) {
+				pluginWithSource(t, `{`+locator+`,`+tt.pin+`}`)
+				got, err := ResolvePlugin(context.Background(), "p", "mk", ResolveOptions{VersionSpec: tt.version})
+				if tt.refused != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.refused) {
+						t.Fatalf("got %+v, %v, want the refusal %q", got, err, tt.refused)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref := got.DepRef
+				if ref == nil {
+					if ref, err = manifest.ParseDepString(got.Canonical); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if ref.Reference != tt.want {
+					t.Errorf("resolved to ref %q, want %q", ref.Reference, tt.want)
+				}
+			})
+		}
+	}
+	plugin := &MarketplacePlugin{Name: "p", Source: map[string]any{"source": "github", "repo": "acme/in", "ref": "v1", "sha": sha}}
+	if _, ref, err := extractInRepoPathAndRef(plugin, ""); err != nil || ref != sha || !isInMarketplaceSource(plugin, &catalogRepo) {
+		t.Errorf("a plugin of the marketplace's own repository is pinned to %q, %v, want the sha", ref, err)
+	}
+}

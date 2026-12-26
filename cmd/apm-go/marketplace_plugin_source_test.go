@@ -170,3 +170,47 @@ func TestPluginOfAnotherHostDoesNotTakeOverADeclaredPackage(t *testing.T) {
 	wantRun(t, 0, "install", "demo@shop")
 	wantDemoText(t, "right v2")
 }
+
+func TestPluginIsInstalledAtThePinOfItsSource(t *testing.T) {
+	root := remotesOn(t, "https://github.com/", "https://git.example.com/")
+	remoteRepo(t, root+"/a", "acme/demo", "right")
+	remoteRepo(t, root+"/b", "acme/demo", "right")
+	repo := filepath.Join(root, "a", "acme", "demo.git")
+	sha := gitCmd(t, repo, "rev-parse", "v1.0.0")
+	gitCmd(t, repo, "tag", "v2.0.0")
+
+	for _, tt := range []struct{ source, argument, entry, ref, text string }{
+		{`{"source":"url","url":"https://github.com/acme/demo.git","ref":"v1.0.0"}`, "demo@shop", "    - github.com/acme/demo#v1.0.0\n", "v1.0.0", "right"},
+		{`{"source":"github","repo":"acme/demo","ref":"v2.0.0","sha":"` + sha + `"}`, "demo@shop", "    - github.com/acme/demo#" + sha + "\n", sha, "right"},
+		{`{"source":"github","repo":"acme/demo","ref":"v1.0.0","sha":"` + sha + `"}`, "demo@shop#v2.0.0", "    - github.com/acme/demo#v2.0.0\n", "v2.0.0", "right v2"},
+		{`{"source":"url","url":"https://git.example.com/acme/demo","ref":"v1.0.0"}`, "demo@shop", "    - git: https://git.example.com/acme/demo\n      ref: v1.0.0\n", "v1.0.0", "right"},
+	} {
+		t.Run(tt.source+" "+tt.argument, func(t *testing.T) {
+			registerPlugin(t, tt.source)
+			writeDeclaring(t, "", "")
+			wantRun(t, 0, "install", tt.argument)
+			if got := readTestFile(t, "apm.yml"); !strings.Contains(got, "  apm:\n"+tt.entry) {
+				t.Errorf("apm.yml:\n%s\nwant the entry\n%s", got, tt.entry)
+			}
+			if row := readLock(t).Dependencies[0]; row.ResolvedRef != tt.ref {
+				t.Errorf("the lock records the ref %q, want %q", row.ResolvedRef, tt.ref)
+			}
+			wantDemoText(t, tt.text)
+			installed := projectState(t)
+			wantRun(t, 0, "update")
+			removeInstalled(t)
+			wantRun(t, 0, "install", "--frozen")
+			if got := projectState(t); len(diffTrees(got, installed)) != 0 {
+				t.Errorf("update and a frozen install changed the project:\n%s", diffTrees(got, installed))
+			}
+			wantRun(t, 0, "uninstall", "demo@shop")
+			wantRun(t, 0, "marketplace", "remove", "shop", "--yes")
+		})
+	}
+
+	registerPlugin(t, `{"source":"github","repo":"acme/demo","sha":"`+sha[:12]+`"}`)
+	writeDeclaring(t, "", "")
+	wantRefusalOutput(t, `plugin "demo" has the source sha "`+sha[:12]+`": expected a full 40-character commit SHA`, "install", "demo@shop")
+	writeDeclaring(t, "", demoObjectEntry)
+	wantRefusalOutput(t, "expected a full 40-character commit SHA", "install")
+}
