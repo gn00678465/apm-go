@@ -264,3 +264,20 @@ func TestPackWritesNoOutputWhenAnotherMustStop(t *testing.T) {
 		})
 	}
 }
+
+func TestPackStopsAtAHandWrittenValueInAPluginSource(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"commit", "note", "sha"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			b := newPackBox(t, guardFiles(guardManifest))
+			b.succeeds("pack")
+			b.editJSON(guardCodex, func(d map[string]any) {
+				guardPlugin(d, 0)["source"].(map[string]any)[key] = "0123456789012345678901234567890123456789"
+			})
+			b.stops([]string{"plugins.one.source." + key}, "pack")
+			b.succeeds("pack", "--force")
+			b.succeeds("pack")
+		})
+	}
+}

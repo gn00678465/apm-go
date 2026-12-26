@@ -72,7 +72,7 @@ func (c *comparison) object(at string, old any, next map[string]any, t reflect.T
 		case !isKnown:
 			c.lose(path)
 		case key == "source":
-			c.source(path, value)
+			c.source(path, value, newValue)
 		case field.Kind() == reflect.Slice && field.Elem().Kind() == reflect.Struct:
 			c.plugins(path, value, newValue, field.Elem())
 		case !stays:
@@ -101,14 +101,16 @@ func (c *comparison) freeObject(at string, old, next any) {
 	}
 }
 
-func (c *comparison) source(at string, value any) {
+func (c *comparison) source(at string, value, next any) {
 	fields, ok := value.(map[string]any)
 	if !ok {
 		return
 	}
 	remote, local := jsonFields(reflect.TypeFor[RemoteSource]()), jsonFields(reflect.TypeFor[CodexLocalSource]())
+	kept, _ := next.(map[string]any)
 	for _, key := range sortedKeys(fields) {
-		if remote[key] == nil && local[key] == nil && key != "commit" {
+		_, stays := kept[key]
+		if remote[key] == nil && local[key] == nil || !stays && !c.ownFormat {
 			c.lose(at + "." + key)
 		}
 	}
