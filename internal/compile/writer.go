@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -20,11 +21,12 @@ type PrivateFile struct {
 }
 
 var (
-	atomicWrite = defaultAtomicWrite
-	chmod       = (*os.File).Chmod
+	atomicWrite   = defaultAtomicWrite
+	chmod         = (*os.File).Chmod
+	beforeReplace = func(path string) {}
 )
 
-func defaultAtomicWrite(path, content string) (*PrivateFile, error) {
+func defaultAtomicWrite(path, content string, judged []byte) (*PrivateFile, error) {
 	old, err := os.Lstat(path)
 	replacing := err == nil && old.Mode().IsRegular()
 	mode := os.FileMode(rootFileMode)
@@ -45,13 +47,32 @@ func defaultAtomicWrite(path, content string) (*PrivateFile, error) {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = replaceJudged(tmp.Name(), path, judged)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
 		return nil, err
 	}
 	return private, nil
+}
+
+func replaceJudged(tmp, path string, judged []byte) error {
+	beforeReplace(path)
+	now, err := os.ReadFile(path)
+	switch {
+	case os.IsNotExist(err):
+		if err = os.Link(tmp, path); err == nil {
+			return os.Remove(tmp)
+		}
+		if !os.IsExist(err) {
+			return os.Rename(tmp, path)
+		}
+	case err != nil:
+		return err
+	case judged != nil && bytes.Equal(now, judged):
+		return os.Rename(tmp, path)
+	}
+	return fmt.Errorf("%s changed while compile was running, so it is kept; run 'apm-go compile' again", filepath.Base(path))
 }
 
 func setFinalMode(f *os.File, path string, old os.FileInfo) *PrivateFile {
@@ -125,6 +146,6 @@ func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, priv
 			return false, &KeptFile{Name: agentsMDName, Reason: KeptNoMarker}, nil, nil
 		}
 	}
-	private, err = atomicWrite(path, content)
+	private, err = atomicWrite(path, content, existing)
 	return err == nil, nil, private, err
 }

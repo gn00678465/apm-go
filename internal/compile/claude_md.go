@@ -30,7 +30,7 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 	}
 	path := filepath.Join(projectDir, claudeMDName)
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		if _, err := atomicWrite(path, claudeMDContent); err != nil {
+		if _, err := atomicWrite(path, claudeMDContent, nil); err != nil {
 			return ClaudeMD{}, err
 		}
 		return ClaudeMD{Wrote: true}, nil

@@ -407,7 +407,7 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 
 	original := atomicWrite
-	atomicWrite = func(path, content string) (*PrivateFile, error) {
+	atomicWrite = func(path, content string, judged []byte) (*PrivateFile, error) {
 		return nil, errors.New("simulated atomic write failure")
 	}
 	defer func() { atomicWrite = original }()
