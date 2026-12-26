@@ -186,3 +186,71 @@ func TestRefOfALocalMarketplaceIsFollowed(t *testing.T) {
 	}
 	wantSettled(t)
 }
+
+func TestRefusedLocalPackageLeavesApmModulesAsItWas(t *testing.T) {
+	const declares, unknown = "Dependency 'dep' declares 'marketplaces', ", "Failed to resolve marketplace dependency 'demo' from marketplace 'tools' (required by _local/dep): "
+	manifests := map[string]string{
+		"name: dep\nversion: 2.0.0\nmarketplaces: []\n":                                  declares,
+		"name: dep\nversion: 2.0.0\ndependencies:\n  apm:\n" + pluginEntry("demo@tools"): unknown,
+	}
+	for _, requested := range []string{"root", "marketplace entry", "dependency"} {
+		for manifest, want := range manifests {
+			t.Run(requested+" "+strings.Fields(want)[0], func(t *testing.T) {
+				declaringProject(t)
+				needsDemo(t, "shop")
+				dep := filepath.Join(t.TempDir(), "dep")
+				good := func() {
+					for rel, content := range agentPackage("dep", "") {
+						writeTestFile(t, filepath.Join(dep, filepath.FromSlash(rel)), content)
+					}
+				}
+				good()
+				writeLocalCatalog(t, filepath.Dir(dep), `"./dep"`)
+				entry := map[string]string{"root": "    - " + filepath.ToSlash(dep) + "\n", "marketplace entry": demoObjectEntry, "dependency": "    - acme/par\n"}[requested]
+				writeDeclaring(t, declareShop(filepath.Dir(dep)), entry)
+				wantRun(t, 0, "install")
+
+				writeTestFile(t, filepath.Join(dep, "apm.yml"), manifest)
+				for _, argv := range [][]string{{"install"}, {"update"}, {"update", "--dry-run"}} {
+					wantRefusal(t, want, argv...)
+				}
+				if err := os.RemoveAll("apm_modules/_local"); err != nil {
+					t.Fatal(err)
+				}
+				for _, argv := range [][]string{{"install", "--frozen"}, {"install"}, {"update"}} {
+					wantRefusal(t, want, argv...)
+					mustNotExist(t, "apm_modules/_local/dep")
+				}
+
+				good()
+				wantSettled(t)
+			})
+		}
+	}
+}
+
+func TestPackageThatWasRefusedInstallsOnceItsSourceIsRight(t *testing.T) {
+	declaringProject(t)
+	subdirGitRepo(t, "acme/mid", agentPackage("mid", "marketplaces: []\n"))
+	writeDeclaring(t, "", "    - acme/mid\n")
+	fix := func(manifest string) {
+		writeTestFile(t, "acme/mid/apm.yml", manifest)
+		gitCmd(t, "acme/mid", "commit", "-am", "change")
+	}
+	wantRefusal(t, "Dependency 'mid' declares 'marketplaces', ", "install")
+	fix("name: mid\nversion: 1.0.0\n")
+	wantSettled(t)
+
+	fix("name: mid\nversion: 1.1.0\nmarketplaces: []\n")
+	wantRefusal(t, "Dependency 'mid' declares 'marketplaces', ", "update")
+	wantSettledInstall(t)
+	fix("name: mid\nversion: 1.2.0\n")
+	wantRun(t, 0, "update")
+	wantSettledInstall(t)
+}
+
+func wantSettledInstall(t *testing.T) {
+	t.Helper()
+	wantRun(t, 0, "install")
+	wantRun(t, 0, "install", "--frozen")
+}

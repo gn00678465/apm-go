@@ -87,7 +87,28 @@ func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) erro
 	if dep.LocalSourcePath == "" {
 		return nil
 	}
-	return r.locals.add(dep)
+	if err := r.locals.add(dep); err != nil {
+		return err
+	}
+	return r.checkLocalSource(dep)
+}
+
+func (r *marketplaceResolver) checkLocalSource(dep *manifest.DependencyReference) error {
+	m, err := packageManifest(dep.LocalSourcePath)
+	if err != nil || m == nil {
+		return nil
+	}
+	if err := m.RefuseDependencyMarketplaces(); err != nil {
+		return err
+	}
+	for _, sub := range m.ParsedDeps {
+		if sub.Source == "marketplace" {
+			if err := r.declared.RequireDeclared(sub.MarketplaceName); err != nil {
+				return dependencyError(sub, deploy.DepRefKey(dep), err)
+			}
+		}
+	}
+	return nil
 }
 
 func (r *marketplaceResolver) localDeps(m *manifest.Manifest) map[string]*manifest.DependencyReference {
