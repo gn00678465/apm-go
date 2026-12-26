@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 
 	"github.com/apm-go/apm/internal/rootfs"
 )
@@ -63,7 +64,7 @@ func keepsMode(abs string, perm os.FileMode) bool {
 	return err == nil && info.Mode().Perm() == perm
 }
 
-func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string]bool, names []string, f orderedMCPFile) error {
+func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string][]string, names []string, f orderedMCPFile) error {
 	rw, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {
 		return err
@@ -111,9 +112,14 @@ func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[stri
 				out.set(key, val)
 			}
 		}
+		for _, key := range considered[name] {
+			if val, ok := entry[key]; ok {
+				out.set(key, val)
+			}
+		}
 		if prev, ok := servers.vals[name].(*orderedObject); ok {
 			for _, key := range prev.keys {
-				if !f.managed[key] {
+				if !f.managed[key] && !slices.Contains(considered[name], key) {
 					out.set(key, prev.vals[key])
 				}
 			}
@@ -121,7 +127,7 @@ func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[stri
 		return out
 	}
 	for _, name := range append([]string(nil), servers.keys...) {
-		if !considered[name] {
+		if _, now := considered[name]; !now {
 			continue
 		}
 		if _, written := entries[name]; written {

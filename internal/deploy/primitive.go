@@ -49,6 +49,7 @@ type Primitive struct {
 	PackageDir string
 	HookDir    string
 	Inline     []byte
+	MCPFields  []string
 }
 
 func (p Primitive) origin() string {

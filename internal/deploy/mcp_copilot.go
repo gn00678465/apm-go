@@ -7,7 +7,7 @@ import (
 func (a *copilotAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveTranslate }
 
 func (a *copilotAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
+	return buildMCPEntries("copilot", prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
 }
 
 func (a *copilotAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {

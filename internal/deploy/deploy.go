@@ -844,11 +844,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
-			recorded := declaredMCP
+			recorded, fields := declaredMCP, map[string][]string(nil)
 			if managed != nil {
-				recorded = managed.MCP[target]
+				recorded, fields = managed.MCP[target], managed.MCPFields
 			}
-			files, written, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, o.force)
+			files, written, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, fields, o.force)
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			if writes, rest := SplitWriteErrors(err); rest == nil {

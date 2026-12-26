@@ -184,13 +184,14 @@ func removeMCPServers(root string, t mcpRemoveTarget, names []string) ([]string,
 		return nil, err
 	}
 	existing, _ := doc[t.topKey].(map[string]any)
-	considered := make(map[string]bool, len(names))
+	considered := make(map[string][]string, len(names))
 	var present []string
 	for _, name := range names {
-		if _, ok := existing[name]; ok && !considered[name] {
+		_, seen := considered[name]
+		if _, ok := existing[name]; ok && !seen {
 			present = append(present, name)
 		}
-		considered[name] = true
+		considered[name] = nil
 	}
 	if len(present) == 0 {
 		return nil, nil

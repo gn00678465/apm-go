@@ -418,57 +418,15 @@ func collectBundleMCPPrimitives(bundleDir string) ([]deploy.Primitive, []string)
 		if f.Val.Kind != bundle.KindObject {
 			continue
 		}
-		dep := mcpDependencyFromJSON(f.Key, f.Val)
-		if verr := manifest.ValidateMCP(dep); verr != nil {
+		dep, verr := mcpDependencyFromJSON(f.Key, f.Val)
+		if verr == nil {
+			verr = manifest.ValidateMCP(dep)
+		}
+		if verr != nil {
 			diags = append(diags, fmt.Sprintf("bundle mcp server %q: %v; skipped", f.Key, verr))
 			continue
 		}
 		prims = append(prims, deploy.Primitive{Name: dep.Name, Type: deploy.TypeMCP, Source: "local", MCP: dep})
 	}
 	return prims, diags
-}
-
-// mcpDependencyFromJSON converts one bundle .mcp.json server object (the
-// Claude-Code-native mcpServers schema: {"type"|omitted implies
-// stdio,"command","args","env"} for stdio, {"type","url","headers"} for a
-// remote transport) into a *manifest.MCPDependency, mirroring
-// MCPDependency.from_dict's field aliasing ("type" -> transport) applied by
-// _parse_bundle_mcp_servers.
-func mcpDependencyFromJSON(name string, v bundle.JSONValue) *manifest.MCPDependency {
-	dep := &manifest.MCPDependency{Name: name, Registry: false}
-	if t, ok := v.Get("type"); ok && t.Kind == bundle.KindString {
-		dep.Transport = t.S
-	}
-	if c, ok := v.Get("command"); ok && c.Kind == bundle.KindString {
-		dep.Command = c.S
-	}
-	if u, ok := v.Get("url"); ok && u.Kind == bundle.KindString {
-		dep.URL = u.S
-	}
-	if a, ok := v.Get("args"); ok && a.Kind == bundle.KindArray {
-		args := make([]string, 0, len(a.A))
-		for _, e := range a.A {
-			if e.Kind == bundle.KindString {
-				args = append(args, e.S)
-			}
-		}
-		dep.Args = &args
-	}
-	if e, ok := v.Get("env"); ok && e.Kind == bundle.KindObject {
-		dep.Env = map[string]string{}
-		for _, f := range e.O {
-			if f.Val.Kind == bundle.KindString {
-				dep.Env[f.Key] = f.Val.S
-			}
-		}
-	}
-	if h, ok := v.Get("headers"); ok && h.Kind == bundle.KindObject {
-		dep.Headers = map[string]string{}
-		for _, f := range h.O {
-			if f.Val.Kind == bundle.KindString {
-				dep.Headers[f.Key] = f.Val.S
-			}
-		}
-	}
-	return dep
 }

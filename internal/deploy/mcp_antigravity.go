@@ -7,7 +7,7 @@ import (
 func (a *antigravityAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
 func (a *antigravityAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake, antigravityMCPEntry)
+	return buildMCPEntries("antigravity", prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveBake, antigravityMCPEntry)
 }
 
 func (a *antigravityAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {

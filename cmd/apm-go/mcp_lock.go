@@ -52,17 +52,30 @@ func mcpConfigNode(dep *manifest.MCPDependency) *yamllib.Node {
 	case string:
 		add("registry", strNode(reg))
 	}
+	field := func(name string) {
+		if value := dep.Field(name); value != nil {
+			add(name, value)
+		}
+	}
+	field("package")
 	if dep.Headers != nil {
 		add("headers", orderedStrMapNode(dep.Headers, dep.HeaderOrder))
 	}
+	field("tools")
 	if dep.URL != "" {
 		add("url", strNode(dep.URL))
 	}
 	if dep.Command != "" {
 		add("command", strNode(dep.Command))
 	}
+	field("cwd")
 	if dep.Enabled != nil {
 		add("enabled", dep.Enabled)
+	}
+	for _, f := range dep.Fields {
+		if !modeledMCPField(f.Name) && !slices.Contains([]string{"package", "tools", "cwd"}, f.Name) {
+			add(f.Name, f.Value)
+		}
 	}
 	return mapNode(pairs)
 }
@@ -186,6 +199,26 @@ func recordedMCP(lock *lockfile.Lockfile) map[string]map[string]bool {
 		}
 	}
 	return recorded
+}
+
+func recordedMCPFields(lock *lockfile.Lockfile) map[string][]string {
+	fields := map[string][]string{}
+	if lock == nil {
+		return fields
+	}
+	for server, config := range lock.MCPConfigs {
+		for i := 0; config != nil && i+1 < len(config.Content); i += 2 {
+			if name := config.Content[i].Value; !modeledMCPField(name) {
+				fields[server] = append(fields[server], name)
+			}
+		}
+	}
+	return fields
+}
+
+func modeledMCPField(name string) bool {
+	_, modeled := manifest.MCPFieldAlias(name)
+	return modeled
 }
 
 func keepUnwrittenMCP(lock, old *lockfile.Lockfile, declared, targets []string, root string) {

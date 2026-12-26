@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/pelletier/go-toml/v2"
@@ -54,7 +55,7 @@ func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitiv
 		switch {
 		case !usable:
 			plan.refused[p.Name] = recorded[p.Name] && exists
-		case exists && sameMCPEntry(current, entry, managed):
+		case exists && sameMCPEntry(current, entry, managed, p.mcpFieldNames()):
 			plan.same[p.Name] = true
 		case exists && !force && !recorded[p.Name]:
 			plan.kept = append(plan.kept, p.Name)
@@ -103,10 +104,16 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	return added, nil
 }
 
-func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, force bool) (files, written, diags []string, err error) {
+func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]string, force bool) (files, written, diags []string, err error) {
 	adapter, t, ok := mcpWriterFor(target)
 	if !ok || len(prims) == 0 {
 		return nil, nil, nil, nil
+	}
+	prims = slices.Clone(prims)
+	for i, p := range prims {
+		if recorded[p.Name] {
+			prims[i].MCPFields = fields[p.Name]
+		}
 	}
 	plan, err := planMCP(root, adapter, t, prims, recorded, force)
 	if err != nil {
@@ -120,12 +127,12 @@ func DeployMCPServers(root, target string, prims []Primitive, recorded map[strin
 	return files, written, plan.diags, err
 }
 
-func sameMCPEntry(current any, entry map[string]any, managed map[string]bool) bool {
+func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fields []string) bool {
 	existing, ok := current.(map[string]any)
 	if !ok {
 		return false
 	}
-	for key := range managed {
+	for _, key := range slices.Concat(slices.Collect(maps.Keys(managed)), fields) {
 		have, inFile := existing[key]
 		want, inEntry := entry[key]
 		if inFile != inEntry || inFile && !sameJSON(have, want) {

@@ -11,7 +11,7 @@ import (
 func (a *opencodeAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
 func (a *opencodeAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, opencodeMCPEntry)
+	return buildMCPEntries("opencode", prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, opencodeMCPEntry)
 }
 
 func (a *opencodeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {

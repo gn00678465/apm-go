@@ -172,7 +172,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return err
 	}
-	deployed, skipped, dropped, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), opts.Force)
+	deployed, skipped, dropped, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
 	if err != nil {
 		return err
 	}
@@ -777,7 +777,7 @@ func nodeToValue(n *yamllib.Node) any {
 	return nil
 }
 
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]string, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -792,7 +792,7 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			skippedTargets = append(skippedTargets, t)
 			continue
 		}
-		_, written, diags, werr := deploy.DeployMCPServers(deployRoot, t, prims, recorded[t], force)
+		_, written, diags, werr := deploy.DeployMCPServers(deployRoot, t, prims, recorded[t], fields, force)
 		for _, d := range diags {
 			ux.Warn(os.Stderr, "%s", d)
 		}

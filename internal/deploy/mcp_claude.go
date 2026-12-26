@@ -7,7 +7,7 @@ import (
 func (a *claudeAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
 func (a *claudeAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosArgs, manifest.ResolveTranslate, claudeMCPEntry)
+	return buildMCPEntries("claude", prims, manifest.ResolveBake, manifest.PosArgs, manifest.ResolveTranslate, claudeMCPEntry)
 }
 
 // WriteMCP writes .mcp.json (apm-cli parity: key mcpServers, type+url for
@@ -29,7 +29,7 @@ func (a *claudeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string
 // Oracle's Claude adapter writes it (adapters/client/claude.py), observed
 // from its output: stdio is type, command, env, args; remote is type, url,
 // headers.
-var claudeMCPKeyOrder = []string{"type", "command", "env", "args", "cwd", "url", "headers"}
+var claudeMCPKeyOrder = []string{"type", "command", "env", "args", "url", "headers"}
 
 func claudeMCPEntry(r *ResolvedMCPServer) (map[string]any, bool, string) {
 	if r.Transport == "stdio" {
@@ -76,6 +76,11 @@ func keepPrimOrder(prims []Primitive, entries map[string]map[string]any, envKey 
 		keepDeclaredOrder(entry, envKey, p.MCP.EnvOrder)
 		for _, k := range headerKeys {
 			keepDeclaredOrder(entry, k, p.MCP.HeaderOrder)
+		}
+		for _, f := range p.MCP.Fields {
+			if _, written := entry[f.Name]; written {
+				entry[f.Name] = orderedNodeValue(f.Value)
+			}
 		}
 	}
 }
