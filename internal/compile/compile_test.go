@@ -407,12 +407,12 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 
 	original := atomicWrite
-	atomicWrite = func(path, content string) error {
-		return errors.New("simulated atomic write failure")
+	atomicWrite = func(path, content string) (*PrivateFile, error) {
+		return nil, errors.New("simulated atomic write failure")
 	}
 	defer func() { atomicWrite = original }()
 
-	wrote, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
+	wrote, _, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
 	if err == nil {
 		t.Fatal("expected an error from a simulated atomic-write failure")
 	}

@@ -254,6 +254,7 @@ type Result struct {
 	Sources []string
 	Skipped []SkippedInstruction
 	Kept    *KeptFile
+	Private *PrivateFile
 }
 
 // sourcePaths projects the compiled instructions down to their
@@ -280,7 +281,7 @@ func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if result.Wrote, result.Kept, err = WriteAGENTSMD(projectDir, content); err != nil {
+	if result.Wrote, result.Kept, result.Private, err = WriteAGENTSMD(projectDir, content); err != nil {
 		return nil, err
 	}
 	return result, nil
