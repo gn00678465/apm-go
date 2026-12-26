@@ -175,10 +175,21 @@ func (r *RealPackageLoader) fetch(ref *manifest.DependencyReference, installDir,
 	}
 
 	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w%s", SafeURL(cloneURL), err, nestedRepositoryHint(ref))
 	}
 
 	return parseModuleManifest(installDir)
+}
+
+func nestedRepositoryHint(ref *manifest.DependencyReference) string {
+	parts := strings.Split(ref.RepoURL, "/")
+	if len(parts) < 3 || ref.ArtifactoryPrefix != "" || manifest.IsAzureDevOpsHost(ref.Host) {
+		return ""
+	}
+	repository := *ref
+	repository.RepoURL = strings.Join(parts[:2], "/")
+	return fmt.Sprintf("\nif %s is a directory of a repository and not a repository, name both in apm.yml, for example 'git: %s' with 'path: %s'",
+		ref.RepoURL, strings.TrimSuffix(SafeURL(repository.CloneURL("github.com")), ".git"), strings.Join(parts[2:], "/"))
 }
 
 // cloneAndExtractSubdir clones the full repo into a temp directory, then

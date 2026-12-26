@@ -216,3 +216,84 @@ func TestPluginIsInstalledAtThePinOfItsSource(t *testing.T) {
 	writeDeclaring(t, "", demoObjectEntry)
 	wantRefusalOutput(t, "expected a full 40-character commit SHA", "install")
 }
+
+func TestPluginInASelfHostedMarketplaceIsInstalledEveryTime(t *testing.T) {
+	root := remotesOn(t, "https://git.example.com/", "https://git.example.com:8443/", "git@ssh.example.com:", "ssh://git@ssh.example.com/")
+	files := map[string]string{".claude-plugin/marketplace.json": `{"name":"shop","owner":{"name":"o"},"metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"demo","source":"demo"}]}`}
+	for rel, content := range demoPackage("right") {
+		files["plugins/demo/"+rel] = content
+	}
+	for _, side := range []string{"a", "b", "c"} {
+		dir := filepath.Join(root, side, "acme", "shop.git")
+		subdirGitRepo(t, dir, files)
+		gitCmd(t, dir, "branch", "-M", "main")
+		gitCmd(t, dir, "tag", "v1.0.0")
+	}
+	gitCmd(t, root, "clone", "--quiet", "--bare", root+"/c/acme/shop.git", root+"/d/acme/shop.git")
+
+	const selfHosted, ported, overSSH = "https://git.example.com/acme/shop", "https://git.example.com:8443/acme/shop", "git@ssh.example.com:acme/shop"
+	for _, tt := range []struct{ source, git, ref, form string }{
+		{selfHosted + ".git", selfHosted, "", "argument"},
+		{selfHosted + ".git", selfHosted, "v1.0.0", "declared"},
+		{ported, ported, "", "entry"},
+		{overSSH + ".git", overSSH + ".git", "v1.0.0", "argument"},
+		{overSSH + ".git", overSSH + ".git", "", "entry"},
+	} {
+		t.Run(tt.source+" "+tt.form, func(t *testing.T) {
+			declared, deps, install := "", "", []string{"install", "demo@shop"}
+			ref := ""
+			if tt.ref != "" {
+				ref = "    ref: " + tt.ref + "\n"
+			}
+			if tt.form == "declared" {
+				declared = "marketplaces:\n  - name: shop\n    source: " + tt.source + "\n" + ref
+			} else {
+				add := []string{"marketplace", "add", tt.source, "--name", "shop"}
+				if tt.ref != "" {
+					add = append(add, "--ref", tt.ref)
+				}
+				wantRun(t, 0, add...)
+			}
+			if tt.form == "entry" {
+				deps, install = demoObjectEntry, []string{"install"}
+			}
+			writeDeclaring(t, declared, deps)
+			wantRun(t, 0, install...)
+			wantDemoText(t, "right")
+			if tt.form != "entry" {
+				entry := "    - git: " + tt.git + "\n      path: plugins/demo\n" + strings.ReplaceAll(ref, "    ref", "      ref")
+				if got := readTestFile(t, "apm.yml"); !strings.HasSuffix(got, "  apm:\n"+entry) {
+					t.Errorf("apm.yml:\n%s\nwant it to end with\n%s", got, entry)
+				}
+			}
+			installed := projectState(t)
+			wantRun(t, 0, "install")
+			wantRun(t, 0, "update")
+			removeInstalled(t)
+			wantRun(t, 0, "install", "--frozen")
+			removeInstalled(t)
+			wantRun(t, 0, "install")
+			if got := projectState(t); len(diffTrees(got, installed)) != 0 {
+				t.Errorf("later commands changed the project:\n%s", diffTrees(got, installed))
+			}
+			wantRun(t, 0, "uninstall", "demo@shop")
+			mustNotExist(t, "apm.lock.yaml", ".claude/agents/demo.md", "apm_modules/acme/shop/plugins")
+			if tt.form != "declared" {
+				wantRun(t, 0, "marketplace", "remove", "shop", "--yes")
+			}
+		})
+	}
+}
+
+func TestEntryWithAPathInTheRepositoryNameSaysHowToWriteIt(t *testing.T) {
+	remotesOn(t, "https://git.example.com/")
+	writeDeclaring(t, "", "    - git.example.com/acme/shop/plugins/demo\n")
+	const hint = "\nif acme/shop/plugins/demo is a directory of a repository and not a repository, name both in apm.yml, for example 'git: https://git.example.com/acme/shop' with 'path: plugins/demo'"
+	written := readTestFile(t, "apm.yml")
+	for _, command := range []string{"install", "update"} {
+		if out := wantRun(t, 1, command); !strings.Contains(out, hint) || readTestFile(t, "apm.yml") != written {
+			t.Errorf("%s printed\n%s\nwant %q and the same apm.yml, now\n%s", command, out, hint, readTestFile(t, "apm.yml"))
+		}
+	}
+	wantRun(t, 0, "uninstall", "git.example.com/acme/shop/plugins/demo")
+}

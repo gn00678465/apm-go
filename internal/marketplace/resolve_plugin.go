@@ -86,7 +86,7 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 	// round-tripping through a dependency string.
 	if src.Kind() == KindLocal {
 		if s, ok := plugin.Source.(string); ok {
-			canonical, err := resolveLocalRelativeSource(s, src)
+			canonical, err := resolveLocalRelativeSource(s, manifestDoc.PluginRoot, src)
 			if err != nil {
 				return nil, err
 			}
@@ -94,66 +94,16 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		}
 	}
 
-	depRef, err := remotePluginSource(plugin)
+	canonical, depRef, err := locatePlugin(plugin, src, manifestDoc.PluginRoot)
 	if err != nil {
 		return nil, err
 	}
-	var canonical string
-	if depRef == nil {
-		if canonical, err = resolvePluginSource(plugin, src.Owner, src.Repo); err != nil {
-			return nil, err
-		}
-	}
-	inMarketplace := isInMarketplaceSource(plugin, src)
-	if depRef == nil && inMarketplace && sourceNeedsExplicitGitPath(src) {
-		inRepoPath, pathRef, err := extractInRepoPathAndRef(plugin, manifestDoc.PluginRoot)
-		if err != nil {
-			return nil, err
-		}
-		effectiveRef := pathRef
-		if effectiveRef == "" && isPropagatableRef(src.Ref) {
-			effectiveRef = src.Ref
-		}
-		depRef, err = gitLabInMarketplaceDependencyReference(src, inRepoPath, effectiveRef)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if dict, ok := plugin.Source.(map[string]any); ok && depRef == nil && !inMarketplace && coercePluginType(dict) == "gitlab" {
+	if dict, ok := plugin.Source.(map[string]any); ok && depRef == nil && !isInMarketplaceSource(plugin, src) && coercePluginType(dict) == "gitlab" {
 		return nil, fmt.Errorf("plugin %q in marketplace %q has a gitlab source %q that names no host; ask the marketplace maintainer to write it as <host>/<owner>/<repo>, for example gitlab.com/%s", plugin.Name, mktName, pluginLocator(dict, "gitlab"), pluginLocator(dict, "gitlab"))
 	}
 
-	// mkt-028: cross-repo dependency-confusion fail-closed gate. Computed
-	// (and, if triggered, returned) right here -- after mkt-027's
-	// structured-DepRef decision, but BEFORE mkt-035's ref propagation and
-	// mkt-021/033's version_spec resolution below -- so a detected risk
-	// short-circuits this function immediately, guaranteeing zero further
-	// network activity (in particular, version_spec's semver-range branch,
-	// which would otherwise call opts.tagLister().ListTags against this
-	// exact, possibly attacker-controlled, canonical). See crossrepo.go's
-	// package doc comment for why this precedes version_spec despite
-	// design.md's own step numbering listing version_spec first.
 	if risk := detectCrossRepoMisconfigRisk(plugin, src, depRef); risk != nil {
 		return nil, fmt.Errorf("%w: plugin %q in marketplace %q -- %s", ErrCrossRepoMisconfig, plugin.Name, mktName, risk)
-	}
-
-	// mkt-035: registered-marketplace-ref propagation. Only applies to the
-	// plain relative-string-source shape -- a dict source's own "ref"/
-	// "path" fields are handled by resolvePluginSource/the mkt-027 block
-	// above instead, never by this string-only check. The "canonical
-	// doesn't already carry a #ref" guard is defense in depth (mirroring
-	// the Python original exactly): resolveRelativeSource never itself
-	// emits a "#ref" for a plain relative source, so it is always true in
-	// practice today, but nothing prevents that from changing. Skipped
-	// entirely when a version_spec is present (opts.VersionSpec != ""):
-	// mirrors the Python original's `and not version_spec` guard -- the
-	// version_spec override below decides the ref instead.
-	if depRef == nil {
-		if _, ok := plugin.Source.(string); ok {
-			if opts.VersionSpec == "" && !strings.Contains(canonical, "#") && isPropagatableRef(src.Ref) {
-				canonical = canonical + "#" + src.Ref
-			}
-		}
 	}
 
 	if opts.VersionSpec != "" {
@@ -214,41 +164,45 @@ func findPluginCaseInsensitive(plugins []MarketplacePlugin, name string) *Market
 	return nil
 }
 
-// sourceNeedsExplicitGitPath reports whether an in-marketplace subdirectory
-// plugin on this marketplace source needs a structured {git,path,ref}
-// DependencyReference (mkt-027) instead of a bare "owner/repo/subdir"
-// canonical -- true for any host where a subdirectory path segment is
-// ambiguous with a nested-group/namespace path (self-managed GitLab,
-// generic git, Azure DevOps Server), mirroring the Python original's
-// _source_needs_explicit_git_path (resolver.py:243-261).
-func sourceNeedsExplicitGitPath(src *MarketplaceSource) bool {
-	switch src.Kind() {
-	case KindGitHub:
-		return false
-	case KindGitLab, KindGit:
-		return true
-	default:
-		// Kind()==KindLocal never reaches here (ResolvePlugin's fast path
-		// returns first); Kind()==KindURL falls back to the legacy
-		// host-based check, matching the Python original.
-		return marketplaceHostNeedsExplicitGitPath(src.Host)
+func locatePlugin(plugin *MarketplacePlugin, src *MarketplaceSource, pluginRoot string) (string, *manifest.DependencyReference, error) {
+	if relative, ok := plugin.Source.(string); ok && src.Kind() == KindURL {
+		return "", nil, fmt.Errorf("plugin %q in marketplace %q has the relative source %q, but %s is a file, not a repository, so the plugin cannot be read from it; ask the marketplace maintainer to name the plugin's repository in its source, or add the marketplace by its repository", plugin.Name, src.Name, relative, SafeSourceURL(src.URL))
 	}
+	ref, err := remotePluginSource(plugin)
+	if err != nil {
+		return "", nil, err
+	}
+	if ref != nil {
+		return "", ref, nil
+	}
+	canonical, err := resolvePluginSource(plugin, src.Owner, src.Repo, pluginRoot)
+	if err != nil || !isInMarketplaceSource(plugin, src) {
+		return canonical, nil, err
+	}
+	if shorthandNamesRepositoryOf(src, canonical) {
+		if _, relative := plugin.Source.(string); relative && isPropagatableRef(src.Ref) {
+			canonical += "#" + src.Ref
+		}
+		return canonical, nil, nil
+	}
+	path, pin, err := extractInRepoPathAndRef(plugin, pluginRoot)
+	if err != nil {
+		return "", nil, err
+	}
+	if pin == "" && isPropagatableRef(src.Ref) {
+		pin = src.Ref
+	}
+	ref, err = gitLabInMarketplaceDependencyReference(src, path, pin)
+	return "", ref, err
 }
 
-// marketplaceHostNeedsExplicitGitPath is the legacy host-based fallback
-// sourceNeedsExplicitGitPath consults for source kinds its own switch
-// doesn't directly decide (kind==KindURL today) -- mirrors
-// _marketplace_host_needs_explicit_git_path (resolver.py:226-240).
-func marketplaceHostNeedsExplicitGitPath(host string) bool {
-	h := strings.TrimSpace(host)
-	if h == "" {
+func shorthandNamesRepositoryOf(src *MarketplaceSource, shorthand string) bool {
+	repository, err := manifest.ParseDepString(marketplaceHTTPSGitURL(src))
+	if err != nil {
 		return false
 	}
-	h, _, _ = strings.Cut(h, "/")
-	if isAzureDevOpsHostname(h) {
-		return false
-	}
-	return !isGitHubHostname(h)
+	named, err := manifest.ParseDepString(shorthand)
+	return err == nil && named.CloneURL("github.com") == repository.CloneURL("github.com")
 }
 
 // isAzureDevOpsHostname reports whether host is Azure DevOps (cloud or
@@ -358,24 +312,8 @@ func normalizeOwnerRepoSlug(repo string) string {
 func extractInRepoPathAndRef(plugin *MarketplacePlugin, pluginRoot string) (path, ref string, err error) {
 	switch src := plugin.Source.(type) {
 	case string:
-		rel := strings.Trim(src, "/")
-		rel = strings.TrimPrefix(rel, "./")
-		rel = strings.Trim(rel, "/")
-		if pluginRoot != "" && rel != "" && rel != "." && !strings.Contains(rel, "/") {
-			root := strings.Trim(pluginRoot, "/")
-			root = strings.TrimPrefix(root, "./")
-			root = strings.Trim(root, "/")
-			if root != "" {
-				rel = root + "/" + rel
-			}
-		}
-		if rel == "" || rel == "." {
-			return "", "", nil
-		}
-		if err := validateRelativeSourcePath(rel, "relative source path"); err != nil {
-			return "", "", err
-		}
-		return rel, "", nil
+		path, err = relativePluginPath(src, pluginRoot)
+		return path, "", err
 	case map[string]any:
 		sourceType := coercePluginType(src)
 		path, err = pluginSubdirectory(plugin.Name, src, sourceType)

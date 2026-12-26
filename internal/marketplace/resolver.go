@@ -62,25 +62,16 @@ func stringField(m map[string]any, key string) string {
 	return ""
 }
 
-// resolvePluginSource maps a marketplace plugin's Source field to a
-// canonical "owner/repo[/path][#ref]" dependency string (mkt-026),
-// mirroring the Python original's resolve_plugin_source
-// (resolver.py:659-719). marketplaceOwner/marketplaceRepo supply the
-// relative-string case's base coordinate (the registered marketplace's own
-// repo).
-//
-// This function does NOT handle the mkt-025 local-marketplace fast path
-// (resolveLocalRelativeSource) or mkt-027's non-GitHub-family
-// structured-DepRef case -- both are the calling ResolvePlugin flow's
-// responsibility (a later step), exactly as in the Python original, where
-// resolve_plugin_source is one helper resolve_marketplace_plugin calls
-// after its own local/host-specific branching.
-func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplaceRepo string) (string, error) {
+func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplaceRepo, pluginRoot string) (string, error) {
 	switch src := plugin.Source.(type) {
 	case nil:
 		return "", fmt.Errorf("plugin %q has no source defined", plugin.Name)
 	case string:
-		return resolveRelativeSource(src, marketplaceOwner, marketplaceRepo)
+		rel, err := relativePluginPath(src, pluginRoot)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSuffix(marketplaceOwner+"/"+marketplaceRepo+"/"+rel, "/"), nil
 	case map[string]any:
 		sourceType := coercePluginType(src)
 		switch sourceType {
@@ -98,48 +89,26 @@ func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplac
 	}
 }
 
-// resolveRelativeSource resolves a plain relative-path plugin source (a
-// string, not a dict) to "marketplaceOwner/marketplaceRepo[/rel]" --
-// mirrors _resolve_relative_source (resolver.py:590-605). An empty or
-// "."-only relative path resolves to the marketplace project root itself.
-func resolveRelativeSource(source, marketplaceOwner, marketplaceRepo string) (string, error) {
-	rel, err := normalizeRelativePluginSource(source)
-	if err != nil {
+func relativePluginPath(source, pluginRoot string) (string, error) {
+	rel := trimRelativePath(source)
+	if root := trimRelativePath(pluginRoot); root != "" && root != "." && rel != "" && rel != "." && !strings.Contains(rel, "/") {
+		rel = root + "/" + rel
+	}
+	if rel == "" || rel == "." {
+		return "", nil
+	}
+	if err := validateRelativeSourcePath(rel, "relative source path"); err != nil {
 		return "", err
-	}
-	if rel != "" && rel != "." {
-		return fmt.Sprintf("%s/%s/%s", marketplaceOwner, marketplaceRepo, rel), nil
-	}
-	return fmt.Sprintf("%s/%s", marketplaceOwner, marketplaceRepo), nil
-}
-
-// normalizeRelativePluginSource trims a relative plugin source string to its
-// canonical relative-path form and rejects any "."/".." path-traversal
-// segment, mirroring _normalise_relative_plugin_source
-// (resolver.py:608-632, sans the metadata.pluginRoot bare-name backfill --
-// out of this step's scope). Returns "" or "." when source names the
-// marketplace project root itself.
-func normalizeRelativePluginSource(source string) (string, error) {
-	rel := strings.Trim(source, "/")
-	rel = strings.TrimPrefix(rel, "./")
-	rel = strings.Trim(rel, "/")
-	if rel != "" && rel != "." {
-		if err := validateRelativeSourcePath(rel, "relative source path"); err != nil {
-			return "", err
-		}
 	}
 	return rel, nil
 }
 
-// resolveLocalRelativeSource resolves a purely relative-path plugin source
-// declared by a local (Kind() == KindLocal) marketplace's manifest to an
-// absolute local filesystem canonical path -- mkt-025's fast path,
-// mirroring _resolve_local_relative_source (resolver.py:635-656). Callers
-// are responsible for having already confirmed mkt.Kind() == KindLocal and
-// that plugin.Source is a string; the routing decision itself belongs to
-// ResolvePlugin's main flow (a later step), not this helper.
-func resolveLocalRelativeSource(source string, mkt *MarketplaceSource) (string, error) {
-	rel, err := normalizeRelativePluginSource(source)
+func trimRelativePath(path string) string {
+	return strings.Trim(strings.TrimPrefix(strings.Trim(path, "/"), "./"), "/")
+}
+
+func resolveLocalRelativeSource(source, pluginRoot string, mkt *MarketplaceSource) (string, error) {
+	rel, err := relativePluginPath(source, pluginRoot)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +119,7 @@ func resolveLocalRelativeSource(source string, mkt *MarketplaceSource) (string, 
 	// entries, or a legacy apm-go write) or a "file://" URI (this ticket's
 	// new writes) -- LocalFilesystemPath accepts both indefinitely.
 	root := LocalFilesystemPath(mkt.URL)
-	if rel != "" && rel != "." {
+	if rel != "" {
 		return filepath.Join(root, filepath.FromSlash(rel)), nil
 	}
 	return root, nil

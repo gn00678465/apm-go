@@ -681,7 +681,7 @@ func parseHTTPURL(s string) (*DependencyReference, error) {
 	// reference.py:1503-1559 removes an ADO `_git` marker, uses the
 	// host-specific repository width, injects the legacy Visual Studio org,
 	// and treats any remaining segments as a virtual package path.
-	if isAzureDevOpsHost(host) {
+	if IsAzureDevOpsHost(host) {
 		parts = removeGitMarker(parts)
 		baseLen := 3
 		if isVisualStudioLegacyHost(host) {
@@ -717,7 +717,7 @@ func parseHTTPURL(s string) (*DependencyReference, error) {
 		// are handled only by the ADO branch above.
 		d.RepoURL = strings.Join(presentationParts, "/")
 	}
-	if err := setRepositoryFields(d, d.RepoURL, isAzureDevOpsHost(host), true); err != nil {
+	if err := setRepositoryFields(d, d.RepoURL, IsAzureDevOpsHost(host), true); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -962,7 +962,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 			return nil, fmt.Errorf("dependency %q: invalid Git host %q: not a valid FQDN", s, host)
 		}
 		pathParts := append([]string(nil), parts[1:]...)
-		if isAzureDevOpsHost(host) {
+		if IsAzureDevOpsHost(host) {
 			pathParts = removeGitMarker(pathParts)
 			baseLen := 3
 			if isVisualStudioLegacyHost(host) {
@@ -1019,7 +1019,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 	repoParts = append([]string(nil), repoParts...)
 	repoParts[len(repoParts)-1] = strings.TrimSuffix(repoParts[len(repoParts)-1], ".git")
 	repoURL := strings.Join(repoParts, "/")
-	if err := validateRepositoryPath(repoURL, isAzureDevOpsHost(host), false); err != nil {
+	if err := validateRepositoryPath(repoURL, IsAzureDevOpsHost(host), false); err != nil {
 		// reference.py:1468-1472 lets the repository-path validation error
 		// escape directly; preserve the Oracle's exact diagnostic without a
 		// dependency-string wrapper.
@@ -1682,7 +1682,7 @@ func isVisualStudioLegacyHost(host string) bool {
 	return strings.HasSuffix(strings.ToLower(host), ".visualstudio.com")
 }
 
-func isAzureDevOpsHost(host string) bool {
+func IsAzureDevOpsHost(host string) bool {
 	lower := strings.ToLower(host)
 	return lower == "dev.azure.com" || isVisualStudioLegacyHost(lower)
 }

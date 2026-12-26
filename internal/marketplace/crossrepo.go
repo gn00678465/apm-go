@@ -64,14 +64,7 @@ func (r *CrossRepoMisconfigRisk) Error() string {
 // design.md gaps A5's widened enterprise boundary: isGitHubHostname(host) &&
 // host != "github.com" (*.ghe.com, OR a GITHUB_HOST-configured GHES host --
 // not just the ".ghe.com" suffix the Python docstring's own prose
-// describes). That widening is necessary here specifically because Go's
-// sourceNeedsExplicitGitPath (resolve_plugin.go) already treats a GHES host
-// the same as github.com/*.ghe.com for the mkt-027 depRef-routing decision
-// (models.go's isGitHubHostname is the single shared source of truth for
-// all of Kind(), mkt-027, and this gate) -- so a GHES marketplace ALSO takes
-// the bare virtual-shorthand canonical path here and needs this same guard,
-// unlike the Python original where a GHES marketplace is routed to a
-// structured dep_ref upstream and never reaches this check at all.
+// describes).
 //
 // Returns non-nil only when ALL of:
 //   - depRef is nil (a structured DepRef -- mkt-027 -- already carries an

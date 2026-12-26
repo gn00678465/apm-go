@@ -209,3 +209,63 @@ func TestPluginSourceIsPinnedByItsRefOrSHA(t *testing.T) {
 		t.Errorf("a plugin of the marketplace's own repository is pinned to %q, %v, want the sha", ref, err)
 	}
 }
+
+func TestPluginOfTheMarketplacesOwnRepositoryKeepsItsRemote(t *testing.T) {
+	const relative, bare = `"./plugins/in"`, `"in"`
+	for _, tt := range []struct {
+		name, url, ref, source, pluginRoot string
+		canonical                          string
+		want                               remoteParts
+	}{
+		{name: "github.com", url: "https://github.com/acme/mk", source: relative, canonical: "acme/mk/plugins/in"},
+		{name: "github.com at a ref", url: "https://github.com/acme/mk", ref: "v2", source: relative, canonical: "acme/mk/plugins/in#v2"},
+		{name: "github.com, pluginRoot", url: "https://github.com/acme/mk", source: bare, pluginRoot: "./plugins", canonical: "acme/mk/plugins/in"},
+		{name: "github.com, dotted directory", url: "https://github.com/acme/mk", ref: "v2", source: `"./plugins/x.y"`, want: remoteParts{"https", "github.com", 0, "acme/mk", "plugins/x.y", "v2"}},
+		{name: "github.com over SSH", url: "git@github.com:acme/mk.git", source: relative, want: remoteParts{"git", "github.com", 0, "acme/mk", "plugins/in", ""}},
+		{name: "ghe.com", url: "https://corp.ghe.com/acme/mk", ref: "v2", source: relative, want: remoteParts{"https", "corp.ghe.com", 0, "acme/mk", "plugins/in", "v2"}},
+		{name: "ghe.com, root", url: "https://corp.ghe.com/acme/mk", source: `"./"`, want: remoteParts{"https", "corp.ghe.com", 0, "acme/mk", "", ""}},
+		{name: "ghe.com, own repository", url: "https://corp.ghe.com/acme/mk", source: `{"source":"github","repo":"acme/mk","path":"plugins/in"}`, want: remoteParts{"https", "corp.ghe.com", 0, "acme/mk", "plugins/in", ""}},
+		{name: "gitlab.com group", url: "https://gitlab.com/acme/team/mk", ref: "main", source: relative, want: remoteParts{"https", "gitlab.com", 0, "acme/team/mk", "plugins/in", ""}},
+		{name: "self-hosted, pluginRoot", url: "https://git.example.com/acme/mk", source: bare, pluginRoot: "plugins", want: remoteParts{"https", "git.example.com", 0, "acme/mk", "plugins/in", ""}},
+		{name: "self-hosted, port", url: "https://git.example.com:8443/acme/mk.git", source: relative, want: remoteParts{"https", "git.example.com", 8443, "acme/mk", "plugins/in", ""}},
+		{name: "self-hosted, SSH", url: "git@git.example.com:acme/mk.git", source: relative, want: remoteParts{"git", "git.example.com", 0, "acme/mk", "plugins/in", ""}},
+		{name: "self-hosted, url of the own repository", url: "https://git.example.com/acme/mk", source: `{"source":"url","url":"acme/mk","path":"plugins/in"}`, want: remoteParts{"https", "git.example.com", 0, "acme/mk", "plugins/in", ""}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src, err := ParseMarketplaceSource(tt.url, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.Name, src.Ref, src.Path = "mk", tt.ref, "marketplace.json"
+			plugin := &MarketplacePlugin{Name: "in"}
+			if err := json.Unmarshal([]byte(tt.source), &plugin.Source); err != nil {
+				t.Fatal(err)
+			}
+			canonical, ref, err := locatePlugin(plugin, src, tt.pluginRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := partsOf(ref); got != tt.want || ref == nil && canonical != tt.canonical {
+				t.Errorf("located at %q, %+v, want %q, %+v", canonical, got, tt.canonical, tt.want)
+			}
+		})
+	}
+}
+
+func TestPluginOfALocalMarketplaceIsBelowItsPluginRoot(t *testing.T) {
+	dir := t.TempDir()
+	got, err := resolveLocalRelativeSource("in", "./plugins", &MarketplaceSource{Name: "mk", URL: dir})
+	if want := filepath.Join(dir, "plugins", "in"); err != nil || got != want {
+		t.Errorf("got %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestRelativePluginOfAManifestURLIsRefused(t *testing.T) {
+	src := &MarketplaceSource{Name: "mk", URL: "https://mk.example.com/a/marketplace.json?token=SECRET"}
+	for _, source := range []string{"./plugins/in", "./"} {
+		canonical, ref, err := locatePlugin(&MarketplacePlugin{Name: "in", Source: source}, src, "")
+		if err == nil || !strings.Contains(err.Error(), `the relative source "`+source+`"`) || !strings.Contains(err.Error(), "https://mk.example.com/a/marketplace.json is a file, not a repository") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: got %q, %v, %v, want a refusal that names the file", source, canonical, ref, err)
+		}
+	}
+}

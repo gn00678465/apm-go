@@ -470,29 +470,6 @@ func TestFindPluginCaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestSourceNeedsExplicitGitPath covers mkt-027's host-family gate in
-// isolation: GitHub-family hosts never need the structured DepRef;
-// GitLab/generic-git hosts always do.
-func TestSourceNeedsExplicitGitPath(t *testing.T) {
-	tests := []struct {
-		name string
-		src  *MarketplaceSource
-		want bool
-	}{
-		{"github.com", &MarketplaceSource{URL: "https://github.com/o/r"}, false},
-		{"ghe.com enterprise", &MarketplaceSource{URL: "https://corp.ghe.com/o/r"}, false},
-		{"gitlab.com", &MarketplaceSource{URL: "https://gitlab.com/o/r"}, true},
-		{"generic git host", &MarketplaceSource{URL: "https://git.example.com/o/r"}, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := sourceNeedsExplicitGitPath(tt.src); got != tt.want {
-				t.Errorf("sourceNeedsExplicitGitPath(%q) = %v, want %v", tt.src.URL, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestIsInMarketplaceSource covers mkt-027's in-marketplace detection
 // directly: plain string sources are always in-marketplace; dict sources
 // only when their repo field resolves to the marketplace's own project.
@@ -886,7 +863,7 @@ func TestResolvePlugin_CrossRepoMisconfig_InMarketplaceExempt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePlugin() returned unexpected error: %v", err)
 	}
-	want := "acme-owner/acme-repo/plugins/p"
+	want := "corp.ghe.com/acme-owner/acme-repo/plugins/p"
 	if got.Canonical != want {
 		t.Errorf("ResolvePlugin() Canonical = %q, want %q", got.Canonical, want)
 	}
