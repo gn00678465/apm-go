@@ -311,12 +311,12 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			continue
 		}
 		r.Shuffle(len(drop), func(i, j int) { drop[i], drop[j] = drop[j], drop[i] })
-		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm"}, drop)
 		expected := cloneNode(doc)
 		seq := expected.Content[0].Content[3]
 		for _, i := range slices.Backward(slices.Sorted(slices.Values(drop))) {
 			seq.Content = slices.Delete(seq.Content, i, i+1)
 		}
+		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm"}, drop)
 		if ok && !holds([]byte(want), expected) {
 			rebuilt++
 			for _, part := range w.parts {
