@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -86,10 +87,30 @@ func (h HookEntry) Commands() []string {
 	}
 	var out []string
 	for _, handler := range handlers {
-		for _, key := range hookCommandKeys {
-			if command, ok := handler.vals[key].(string); ok && strings.TrimSpace(command) != "" {
-				out = append(out, strings.Join(strings.Fields(command), " "))
-				break
+		out = append(out, handlerCommands(handler)...)
+	}
+	return out
+}
+
+func handlerCommands(handler *orderedObject) []string {
+	var out []string
+	add := func(text string) {
+		if strings.TrimSpace(text) != "" && !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	args, direct := stringsOf(handler.vals["args"])
+	for _, key := range hookCommandKeys {
+		command, _ := handler.vals[key].(string)
+		if key == "command" && direct && command != "" {
+			command = strings.Join(quotedWords(append([]string{command}, args...)), " ")
+		}
+		add(command)
+	}
+	if len(out) == 0 {
+		for _, key := range []string{"url", "tool", "prompt"} {
+			if text, ok := handler.vals[key].(string); ok {
+				add(key + " " + text)
 			}
 		}
 	}
@@ -97,6 +118,16 @@ func (h HookEntry) Commands() []string {
 }
 
 var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
+func quotedWords(words []string) []string {
+	out := make([]string, len(words))
+	for i, word := range words {
+		if out[i] = word; word == "" || strings.ContainsFunc(word, unicode.IsSpace) {
+			out[i] = strconv.Quote(word)
+		}
+	}
+	return out
+}
+
 
 type hookEvent struct {
 	in      []string
