@@ -137,6 +137,38 @@ func TestEmptyDependencyKeys_UninstallLeavesThemAsTheyAre(t *testing.T) {
 	}
 }
 
+func TestEmptyDependencyKeys_InBracesAreFilledInPlace(t *testing.T) {
+	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
+	const server = "[{name: srv, registry: false, transport: http, url: 'https://example.com/mcp'}]"
+	for _, tc := range []struct {
+		args               []string
+		section, key, item string
+	}{
+		{[]string{"install", "./lib"}, "dependencies", "apm", "[./lib]"},
+		{[]string{"install", "./lib", "--dev"}, "devDependencies", "apm", "[./lib]"},
+		{mcp, "dependencies", "mcp", server},
+		{append(append([]string{}, mcp...), "--dev"), "devDependencies", "mcp", server},
+	} {
+		for _, empty := range []string{"~", "null", "Null", "", "[ ]"} {
+			t.Run(strings.Join(tc.args[:2], " ")+"/"+tc.section+"/"+empty, func(t *testing.T) {
+				t.Parallel()
+				other := map[string]string{"apm": "mcp", "mcp": "apm"}[tc.key]
+				layout := func(value string) string {
+					return emptyDepsHead + tc.section + ": {\n  # packages\n  " + tc.key + ":" + strings.TrimRight(" "+value, " ") + ", # keep this\n\n     " + other + ": null\n  } # hi\n\n# the end\nscripts:   {}\n"
+				}
+				p := emptyDepsProject(t, "")
+				p.write(map[string]string{"apm.yml": layout(empty)})
+				if res := p.run(tc.args...); res.code != 0 {
+					t.Fatalf("exit = %d\n%s", res.code, res.text())
+				}
+				if got, want := p.file("apm.yml"), layout(tc.item); got != want {
+					t.Errorf("apm.yml =\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
 	stdio := func(name string) string {
 		return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + name + "\n"

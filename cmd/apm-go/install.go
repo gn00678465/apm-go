@@ -2768,7 +2768,6 @@ func findOrCreateDepSeq(root *yamllib.Node, sectionKey, list string) (seq *yamll
 		}
 	}
 	section, inPlace := childOrNew(root, sectionKey, at, yamllib.MappingNode, "!!map")
-	inPlace = inPlace && section.Style&yamllib.FlowStyle == 0
 	seq, _ = childOrNew(section, list, len(section.Content), yamllib.SequenceNode, "!!seq")
 	if inPlace {
 		return seq, []string{sectionKey, list}

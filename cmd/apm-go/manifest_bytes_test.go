@@ -83,11 +83,11 @@ func manifestBytesCases() []manifestBytesCase {
 			packages: []string{"acme/one"},
 			want:     "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n  # mine\n  - 'acme/one' # it\n\n  - acme/two\n"},
 		{name: "an empty list with a comment", src: manifestHead + "dependencies:\n  apm: []   # none yet\n  # servers\n  mcp: []\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:\n  apm: # none yet\n    - acme/new\n  # servers\n  mcp: []\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm:   # none yet\n    - acme/new\n  # servers\n  mcp: []\n" + manifestTail},
 		{name: "a list with no value", src: manifestHead + "dependencies:\n  apm:   # none yet\n  mcp: []\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies:\n  apm: # none yet\n    - acme/new\n  mcp: []\n" + manifestTail},
+			want: manifestHead + "dependencies:\n  apm:   # none yet\n    - acme/new\n  mcp: []\n" + manifestTail},
 		{name: "dependencies with no value", src: manifestHead + "dependencies:   # none yet\n" + manifestTail, packages: []string{"acme/new"},
-			want: manifestHead + "dependencies: # none yet\n  apm:\n    - acme/new\n" + manifestTail},
+			want: manifestHead + "dependencies:   # none yet\n  apm:\n    - acme/new\n" + manifestTail},
 		{name: "a list on one line", src: manifestHead + "dependencies:\n  apm: [ acme/one, 'acme/two' ]   # both\n" + manifestTail, packages: []string{"acme/new"},
 			want: manifestHead + "dependencies:\n  apm: # both\n    - acme/one\n    - 'acme/two'\n    - acme/new\n" + manifestTail},
 		{name: "an object on one line", src: manifestHead + "dependencies:\n  apm:\n    - {git: acme/one, ref: v1}   # it\n" + manifestTail, packages: []string{"acme/one#v2"},
@@ -105,7 +105,7 @@ func manifestBytesCases() []manifestBytesCase {
 			want: manifestHead + "dependencies:\n  apm:\n    - acme/two\ndevDependencies:\n  apm:\n  - acme/dev   # first\n  # about one\n  - git: acme/one # it\n    # its ref\n    ref: v2\n" + manifestTail},
 		{name: "a move that empties its list", src: manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\ndevDependencies:\n  apm:   # theirs\n    - acme/one   # it\n" + manifestTail,
 			packages: []string{"acme/one"},
-			want:     manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\n  - acme/one # it\ndevDependencies:\n  apm: [] # theirs\n" + manifestTail},
+			want:     manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\n  - acme/one # it\ndevDependencies:\n  apm: []   # theirs\n" + manifestTail},
 		{name: "a move out of a list in brackets", src: manifestHead + "dependencies:\n  apm: [\n    # about one\n    acme/one, # first\n    # about two\n    acme/two # second\n  ] # closed\ndevDependencies:\n  apm:\n    - acme/dev\n" + manifestTail,
 			packages: []string{"acme/one"}, dev: true,
 			want: manifestHead + "dependencies:\n  apm: [\n    # about two\n    acme/two # second\n  ] # closed\ndevDependencies:\n  apm:\n    - acme/dev\n    # about one\n    - acme/one # first\n" + manifestTail},
@@ -157,6 +157,23 @@ func TestManifestToWrite_ChangesOnlyTheEntry(t *testing.T) {
 				t.Errorf("no newline at the end:\n%q\nwant\n%q", got, bare.want)
 			}
 		})
+	}
+}
+
+func TestManifestToWrite_AMoveIntoBracesKeepsTheComments(t *testing.T) {
+	c := manifestBytesCase{src: manifestHead + "dependencies:\n  apm:\n    # about one\n    - acme/one # it\n    - acme/two\ndevDependencies: {apm: [acme/dev], mcp: []}\n" + manifestTail, packages: []string{"acme/one"}, dev: true}
+	got := manifestBytesAfter(t, c)
+	for _, want := range []string{"# about one\n", "# it\n", "# where to deploy\n", "# the end\n"} {
+		if strings.Count(got, want) != 1 {
+			t.Errorf("%q is not there once:\n%s", want, got)
+		}
+	}
+	doc, err := yamlcore.SafeLoad([]byte(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dev := findApmSeq(doc.Content[0], "devDependencies"); len(dev.Content) != 2 || dev.Content[1].Value != "acme/one" {
+		t.Errorf("devDependencies:\n%s", got)
 	}
 }
 

@@ -54,12 +54,19 @@ func patchPath(src []byte, doc *yaml.Node, path []string, dump dumpFunc) (out []
 		idx := findMappingKeyIndex(cur, key)
 		isLast := i == len(path)-1
 
+		if idx >= 0 && isFlow(cur) && cur.Line > 0 && (isLast || cur.Content[idx].Line == 0) {
+			out, ok := patchFlowMapping(src, path[:i+1], cur.Content[idx+1], idx/2, dump)
+			return out, ok, nil
+		}
 		if idx == -1 || cur.Content[idx].Line == 0 {
 			return insertMissingPath(src, root, frames, cur, path[i:], dump)
 		}
 
 		valNode := cur.Content[idx+1]
 		if isLast {
+			if out, ok := fillEmptyValue(src, path, valNode, dump); ok {
+				return out, true, nil
+			}
 			frames = append(frames, pathFrame{mapping: cur, keyIdx: idx})
 			return replaceValueSpan(src, frames, valNode, dump)
 		}
