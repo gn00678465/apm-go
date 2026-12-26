@@ -96,7 +96,32 @@ type ProduceResult struct {
 	Files     []string // sorted output-relative file list
 }
 
+type Bundle struct {
+	opts       ProduceOptions
+	fileMap    *FileMap
+	hooks, mcp JSONValue
+	files      []string
+	rel        string
+}
+
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
+	b, err := Prepare(w, opts)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.Force {
+		occupied, err := b.Occupied()
+		if err != nil {
+			return nil, err
+		}
+		if len(occupied) > 0 {
+			return nil, fmt.Errorf("%s holds content that pack did not write", occupied[0].Path)
+		}
+	}
+	return b.Write(w)
+}
+
+func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 	if opts.HasLocalDep {
 		return nil, fmt.Errorf("cannot pack -- apm.yml contains a local path dependency. " +
 			"Local dependencies are for development only. Replace them with remote " +
@@ -170,53 +195,37 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	}
 	outputFiles = append(outputFiles, "plugin.json")
 
-	safeName := sanitizeBundleName(opts.PkgName)
-	safeVersion := sanitizeBundleName(opts.PkgVersion)
-	bundleRel := safeName + "-" + safeVersion
-	// Validation only -- the resolved path it returns is deliberately
-	// dropped. What gets reported and written is the literal
-	// <OutputDir>/<bundleRel>, which is where the directory handle below
-	// actually puts the bundle; those two forms diverge when bundleRel is an
-	// existing in-project symlink, and a dry-run that names a different
-	// directory from the real run would be worse than useless.
+	bundleRel := sanitizeBundleName(opts.PkgName) + "-" + sanitizeBundleName(opts.PkgVersion)
 	if _, err := build.EnsureWithinRoot(opts.OutputDir, bundleRel); err != nil {
 		return nil, err
 	}
+	return &Bundle{opts: opts, fileMap: fileMap, hooks: mergedHooks, mcp: mergedMCP, files: outputFiles, rel: bundleRel}, nil
+}
 
-	if opts.DryRun {
-		// Mirrors export_plugin_bundle's dry-run branch (plugin_exporter.py:
-		// ~988): when --archive is set, report the archive's PROJECTED path
-		// without writing anything at all -- not the directory that would
-		// have been built.
-		bundlePath := filepath.Join(opts.OutputDir, bundleRel)
-		if opts.Archive {
-			bundlePath = projectedArchivePath(opts.OutputDir, bundleRel, effectiveArchiveFormat(opts.ArchiveFormat))
-		}
-		return &ProduceResult{BundleDir: bundlePath, Files: outputFiles}, nil
+func (b *Bundle) archiveRel() string {
+	return archiveRelName(b.rel, effectiveArchiveFormat(b.opts.ArchiveFormat))
+}
+
+func (b *Bundle) result() *ProduceResult {
+	rel := b.rel
+	if b.opts.Archive {
+		rel = b.archiveRel()
 	}
+	return &ProduceResult{BundleDir: filepath.Join(b.opts.OutputDir, rel), Files: b.files}
+}
 
-	scanBundleSources(w, fileMap, opts.Force)
+func (b *Bundle) Write(w io.Writer) (*ProduceResult, error) {
+	if b.opts.DryRun {
+		return b.result(), nil
+	}
+	scanBundleSources(w, b.fileMap, b.opts.Force)
 
-	// Every write below goes through a directory handle taken once, instead
-	// of through the resolved path string absBundleDir. EnsureWithinRoot
-	// above still validates, but a string cannot stop an ancestor being
-	// swapped for a junction between the check and the write (external audit
-	// 2026-08-13, reproduced locally).
-	//
-	// The boundary is reached FROM the project root through a handle rather
-	// than opened on the OutputDir string. pack defaults OutputDir to
-	// <root>/build and only runs -o through EnsureWithinRoot, so opening a
-	// handle on that name directly would follow a junction planted at build/
-	// and put the whole "confined" boundary outside the project -- every write
-	// after it would then be confined to somewhere it should never have
-	// reached (external audit 2026-09-08). Sub goes through the project root's
-	// own handle, which refuses a component that leaves it.
-	projRW, err := rootfs.OpenRootWriter(opts.ProjectRoot)
+	projRW, err := rootfs.OpenRootWriter(b.opts.ProjectRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer projRW.Close()
-	outRel, err := projRW.Rel(opts.OutputDir)
+	outRel, err := projRW.Rel(b.opts.OutputDir)
 	if err != nil {
 		return nil, err
 	}
@@ -226,88 +235,78 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	}
 	defer outRW.Close()
 
-	if err := outRW.RemoveAll(bundleRel); err != nil {
-		return nil, fmt.Errorf("clear existing bundle directory: %w", err)
-	}
-	bundleRW, err := outRW.Sub(bundleRel)
+	stage, err := outRW.MkdirTemp()
 	if err != nil {
 		return nil, err
 	}
-	defer bundleRW.Close()
-
-	// The reported directory is the one actually written through, not
-	// EnsureWithinRoot's resolved form. The two differ when bundleRel is an
-	// existing in-project symlink: RemoveAll deletes the link and Sub creates
-	// a real directory in its place, so the resolved path names somewhere
-	// nothing was written (external audit 2026-08-13 -- introduced by this
-	// commit's own predecessor, not pre-existing).
-	bundleDir := bundleRW.Dir()
-
-	if err := writeBundleFiles(bundleRW, bundleDir, fileMap); err != nil {
-		return nil, err
+	s := &swap{rw: outRW, stage: stage}
+	err = b.build(w, outRW, stage)
+	if err == nil {
+		err = b.replace(s)
 	}
-
-	// hooks.json/.mcp.json use sort_keys=True (plugin_exporter.py:616,622)
-	// -- unlike plugin.json's sort_keys=False -- and neither gets a
-	// trailing newline (only write_plugin_manifest's standalone top-level
-	// plugin.json does).
-	if !mergedHooks.IsEmptyObject() {
-		if err := bundleRW.WriteFile("hooks.json", MarshalIndent(mergedHooks.SortedClone()), 0o644); err != nil {
-			return nil, err
-		}
-	}
-	if !mergedMCP.IsEmptyObject() {
-		wrapped := ObjectValue(JSONField{Key: "mcpServers", Val: mergedMCP})
-		if err := bundleRW.WriteFile(".mcp.json", MarshalIndent(wrapped.SortedClone()), 0o644); err != nil {
-			return nil, err
-		}
-	}
-
-	pluginJSON, err := findOrSynthesizePluginJSON(w, opts.ProjectRoot, opts.ApmYMLNode, opts.SuppressMissingPluginJSONInfo)
 	if err != nil {
-		return nil, err
+		return nil, s.abort(err)
 	}
-	pluginJSON = stripSchemaInvalidKeys(w, pluginJSON)
-	if err := bundleRW.WriteFile("plugin.json", MarshalIndent(pluginJSON), 0o644); err != nil {
-		return nil, err
+	if err := outRW.RemoveAll(stage); err != nil {
+		ux.Warn(w, "The bundle is written, but the old output it replaced could not be deleted: %v. Delete %s by hand.", err, outRW.Path(stage))
 	}
+	return b.result(), nil
+}
 
-	lock := opts.Lockfile
+func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string) error {
+	rw, err := outRW.Sub(stage + "/" + b.rel)
+	if err != nil {
+		return err
+	}
+	defer rw.Close()
+	if err := writeBundleFiles(rw, b.fileMap); err != nil {
+		return err
+	}
+	generated, err := b.generated(w)
+	if err != nil {
+		return err
+	}
+	for _, f := range generated {
+		if err := rw.WriteFile(f.rel, f.data, 0o644); err != nil {
+			return err
+		}
+	}
+	lock := b.opts.Lockfile
 	if lock == nil {
 		lock = &lockfile.Lockfile{Version: "1"}
 	}
-	if err := embedPackLockfile(bundleRW, lock, opts.LockfileNode, opts.Target, opts.Format); err != nil {
+	if err := embedPackLockfile(rw, lock, b.opts.LockfileNode, b.opts.Target, b.opts.Format); err != nil {
+		return err
+	}
+	if !b.opts.Archive {
+		return nil
+	}
+	return writeArchive(rw, outRW, b.rel, stage+"/"+b.archiveRel(), effectiveArchiveFormat(b.opts.ArchiveFormat))
+}
+
+type generatedFile struct {
+	rel  string
+	data []byte
+}
+
+// hooks.json/.mcp.json use sort_keys=True (plugin_exporter.py:616,622)
+// -- unlike plugin.json's sort_keys=False -- and neither gets a
+// trailing newline (only write_plugin_manifest's standalone top-level
+// plugin.json does).
+func (b *Bundle) generated(w io.Writer) ([]generatedFile, error) {
+	var files []generatedFile
+	if !b.hooks.IsEmptyObject() {
+		files = append(files, generatedFile{"hooks.json", MarshalIndent(b.hooks.SortedClone())})
+	}
+	if !b.mcp.IsEmptyObject() {
+		wrapped := ObjectValue(JSONField{Key: "mcpServers", Val: b.mcp})
+		files = append(files, generatedFile{".mcp.json", MarshalIndent(wrapped.SortedClone())})
+	}
+	pluginJSON, err := findOrSynthesizePluginJSON(w, b.opts.ProjectRoot, b.opts.ApmYMLNode, b.opts.SuppressMissingPluginJSONInfo)
+	if err != nil {
 		return nil, err
 	}
-
-	bundlePath := bundleDir
-	if opts.Archive {
-		// Mirrors export_plugin_bundle's real-run sequence
-		// (plugin_exporter.py: ~1050-1061): the directory bundle is always
-		// built and lockfile-embedded FIRST (above), THEN archived, THEN
-		// the intermediate directory is deleted, and the ARCHIVE path (not
-		// the directory) is reported as the bundle path.
-		archiveFormat := effectiveArchiveFormat(opts.ArchiveFormat)
-		archivePath := projectedArchivePath(opts.OutputDir, bundleRel, archiveFormat)
-		// Both sides go through handles: the bundle is read through bundleRW,
-		// the archive written through outRW. os.Create on the archive path
-		// truncates in place, so a hard link planted at that name loses its
-		// other name's contents without any race at all.
-		if err := writeArchive(bundleRW, outRW, bundleRel, archiveRelName(bundleRel, archiveFormat), archiveFormat); err != nil {
-			return nil, err
-		}
-		// Release the bundle handle before removing what it points at: Windows
-		// refuses to remove a directory that still has an open handle on it.
-		if err := bundleRW.Close(); err != nil {
-			return nil, fmt.Errorf("close bundle directory handle: %w", err)
-		}
-		if err := outRW.RemoveAll(bundleRel); err != nil {
-			return nil, fmt.Errorf("remove intermediate bundle directory: %w", err)
-		}
-		bundlePath = archivePath
-	}
-
-	return &ProduceResult{BundleDir: bundlePath, Files: outputFiles}, nil
+	return append(files, generatedFile{"plugin.json", MarshalIndent(stripSchemaInvalidKeys(w, pluginJSON))}), nil
 }
 
 // effectiveArchiveFormat applies Oracle's own Click default ("zip") when
@@ -440,25 +439,21 @@ func scanBundleSources(w io.Writer, fileMap *FileMap, force bool) {
 	}
 }
 
-// writeBundleFiles copies every file_map entry's source into bundleDir at
-// its output-relative path, skipping symlinked sources and any path that
-// would escape bundleDir (defense in depth -- CollectXxx already produces
-// only valid relative paths, and MergeFileMap's validOutputRel already
-// rejected traversal/absolute paths, but the write loop re-checks
-// containment per file, mirroring plugin_exporter.py:600-611).
-// bundleDir is passed alongside rw only so EnsureWithinRoot can keep making
-// the SKIP decision it always made: an entry whose key escapes the bundle is
-// dropped silently, which is a different outcome from a write that fails. rw
-// then performs the write, so the containment that decides where bytes land
-// is the handle's, not the string's.
-func writeBundleFiles(rw *rootfs.RootWriter, bundleDir string, fileMap *FileMap) error {
+func bundleSources(fileMap *FileMap) map[string]string {
+	sources := map[string]string{}
 	for _, key := range fileMap.Keys() {
 		src, _ := fileMap.Source(key)
-		info, err := os.Lstat(src)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if info, err := os.Lstat(src); err != nil || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		if _, err := build.EnsureWithinRoot(bundleDir, key); err != nil {
+		sources[key] = src
+	}
+	return sources
+}
+
+func writeBundleFiles(rw *rootfs.RootWriter, fileMap *FileMap) error {
+	for key, src := range bundleSources(fileMap) {
+		if _, err := build.EnsureWithinRoot(rw.Dir(), key); err != nil {
 			continue
 		}
 		data, err := os.ReadFile(src)

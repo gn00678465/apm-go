@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -173,7 +174,7 @@ Exit codes:
 	cmd.Flags().BoolVar(&offline, "offline", false, "Marketplace: use cached refs, skip network.")
 	cmd.Flags().BoolVar(&includePrerelease, "include-prerelease", false, "Marketplace: include pre-release version tags.")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be packed without writing")
-	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path.")
+	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path; replaces bundle output that pack did not write.")
 	cmd.Flags().StringVarP(&marketplaceFilter, "marketplace", "m", "", "Comma-separated marketplace outputs to build (e.g. 'claude,codex'). Use 'all' for every configured output, 'none' to skip marketplace. Default: build all configured outputs.")
 	cmd.Flags().StringArrayVar(&pathOverrideArgs, "marketplace-path", nil, "Override output path for a format: FORMAT=PATH (repeatable). Example: --marketplace-path claude=dist/marketplace.json")
 	// DELIBERATE apm-go-only superset: the Oracle's
@@ -430,9 +431,25 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 	// renderMarketplaceResult) -- verified live against the Oracle, in this
 	// exact order, including with plugin-manifest and a failing gate
 	// combined.
+	var prepared *bundle.Bundle
+	var occupied []bundle.Occupied
+	if doBundle {
+		prepared, err = prepareBundle(cmd, m, apmYMLRoot, hasMarketplace, opts)
+		if err != nil {
+			return err
+		}
+		if occupied, err = prepared.Occupied(); err != nil {
+			return err
+		}
+	}
+	stopWarnings, err := stopForOccupied(cmd, occupied, opts)
+	if err != nil {
+		return err
+	}
+
 	var bundleResult *bundle.ProduceResult
 	if doBundle {
-		bundleResult, err = runBundleProducer(cmd, m, apmYMLRoot, hasMarketplace, opts)
+		bundleResult, err = prepared.Write(packLogWriter(cmd, opts))
 		if err != nil {
 			return err
 		}
@@ -517,7 +534,7 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		env := packJSONEnvelope{
 			OK:                 true,
 			DryRun:             opts.dryRun,
-			Warnings:           append([]string{}, warnings...),
+			Warnings:           append(append([]string{}, stopWarnings...), warnings...),
 			Errors:             []packJSONError{},
 			MetadataEnrichment: metadataEnrichmentJSON(metadata),
 			Marketplace:        packJSONMarketplace{Outputs: marketplaceOutputsJSON(mkt.renders)},
@@ -668,7 +685,7 @@ func resolvePackOutputDir(raw string) (string, error) {
 // completion/summary lines print AFTER them. renderBundleResult (below)
 // is the deferred half, called from runPack once the gates have already
 // printed their own output.
-func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib.Node, hasMarketplaceBlock bool, opts packOptions) (*bundle.ProduceResult, error) {
+func prepareBundle(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib.Node, hasMarketplaceBlock bool, opts packOptions) (*bundle.Bundle, error) {
 	w := packLogWriter(cmd, opts)
 
 	hasLocalDep := false
@@ -696,7 +713,7 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		return nil, err
 	}
 
-	return bundle.Produce(w, bundle.ProduceOptions{
+	return bundle.Prepare(w, bundle.ProduceOptions{
 		ProjectRoot:                   ".",
 		OutputDir:                     outputDir,
 		PkgName:                       m.Name,
@@ -713,6 +730,28 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		Archive:                       opts.archive,
 		ArchiveFormat:                 opts.archiveFormat,
 	})
+}
+
+func stopForOccupied(cmd *cobra.Command, occupied []bundle.Occupied, opts packOptions) ([]string, error) {
+	if len(occupied) == 0 || opts.force {
+		return nil, nil
+	}
+	reason := "pack wrote nothing, because it would replace content it did not write:"
+	if opts.dryRun {
+		reason = "a pack that writes would stop here and write nothing, because it would replace content it did not write:"
+	}
+	for _, o := range occupied {
+		reason += fmt.Sprintf("\n  %s: %s", o.Path, o.Reason)
+		for _, entry := range o.Entries {
+			reason += "\n    - " + entry
+		}
+	}
+	reason += "\nMove that content elsewhere, or add --force to replace it."
+	if !opts.dryRun {
+		return nil, errors.New(reason)
+	}
+	ux.Warn(cmd.ErrOrStderr(), "%s", reason)
+	return []string{reason}, nil
 }
 
 // renderBundleResult prints runBundleProducer's deferred tail (see that

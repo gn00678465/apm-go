@@ -135,6 +135,34 @@ func (rw *RootWriter) RemoveAll(rel string) error {
 	return nil
 }
 
+func (rw *RootWriter) Rename(from, to string) error {
+	if err := rw.root.Rename(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+		return fmt.Errorf("replace %s: %w", rw.Path(to), err)
+	}
+	return nil
+}
+
+func (rw *RootWriter) MkdirTemp() (string, error) {
+	for attempt := 0; attempt < 1000; attempt++ {
+		name, err := tempName()
+		if err != nil {
+			return "", err
+		}
+		err = rw.root.Mkdir(name, 0o755)
+		if err == nil {
+			return name, nil
+		}
+		if !os.IsExist(err) {
+			return "", fmt.Errorf("create a temporary directory in %s: %w", rw.dir, err)
+		}
+	}
+	return "", fmt.Errorf("could not find an unused temp name in %s", rw.dir)
+}
+
+func (rw *RootWriter) Lstat(rel string) (os.FileInfo, error) {
+	return rw.root.Lstat(filepath.FromSlash(rel))
+}
+
 // Stat reports on rel inside the boundary.
 func (rw *RootWriter) Stat(rel string) (os.FileInfo, error) {
 	return rw.root.Stat(filepath.FromSlash(rel))
@@ -354,11 +382,10 @@ func (a *AtomicFile) Close() error {
 // what lets umask apply.
 func (rw *RootWriter) createTemp(dir string, mode os.FileMode) (string, *os.File, error) {
 	for attempt := 0; attempt < 1000; attempt++ {
-		var buf [8]byte
-		if _, err := rand.Read(buf[:]); err != nil {
+		name, err := tempName()
+		if err != nil {
 			return "", nil, err
 		}
-		name := ".apm-" + hex.EncodeToString(buf[:]) + ".tmp"
 		rel := name
 		if dir != "" && dir != "." {
 			rel = filepath.Join(filepath.FromSlash(dir), name)
@@ -372,6 +399,14 @@ func (rw *RootWriter) createTemp(dir string, mode os.FileMode) (string, *os.File
 		}
 	}
 	return "", nil, fmt.Errorf("could not find an unused temp name in %s", rw.Path(dir))
+}
+
+func tempName() (string, error) {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return ".apm-" + hex.EncodeToString(buf[:]) + ".tmp", nil
 }
 
 // parentOf returns rel's directory in slash form, or "" when rel sits

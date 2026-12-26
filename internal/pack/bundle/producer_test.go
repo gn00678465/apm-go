@@ -365,7 +365,9 @@ func TestProduce_BundleDirNamesWhereItActuallyWrote(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	result, err := Produce(&buf, baseOpts(t, projectRoot, outputDir))
+	opts := baseOpts(t, projectRoot, outputDir)
+	opts.Force = true
+	result, err := Produce(&buf, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
