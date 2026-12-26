@@ -40,8 +40,8 @@ func runCompile(targetFlag, projectDir string) error {
 		return err
 	}
 
-	_, lockErr := compile.ReadLockfile(projectDir)
-	if !compile.HasCompilableContent(projectDir) {
+	lock, lockErr := compile.ReadLockfile(projectDir)
+	if !compile.HasCompilableContent(projectDir, lock) {
 		manifest.PrintWarnings(diags)
 		warnUnreadableLock(os.Stdout, projectDir, lockErr)
 		return withExitCode(1, errors.New("No instruction files found in .apm/ directory"))
@@ -58,7 +58,7 @@ func runCompile(targetFlag, projectDir string) error {
 
 	manifest.PrintWarnings(diags)
 	warnUnreadableLock(os.Stdout, projectDir, lockErr)
-	result, err := compile.Run(projectDir, m)
+	result, err := compile.Run(projectDir, m, lock)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}

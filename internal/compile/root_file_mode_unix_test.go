@@ -30,7 +30,7 @@ func permOf(t *testing.T, path string) os.FileMode {
 
 func compileBoth(t *testing.T, dir string) (*Result, ClaudeMD) {
 	t.Helper()
-	result, err := Run(dir, &manifest.Manifest{})
+	result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

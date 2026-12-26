@@ -18,7 +18,7 @@ func TestRun_KeepsAJunctionAtAgentsMD(t *testing.T) {
 		t.Fatalf("mklink /J: %v: %s", err, out)
 	}
 
-	result, err := Run(dir, &manifest.Manifest{})
+	result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
