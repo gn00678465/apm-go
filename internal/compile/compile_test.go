@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -399,7 +400,7 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 
 	original := atomicWrite
 	atomicWrite = func(path, content string) error {
-		return errSimulatedAtomicWriteFailure
+		return errors.New("simulated atomic write failure")
 	}
 	defer func() { atomicWrite = original }()
 

@@ -48,6 +48,9 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 	if err != nil {
 		return ClaudeMD{Kept: &KeptFile{claudeMDName, KeptUnreadable, err}}, nil
 	}
+	if string(data) == claudeMDContent {
+		openToOthers(path)
+	}
 	return ClaudeMD{MissingImport: !importsAgentsMD(string(data))}, nil
 }
 
