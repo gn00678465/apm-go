@@ -312,6 +312,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	// packageNames names each source in a note: the project's own content
 	// "_local", as the Oracle does.
 	packageNames := map[string]string{"": "_local"}
+	var packages []sourceTree
 
 	declaredMCP := map[string]bool{}
 	noteDeclaredMCP := func(servers []*manifest.MCPDependency) {
@@ -415,6 +416,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		noteTargetSubset(key, dep.TargetSubset, declared)
 		packageNames[key] = name
+		packages = append(packages, sourceTree{dir: modulePath, depKey: key})
 		ordered = append(ordered, prims...)
 		noteSourceReadFailure(key, key, dependencySourceReadFailure(modulePath))
 
@@ -443,6 +445,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			noteTargetSubset(dep.Key, dep.TargetSubset, declared)
 			packageNames[dep.Key] = name
+			packages = append(packages, sourceTree{dir: modulePath, depKey: dep.Key})
 			ordered = append(ordered, prims...)
 			noteSourceReadFailure(dep.Key, dep.Key, dependencySourceReadFailure(modulePath))
 
@@ -645,6 +648,16 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				bundledDepsSeen[target][depKey] = true
 				bundledDepsByTarget[target] = append(bundledDepsByTarget[target], depKey)
 			}
+		}
+	}
+
+	for _, t := range packages {
+		if o.only != nil && !o.only[t.depKey] {
+			continue
+		}
+		for _, n := range pluginSkillNotes(t) {
+			n.Package = packageNames[t.depKey]
+			result.CommandNotes = append(result.CommandNotes, n)
 		}
 	}
 

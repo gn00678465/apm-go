@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/ux"
@@ -133,6 +134,10 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 		Tags:    splitCSV(in.tags),
 		Force:   in.force,
 		Notes:   nonSkillNotes,
+		Declared: func(root string) []string {
+			subpaths, _ := deploy.DeclaredPluginSkills(root)
+			return subpaths
+		},
 	})
 	for _, n := range res.Notes {
 		ux.Warn(os.Stdout, "%s", n)

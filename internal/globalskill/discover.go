@@ -17,7 +17,7 @@ type SkillCandidate struct {
 	IsRoot  bool
 }
 
-func DiscoverPackageSkills(root string, src Source) []SkillCandidate {
+func DiscoverPackageSkills(root string, src Source, declared ...string) []SkillCandidate {
 	var out []SkillCandidate
 	if isPackageSkill(root, "") {
 		name, _ := SkillNameFromSource(src)
@@ -38,6 +38,12 @@ func DiscoverPackageSkills(root string, src Source) []SkillCandidate {
 				seen[sub] = true
 				out = append(out, SkillCandidate{Name: e.Name(), Subpath: sub})
 			}
+		}
+	}
+	for _, sub := range declared {
+		if sub != "." && !seen[sub] && isPackageSkill(root, sub) {
+			seen[sub] = true
+			out = append(out, SkillCandidate{Name: path.Base(sub), Subpath: sub})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b SkillCandidate) int {
