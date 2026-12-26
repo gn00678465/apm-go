@@ -116,14 +116,6 @@ Exit codes:
 			case bundleModeApm:
 				return withExitCode(2, fmt.Errorf("bundle format 'apm' is not yet supported by apm-go; use --format claude-plugin"))
 			}
-			// Ticket 17 phase 2: --archive-format's Choice validation runs
-			// BEFORE the "no effect without --archive" check -- verified
-			// live against the pinned Oracle (`--archive-format bogus
-			// --dry-run`, no --archive: reports the Choice error, never
-			// reaches the no-effect check). Only validated when the flag
-			// was actually given (cmd.Flags().Changed) -- an absent flag
-			// keeps archiveFormat as "" (bundle.Produce's own
-			// effectiveArchiveFormat applies the "zip" default).
 			archiveFormatExplicit := cmd.Flags().Changed("archive-format")
 			if archiveFormatExplicit {
 				if err := validateArchiveFormatChoice(archiveFormat); err != nil {
@@ -190,14 +182,6 @@ Exit codes:
 			"legacy APM bundle layout. The current no-flag default is 'claude-plugin'. "+
 			"apm-go currently implements only the Claude plugin bundle; agent-plugin and apm are accepted but refused.")
 	cmd.Flags().BoolVar(&claudePlugin, "claude-plugin", false, "Select the legacy Claude plugin bundle output (current no-flag default).")
-	// Ticket 17 phase 1: exact Oracle help text (commands/pack.py:206-211).
-	// The Cobra/pflag default is deliberately "" (the zero value), not
-	// "./build" -- pflag auto-appends its own `(default "X")` annotation to
-	// a flag's help line whenever the default is non-zero, which would
-	// double up with (and mismatch the format of) the literal
-	// "(default: ./build)" already baked into this string, breaking
-	// help_semantic's DefaultIfShown comparison. runBundleProducer applies
-	// the "./build" fallback itself when output == "".
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Bundle output directory (default: ./build).")
 	// Ticket 17 phase 2: exact Oracle help text (commands/pack.py:184-194).
 	// --archive itself needs no default annotation: Click never shows one
@@ -308,20 +292,10 @@ type packOptions struct {
 	// canonical BundleFormat.lock_value (bundleFormatLockValue, ticket
 	// 07) -- always "claude-plugin" today, since RunE refuses
 	// agent-plugin/apm before runPack is ever called.
-	bundleFormat string
-	// output is --output/-o's raw value ("" when not given, meaning
-	// runBundleProducer's own "./build" default applies -- ticket 17).
-	output string
-	// archive/archiveFormat mirror --archive/--archive-format (ticket 17
-	// phase 2); archiveFormat is "" when --archive-format was not given
-	// (bundle.Produce's effectiveArchiveFormat applies the "zip" default).
-	archive       bool
-	archiveFormat string
-	// showZipMigrationNotice mirrors show_zip_migration_notice
-	// (commands/pack.py:566-570), computed once in RunE (where
-	// cmd.Flags().Changed("archive-format") is available) and threaded
-	// through so runBundleProducer's rendering doesn't need cobra flag
-	// access itself.
+	bundleFormat           string
+	output                 string
+	archive                bool
+	archiveFormat          string
 	showZipMigrationNotice bool
 	// checkVersions/checkClean mirror --check-versions/--check-clean
 	// (ticket 17 phase 4): release gates run by runReleaseGates.
@@ -336,14 +310,6 @@ type packOptions struct {
 	claudeSourceStyle build.ClaudeSourceStyle
 }
 
-// runPack reads apm.yml once, routes to whichever of the three producers
-// DetectOutputs says should run (in Python's fixed Bundle -> Marketplace ->
-// PluginManifest order, so message sequencing matches the oracle), and
-// aborts immediately on the first producer error -- already-completed
-// producer output from earlier in the sequence is NOT rolled back
-// (findings §7.3: matching Python's own no-transaction semantics; adding
-// rollback would be over-engineering beyond the oracle).
-//
 // mErr (a manifest.ParseManifest failure, e.g. a missing required version:)
 // is deliberately NOT returned immediately: Python's own detect_outputs
 // (build_orchestrator.py:346-393) determines hasDeps/targets from a raw
@@ -421,16 +387,6 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		}
 	}
 
-	// Ticket 17 phase 4: build/write every producer FIRST (including their
-	// own inline messages -- a bundle's "No plugin.json found;
-	// synthesising..." notice, marketplace's collision/secret warnings,
-	// plugin-manifest's own completion line), matching the Oracle's own
-	// orchestrator.run() step; the --check-versions/--check-clean release
-	// gates run strictly AFTER that; each producer's own completion/dry-run
-	// TAIL line is deferred past the gates too (renderBundleResult/
-	// renderMarketplaceResult) -- verified live against the Oracle, in this
-	// exact order, including with plugin-manifest and a failing gate
-	// combined.
 	var prepared *bundle.Bundle
 	var occupied []bundle.Occupied
 	if doBundle {
@@ -674,23 +630,6 @@ func resolvePackOutputDir(raw string) (string, error) {
 	return build.EnsureWithinRoot(".", raw)
 }
 
-// runBundleProducer builds the plugin-native bundle from apm.yml's
-// dependencies: block, mirroring BundleProducer.produce
-// (core/build_orchestrator.py:93-124) -> export_plugin_bundle. m is never
-// nil here (DetectOutputs' hasDeps can only be true when apm.yml parsed
-// successfully).
-//
-// Ticket 17 phase 4: this function used to also print the "Packed N
-// file(s) -> ..." tail (dry-run summary or the real 3-line success set)
-// immediately after producing. It no longer does: the Oracle's own
-// _render_bundle_result is called strictly AFTER the --check-versions/
-// --check-clean release gates run (pack.py:558-566), verified live --
-// `orchestrator.run()` (which performs the actual build, including this
-// function's own inline messages, e.g. "No plugin.json found;
-// synthesising...") completes BEFORE the gates, but the bundle's own
-// completion/summary lines print AFTER them. renderBundleResult (below)
-// is the deferred half, called from runPack once the gates have already
-// printed their own output.
 func prepareBundle(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib.Node, hasMarketplaceBlock bool, opts packOptions) (*bundle.Bundle, error) {
 	w := packLogWriter(cmd, opts)
 
@@ -760,9 +699,6 @@ func stopForOccupied(cmd *cobra.Command, occupied []bundle.Occupied, opts packOp
 	return []string{reason}, nil
 }
 
-// renderBundleResult prints runBundleProducer's deferred tail (see that
-// function's doc comment for why it's deferred at all): the dry-run
-// summary, or the real-run "Packed N file(s) -> ..." 3-line success set.
 func renderBundleResult(w io.Writer, result *bundle.ProduceResult, opts packOptions) {
 	if opts.dryRun {
 		ux.Section(w, fmt.Sprintf("dry-run: Would pack %d file(s) -> %s", len(result.Files), result.BundleDir))
@@ -889,10 +825,6 @@ func bundleDepSources(m *manifest.Manifest, lf *lockfile.Lockfile) []bundle.DepS
 	return deps
 }
 
-// marketplaceRender carries packOneOutput's already-computed (and, unless
-// dry-run, already-written) result to renderMarketplaceOutput -- the
-// deferred tail-print half, called from runPack after the release gates
-// (see runBundleProducer's doc comment for why this split exists at all).
 type marketplaceRender struct {
 	format     string
 	outputPath string

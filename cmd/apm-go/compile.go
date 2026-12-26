@@ -40,8 +40,6 @@ func runCompile(targetFlag, projectDir string) error {
 		return err
 	}
 
-	// The returned error is the one report of each failure below:
-	// renderRootError prints it (issue #50 ruling R15).
 	_, lockErr := compile.ReadLockfile(projectDir)
 	if !compile.HasCompilableContent(projectDir) {
 		manifest.PrintWarnings(diags)

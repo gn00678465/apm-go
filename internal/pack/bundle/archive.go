@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/apm-go/apm/internal/archive"
@@ -216,24 +215,9 @@ func copyEntryContent(w io.Writer, bundleRW *rootfs.RootWriter, rel string) erro
 	return nil
 }
 
-// archiveRelName is projectedArchivePath's boundary-relative form: the same
-// "<bundleName><suffix>" leaf, without the OutputDir prefix, for callers that
-// address the file through a handle instead of a path string.
 func archiveRelName(bundleName, format string) string {
 	if format == "tar.gz" {
 		return bundleName + ".tar.gz"
 	}
 	return bundleName + ".zip"
-}
-
-// projectedArchivePath mirrors projected_archive_path (utils/archive.py):
-// outputDir / f"{bundleName}{suffix}" where suffix is ".zip" or ".tar.gz" --
-// confirming -o/--output is the DIRECTORY the archive is placed into, not
-// the archive file's own path.
-func projectedArchivePath(outputDir, bundleName, format string) string {
-	suffix := ".zip"
-	if format == "tar.gz" {
-		suffix = ".tar.gz"
-	}
-	return filepath.Join(outputDir, bundleName+suffix)
 }

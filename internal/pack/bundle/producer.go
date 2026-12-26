@@ -49,10 +49,6 @@ type ProduceOptions struct {
 	Force       bool
 	DryRun      bool
 
-	// HasLocalDep mirrors export_plugin_bundle's guard (plugin_exporter.py:
-	// 454-462): true when any DIRECT dependencies.apm entry IsLocal ->
-	// Produce rejects the whole bundle. Computed by the caller so this
-	// package need not import internal/manifest.
 	HasLocalDep bool
 
 	Deps []DepSource
@@ -69,11 +65,6 @@ type ProduceOptions struct {
 	Lockfile     *lockfile.Lockfile
 	LockfileNode *yaml.Node
 
-	// Format is the resolved selector's canonical BundleFormat.lock_value
-	// (bundle/formats.py:15-17, e.g. "claude-plugin"), embedded verbatim as
-	// the bundle lockfile's pack.format. Empty defaults to "claude-plugin"
-	// (embedPackLockfile) -- every caller of Produce today only ever
-	// builds the Claude-compatible bundle.
 	Format string
 
 	// Archive mirrors --archive (ticket 17 phase 2): when true, the built
@@ -289,10 +280,6 @@ type generatedFile struct {
 	data []byte
 }
 
-// hooks.json/.mcp.json use sort_keys=True (plugin_exporter.py:616,622)
-// -- unlike plugin.json's sort_keys=False -- and neither gets a
-// trailing newline (only write_plugin_manifest's standalone top-level
-// plugin.json does).
 func (b *Bundle) generated(w io.Writer) ([]generatedFile, error) {
 	var files []generatedFile
 	if !b.hooks.IsEmptyObject() {

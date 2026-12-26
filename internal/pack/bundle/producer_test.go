@@ -339,16 +339,6 @@ func TestProduce_AuthorField_RenderedInPluginJSON(t *testing.T) {
 	}
 }
 
-// TestProduce_BundleDirNamesWhereItActuallyWrote pins a defect introduced by
-// the os.Root migration (2026-08-13) and caught by external audit before it
-// shipped: the writes moved to a directory handle keyed on the LITERAL
-// <OutputDir>/<name>-<version>, while the reported BundleDir was still
-// EnsureWithinRoot's RESOLVED path. Those two agree for an ordinary project
-// and diverge exactly when the bundle directory is an existing in-project
-// link -- RemoveAll deletes the link, Sub creates a real directory in its
-// place, and the resolved path then names somewhere nothing was written.
-// Every caller uses BundleDir to tell the user where the bundle is, and
-// `apm-go install <BundleDir>` uses it to find one.
 func TestProduce_BundleDirNamesWhereItActuallyWrote(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("directory junctions are a Windows-only concept; the same divergence exists for symlinks on Unix")

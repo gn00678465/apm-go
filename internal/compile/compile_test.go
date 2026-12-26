@@ -319,7 +319,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
+func TestReadLockfile_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile yields nil", func(t *testing.T) {
 		dir := t.TempDir()
 		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err != nil {
