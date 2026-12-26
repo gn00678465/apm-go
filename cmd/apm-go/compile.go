@@ -42,8 +42,10 @@ func runCompile(targetFlag, projectDir string) error {
 
 	// The returned error is the one report of each failure below:
 	// renderRootError prints it (issue #50 ruling R15).
+	_, lockErr := compile.ReadLockfile(projectDir)
 	if !compile.HasCompilableContent(projectDir) {
 		manifest.PrintWarnings(diags)
+		warnUnreadableLock(os.Stdout, projectDir, lockErr)
 		return withExitCode(1, errors.New("No instruction files found in .apm/ directory"))
 	}
 
@@ -51,11 +53,13 @@ func runCompile(targetFlag, projectDir string) error {
 	if err != nil {
 		if !isUsageError(err) {
 			manifest.PrintWarnings(diags)
+			warnUnreadableLock(os.Stdout, projectDir, lockErr)
 		}
 		return err
 	}
 
 	manifest.PrintWarnings(diags)
+	warnUnreadableLock(os.Stdout, projectDir, lockErr)
 	result, err := compile.Run(projectDir, m)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)

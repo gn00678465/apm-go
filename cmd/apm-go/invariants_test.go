@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -306,7 +307,7 @@ func depsListPackages(t *testing.T, project string) string {
 
 func depsTreePackages(project string) string {
 	var names []string
-	for _, n := range buildDepsTree(project).Children {
+	for _, n := range buildDepsTree(io.Discard, project).Children {
 		names = append(names, n.Label)
 	}
 	slices.Sort(names)

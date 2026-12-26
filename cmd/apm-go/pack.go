@@ -702,7 +702,7 @@ func prepareBundle(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib
 		}
 	}
 
-	lf, lockNode, err := loadPackLockfile()
+	lf, lockNode, err := readUninstallLockfile()
 	if err != nil {
 		return nil, err
 	}
@@ -857,25 +857,6 @@ func displayPath(abs string) string {
 		return abs
 	}
 	return rel
-}
-
-// loadPackLockfile reads apm.lock.yaml, if present, mirroring install.go's
-// own read pattern. A missing lockfile is not an error (nil, nil, nil) --
-// BundleProducer treats it as "no embedded-lockfile step" (§3.6).
-func loadPackLockfile() (*lockfile.Lockfile, *yamllib.Node, error) {
-	data, err := os.ReadFile("apm.lock.yaml")
-	if err != nil {
-		return nil, nil, nil
-	}
-	node, err := yamlcore.SafeLoad(data)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse apm.lock.yaml: %w", err)
-	}
-	lf, err := lockfile.ParseLockfile(node)
-	if err != nil {
-		return nil, nil, fmt.Errorf("validate apm.lock.yaml: %w", err)
-	}
-	return lf, node, nil
 }
 
 // bundleDepSources builds BundleProducer's dependency collection list from

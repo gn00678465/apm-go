@@ -168,6 +168,8 @@ func printSkillsByPackage(w io.Writer, rows []depsRow) {
 // installed below <dir>/apm_modules and the sorted names of those no
 // dependency declares. ok is false when there is no apm_modules.
 func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRow, orphans []string, ok bool) {
+	lock, err := readScopeLock(dir)
+	warnUnreadableLock(w, dir, err)
 	modules := filepath.Join(dir, "apm_modules")
 	if !pathExists(modules) {
 		return nil, nil, false
@@ -192,7 +194,6 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		declare(p.key, p.source)
 	}
 
-	lock := readScopeLock(dir)
 	insecureDeps := map[string]lockEntry{}
 	lockKeys := map[string]bool{}
 	lockVersion := map[string]string{}

@@ -322,24 +322,32 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile yields nil", func(t *testing.T) {
 		dir := t.TempDir()
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err != nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and no error", lock.Dependencies, err)
 		}
 	})
 
-	t.Run("invalid YAML yields nil, not an error", func(t *testing.T) {
+	t.Run("invalid YAML yields nil and an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "not: [valid\n")
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
 		}
 	})
 
-	t.Run("missing lockfile_version yields nil", func(t *testing.T) {
+	t.Run("a lockfile that cannot be read yields nil and an error", func(t *testing.T) {
+		dir := t.TempDir()
+		mkFile(t, dir, "apm.lock.yaml/inside", "x")
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
+		}
+	})
+
+	t.Run("missing lockfile_version yields nil and an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "dependencies: []\n")
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
 		}
 	})
 }

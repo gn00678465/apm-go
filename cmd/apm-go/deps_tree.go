@@ -49,14 +49,14 @@ func runDepsTree(w io.Writer, global bool) error {
 		}
 		scope = g
 	}
-	ux.RenderRichTree(w, buildDepsTree(scope.dir))
+	ux.RenderRichTree(w, buildDepsTree(w, scope.dir))
 	return nil
 }
 
 // buildDepsTree is _build_dep_tree and the rendering of tree (cli.py:697-918):
 // from the lock when it records a dependency, else from a scan of
 // apm_modules.
-func buildDepsTree(dir string) ux.RichNode {
+func buildDepsTree(w io.Writer, dir string) ux.RichNode {
 	name := "my-project"
 	if m, err := loadStrictManifest(filepath.Join(dir, "apm.yml")); err == nil {
 		name = m.Name
@@ -65,7 +65,9 @@ func buildDepsTree(dir string) ux.RichNode {
 	modules := filepath.Join(dir, "apm_modules")
 	noDeps := ux.RichNode{Label: "No dependencies installed", Style: treeDimStyle}
 
-	if deps := lockPackageDeps(readScopeLock(dir)); len(deps) > 0 {
+	lock, err := readScopeLock(dir)
+	warnUnreadableLock(w, dir, err)
+	if deps := lockPackageDeps(lock); len(deps) > 0 {
 		direct, children, unresolved := placeLockDeps(deps)
 		if len(direct) == 0 {
 			root.Children = append(root.Children, noDeps)

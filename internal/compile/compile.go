@@ -33,8 +33,11 @@ func HasCompilableContent(projectDir string) bool {
 	if info, err := os.Stat(filepath.Join(projectDir, "apm_modules")); err == nil && info.IsDir() {
 		return true
 	}
-	return apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0 ||
-		slices.ContainsFunc(loadLockfile(projectDir).LocalStagedFiles, deploy.IsStagedInstruction)
+	if apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0 {
+		return true
+	}
+	lock, _ := ReadLockfile(projectDir)
+	return slices.ContainsFunc(lock.LocalStagedFiles, deploy.IsStagedInstruction)
 }
 
 func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInstruction, []SkippedInstruction, error) {
@@ -59,7 +62,7 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		ordered = append(ordered, prims...)
 	}
 
-	lock := loadLockfile(projectDir)
+	lock, _ := ReadLockfile(projectDir)
 	for _, dep := range sortedTransitiveDeps(lock.Dependencies, directKeys) {
 		key := dep.UniqueKey()
 		prims, err := deploy.CollectDependencyPrimitives(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir())))
@@ -198,20 +201,23 @@ func filterSymlinks(prims []deploy.Primitive) []deploy.Primitive {
 	return out
 }
 
-func loadLockfile(projectDir string) *lockfile.Lockfile {
+func ReadLockfile(projectDir string) (*lockfile.Lockfile, error) {
 	data, err := os.ReadFile(filepath.Join(projectDir, "apm.lock.yaml"))
+	if os.IsNotExist(err) {
+		return &lockfile.Lockfile{}, nil
+	}
 	if err != nil {
-		return &lockfile.Lockfile{}
+		return &lockfile.Lockfile{}, err
 	}
 	node, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return &lockfile.Lockfile{}
+		return &lockfile.Lockfile{}, err
 	}
 	lock, err := lockfile.ParseLockfile(node)
 	if err != nil {
-		return &lockfile.Lockfile{}
+		return &lockfile.Lockfile{}, err
 	}
-	return lock
+	return lock, nil
 }
 
 // sortedTransitiveDeps returns the locked dependencies that are NOT already
