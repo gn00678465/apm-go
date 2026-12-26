@@ -13,15 +13,6 @@ import (
 // comments and manual formatting" requirement (舊坑 1: a fixture generated
 // fresh, with no hand formatting, would not have caught the real
 // PatchMappingPath byte-corruption bug from the earlier --mcp task).
-//
-// "packages" is deliberately NOT the last key of the document (a top-level
-// "version:" key follows the marketplace: block) so the last element's span
-// end is bounded by that sibling key, not swept all the way to EOF -- that
-// EOF-sweep edge case (a document-tail comment/blank-line region getting
-// folded into the very last element's span, the same "merge into the
-// earlier span" rule applied with nothing after it) is covered separately
-// and more narrowly by TestSpliceSequenceElement_Remove_MergesFollowingStandaloneCommentIntoRemovedSpan's
-// own fixture.
 const packagesFixture = `name: demo-marketplace
 description: Example marketplace for splice tests
 
@@ -145,11 +136,7 @@ version: 1.0.0
 	}
 }
 
-// TestSpliceSequenceElement_Remove_FirstElement_PreservesLeadingComment
-// guards the spike-verified boundary rule: a comment that leads the first
-// element of a sequence belongs to the sequence, not the element -- so
-// removing element 0 must NOT remove that comment, only the element itself.
-func TestSpliceSequenceElement_Remove_FirstElement_PreservesLeadingComment(t *testing.T) {
+func TestSpliceSequenceElement_Remove_FirstElement_TakesItsLeadingComment(t *testing.T) {
 	src := []byte(packagesFixture)
 	doc, _ := mustLoadFixture(t, packagesFixture)
 
@@ -163,8 +150,8 @@ func TestSpliceSequenceElement_Remove_FirstElement_PreservesLeadingComment(t *te
 	outStr := string(out)
 	t.Logf("output:\n%s", outStr)
 
-	if !strings.Contains(outStr, "# foo is our flagship plugin") {
-		t.Errorf("leading comment for the first element should be preserved (belongs to the sequence, not the element), got:\n%s", outStr)
+	if strings.Contains(outStr, "# foo is our flagship plugin") {
+		t.Errorf("the comment above the removed element stayed:\n%s", outStr)
 	}
 	if strings.Contains(outStr, "name: foo") {
 		t.Errorf("removed element 'foo' is still present:\n%s", outStr)
@@ -188,12 +175,6 @@ func TestSpliceSequenceElement_Remove_FirstElement_PreservesLeadingComment(t *te
 	}
 }
 
-// standaloneCommentBetweenElementsFixture is a dedicated, minimal fixture
-// for the explicit "元素間獨立註解併入前一元素 span" test (implement.md
-// step 5): a standalone comment line sits between elements 0 (foo) and 1
-// (baz), and "packages" is followed by a sibling "build:" key so the last
-// element's own span stays tightly bounded, keeping this fixture focused on
-// just the one behavior under test.
 const standaloneCommentBetweenElementsFixture = `marketplace:
   packages:
     - name: foo
@@ -205,23 +186,13 @@ const standaloneCommentBetweenElementsFixture = `marketplace:
     tagPattern: "v{version}"
 `
 
-// TestSpliceSequenceElement_Remove_MergesFollowingStandaloneCommentIntoRemovedSpan
-// is the explicit, spike-documented edge case: a standalone comment line
-// between element i and element i+1 is byte-attached to element i's span
-// (not element i+1's), so removing element i also removes that comment --
-// even though a human reading the source would likely read the comment as
-// describing element i+1. This mirrors ruamel's behavior and is accepted
-// by design.md as a known, tested boundary (not a bug).
-func TestSpliceSequenceElement_Remove_MergesFollowingStandaloneCommentIntoRemovedSpan(t *testing.T) {
+func TestSpliceSequenceElement_Remove_KeepsTheCommentOfTheNextElement(t *testing.T) {
 	src := []byte(standaloneCommentBetweenElementsFixture)
 	doc, err := SafeLoad(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Remove "foo" (index 0). The standalone comment "# baz is still
-	// experimental, keep pinned" sits between foo and baz in the source, so
-	// it is part of foo's span and must disappear along with foo.
 	out, ok, err := SpliceSequenceElement(src, doc, []string{"marketplace", "packages"}, SeqRemove, 0, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -235,11 +206,11 @@ func TestSpliceSequenceElement_Remove_MergesFollowingStandaloneCommentIntoRemove
 	if strings.Contains(outStr, "name: foo") {
 		t.Errorf("removed element 'foo' is still present:\n%s", outStr)
 	}
-	if strings.Contains(outStr, "# baz is still experimental, keep pinned") {
-		t.Errorf("standalone comment between the removed element and the next one should have been removed along with it, got:\n%s", outStr)
+	if !strings.Contains(outStr, "    # baz is still experimental, keep pinned\n    - name: baz\n") {
+		t.Errorf("the comment of the next element is gone:\n%s", outStr)
 	}
 	if !strings.Contains(outStr, "name: baz") {
-		t.Errorf("element 'baz' itself must survive (only its preceding comment is lost):\n%s", outStr)
+		t.Errorf("element 'baz' must survive:\n%s", outStr)
 	}
 	if !strings.Contains(outStr, "tagPattern:") {
 		t.Errorf("sibling 'build:' key after packages was altered:\n%s", outStr)
@@ -611,14 +582,6 @@ func TestSpliceSequenceElement_Set_CRLFFixture_KeepsCRLFThroughout(t *testing.T)
 	}
 }
 
-// TestSpliceSequenceElement_FlowStyleSequence_ReturnsOkFalse covers the
-// task's explicit "flow-style 回 ok=false" requirement: a
-// marketplace.packages sequence written in flow style ([ {...}, {...} ])
-// does not match the block-sequence shape SpliceSequenceElement's
-// line/column-based span math depends on, so it must decline (ok=false,
-// err=nil) rather than attempt a splice -- callers fall back to a
-// whole-value replace (design.md's option 1), never a full-document
-// re-encode.
 func TestSpliceSequenceElement_FlowStyleSequence_ReturnsOkFalse(t *testing.T) {
 	src := []byte(`marketplace:
   packages: [ { name: foo }, { name: bar } ]
@@ -636,7 +599,6 @@ func TestSpliceSequenceElement_FlowStyleSequence_ReturnsOkFalse(t *testing.T) {
 		node *yaml.Node
 	}{
 		{"add", SeqAdd, -1, newNode},
-		{"remove", SeqRemove, 0, nil},
 		{"set", SeqSet, 0, newNode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

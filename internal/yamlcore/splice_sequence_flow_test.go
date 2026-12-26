@@ -7,12 +7,6 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// flowApmManifestFixture mirrors apmManifestFixture's shape but writes
-// dependencies.apm / devDependencies.apm as FLOW-style sequences ("apm:
-// [a, b]") -- the shape SpliceSequenceElement / ReplaceSequenceWithEmptyFlow
-// intentionally reject (see their own doc comments), reproducing the actual
-// reported bug: `apm-go uninstall mattpocock/skills` against a flow-style
-// dependencies.apm failing with "unexpected document shape while emptying".
 const flowApmManifestFixture = `name: demo-project
 version: 1.0.0
 

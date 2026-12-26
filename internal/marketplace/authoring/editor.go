@@ -1,27 +1,3 @@
-// This file (editor.go) implements mkt-045/046: the shared "surgically
-// edit marketplace.packages[]" machinery behind `apm marketplace package
-// add/remove/set`.
-//
-// Every mutation follows the same shape (editPackagesFile, the package's
-// single write path -- Review Gate A requires there be no second one):
-//  1. Locate which file is authoritative (mkt-047's rule, shared with
-//     schema.go's LoadAuthoringConfig via the two sentinel errors declared
-//     there).
-//  2. Compute the edited bytes via yamlcore.SpliceSequenceElement, falling
-//     back to a whole-packages-value replace via yamlcore.PatchMappingPath
-//     only when the splice itself declines (a flow-style sequence, no
-//     existing element to derive indentation from, or no packages: key at
-//     all yet) -- design.md's fallback chain. Never a full-document
-//     re-encode.
-//  3. Validate the *edited bytes* still parse to a valid AuthoringConfig,
-//     in memory, before ever writing them to disk.
-//  4. Atomic-write (temp+fsync+rename).
-//
-// Because validation (step 3) happens before the write (step 4), a failing
-// edit never touches the file on disk at all -- design.md's "Go 版小幅改
-// 良": the same net effect Python's write-then-validate-then-restore-
-// original achieves, reached by simply never writing a bad version in the
-// first place.
 package authoring
 
 import (
@@ -193,18 +169,9 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 
 	fullPath := append(append([]string{}, prefix...), "packages")
 
-	var out []byte
-	var ok bool
-	// Removing the last element by splice would leave "packages:" with a null
-	// value and the element's orphaned comments; the Oracle's round-trip
-	// dumper writes "packages: []" there (yml_editor.py remove_package), so
-	// take the whole-value path, which renders the empty sequence that way.
-	if !(op == yamlcore.SeqRemove && len(seq.Content) == 1) {
-		var spliceErr error
-		out, ok, spliceErr = yamlcore.SpliceSequenceElement(src, doc, fullPath, op, idx, newNode)
-		if spliceErr != nil {
-			return false, spliceErr
-		}
+	out, ok, err := yamlcore.SpliceSequenceElement(src, doc, fullPath, op, idx, newNode)
+	if err != nil {
+		return false, err
 	}
 	if !ok {
 		// Falling back to a whole-value replace: normalize away any

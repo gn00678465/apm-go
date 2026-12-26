@@ -106,6 +106,12 @@ func manifestBytesCases() []manifestBytesCase {
 		{name: "a move that empties its list", src: manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\ndevDependencies:\n  apm:   # theirs\n    - acme/one   # it\n" + manifestTail,
 			packages: []string{"acme/one"},
 			want:     manifestHead + "dependencies:\n  apm:   # ours\n  - acme/dev   # first\n  - acme/one # it\ndevDependencies:\n  apm: [] # theirs\n" + manifestTail},
+		{name: "a move out of a list in brackets", src: manifestHead + "dependencies:\n  apm: [\n    # about one\n    acme/one, # first\n    # about two\n    acme/two # second\n  ] # closed\ndevDependencies:\n  apm:\n    - acme/dev\n" + manifestTail,
+			packages: []string{"acme/one"}, dev: true,
+			want: manifestHead + "dependencies:\n  apm: [\n    # about two\n    acme/two # second\n  ] # closed\ndevDependencies:\n  apm:\n    - acme/dev\n    # about one\n    - acme/one # first\n" + manifestTail},
+		{name: "a move leaves the comment inside the entry above", src: manifestHead + "dependencies:\n  apm:\n    - git: acme/two\n      # inside two\n    - acme/one\ndevDependencies:\n  apm:\n    - acme/dev\n" + manifestTail,
+			packages: []string{"acme/one"}, dev: true,
+			want: manifestHead + "dependencies:\n  apm:\n    - git: acme/two\n      # inside two\ndevDependencies:\n  apm:\n    - acme/dev\n    - acme/one\n" + manifestTail},
 		{name: "a package in both sections stays in one", src: manifestHead + "dependencies:\n  apm:\n    - acme/one   # it\ndevDependencies:\n  apm:\n    - acme/one   # again\n    - acme/two\n" + manifestTail,
 			packages: []string{"acme/one"},
 			want:     manifestHead + "dependencies:\n  apm:\n    - acme/one   # it\ndevDependencies:\n  apm:\n    - acme/two\n" + manifestTail},
@@ -179,7 +185,7 @@ func TestManifestToWrite_WholeFileWhenTheEditsDoNotGiveTheTree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !sameYAML(got, want) {
+		if !yamlcore.SameValue(got, want) {
 			t.Errorf("%s\nbecame\n%s", src, manifestBytesAfter(t, c))
 		}
 	}
@@ -204,7 +210,7 @@ func TestSameYAML(t *testing.T) {
 		{"a: [1]", "a: [2]", false},
 		{"a: [1]", "a: [1, 2]", false},
 	} {
-		if got := sameYAML(load(c.a), load(c.b)); got != c.want {
+		if got := yamlcore.SameValue(load(c.a), load(c.b)); got != c.want {
 			t.Errorf("%q and %q: %v", c.a, c.b, got)
 		}
 	}
