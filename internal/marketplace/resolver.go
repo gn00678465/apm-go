@@ -162,7 +162,7 @@ func resolveShorthandSource(pluginName string, src map[string]any, sourceType st
 		return "", fmt.Errorf("plugin %q has a url source with an empty 'url' field", pluginName)
 	}
 	if strings.Contains(repo, "://") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: expected 'owner/repo' but got a URL %q; use source type 'url' for full URL references", pluginName, manifest.SafeSource(repo))
+		return "", fmt.Errorf("plugin %q has invalid %s source: 'repo' has to be 'owner/repo' or '<host>/owner/repo', got the URL %q; ask the marketplace maintainer to write it as 'url'", pluginName, sourceType, manifest.SafeSource(repo))
 	}
 	if !strings.Contains(repo, "/") {
 		return "", fmt.Errorf("plugin %q has invalid %s source: the repository must be 'owner/repo', got %q", pluginName, sourceType, manifest.SafeSource(repo))

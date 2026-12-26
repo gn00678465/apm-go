@@ -21,7 +21,7 @@ func remotePluginSource(plugin *MarketplacePlugin) (*manifest.DependencyReferenc
 	switch sourceType {
 	case "url", "github":
 	case "git-subdir", "gitlab":
-		if strings.Contains(remote, "://") {
+		if strings.Contains(remote, "://") && remote != strings.TrimSpace(stringField(src, "url")) {
 			return nil, nil
 		}
 	default:

@@ -83,6 +83,8 @@ func TestPluginIsInstalledFromTheHostOfItsSource(t *testing.T) {
 			entry: "    - git: https://gitlab.com/acme/team/demo\n      path: plugins/x.y\n", host: "gitlab.com", text: "right sub"},
 		{name: "github.com", prefix: "https://github.com/", source: `{"source":"url","url":"https://github.com/acme/demo.git"}`,
 			entry: "    - github.com/acme/demo\n", host: "github.com", text: "right v2"},
+		{name: "git-subdir with a URL", prefix: selfHosted, source: `{"source":"git-subdir","url":"https://git.example.com/acme/demo.git","path":"plugins/x.y","ref":"v1.0.0"}`,
+			entry: "    - git: https://git.example.com/acme/demo\n      path: plugins/x.y\n      ref: v1.0.0\n", host: "git.example.com", text: "right sub"},
 		{name: "github.com with a path", prefix: "https://github.com/", source: `{"source":"url","url":"https://github.com/acme/demo.git","path":"plugins/x.y"}`,
 			entry: "    - git: https://github.com/acme/demo\n      path: plugins/x.y\n", host: "github.com", text: "right sub"},
 	} {

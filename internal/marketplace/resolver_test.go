@@ -153,7 +153,7 @@ func TestResolvePluginSource_Errors(t *testing.T) {
 			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
 				"type": "git-subdir", "repo": "https://example.com/owner/repo",
 			}},
-			wantErrHas: "expected 'owner/repo' but got a URL",
+			wantErrHas: "'repo' has to be 'owner/repo' or '<host>/owner/repo', got the URL",
 		},
 		{
 			name: "git-subdir dict missing repo",
