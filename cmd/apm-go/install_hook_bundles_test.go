@@ -1,0 +1,109 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func bundleOf(t *testing.T, proj, name string, files map[string]string) string {
+	t.Helper()
+	dir := proj + "/../bundle-" + name
+	writeCompileFile(t, dir, "plugin.json", `{"name":"kit","version":"1.0.0"}`)
+	for rel, text := range files {
+		writeCompileFile(t, dir, rel, text)
+	}
+	return dir
+}
+
+func TestInstallHookBundles_OrdinaryFileOnAHookFile(t *testing.T) {
+	proj := hookProject(t, "claude, codex, copilot, antigravity", "one")
+	writeCompileFile(t, proj, claudeSettings, userSettings)
+	run(t, 0, "install")
+	before := map[string]string{}
+	for _, f := range []string{claudeSettings, ".claude/apm-hooks.json", codexHooks, ".codex/apm-hooks.json"} {
+		before[f] = hookFile(t, f)
+	}
+	hidden := hookSourceText("Stop", "echo hidden")
+	bundle := bundleOf(t, proj, "plain", map[string]string{
+		"Settings.json": hidden, "settings.local.json": hidden, "APM-hooks.json": hidden, "copilot/settings.json": hidden, "plugins/x/hooks.json": hidden, "agents/a.md": "---\nname: a\ndescription: a\n---\nA\n",
+	})
+	for _, args := range [][]string{{"install", bundle}, {"install", bundle, "--force"}} {
+		out := run(t, 0, args...)
+		wantIn(t, out, `skipped bundle file "Settings.json"`, `skipped bundle file "settings.local.json"`, `skipped bundle file "APM-hooks.json"`)
+		for f, text := range before {
+			if got := hookFile(t, f); got != text {
+				t.Errorf("%v: %s became %s", args, f, got)
+			}
+		}
+		for _, f := range []string{".claude/settings.local.json", ".github/copilot/settings.json", ".agents/plugins/x/hooks.json"} {
+			if got := hookFile(t, f); strings.Contains(got, "hidden") {
+				t.Errorf("%v wrote %s", args, f)
+			}
+		}
+		if lock := strings.ToLower(hookFile(t, "apm.lock.yaml")); strings.Contains(lock, "- .claude/settings") || strings.Contains(lock, "- .claude/apm-hooks") || strings.Contains(lock, "- .agents/plugins/x") {
+			t.Errorf("the lock records a hook file:\n%s", lock)
+		}
+	}
+}
+
+func TestInstallHookBundles_FileNamedForATool(t *testing.T) {
+	proj := hookProject(t, "claude, codex")
+	out := run(t, 0, "install", bundleOf(t, proj, "routed", map[string]string{
+		"hooks/hooks.json": hookSourceText("Stop", "bash ./all.sh"), "hooks/all.sh": "echo all\n",
+		"hooks/hooks-claude.json": hookSourceText("Stop", "echo claude"),
+	}))
+	wantIn(t, out, "Hook file hooks-claude.json is installed for claude alone")
+	wantIn(t, hookFile(t, claudeSettings), "echo claude")
+	wantNotIn(t, hookFile(t, claudeSettings), "all.sh")
+	wantIn(t, hookFile(t, codexHooks), "all.sh")
+	wantNotIn(t, hookFile(t, codexHooks), "echo claude")
+	if got := hookFile(t, ".claude/hooks/kit/all.sh"); got != "<none>" {
+		t.Errorf("a script of a hook claude does not get was copied")
+	}
+	run(t, 0, "install", "--frozen")
+}
+
+func TestInstallHookBundles_NewVersionWithoutAHook(t *testing.T) {
+	proj := hookProject(t, "claude, codex", "one")
+	run(t, 0, "install")
+	run(t, 0, "install", bundleOf(t, proj, "v1", map[string]string{"hooks.json": hookSourceText("Stop", "echo first"), "hooks/more.json": hookSourceText("Stop", "echo more")}))
+	run(t, 0, "install", bundleOf(t, proj, "v2", map[string]string{"hooks.json": hookSourceText("Stop", "echo first")}))
+	for _, config := range []string{claudeSettings, codexHooks} {
+		wantIn(t, hookFile(t, config), "echo first", "echo one")
+		wantNotIn(t, hookFile(t, config), "echo more")
+	}
+	run(t, 0, "install", bundleOf(t, proj, "v3", map[string]string{"agents/a.md": "---\nname: a\ndescription: a\n---\nA\n"}))
+	for _, config := range []string{claudeSettings, codexHooks} {
+		wantIn(t, hookFile(t, config), "echo one")
+		wantNotIn(t, hookFile(t, config), "echo first")
+	}
+}
+
+func TestInstallHookScripts_TwoHookFilesNameOnePlace(t *testing.T) {
+	files := map[string]string{
+		"hooks/a.json": hookSourceText("Stop", "bash ${PLUGIN_ROOT}/scripts/run.sh"), "scripts/run.sh": "echo root\n",
+		"hooks/b.json": hookSourceText("Stop", "bash ./scripts/run.sh"), "hooks/scripts/run.sh": "echo own\n",
+	}
+	check := func(t *testing.T) {
+		t.Helper()
+		wantIn(t, hookFile(t, claudeSettings), ".claude/hooks/kit/scripts/run.sh", ".claude/hooks/kit/hooks/scripts/run.sh")
+		if root, own := hookFile(t, ".claude/hooks/kit/scripts/run.sh"), hookFile(t, ".claude/hooks/kit/hooks/scripts/run.sh"); root != "echo root\n" || own != "echo own\n" {
+			t.Errorf("scripts %q %q", root, own)
+		}
+	}
+	t.Run("package", func(t *testing.T) {
+		proj := hookProject(t, "claude", "kit")
+		for rel, text := range files {
+			writeCompileFile(t, proj, "kit/"+rel, text)
+		}
+		run(t, 0, "install")
+		check(t)
+		run(t, 0, "install")
+		check(t)
+		run(t, 0, "install", "--frozen")
+	})
+	t.Run("bundle", func(t *testing.T) {
+		run(t, 0, "install", bundleOf(t, hookProject(t, "claude"), "two", files))
+		check(t)
+	})
+}

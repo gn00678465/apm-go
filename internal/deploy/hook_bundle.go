@@ -1,9 +1,11 @@
 package deploy
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -18,46 +20,57 @@ func HasHookConfig(target string) bool {
 }
 
 type BundleHook struct {
+	Rel     string
 	Source  []byte
 	Entries []HookEntry
 	Files   []HookFile
 	Diags   []string
 }
 
-func ReadBundleHook(bundleDir, slug, target, rel string, data []byte) *BundleHook {
-	p := Primitive{Type: TypeHooks, Name: strings.TrimSuffix(path.Base(rel), path.Ext(rel)), DepKey: BundleHookSource + slug,
-		Origin: filepath.Join(bundleDir, filepath.FromSlash(rel)), PackageDir: bundleDir}
-	out := &BundleHook{Source: data}
+func ReadBundleHooks(bundleDir, slug, target string, hooks []*BundleHook) {
 	c, shared := hookConfigOf(target)
+	placed := map[string]hookFileOwner{}
+	primitives := make([]Primitive, len(hooks))
+	for i, h := range hooks {
+		primitives[i] = Primitive{Type: TypeHooks, Name: strings.TrimSuffix(path.Base(h.Rel), path.Ext(h.Rel)), DepKey: BundleHookSource + slug,
+			Origin: filepath.Join(bundleDir, filepath.FromSlash(h.Rel)), PackageDir: bundleDir}
+	}
+	at := func(p Primitive) *BundleHook {
+		return hooks[slices.IndexFunc(primitives, func(q Primitive) bool { return q.Origin == p.Origin })]
+	}
 	if !shared && target != "copilot" {
-		out.Diags = []string{fmt.Sprintf("the bundle's hooks are not installed for %s, which reads no hook file", target)}
-		return out
+		for _, h := range hooks {
+			h.Diags = []string{fmt.Sprintf("the bundle's hooks are not installed for %s, which reads no hook file", target)}
+		}
+		return
 	}
-	if len(routeHooks(target, []Primitive{p}, func(Primitive, string) {})) == 0 {
-		return out
+	for _, p := range routeHooks(target, primitives, func(p Primitive, text string) { at(p).Diags = append(at(p).Diags, text) }) {
+		at(p).read(c, shared, p, target, placed)
 	}
-	scripts := newHookRewriter(target, p)
+}
+
+func (h *BundleHook) read(c hookConfig, shared bool, p Primitive, target string, placed map[string]hookFileOwner) {
+	var entries []HookEntry
+	var warnings []string
 	var native []byte
-	var err error
-	if shared {
-		out.Entries, out.Diags, err = c.entriesOf(p, p.DepKey, data, scripts)
-	} else {
-		native, err = copilotHookBytes(data, scripts)
+	hook := rewriteHook(target, p, placed, func(scripts *hookRewriter) (err error) {
+		if shared {
+			entries, warnings, err = c.entriesOf(p, p.DepKey, h.Source, scripts)
+		} else {
+			native, err = copilotHookBytes(h.Source, scripts)
+		}
+		return err
+	})
+	h.Diags = slices.Concat(h.Diags, warnings, hook.scripts.notes)
+	if err := cmp.Or(hook.skipped, hook.err); err != nil {
+		h.Diags = append(h.Diags, fmt.Sprintf("Skipped %s hook %s: %v.", target, h.Rel, err))
+		return
 	}
-	if err == nil {
-		err = scripts.err
+	for _, f := range hook.files {
+		placed[hookPlace(f.Rel)] = hookFileOwner{p.DepKey, f.Rel, f.Data}
 	}
-	if err == nil {
-		out.Files, err = scripts.files()
-	}
-	out.Diags = append(out.Diags, scripts.notes...)
-	if err != nil {
-		out.Entries, out.Files = nil, nil
-		out.Diags = append(out.Diags, fmt.Sprintf("Skipped %s hook %s: %v.", target, rel, err))
-		return out
-	}
+	h.Entries, h.Files = entries, hook.files
 	if !shared {
-		out.Files = append(out.Files, HookFile{Rel: ".github/hooks/" + scripts.pkg + "-" + path.Base(rel), Data: native, Mode: 0o644})
+		h.Files = append(h.Files, HookFile{Rel: ".github/hooks/" + hook.scripts.pkg + "-" + path.Base(h.Rel), Data: native, Mode: 0o644})
 	}
-	return out
 }

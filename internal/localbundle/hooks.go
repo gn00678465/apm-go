@@ -16,24 +16,31 @@ func isBundleHookPart(rel string) bool {
 	return deploy.IsBundleHookFile(rel) || strings.HasPrefix(strings.ToLower(rel), "hooks/")
 }
 
-func readBundleHook(bundleDir, slug, target, rel string) (*deploy.BundleHook, error) {
-	src := filepath.Join(bundleDir, filepath.FromSlash(rel))
-	info, err := os.Lstat(src)
-	if !deploy.IsBundleHookFile(rel) || !safeBundleRelPath(rel) || err != nil || !info.Mode().IsRegular() || hasReparsePointAncestor(bundleDir, rel) {
-		return nil, nil
+func readBundleHooks(bundleDir, slug, target string, rels []string) (map[string]*deploy.BundleHook, error) {
+	var hooks []*deploy.BundleHook
+	byRel := map[string]*deploy.BundleHook{}
+	for _, rel := range rels {
+		src := filepath.Join(bundleDir, filepath.FromSlash(rel))
+		info, err := os.Lstat(src)
+		if !deploy.IsBundleHookFile(rel) || !safeBundleRelPath(rel) || err != nil || !info.Mode().IsRegular() || hasReparsePointAncestor(bundleDir, rel) {
+			continue
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return nil, fmt.Errorf("read bundle file %s: %w", rel, err)
+		}
+		byRel[rel] = &deploy.BundleHook{Rel: rel, Source: data}
+		hooks = append(hooks, byRel[rel])
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return nil, fmt.Errorf("read bundle file %s: %w", rel, err)
-	}
-	return deploy.ReadBundleHook(bundleDir, slug, target, rel, data), nil
+	deploy.ReadBundleHooks(bundleDir, slug, target, hooks)
+	return byRel, nil
 }
 
-func integrateBundleHook(bundleDir, slug, target, rel, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
-	hook, err := readBundleHook(bundleDir, slug, target, rel)
-	if err != nil || hook == nil {
-		return err
+func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
+	if hook == nil {
+		return nil
 	}
+	rel := hook.Rel
 	for _, d := range hook.Diags {
 		result.diag(d)
 	}

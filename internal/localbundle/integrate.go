@@ -80,13 +80,18 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 		if !ok {
 			continue
 		}
+		hooks, err := readBundleHooks(bundleDir, slug, target, relKeys)
+		if err != nil {
+			result.Unfinished = err
+			return result.sorted(), nil
+		}
 		for _, rel := range relKeys {
 			if taken != "" && stagingTargets[target] && strings.HasPrefix(rel, bundleInstructionsDir) {
 				result.diag(takenDirDiag(slug, taken, StagingTargets(targets)))
 				continue
 			}
 			if isBundleHookPart(rel) {
-				if err := integrateBundleHook(bundleDir, slug, target, rel, projectDir, projectRW, opts, result); err != nil {
+				if err := integrateBundleHook(hooks[rel], target, projectDir, projectRW, opts, result); err != nil {
 					result.Unfinished = err
 					return result.sorted(), nil
 				}
@@ -141,14 +146,17 @@ func DeployPaths(bundleDir string, meta *bundle.PackMetadata, projectDir string,
 	paths := map[string]bool{}
 	slug := bundleSlug(bundleDir)
 	taken := opts.packageIn(projectDir, slug)
-	for _, rel := range bundleDeployFileRels(bundleDir, meta) {
-		for target, routing := range targetRoutingTable {
-			if isBundleHookPart(rel) {
-				if hook, err := readBundleHook(bundleDir, slug, target, rel); err == nil && hook != nil {
-					for _, f := range hook.Files {
-						paths[f.Rel] = true
-					}
+	rels := bundleDeployFileRels(bundleDir, meta)
+	for target, routing := range targetRoutingTable {
+		if hooks, err := readBundleHooks(bundleDir, slug, target, rels); err == nil {
+			for _, hook := range hooks {
+				for _, f := range hook.Files {
+					paths[f.Rel] = true
 				}
+			}
+		}
+		for _, rel := range rels {
+			if isBundleHookPart(rel) {
 				continue
 			}
 			if dest, refusal := routing.dest(target, slug, rel); refusal == "" && !(dest.staged && taken != "") {
@@ -169,6 +177,8 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	}
 	if record := path.Join(root, rel); deploy.NamesMCPConfig(record) {
 		return dest, fmt.Sprintf("skipped bundle file %q: %s is an MCP config file, which only the MCP servers of a bundle are written to", rel, record)
+	} else if deploy.NamesHookConfig(record) {
+		return dest, fmt.Sprintf("skipped bundle file %q: %s can hold hooks, which only the hook files of a bundle are written to", rel, record)
 	}
 	return bundleDest{root: root, rel: rel}, ""
 }
