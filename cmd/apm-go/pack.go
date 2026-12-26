@@ -174,7 +174,7 @@ Exit codes:
 	cmd.Flags().BoolVar(&offline, "offline", false, "Marketplace: use cached refs, skip network.")
 	cmd.Flags().BoolVar(&includePrerelease, "include-prerelease", false, "Marketplace: include pre-release version tags.")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be packed without writing")
-	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path; replaces bundle output that pack did not write.")
+	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path; replaces bundle and marketplace output that pack did not write.")
 	cmd.Flags().StringVarP(&marketplaceFilter, "marketplace", "m", "", "Comma-separated marketplace outputs to build (e.g. 'claude,codex'). Use 'all' for every configured output, 'none' to skip marketplace. Default: build all configured outputs.")
 	cmd.Flags().StringArrayVar(&pathOverrideArgs, "marketplace-path", nil, "Override output path for a format: FORMAT=PATH (repeatable). Example: --marketplace-path claude=dist/marketplace.json")
 	// DELIBERATE apm-go-only superset: the Oracle's
@@ -442,6 +442,18 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 			return err
 		}
 	}
+	if doMarketplace {
+		if plan == nil {
+			plan, err = prepareMarketplace(opts)
+			if err != nil {
+				return err
+			}
+		}
+		if err := plan.composeOutputs(opts); err != nil {
+			return err
+		}
+		occupied = append(occupied, plan.occupied()...)
+	}
 	stopWarnings, err := stopForOccupied(cmd, occupied, opts)
 	if err != nil {
 		return err
@@ -456,12 +468,6 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 	}
 	var mkt marketplaceResult
 	if doMarketplace {
-		if plan == nil {
-			plan, err = prepareMarketplace(opts)
-			if err != nil {
-				return err
-			}
-		}
 		mkt, err = runMarketplaceProducer(cmd, plan, opts)
 		if err != nil {
 			return err
@@ -946,6 +952,7 @@ type marketplacePlan struct {
 	cliOverrides, configPaths map[string]string
 	resolved                  []build.ResolvedPackage
 	resolveWarnings           []string
+	outputs                   []composedOutput
 }
 
 // producedMetadata is the metadata the selected outputs are composed from:
@@ -1032,14 +1039,7 @@ func prepareMarketplace(opts packOptions) (*marketplacePlan, error) {
 // marketplaceResult is what the marketplace producer hands to the deferred
 // rendering and to the --json envelope.
 type marketplaceResult struct {
-	renders []marketplaceRender
-	// warnings is what the Oracle reports as the producer's warnings, in
-	// order (v0.33.0 core/build_orchestrator.py:295,
-	// marketplace/builder.py:316-320): the legacy-config deprecation, each
-	// output's mapper warnings, then the metadata warnings. It is the
-	// `pack --json` warnings list, so nothing else may enter it. The Oracle
-	// drops repeats; none can occur here, because the only mapper warning
-	// is for a duplicate package name and the config loader rejects those.
+	renders  []marketplaceRender
 	warnings []string
 	// heldLines is the producer's warning lines of a text-mode --check-clean
 	// run, which are printed only when the result is rendered.
@@ -1112,9 +1112,9 @@ func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, opts pack
 	}
 	defer rw.Close()
 
-	result.renders = make([]marketplaceRender, 0, len(plan.activeOutputs))
-	for _, format := range plan.activeOutputs {
-		r, err := packOneOutput(rw, format, plan, opts, warn, line)
+	result.renders = make([]marketplaceRender, 0, len(plan.outputs))
+	for _, output := range plan.outputs {
+		r, err := packOneOutput(rw, output, opts, warn, line)
 		if err != nil {
 			return marketplaceResult{}, err
 		}
@@ -1167,61 +1167,69 @@ func failStrictMetadata(cmd *cobra.Command, opts packOptions, metadata build.Met
 	return withSilentExitCode(5, failure)
 }
 
-// packOneOutput composes and (unless dry-run) writes a single output
-// profile's marketplace.json, returning what renderMarketplaceOutput needs
-// to print its deferred tail line.
-func packOneOutput(
-	rw *rootfs.RootWriter,
-	format string,
-	plan *marketplacePlan,
-	opts packOptions,
-	warn, line func(...string),
-) (marketplaceRender, error) {
-	cfg, resolved := plan.cfg, plan.resolved
-	outputPath, err := build.ResolveOutputPath(format, plan.configPaths, plan.cliOverrides)
-	if err != nil {
-		return marketplaceRender{}, err
-	}
-	// EnsureWithinRoot is kept as a validation gate even though rw now decides
-	// where the written bytes land: it is what fails closed on a drive-relative
-	// --marketplace-path override and what reports a link cycle, and it does so
-	// before anything is composed or written.
-	//
-	// Its resolved path is still used below, but only to READ the file being
-	// replaced (ComputeOutputDiff) and to name the output in messages -- never
-	// to write. That read carries a narrower form of the same exposure the
-	// write no longer has: a swapped ancestor could make the diff describe an
-	// outside file. Closing it means routing the read through rw as well, which
-	// this change does not do.
-	absPath, err := build.EnsureWithinRoot(".", outputPath)
-	if err != nil {
-		return marketplaceRender{}, err
-	}
+type composedOutput struct {
+	format      string
+	outputPath  string
+	absPath     string
+	count       int
+	doc         any
+	warnings    []string
+	diagnostics []string
+	existing    build.ExistingOutput
+}
 
-	doc, docWarnings, diagnostics, err := composeMarketplaceDocument(format, cfg, resolved, opts.claudeSourceStyle)
-	if err != nil {
-		return marketplaceRender{}, err
+func (p *marketplacePlan) composeOutputs(opts packOptions) error {
+	for _, format := range p.activeOutputs {
+		outputPath, err := build.ResolveOutputPath(format, p.configPaths, p.cliOverrides)
+		if err != nil {
+			return err
+		}
+		absPath, err := build.EnsureWithinRoot(".", outputPath)
+		if err != nil {
+			return err
+		}
+		doc, warnings, diagnostics, err := composeMarketplaceDocument(format, p.cfg, p.resolved, opts.claudeSourceStyle)
+		if err != nil {
+			return err
+		}
+		p.outputs = append(p.outputs, composedOutput{
+			format: format, outputPath: outputPath, absPath: absPath, count: len(p.resolved),
+			doc: doc, warnings: warnings, diagnostics: diagnostics,
+			existing: build.JudgeExistingOutput(absPath, doc),
+		})
 	}
-	line(diagnostics...)
-	warn(docWarnings...)
+	return nil
+}
 
-	// Classified against the file already on disk, before WriteOutput below
-	// replaces it -- the Oracle's own ordering (_load_existing_json then
-	// _compute_diff, builder.py:1237-1238). Computed unconditionally so a
-	// --dry-run --json run still reports what WOULD change.
+func (p *marketplacePlan) occupied() []bundle.Occupied {
+	var occupied []bundle.Occupied
+	for _, o := range p.outputs {
+		if o.existing.Reason != "" {
+			occupied = append(occupied, bundle.Occupied{Path: filepath.FromSlash(o.outputPath), Reason: o.existing.Reason, Entries: o.existing.Lost})
+		}
+	}
+	return occupied
+}
+
+func packOneOutput(rw *rootfs.RootWriter, o composedOutput, opts packOptions, warn, line func(...string)) (marketplaceRender, error) {
+	line(o.diagnostics...)
+	if len(o.existing.Removed) > 0 {
+		warn(fmt.Sprintf("%s: plugins that apm.yml no longer lists are removed: %s", filepath.FromSlash(o.outputPath), strings.Join(o.existing.Removed, ", ")))
+	}
+	warn(o.warnings...)
+
 	render := marketplaceRender{
-		format:     format,
-		outputPath: outputPath,
-		absPath:    absPath,
-		count:      len(resolved),
+		format:     o.format,
+		outputPath: o.outputPath,
+		absPath:    o.absPath,
+		count:      o.count,
 		dryRun:     opts.dryRun,
-		diff:       build.ComputeOutputDiff(absPath, doc),
+		diff:       build.ComputeOutputDiff(o.absPath, o.doc),
 	}
 	if opts.dryRun {
 		return render, nil
 	}
-
-	if err := build.WriteOutput(rw, outputPath, doc); err != nil {
+	if err := build.WriteOutput(rw, o.outputPath, o.doc); err != nil {
 		return marketplaceRender{}, err
 	}
 	return render, nil
