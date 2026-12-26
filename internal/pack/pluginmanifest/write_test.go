@@ -13,7 +13,7 @@ import (
 func TestWrite_UnknownEcosystem_WarnsAndWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, dir, "bogus", &bundle.PluginManifest{Name: "demo"}, false, false)
+	_, outcome, err := writeAt(&buf, dir, "bogus", &bundle.PluginManifest{Name: "demo"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestWrite_UnknownEcosystem_WarnsAndWritesNothing(t *testing.T) {
 func TestWrite_DryRun_WritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
+	_, outcome, err := writeAt(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestWrite_DryRun_WritesNothing(t *testing.T) {
 func TestWrite_NewFile_Succeeds(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo", Version: "1.0.0"}, false, false)
+	_, outcome, err := writeAt(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo", Version: "1.0.0"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWrite_ExistingFile_NoForce_SkipsWithWarning(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, false)
+	_, outcome, err := writeAt(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestWrite_ExistingFile_Force_Overwrites(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, dir, "claude", &bundle.PluginManifest{Name: "fresh"}, true, false)
+	_, outcome, err := writeAt(&buf, dir, "claude", &bundle.PluginManifest{Name: "fresh"}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestWrite_ExistingFile_Force_Overwrites(t *testing.T) {
 func TestWrite_CopilotPath_ExtraGithubInfoLine(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	if _, _, err := Write(&buf, dir, "copilot", &bundle.PluginManifest{Name: "demo"}, false, false); err != nil {
+	if _, _, err := writeAt(&buf, dir, "copilot", &bundle.PluginManifest{Name: "demo"}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), ".github/") {
@@ -146,7 +146,7 @@ func TestWrite_CopilotPath_ExtraGithubInfoLine(t *testing.T) {
 func TestWrite_ClaudePath_NoGithubInfoLine(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	if _, _, err := Write(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, false); err != nil {
+	if _, _, err := writeAt(&buf, dir, "claude", &bundle.PluginManifest{Name: "demo"}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(buf.String(), ".github/") {
@@ -186,7 +186,7 @@ func TestWrite_HardLinkedTargetIsNotWrittenThrough(t *testing.T) {
 
 	// Act: --force, so the existing-file guard does not short-circuit the write
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, true, false)
+	_, outcome, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, true, false)
 	if err != nil {
 		t.Fatalf("Write() error = %v", err)
 	}
@@ -251,7 +251,7 @@ func TestWrite_DryRun_ExistingFile_NoForce_Skips(t *testing.T) {
 	root, path := seedPluginJSON(t, "claude", original)
 
 	var buf bytes.Buffer
-	gotPath, outcome, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
+	gotPath, outcome, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestWrite_DryRun_ExistingFile_Force_PreviewsOverwrite(t *testing.T) {
 	root, path := seedPluginJSON(t, "claude", original)
 
 	var buf bytes.Buffer
-	gotPath, outcome, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, true, true)
+	gotPath, outcome, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestWrite_DryRun_NewFile_PreviewsWriteAndCreatesNothing(t *testing.T) {
 	root, path := seedPluginJSON(t, "claude", nil)
 
 	var buf bytes.Buffer
-	gotPath, outcome, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
+	gotPath, outcome, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestWrite_DryRun_CopilotExistingFile_SkipsWithoutGithubInfoLine(t *testing.
 	root, path := seedPluginJSON(t, "copilot", original)
 
 	var buf bytes.Buffer
-	_, outcome, err := Write(&buf, root, "copilot", &bundle.PluginManifest{Name: "demo"}, false, true)
+	_, outcome, err := writeAt(&buf, root, "copilot", &bundle.PluginManifest{Name: "demo"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestWrite_SymlinkedManifest_ReportsUnresolvedPath(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			gotPath, _, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, tc.force, tc.dryRun)
+			gotPath, _, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, tc.force, tc.dryRun)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -411,7 +411,7 @@ func TestWrite_SymlinkedManifestDir_ReportsUnresolvedPath(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	gotPath, _, err := Write(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
+	gotPath, _, err := writeAt(&buf, root, "claude", &bundle.PluginManifest{Name: "demo"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

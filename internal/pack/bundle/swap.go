@@ -4,56 +4,97 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
+	"path/filepath"
 
 	"github.com/apm-go/apm/internal/rootfs"
 )
 
 type swap struct {
-	rw    *rootfs.RootWriter
-	stage string
-	undo  []func() error
+	rw     *rootfs.RootWriter
+	outRel string
+	stage  string
+	undo   []func() error
 }
 
 func (b *Bundle) replace(s *swap) error {
-	if err := s.setAside(b.rel); err != nil {
+	if err := b.takeOver(s, b.rel, b.judgeDirectory); err != nil {
 		return err
 	}
 	if !b.opts.Archive {
-		return s.rw.Rename(s.stage+"/"+b.rel, b.rel)
+		return b.place(s, b.rel)
 	}
-	archiveRel := b.archiveRel()
-	if info, err := s.rw.Lstat(archiveRel); err == nil && !info.Mode().IsRegular() {
-		if err := s.setAside(archiveRel); err != nil {
-			return err
-		}
+	if err := b.takeOver(s, b.archiveRel(), b.judgeArchive); err != nil {
+		return err
 	}
-	return s.rw.Rename(s.stage+"/"+archiveRel, archiveRel)
+	return b.place(s, b.archiveRel())
 }
 
-func (s *swap) setAside(rel string) error {
-	if _, err := s.rw.Lstat(rel); errors.Is(err, fs.ErrNotExist) {
-		return nil
+func (b *Bundle) takeOver(s *swap, rel string, judge judge) error {
+	old, err := s.setAside(rel)
+	if err != nil || old == "" || b.opts.Force {
+		return err
 	}
-	old := fmt.Sprintf("%s/old-%d", s.stage, len(s.undo))
-	if err := s.rw.Rename(rel, old); err != nil {
-		var link *os.LinkError
-		if errors.As(err, &link) {
-			err = link.Err
+	if b.absent[rel] {
+		return s.occupied(rel, ReasonAppeared, nil)
+	}
+	info, err := s.rw.Lstat(old)
+	if err != nil {
+		return err
+	}
+	reason, entries, err := judge(s.rw, old, info)
+	if err != nil || reason == "" {
+		return err
+	}
+	return s.occupied(rel, reason, entries)
+}
+
+func (b *Bundle) place(s *swap, rel string) error {
+	err := s.rw.Place(s.stage+"/"+rel, rel)
+	if errors.Is(err, fs.ErrExist) {
+		if !b.opts.Force {
+			return s.occupied(rel, ReasonAppeared, nil)
 		}
-		return fmt.Errorf("the old output %s cannot be replaced and stays as it was: %w", s.rw.Path(rel), err)
+		if _, err := s.setAside(rel); err != nil {
+			return err
+		}
+		err = s.rw.Place(s.stage+"/"+rel, rel)
 	}
-	s.undo = append(s.undo, func() error { return s.rw.Rename(old, rel) })
+	if err != nil {
+		return err
+	}
+	s.undo = append(s.undo, func() error { return s.rw.Rename(rel, s.stage+"/new") })
 	return nil
 }
 
-func (s *swap) abort(cause error) error {
+func (s *swap) occupied(rel, reason string, entries []string) error {
+	return &OccupiedError{Places: []Occupied{{Path: filepath.Join(s.outRel, rel), Reason: reason, Entries: entries}}}
+}
+
+func (s *swap) setAside(rel string) (old string, err error) {
+	old = fmt.Sprintf("%s/old-%d", s.stage, len(s.undo))
+	moved, err := s.rw.MoveAside(rel, old)
+	if !moved {
+		return "", err
+	}
+	s.undo = append(s.undo, func() error { return s.rw.PutBack(old, rel) })
+	return old, nil
+}
+
+func (s *swap) putBack() error {
 	var failed []error
 	for i := len(s.undo) - 1; i >= 0; i-- {
 		failed = append(failed, s.undo[i]())
 	}
+	s.undo = nil
 	if err := errors.Join(failed...); err != nil {
-		return fmt.Errorf("%w; the old output could not be put back and is in %s: %w", cause, s.rw.Path(s.stage), err)
+		return err
 	}
-	return errors.Join(cause, s.rw.RemoveAll(s.stage))
+	return s.rw.RemoveAll(s.stage)
+}
+
+func (s *swap) abort(cause error) error {
+	if err := s.putBack(); err != nil {
+		return fmt.Errorf("%w; %w", cause, err)
+	}
+	return cause
 }

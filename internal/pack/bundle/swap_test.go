@@ -44,7 +44,7 @@ func TestReplacePutsTheOldOutputBackWhenTheNewOneCannotTakeItsPlace(t *testing.T
 				t.Fatal(err)
 			}
 
-			b := &Bundle{opts: ProduceOptions{Archive: archive}, rel: "demo-1.0.0"}
+			b := &Bundle{opts: ProduceOptions{Archive: archive, Force: true}, rel: "demo-1.0.0"}
 			s := &swap{rw: rw, stage: stage}
 			err = b.replace(s)
 			if err == nil {

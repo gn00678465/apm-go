@@ -3,6 +3,7 @@ package bundle
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -93,6 +94,7 @@ type Bundle struct {
 	hooks, mcp JSONValue
 	files      []string
 	rel        string
+	absent     map[string]bool
 }
 
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
@@ -106,10 +108,19 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 			return nil, err
 		}
 		if len(occupied) > 0 {
-			return nil, fmt.Errorf("%s holds content that pack did not write", occupied[0].Path)
+			return nil, &OccupiedError{Places: occupied}
 		}
 	}
-	return b.Write(w)
+	batch, err := rootfs.OpenBatch(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer batch.Close()
+	result, err := b.Write(w, batch)
+	if err != nil {
+		return nil, errors.Join(err, batch.Undo())
+	}
+	return result, errors.Join(batch.Finish()...)
 }
 
 func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
@@ -205,42 +216,44 @@ func (b *Bundle) result() *ProduceResult {
 	return &ProduceResult{BundleDir: filepath.Join(b.opts.OutputDir, rel), Files: b.files}
 }
 
-func (b *Bundle) Write(w io.Writer) (*ProduceResult, error) {
+func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error) {
 	if b.opts.DryRun {
 		return b.result(), nil
 	}
 	scanBundleSources(w, b.fileMap, b.opts.Force)
 
-	projRW, err := rootfs.OpenRootWriter(b.opts.ProjectRoot)
+	outRel, err := batch.Root().Rel(b.opts.OutputDir)
 	if err != nil {
 		return nil, err
 	}
-	defer projRW.Close()
-	outRel, err := projRW.Rel(b.opts.OutputDir)
+	if err := batch.MakeDirs(outRel); err != nil {
+		return nil, err
+	}
+	outRW, err := batch.Root().Sub(outRel)
 	if err != nil {
 		return nil, err
 	}
-	outRW, err := projRW.Sub(outRel)
-	if err != nil {
-		return nil, err
-	}
-	defer outRW.Close()
-
 	stage, err := outRW.MkdirTemp()
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, outRW.Close())
 	}
-	s := &swap{rw: outRW, stage: stage}
+	s := &swap{rw: outRW, outRel: outRel, stage: stage}
 	err = b.build(w, outRW, stage)
 	if err == nil {
 		err = b.replace(s)
 	}
 	if err != nil {
-		return nil, s.abort(err)
+		err = s.abort(err)
+		outRW.Close()
+		return nil, err
 	}
-	if err := outRW.RemoveAll(stage); err != nil {
-		ux.Warn(w, "The bundle is written, but the old output it replaced could not be deleted: %v. Delete %s by hand.", err, outRW.Path(stage))
-	}
+	batch.Add(func() error {
+		defer outRW.Close()
+		return s.putBack()
+	}, func() error {
+		defer outRW.Close()
+		return outRW.DropOld(stage)
+	})
 	return b.result(), nil
 }
 
@@ -272,7 +285,7 @@ func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string) erro
 	if !b.opts.Archive {
 		return nil
 	}
-	return writeArchive(rw, outRW, b.rel, stage+"/"+b.archiveRel(), effectiveArchiveFormat(b.opts.ArchiveFormat))
+	return writeArchive(rw, outRW, b.rel, stage+"/"+b.archiveRel(), b.archiveRel(), effectiveArchiveFormat(b.opts.ArchiveFormat))
 }
 
 type generatedFile struct {

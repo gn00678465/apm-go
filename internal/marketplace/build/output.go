@@ -423,29 +423,12 @@ func marshalOutput(doc any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// WriteOutput serializes doc as 2-space-indented JSON with a trailing newline
-// (matching Python's `json.dumps(data, indent=2, ensure_ascii=False)` plus a
-// trailing newline, minus HTML-escaping which Python's json module never
-// applies either) and
-// atomically writes it to rel, a path relative to rw's boundary.
-//
-// It takes a rootfs.RootWriter rather than a path string because a resolved path
-// string cannot survive the trip: between the containment check that produced
-// it and the MkdirAll/CreateTemp/Rename that consumed it, a process able to
-// write inside the project could swap an ancestor for a junction and redirect
-// all three (external audit 2026-08-13, reproduced locally). rw holds a
-// directory handle taken once, so that swap is unreachable rather than merely
-// unlikely.
-func WriteOutput(rw *rootfs.RootWriter, rel string, doc any) error {
+func WriteOutput(batch *rootfs.Batch, rel string, doc any, check func(old []byte, exists bool) error) error {
 	encoded, err := marshalOutput(doc)
 	if err != nil {
-		return fmt.Errorf("marshal %s: %w", rw.Path(rel), err)
+		return fmt.Errorf("marshal %s: %w", batch.Root().Path(rel), err)
 	}
-	rel, err = rw.Rel(rel)
-	if err != nil {
-		return err
-	}
-	return rw.WriteFileAtomic(rel, encoded)
+	return batch.ReplaceFile(rel, encoded, check)
 }
 
 // OutputDiff is the per-output plugin classification `pack --json`'s

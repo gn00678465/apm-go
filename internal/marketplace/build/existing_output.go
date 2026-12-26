@@ -16,6 +16,13 @@ type ExistingOutput struct {
 	Reason  string
 	Lost    []string
 	Removed []string
+
+	raw    []byte
+	exists bool
+}
+
+func (o ExistingOutput) Same(raw []byte, exists bool) bool {
+	return exists == o.exists && bytes.Equal(raw, o.raw)
 }
 
 func JudgeExistingOutput(path string, newDoc any) ExistingOutput {
@@ -26,7 +33,9 @@ func JudgeExistingOutput(path string, newDoc any) ExistingOutput {
 	if err != nil {
 		return ExistingOutput{Reason: "it cannot be read: " + err.Error()}
 	}
-	return judgeExisting(raw, newDoc)
+	judged := judgeExisting(raw, newDoc)
+	judged.raw, judged.exists = raw, true
+	return judged
 }
 
 func judgeExisting(raw []byte, newDoc any) ExistingOutput {

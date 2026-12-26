@@ -24,11 +24,37 @@ import (
 
 const lockName = "apm.lock.yaml"
 
+const (
+	ReasonAppeared = "it was not there when pack looked, and appeared while pack was running"
+	ReasonChanged  = "it changed while pack was running"
+)
+
 type Occupied struct {
 	Path    string
 	Reason  string
 	Entries []string
 }
+
+type OccupiedError struct {
+	Places []Occupied
+	DryRun bool
+}
+
+func (e *OccupiedError) Error() string {
+	text := "pack wrote nothing, because it would replace content it did not write:"
+	if e.DryRun {
+		text = "a pack that writes would stop here and write nothing, because it would replace content it did not write:"
+	}
+	for _, o := range e.Places {
+		text += fmt.Sprintf("\n  %s: %s", o.Path, o.Reason)
+		for _, entry := range o.Entries {
+			text += "\n    - " + entry
+		}
+	}
+	return text + "\nMove that content elsewhere, or add --force to replace it."
+}
+
+type judge func(rw *rootfs.RootWriter, rel string, info os.FileInfo) (reason string, entries []string, err error)
 
 func (b *Bundle) Occupied() ([]Occupied, error) {
 	rw, err := rootfs.OpenRootWriter(b.opts.ProjectRoot)
@@ -43,10 +69,12 @@ func (b *Bundle) Occupied() ([]Occupied, error) {
 	outRel = filepath.ToSlash(outRel)
 
 	var occupied []Occupied
-	check := func(rel string, judge func(*rootfs.RootWriter, string, os.FileInfo) (string, []string, error)) error {
+	b.absent = map[string]bool{}
+	check := func(rel string, judge judge) error {
 		full := path.Join(outRel, rel)
 		info, err := rw.Lstat(full)
 		if errors.Is(err, fs.ErrNotExist) {
+			b.absent[rel] = true
 			return nil
 		}
 		if err != nil {
@@ -225,7 +253,7 @@ func (b *Bundle) judgeArchive(rw *rootfs.RootWriter, rel string, info os.FileInf
 
 	found := content{files: map[string][]string{}}
 	read := readZipEntries
-	if strings.HasSuffix(rel, ".tar.gz") {
+	if effectiveArchiveFormat(b.opts.ArchiveFormat) == "tar.gz" {
 		read = readTarGzEntries
 	}
 	err = read(f, info.Size(), func(name string, r io.Reader) error {

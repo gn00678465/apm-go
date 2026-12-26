@@ -5,6 +5,7 @@ package build
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -625,7 +626,7 @@ func TestWriteOutput_WritesTwoSpaceIndentedJSONWithTrailingNewline(t *testing.T)
 	doc := map[string]any{"name": "demo", "plugins": []any{}}
 
 	// Act
-	if err := WriteOutput(rw, rel, doc); err != nil {
+	if err := writeOutput(t, rw, rel, doc); err != nil {
 		t.Fatalf("WriteOutput() error = %v", err)
 	}
 
@@ -654,7 +655,7 @@ func TestWriteOutput_CreatesMissingParentDirectories(t *testing.T) {
 	}
 	defer rw.Close()
 	path := filepath.Join(dir, "a", "b", "c", "marketplace.json")
-	if err := WriteOutput(rw, "a/b/c/marketplace.json", map[string]any{"name": "demo"}); err != nil {
+	if err := writeOutput(t, rw, "a/b/c/marketplace.json", map[string]any{"name": "demo"}); err != nil {
 		t.Fatalf("WriteOutput() error = %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -674,7 +675,7 @@ func TestWriteOutput_OverwritesExistingFileAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := WriteOutput(rw, "marketplace.json", map[string]any{"name": "fresh"}); err != nil {
+	if err := writeOutput(t, rw, "marketplace.json", map[string]any{"name": "fresh"}); err != nil {
 		t.Fatalf("WriteOutput() error = %v", err)
 	}
 
@@ -727,7 +728,7 @@ func TestWriteOutput_WritesToAnAbsolutePathInsideTheRoot(t *testing.T) {
 	defer rw.Close()
 
 	abs := filepath.Join(root, "dist", "marketplace.json")
-	if err := WriteOutput(rw, abs, map[string]any{"name": "demo"}); err != nil {
+	if err := writeOutput(t, rw, abs, map[string]any{"name": "demo"}); err != nil {
 		t.Fatalf("WriteOutput(absolute path inside root) error = %v", err)
 	}
 	data, err := os.ReadFile(abs)
@@ -737,4 +738,17 @@ func TestWriteOutput_WritesToAnAbsolutePathInsideTheRoot(t *testing.T) {
 	if !strings.Contains(string(data), `"demo"`) {
 		t.Errorf("file = %s, want the composed document", data)
 	}
+}
+
+func writeOutput(t *testing.T, rw *rootfs.RootWriter, rel string, doc any) error {
+	t.Helper()
+	batch, err := rootfs.OpenBatch(rw.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer batch.Close()
+	if err := WriteOutput(batch, rel, doc, nil); err != nil {
+		return errors.Join(err, batch.Undo())
+	}
+	return errors.Join(batch.Finish()...)
 }

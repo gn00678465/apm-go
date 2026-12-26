@@ -2,10 +2,12 @@ package pluginmanifest
 
 import (
 	"io"
+	"slices"
 
 	"go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/pack/bundle"
+	"github.com/apm-go/apm/internal/rootfs"
 )
 
 // ecosystems are the targets that have a plugin.json:
@@ -21,44 +23,36 @@ type Manifests struct {
 	DryRun  []string
 }
 
-// Produce runs PluginManifestProducer for every plugin-manifest ecosystem
-// present in targets (claude/copilot), mirroring
-// PluginManifestProducer.produce (core/build_orchestrator.py:253-338):
-// synthesize from apm.yml (root; conventions like agents/skills/commands/
-// instructions are never part of PluginManifest's field set, so there is
-// nothing to strip -- unlike build_plugin_manifest, which pops those keys
-// from a dict), attach sanitized mcpServers for claude only, then write.
-// Returns each ecosystem's plugin.json path grouped by Write's outcome (the
-// payload pack --json reports as plugin_manifests) and the first error
-// encountered (a synthesis error, or a write error) --
-// mirrors Python's produce() which lets any exception from
-// build_plugin_manifest/write_plugin_manifest propagate to the
-// orchestrator, aborting the remaining ecosystems.
-func Produce(w io.Writer, projectRoot string, root *yaml.Node, targets []string, force, dryRun bool) (out Manifests, err error) {
-	// The order of apm.yml's targets, each once, as the Oracle builds its
-	// list (core/build_orchestrator.py:375-389).
-	seen := make(map[string]bool, len(targets))
-	for _, ecosystem := range targets {
-		if !ecosystems[ecosystem] || seen[ecosystem] {
-			continue
+func selected(targets []string) []string {
+	var out []string
+	for _, target := range targets {
+		if ecosystems[target] && !slices.Contains(out, target) {
+			out = append(out, target)
 		}
-		seen[ecosystem] = true
-		m, serr := bundle.Synthesize(root)
-		if serr != nil {
-			return out, serr
+	}
+	return out
+}
+
+func Produce(w io.Writer, batch *rootfs.Batch, root *yaml.Node, targets []string, force, dryRun bool) (out Manifests, err error) {
+	var say []func()
+	for _, ecosystem := range selected(targets) {
+		m, err := bundle.Synthesize(root)
+		if err != nil {
+			return out, err
 		}
 
 		if ecosystem == "claude" {
-			servers := bundle.ReadMCPServers(projectRoot)
+			servers := bundle.ReadMCPServers(batch.Root().Dir())
 			sanitized, dropped := bundle.SanitizeServers(servers)
 			bundle.PrintSecretWarning(w, dropped)
 			m.MCPServers = &sanitized
 		}
 
-		path, outcome, werr := Write(w, projectRoot, ecosystem, m, force, dryRun)
-		if werr != nil {
-			return out, werr
+		path, outcome, lines, err := write(w, batch, ecosystem, m, force, dryRun)
+		if err != nil {
+			return out, err
 		}
+		say = append(say, lines...)
 		switch outcome {
 		case Written:
 			out.Written = append(out.Written, path)
@@ -67,6 +61,9 @@ func Produce(w io.Writer, projectRoot string, root *yaml.Node, targets []string,
 		default:
 			out.Skipped = append(out.Skipped, path)
 		}
+	}
+	for _, line := range say {
+		line()
 	}
 	return out, nil
 }
