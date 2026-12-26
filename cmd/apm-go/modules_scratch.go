@@ -97,7 +97,7 @@ func entryNumber(name string) (int, bool) {
 
 func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	entries, err := os.ReadDir(modules)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !deploy.IsAbsent(err) {
 		return nil, err
 	}
 	var left []string

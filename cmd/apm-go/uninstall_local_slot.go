@@ -210,7 +210,9 @@ func (r *localRefreshes) rollback() {
 }
 
 func (r *localRefreshes) commit() {
-	_ = beforeProjectWrite("backup of apm_modules")
+	if r.modules.store != "" {
+		_ = beforeProjectWrite("backup of apm_modules")
+	}
 	r.modules.commit()
 	r.discard()
 }
