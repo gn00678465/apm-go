@@ -18,6 +18,7 @@ type hookConfig struct {
 	named     bool
 	events    map[string]string
 	matcher   string
+	settings  bool
 	flat      func(event string) bool
 }
 
@@ -32,7 +33,7 @@ func (c hookConfig) sidecar() string {
 var hookConfigs = []hookConfig{
 	{target: "antigravity", path: ".agents/hooks.json", container: "apm", named: true, matcher: "*",
 		flat: func(event string) bool { return event != "PreToolUse" && event != "PostToolUse" }},
-	{target: "claude", path: ".claude/settings.json", container: "hooks", matcher: "*", events: map[string]string{
+	{target: "claude", path: ".claude/settings.json", container: "hooks", settings: true, matcher: "*", events: map[string]string{
 		"preToolUse": "PreToolUse", "postToolUse": "PostToolUse", "sessionStart": "SessionStart", "AgentStop": "Stop", "agentStop": "Stop",
 	}},
 	{target: "codex", path: ".codex/hooks.json", container: "hooks"},
@@ -117,7 +118,6 @@ func handlerCommands(handler *orderedObject) []string {
 	return out
 }
 
-var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
 func quotedWords(words []string) []string {
 	out := make([]string, len(words))
 	for i, word := range words {
@@ -128,6 +128,7 @@ func quotedWords(words []string) []string {
 	return out
 }
 
+var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
 
 type hookEvent struct {
 	in      []string
@@ -259,7 +260,12 @@ func (c hookConfig) entriesOf(p Primitive, source string, data []byte, scripts *
 	var out []HookEntry
 	var unknown []string
 	invalid := false
+	var reserved []string
 	for _, event := range events {
+		if strings.HasPrefix(event.name, hookReservedPrefix) {
+			reserved = append(reserved, event.name)
+			continue
+		}
 		name, renamed := c.events[event.name]
 		if !renamed {
 			name = event.name
@@ -281,6 +287,10 @@ func (c hookConfig) entriesOf(p Primitive, source string, data []byte, scripts *
 		}
 	}
 	var warnings []string
+	if len(reserved) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Hook events of %s not installed: %s. A name that starts with %s is one apm-go keeps for its own records; rename the event, then reinstall.",
+			hookFileName(p), strings.Join(reserved, ", "), hookReservedPrefix))
+	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
 		warnings = append(warnings, fmt.Sprintf("Hook events for target '%s' may not be recognized: %s. Target expects PascalCase (e.g. PreToolUse). Rename events to match the PascalCase convention, then reinstall.",

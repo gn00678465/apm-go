@@ -20,7 +20,14 @@ import (
 	"github.com/apm-go/apm/internal/rootfs"
 )
 
-const hookCreatedKey = "_apm_created"
+const (
+	hookReservedPrefix = "_apm_"
+	hookCreatedKey     = hookReservedPrefix + "created"
+	hookWrittenKey     = hookReservedPrefix + "written"
+	hookAdding         = "adding"
+	hookRemoving       = "removing"
+	hookEdited         = "edited"
+)
 
 const (
 	createdFile      = "file"
@@ -61,9 +68,30 @@ type hookSidecar struct {
 	order   []string
 	events  map[string][]ownedHook
 	created []string
+	open    bool
+
+	checked    bool
+	unfinished []unfinishedHook
+	written    map[string]string
+	doubt      map[string]bool
+}
+
+type unfinishedHook struct {
+	adding        bool
+	id            string
+	before, after int
+}
+
+func (h ownedHook) id(event string) string {
+	sum := sha256.Sum256([]byte(h.source + "\x00" + event + "\x00" + canonicalJSON(h.entry)))
+	return hex.EncodeToString(sum[:])
 }
 
 func ReconcileHooks(root string, req HookRequest) *HookOutcome {
+	return reconcileHooks(diskHooks{root: root, linkRoot: cmp.Or(req.LinkRoot, root)}, req)
+}
+
+func reconcileHooks(store hookStore, req HookRequest) *HookOutcome {
 	out := &HookOutcome{Recorded: map[string]map[string]string{}, Removed: map[string][]string{}, Blocked: map[string]string{}}
 	for _, c := range hookConfigs {
 		var plan []HookEntry
@@ -72,25 +100,27 @@ func ReconcileHooks(root string, req HookRequest) *HookOutcome {
 				plan = append(plan, h)
 			}
 		}
-		m := &hookMerge{root: root, c: c, req: req, plan: plan, old: req.Recorded[c.path], out: out}
+		m := &hookMerge{store: store, c: c, req: req, plan: plan, old: req.Recorded[c.path], out: out}
 		m.run()
 	}
 	return out
 }
 
 type hookMerge struct {
-	root string
-	c    hookConfig
-	req  HookRequest
-	plan []HookEntry
-	old  map[string]string
-	out  *HookOutcome
+	store hookStore
+	c     hookConfig
+	req   HookRequest
+	plan  []HookEntry
+	old   map[string]string
+	out   *HookOutcome
 
 	original []byte
 	edit     *jsonEdit
 	sidecar  hookSidecar
 	claimed  map[string]map[int]string
-	lost     map[string][]ownedHook
+	lost     map[string]bool
+	missing  map[string]bool
+	before   map[string]int
 	stripped []HookEntry
 }
 
@@ -103,19 +133,11 @@ func (m *hookMerge) plans(source string) bool {
 }
 
 func (m *hookMerge) run() {
-	_, err := os.Lstat(m.abs(m.c.sidecar()))
-	if len(m.plan) == 0 && len(m.old) == 0 && len(m.req.Whole[m.c.path]) == 0 && errors.Is(err, fs.ErrNotExist) {
+	_, present, err := m.store.read(m.c.sidecar())
+	if len(m.plan) == 0 && len(m.old) == 0 && len(m.req.Whole[m.c.path]) == 0 && !present && err == nil {
 		return
 	}
-	linkRoot, written := cmp.Or(m.req.LinkRoot, m.root), m.wasWritten()
-	if written != nil {
-		m.original, _, err = readHookFile(m.root, linkRoot, m.c.path)
-	} else {
-		m.original, m.edit, m.sidecar, err = m.c.load(m.root, linkRoot)
-	}
-	if err == nil {
-		err = m.prepare(written)
-	}
+	replaced, err := m.prepare()
 	if err != nil {
 		m.block(err)
 		return
@@ -124,17 +146,13 @@ func (m *hookMerge) run() {
 	if err == nil {
 		err = m.write(next)
 	}
-	if err == nil && written != nil && !m.keeps(written.Source) && !m.plans(written.Source) {
-		m.out.Removed[m.c.path] = append(m.out.Removed[m.c.path], written.Source)
+	if err == nil && replaced != "" && !m.keeps(replaced) && !m.plans(replaced) {
+		m.out.Removed[m.c.path] = append(m.out.Removed[m.c.path], replaced)
 	}
 	if err != nil {
 		m.keepRecords()
 		m.out.Err = errors.Join(m.out.Err, fmt.Errorf("write hooks to %s: %w", m.c.path, err))
 	}
-}
-
-func (m *hookMerge) abs(rel string) string {
-	return filepath.Join(m.root, filepath.FromSlash(rel))
 }
 
 func (m *hookMerge) keepRecords() {
@@ -191,12 +209,23 @@ func (m *hookMerge) sourcesOf(entries []HookEntry) []string {
 	return names
 }
 
-func readHookFile(root, linkRoot, rel string) (data []byte, exists bool, err error) {
-	if err := CheckDeployWrite(linkRoot, rel); err != nil {
+type hookStore interface {
+	read(rel string) (data []byte, exists bool, err error)
+	write(rel string, data []byte) error
+	remove(rel string) error
+}
+
+type diskHooks struct {
+	root, linkRoot string
+}
+
+func (d diskHooks) abs(rel string) string { return filepath.Join(d.root, filepath.FromSlash(rel)) }
+
+func (d diskHooks) read(rel string) (data []byte, exists bool, err error) {
+	if err := CheckDeployWrite(d.linkRoot, rel); err != nil {
 		return nil, false, err
 	}
-	abs := filepath.Join(root, filepath.FromSlash(rel))
-	info, err := os.Lstat(filepath.Join(linkRoot, filepath.FromSlash(rel)))
+	info, err := os.Lstat(filepath.Join(d.linkRoot, filepath.FromSlash(rel)))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
@@ -207,36 +236,67 @@ func readHookFile(root, linkRoot, rel string) (data []byte, exists bool, err err
 	case !info.Mode().IsRegular():
 		return nil, false, fmt.Errorf("%s is not a regular file", rel)
 	}
-	if data, err = os.ReadFile(abs); err != nil {
+	if data, err = os.ReadFile(d.abs(rel)); err != nil {
 		return nil, false, fmt.Errorf("%s cannot be read (%w)", rel, err)
 	}
 	return data, true, nil
 }
 
-func (c hookConfig) load(root, linkRoot string) (original []byte, edit *jsonEdit, sidecar hookSidecar, err error) {
-	original, exists, err := readHookFile(root, linkRoot, c.path)
+func (d diskHooks) write(rel string, data []byte) error {
+	dir := filepath.Dir(d.abs(rel))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	rw, err := rootfs.OpenRootWriter(dir)
+	if err != nil {
+		return err
+	}
+	defer rw.Close()
+	return rw.WriteFileAtomic(path.Base(rel), data)
+}
+
+func (d diskHooks) remove(rel string) error {
+	if err := os.Remove(d.abs(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	cleanupEmptyParents(d.root, filepath.Dir(d.abs(rel)))
+	return nil
+}
+
+func (c hookConfig) load(store hookStore) (original []byte, edit *jsonEdit, sidecar hookSidecar, err error) {
+	original, _, err = store.read(c.path)
 	if err != nil {
 		return nil, nil, sidecar, err
-	}
-	if !exists {
-		original = nil
-	} else if original == nil {
-		original = []byte{}
 	}
 	if edit, err = c.parse(original); err != nil {
 		return nil, nil, sidecar, err
 	}
-	data, present, err := readHookFile(root, linkRoot, c.sidecar())
+	sidecar, err = c.loadSidecar(store, nil)
+	return original, edit, sidecar, err
+}
+
+func (c hookConfig) loadSidecar(store hookStore, deployed []WrittenHookFile) (hookSidecar, error) {
+	data, present, err := store.read(c.sidecar())
 	if err != nil {
-		return nil, nil, sidecar, err
+		return hookSidecar{}, err
 	}
-	if !present {
-		return original, edit, hookSidecar{events: map[string][]ownedHook{}}, nil
+	if !present || writtenBy(deployed, data) != nil {
+		return hookSidecar{events: map[string][]ownedHook{}}, nil
 	}
-	if sidecar, err = parseHookSidecar(data); err != nil {
-		return nil, nil, sidecar, fmt.Errorf("%s is %w", c.sidecar(), err)
+	sidecar, err := parseHookSidecar(data)
+	if err != nil {
+		return sidecar, fmt.Errorf("%s is %w", c.sidecar(), err)
 	}
-	return original, edit, sidecar, nil
+	return sidecar, nil
+}
+
+func writtenBy(files []WrittenHookFile, data []byte) *WrittenHookFile {
+	for _, w := range files {
+		if lockfile.DeployedBytesMatch(data, w.Hash) {
+			return &w
+		}
+	}
+	return nil
 }
 
 const emptyHookFile = "{}\n"
@@ -282,12 +342,8 @@ func parseHookSidecar(data []byte) (hookSidecar, error) {
 	}
 	for _, name := range doc.keys {
 		items, _ := doc.vals[name].([]any)
-		if name == hookCreatedKey {
-			for _, item := range items {
-				if text, ok := item.(string); ok {
-					s.created = append(s.created, text)
-				}
-			}
+		if strings.HasPrefix(name, hookReservedPrefix) {
+			s.note(name, items)
 			continue
 		}
 		s.order = append(s.order, name)
@@ -304,6 +360,57 @@ func parseHookSidecar(data []byte) (hookSidecar, error) {
 	return s, nil
 }
 
+func (s *hookSidecar) note(name string, items []any) {
+	if name == hookWrittenKey {
+		s.checked, s.written, s.doubt = true, map[string]string{}, map[string]bool{}
+	}
+	for _, item := range items {
+		text, ok := item.(string)
+		switch {
+		case !ok:
+		case name == hookCreatedKey:
+			s.created = append(s.created, text)
+		case name == hookWrittenKey:
+			s.noteWritten(text)
+		}
+	}
+}
+
+func (s *hookSidecar) noteWritten(text string) {
+	kind, rest, _ := strings.Cut(text, " ")
+	switch kind {
+	case hookAdding, hookRemoving:
+		u := unfinishedHook{adding: kind == hookAdding}
+		if _, err := fmt.Sscanf(rest, "%s %d %d", &u.id, &u.before, &u.after); err == nil {
+			s.unfinished = append(s.unfinished, u)
+		}
+	case hookEdited:
+		s.doubt[rest] = true
+	default:
+		s.written[rest] = kind
+	}
+}
+
+func (s hookSidecar) check() []string {
+	out := []string{}
+	hashes := s.hashes()
+	for _, source := range slices.Sorted(maps.Keys(hashes)) {
+		if s.doubt[source] {
+			out = append(out, hookEdited+" "+source)
+		} else {
+			out = append(out, hashes[source]+" "+source)
+		}
+	}
+	for _, u := range s.unfinished {
+		kind := hookRemoving
+		if u.adding {
+			kind = hookAdding
+		}
+		out = append(out, fmt.Sprintf("%s %s %d %d", kind, u.id, u.before, u.after))
+	}
+	return out
+}
+
 func (s hookSidecar) encode() ([]byte, error) {
 	doc := newOrderedObject()
 	for _, event := range s.order {
@@ -317,12 +424,13 @@ func (s hookSidecar) encode() ([]byte, error) {
 			doc.set(event, items)
 		}
 	}
-	if len(doc.keys) == 0 {
+	if len(doc.keys) == 0 && !s.open {
 		return nil, nil
 	}
 	if len(s.created) > 0 {
 		doc.set(hookCreatedKey, s.created)
 	}
+	doc.set(hookWrittenKey, s.check())
 	return encodeHookFile(doc)
 }
 
@@ -373,43 +481,69 @@ func HookHashes(entries []HookEntry) map[string]map[string]string {
 	return out
 }
 
-func (m *hookMerge) prepare(written *WrittenHookFile) (err error) {
-	m.claimed, m.lost = map[string]map[int]string{}, map[string][]ownedHook{}
+func (m *hookMerge) prepare() (replaced string, err error) {
+	original, _, err := m.store.read(m.c.path)
+	if err != nil {
+		return "", err
+	}
+	m.original = original
+	written := writtenBy(m.req.Whole[m.c.path], original)
+	if original == nil {
+		written = nil
+	}
+	if written != nil && !m.c.settings {
+		return written.Source, m.replace(*written)
+	}
+	if m.edit, err = m.c.parse(original); err != nil {
+		return "", err
+	}
+	m.before = m.counts()
 	if written != nil {
-		had, _, err := m.c.entriesOf(Primitive{DepKey: written.Source, Origin: m.c.path}, written.Source, m.original, nil)
-		if m.keeps(written.Source) {
-			if err != nil {
-				return fmt.Errorf("%s is %w", m.c.path, err)
-			}
-			m.plan = uniqueHookEntries(append(had, m.plan...))
-		}
-		m.stripped = had
-		m.edit, err = m.c.parse(nil)
-		m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile}}
-		return err
+		return "", m.takeAll(written.Source)
 	}
-	if len(m.req.Whole[m.c.path]) > 0 && m.original != nil {
+	if m.sidecar, err = m.c.loadSidecar(m.store, m.req.Whole[m.c.sidecar()]); err != nil {
+		return "", err
+	}
+	if len(m.req.Whole[m.c.path]) > 0 && original != nil && !m.sidecar.checked {
 		if err := m.stripWritten(); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if err := m.c.checkLists(m.edit, m.events()); err != nil {
-		return err
-	}
-	if !m.sidecar.present && m.original != nil {
-		m.adopt()
-	}
-	m.claim()
-	return nil
+	return "", m.claim()
 }
 
-func (m *hookMerge) wasWritten() *WrittenHookFile {
-	for _, w := range m.req.Whole[m.c.path] {
-		if same, err := lockfile.DeployedFileMatches(m.abs(m.c.path), w.Hash); err == nil && same {
-			return &w
+func (m *hookMerge) replace(written WrittenHookFile) error {
+	had, _, err := m.c.entriesOf(Primitive{DepKey: written.Source, Origin: m.c.path}, written.Source, m.original, nil)
+	if m.keeps(written.Source) {
+		if err != nil {
+			return fmt.Errorf("%s is %w", m.c.path, err)
+		}
+		m.plan = uniqueHookEntries(append(had, m.plan...))
+	}
+	m.stripped = had
+	m.edit, err = m.c.parse(nil)
+	m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile}}
+	return err
+}
+
+func (m *hookMerge) takeAll(source string) error {
+	m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile, createdContainer}}
+	if events := m.edit.find(m.c.container); events != nil {
+		for _, event := range events.parts {
+			m.sidecar.mark(createdEvent + event.name)
+			if event.value.kind != '[' {
+				continue
+			}
+			for _, item := range event.value.parts {
+				if val, err := m.edit.decode(item.value); err == nil {
+					if entry, ok := val.(*orderedObject); ok {
+						m.sidecar.add(event.name, ownedHook{source: source, entry: entry})
+					}
+				}
+			}
 		}
 	}
-	return nil
+	return m.claim()
 }
 
 func (m *hookMerge) events() []string {
@@ -465,29 +599,180 @@ func (m *hookMerge) removeEmpty(container []string, name string) error {
 	return m.edit.remove(parent, i)
 }
 
-func (m *hookMerge) adopt() {
-	planned := HookHashes(m.plan)[m.c.path]
-	unsure := map[string]bool{}
-	for source, hash := range m.old {
-		if !m.keeps(source) && planned[source] != hash {
-			unsure[source] = true
+func (m *hookMerge) counts() map[string]int {
+	out := map[string]int{}
+	if events := m.edit.find(m.c.container); events != nil {
+		for _, event := range events.parts {
+			for _, item := range canonicalItems(m.edit, event.value) {
+				out[event.name+"\x00"+item]++
+			}
 		}
 	}
-	free := map[string][]string{}
-	for _, h := range m.plan {
-		if _, recorded := m.old[h.Source]; !recorded {
-			continue
+	return out
+}
+
+func (m *hookMerge) judge() {
+	edited := m.sidecar.doubt
+	m.sidecar.doubt, m.missing = map[string]bool{}, map[string]bool{}
+	listed := m.sidecar.hashes()
+	for source, hash := range listed {
+		recorded, inLock := m.old[source]
+		if edited[source] || recorded != hash && m.sidecar.written[source] != hash && (inLock || m.sidecar.checked) {
+			m.sidecar.doubt[source] = true
 		}
-		if _, read := free[h.Event]; !read {
-			free[h.Event] = m.canonicalItems(h.Event)
+	}
+	for source := range m.old {
+		if listed[source] == "" {
+			m.missing[source] = true
+		}
+	}
+	m.settle()
+}
+
+func (m *hookMerge) settle() {
+	pending := map[string]unfinishedHook{}
+	for _, u := range m.sidecar.unfinished {
+		pending[u.id] = u
+	}
+	done, undone := false, false
+	each := func(do func(event string, h ownedHook, u unfinishedHook) (drop bool)) {
+		for event, hooks := range m.sidecar.events {
+			m.sidecar.events[event] = slices.DeleteFunc(hooks, func(h ownedHook) bool {
+				u, ok := pending[h.id(event)]
+				return ok && !m.sidecar.doubt[h.source] && do(event, h, u)
+			})
+		}
+	}
+	each(func(event string, h ownedHook, u unfinishedHook) bool {
+		now := m.before[event+"\x00"+canonicalJSON(h.entry)]
+		done, undone = done || now != u.before, undone || now != u.after
+		return false
+	})
+	each(func(_ string, h ownedHook, u unfinishedHook) bool {
+		if done && undone {
+			m.sidecar.doubt[h.source] = true
+			return false
+		}
+		return u.adding != done
+	})
+}
+
+func (m *hookMerge) doubts(source string) bool { return m.sidecar.doubt[source] && !m.keeps(source) }
+
+func (m *hookMerge) claim() error {
+	if err := m.c.checkLists(m.edit, m.events()); err != nil {
+		return err
+	}
+	m.claimed, m.lost = map[string]map[int]string{}, map[string]bool{}
+	m.judge()
+	free := map[string][]string{}
+	for _, event := range m.events() {
+		free[event] = m.canonicalItems(event)
+		m.claimed[event] = map[int]string{}
+		for _, edited := range []bool{false, true} {
+			at, lost := claimHooks(free[event], slices.DeleteFunc(slices.Clone(m.sidecar.events[event]), func(h ownedHook) bool {
+				return m.doubts(h.source) || m.sidecar.doubt[h.source] != edited
+			}))
+			maps.Copy(m.claimed[event], at)
+			for _, h := range lost {
+				m.lost[h.source] = true
+			}
+		}
+	}
+	planned, taken := HookHashes(m.plan)[m.c.path], map[string]bool{}
+	for _, h := range m.plan {
+		if !m.missing[h.Source] && !m.doubts(h.Source) || m.old[h.Source] == "" && !m.sidecar.has(h.Event, ownedHook{h.Source, h.entry}) {
+			continue
 		}
 		if i := lastIndex(free[h.Event], canonicalJSON(h.entry)); i >= 0 {
 			free[h.Event][i] = ""
-			m.sidecar.add(h.Event, ownedHook{source: h.Source, entry: h.entry})
+			m.claimed[h.Event][i] = h.Source
+			if own := (ownedHook{h.Source, h.entry}); !m.sidecar.has(h.Event, own) {
+				m.sidecar.add(h.Event, own)
+				if planned[h.Source] != m.old[h.Source] {
+					taken[h.Source] = true
+				}
+			}
 		}
 	}
-	if sources := slices.Sorted(maps.Keys(unsure)); len(sources) > 0 {
-		m.out.Diags = append(m.out.Diags, fmt.Sprintf("%s is missing, so apm-go cannot tell which hooks in %s came from %s; delete the ones you no longer want.", m.c.sidecar(), m.c.path, strings.Join(sources, ", ")))
+	for _, source := range slices.Sorted(maps.Keys(taken)) {
+		m.out.Diags = append(m.out.Diags, fmt.Sprintf("%s does not say which hooks in %s came from %s, so apm-go cannot tell which hooks are yours; it took the ones that are the same as the package's as the package's.",
+			m.c.sidecar(), m.c.path, source))
+	}
+	m.warnUnsure(free)
+	m.warnLost()
+	return nil
+}
+
+func (m *hookMerge) warnUnsure(free map[string][]string) {
+	unclaimed := m.unclaimed(free)
+	if !unclaimed {
+		return
+	}
+	planned := HookHashes(m.plan)[m.c.path]
+	var gone, edited []string
+	for source := range m.missing {
+		if !m.keeps(source) && planned[source] != m.old[source] {
+			gone = append(gone, source)
+		}
+	}
+	for source := range m.sidecar.doubt {
+		left := false
+		for event, hooks := range m.sidecar.events {
+			left = left || slices.ContainsFunc(hooks, func(h ownedHook) bool {
+				return h.source == source && slices.Contains(free[event], canonicalJSON(h.entry))
+			})
+		}
+		if m.doubts(source) && (left || m.old[source] != "" && planned[source] != m.old[source]) {
+			edited = append(edited, source)
+		}
+	}
+	why := m.c.sidecar() + " is missing"
+	if m.sidecar.present {
+		why = m.c.sidecar() + " does not list the hooks of " + strings.Join(slices.Sorted(slices.Values(gone)), ", ")
+	}
+	m.unsure(why, gone)
+	m.unsure(m.c.sidecar()+" was changed since install", edited)
+}
+
+func (m *hookMerge) unclaimed(free map[string][]string) bool {
+	events := m.edit.find(m.c.container)
+	if events == nil {
+		return false
+	}
+	for _, event := range events.parts {
+		items, read := free[event.name]
+		if !read && len(event.value.parts) > 0 || slices.ContainsFunc(items, func(item string) bool { return item != "" }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *hookMerge) unsure(why string, sources []string) {
+	if len(sources) == 0 {
+		return
+	}
+	slices.Sort(sources)
+	m.out.Diags = append(m.out.Diags, fmt.Sprintf("%s, so apm-go cannot tell which hooks in %s came from %s and left them there; delete the ones you no longer want from %s by hand.",
+		why, m.c.path, strings.Join(sources, ", "), m.c.path))
+}
+
+func (m *hookMerge) warnLost() {
+	if m.original == nil || len(m.sidecar.unfinished) > 0 {
+		return
+	}
+	for _, source := range slices.Sorted(maps.Keys(m.lost)) {
+		if m.keeps(source) {
+			continue
+		}
+		text := fmt.Sprintf("a hook of %s in %s was changed or removed since install", source, m.c.path)
+		if m.plans(source) {
+			text += "; the package's own hook is added again, and a changed one stays as yours."
+		} else {
+			text += "; a changed one stays as yours."
+		}
+		m.out.Diags = append(m.out.Diags, text)
 	}
 }
 
@@ -530,51 +815,26 @@ func canonicalItems(edit *jsonEdit, list *jsonNode) []string {
 	return out
 }
 
-func claimHooks(items []string, owned []ownedHook) (at map[int]string, found, lost []ownedHook) {
+func claimHooks(items []string, owned []ownedHook) (at map[int]string, lost []ownedHook) {
 	at = map[int]string{}
 	for i := len(owned) - 1; i >= 0; i-- {
-		j := lastIndex(items, canonicalJSON(owned[i].entry))
-		if j < 0 {
-			lost = append(lost, owned[i])
-			continue
-		}
-		items[j] = ""
-		at[j] = owned[i].source
-		found = append(found, owned[i])
-	}
-	slices.Reverse(found)
-	slices.Reverse(lost)
-	return at, found, lost
-}
-
-func (m *hookMerge) claim() {
-	changed := map[string]bool{}
-	for _, event := range m.sidecar.order {
-		m.claimed[event], m.sidecar.events[event], m.lost[event] = claimHooks(m.canonicalItems(event), m.sidecar.events[event])
-		for _, h := range m.lost[event] {
-			if !m.keeps(h.source) {
-				changed[h.source] = true
-			}
-		}
-	}
-	if m.original == nil {
-		return
-	}
-	for _, source := range slices.Sorted(maps.Keys(changed)) {
-		text := fmt.Sprintf("a hook of %s in %s was changed or removed since install", source, m.c.path)
-		if m.plans(source) {
-			text += "; the package's own hook is added again, and a changed one stays as yours."
+		if j := lastIndex(items, canonicalJSON(owned[i].entry)); j >= 0 {
+			items[j] = ""
+			at[j] = owned[i].source
 		} else {
-			text += "; a changed one stays as yours."
+			lost = append(lost, owned[i])
 		}
-		m.out.Diags = append(m.out.Diags, text)
 	}
+	return at, lost
 }
 
 func (m *hookMerge) merge() (hookSidecar, error) {
-	next := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created)}
+	next := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created), doubt: map[string]bool{}}
 	if m.original == nil {
 		next.created = []string{createdFile}
+	}
+	for source := range m.sidecar.doubt {
+		next.doubt[source] = m.keeps(source)
 	}
 	for _, event := range m.events() {
 		if err := m.mergeEvent(event, &next); err != nil {
@@ -639,7 +899,7 @@ func (m *hookMerge) mergeEvent(event string, next *hookSidecar) error {
 			m.out.Removed[m.c.path] = append(m.out.Removed[m.c.path], source)
 		}
 	}
-	for _, h := range slices.Concat(m.sidecar.events[event], m.lost[event]) {
+	for _, h := range m.sidecar.events[event] {
 		if m.keeps(h.source) {
 			next.add(event, h)
 		}
@@ -672,7 +932,11 @@ func (m *hookMerge) dropEmpty(name, mark string, next *hookSidecar) error {
 		parent = m.edit.find(m.c.container)
 	}
 	at := slices.Index(next.created, mark)
-	if parent == nil || at < 0 {
+	if at < 0 {
+		return nil
+	}
+	if parent == nil {
+		next.created = slices.Delete(next.created, at, at+1)
 		return nil
 	}
 	i, node := parent.member(name)
@@ -686,46 +950,46 @@ func (m *hookMerge) dropEmpty(name, mark string, next *hookSidecar) error {
 	return m.edit.remove(parent, i)
 }
 
-func (m *hookMerge) write(next hookSidecar) error {
+func (m *hookMerge) records(next hookSidecar) map[string]string {
 	hashes := next.hashes()
+	for source := range hashes {
+		if m.keeps(source) && m.old[source] == "" && (next.doubt[source] || m.lost[source]) {
+			delete(hashes, source)
+		}
+	}
 	for source, hash := range m.old {
-		if _, ok := hashes[source]; !ok && m.keeps(source) {
+		if m.keeps(source) {
 			hashes[source] = hash
 		}
 	}
-	if len(hashes) > 0 {
-		m.out.Recorded[m.c.path] = hashes
+	return hashes
+}
+
+func (m *hookMerge) write(next hookSidecar) error {
+	if hashes := m.records(next); len(hashes) > 0 {
+		m.out.Recorded[m.c.path], next.open = hashes, true
 	}
 	final, err := next.encode()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(m.abs(m.c.path))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	rw, err := rootfs.OpenRootWriter(dir)
-	if err != nil {
-		return err
-	}
-	defer rw.Close()
 	remove := len(m.edit.root.parts) == 0 && slices.Contains(next.created, createdFile)
 	changed := !bytes.Equal(m.edit.data, m.original)
 	if remove {
 		changed = m.original != nil
 	}
 	if changed {
-		union, err := m.sidecar.with(next).encode()
+		union, err := m.unfinished(next).encode()
 		if err != nil {
 			return err
 		}
-		if err := writeIfOther(rw, hookSidecarName, union); err != nil {
+		if err := m.writeSidecar(union); err != nil {
 			return err
 		}
 		if remove {
-			err = os.Remove(m.abs(m.c.path))
+			err = m.store.remove(m.c.path)
 		} else {
-			err = rw.WriteFileAtomic(path.Base(m.c.path), m.edit.data)
+			err = m.store.write(m.c.path, m.edit.data)
 		}
 		if err != nil {
 			return err
@@ -733,42 +997,56 @@ func (m *hookMerge) write(next hookSidecar) error {
 		m.out.Written = append(m.out.Written, m.c.path)
 	}
 	if len(final) > 0 {
-		return writeIfOther(rw, hookSidecarName, final)
+		return m.writeSidecar(final)
 	}
-	if err := os.Remove(m.abs(m.c.sidecar())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	rw.Close()
-	cleanupEmptyParents(m.root, dir)
-	return nil
+	return m.store.remove(m.c.sidecar())
 }
 
-func (s hookSidecar) with(next hookSidecar) hookSidecar {
-	union := hookSidecar{events: map[string][]ownedHook{}, created: next.created}
-	for _, from := range []hookSidecar{s, next} {
+func (m *hookMerge) unfinished(next hookSidecar) hookSidecar {
+	union := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created), open: true, doubt: maps.Clone(m.sidecar.doubt)}
+	for _, mark := range next.created {
+		union.mark(mark)
+	}
+	if union.doubt == nil {
+		union.doubt = map[string]bool{}
+	}
+	for source, planned := range HookHashes(m.plan)[m.c.path] {
+		if m.missing[source] && planned != m.old[source] {
+			union.doubt[source] = true
+		}
+	}
+	after := m.counts()
+	add := func(from, other hookSidecar, adding, skipShared bool) {
 		for _, event := range from.order {
 			for _, h := range from.events[event] {
-				if !union.has(event, h) {
-					union.add(event, h)
+				shared := other.has(event, h)
+				if shared && skipShared {
+					continue
+				}
+				union.add(event, h)
+				if item := event + "\x00" + canonicalJSON(h.entry); !shared {
+					union.unfinished = append(union.unfinished, unfinishedHook{adding, h.id(event), m.before[item], after[item]})
 				}
 			}
 		}
 	}
+	add(m.sidecar, next, false, false)
+	add(next, m.sidecar, true, true)
 	return union
+}
+
+func (m *hookMerge) writeSidecar(data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	if old, _, err := m.store.read(m.c.sidecar()); err == nil && string(old) == string(data) {
+		return nil
+	}
+	return m.store.write(m.c.sidecar(), data)
 }
 
 func (s *hookSidecar) has(event string, want ownedHook) bool {
 	return slices.ContainsFunc(s.events[event], func(h ownedHook) bool {
 		return h.source == want.source && canonicalJSON(h.entry) == canonicalJSON(want.entry)
 	})
-}
-
-func writeIfOther(rw *rootfs.RootWriter, rel string, data []byte) error {
-	if len(data) == 0 {
-		return nil
-	}
-	if old, err := rw.ReadFile(rel); err == nil && string(old) == string(data) {
-		return nil
-	}
-	return rw.WriteFileAtomic(rel, data)
 }

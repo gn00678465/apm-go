@@ -21,6 +21,10 @@ func (v HookViolation) Error() string {
 const repairAdds = "an ordinary 'apm-go install' adds the package's own hooks again and keeps a changed one as yours"
 
 func CheckHooks(root string, recorded map[string]map[string]string) []HookViolation {
+	return checkHooks(diskHooks{root, root}, recorded)
+}
+
+func checkHooks(store hookStore, recorded map[string]map[string]string) []HookViolation {
 	var out []HookViolation
 	for _, config := range slices.Sorted(maps.Keys(recorded)) {
 		target, ok := HookConfigTarget(config)
@@ -29,7 +33,7 @@ func CheckHooks(root string, recorded map[string]map[string]string) []HookViolat
 		}
 		c, _ := hookConfigOf(target)
 		sources := slices.Sorted(maps.Keys(recorded[config]))
-		original, edit, sidecar, err := c.load(root, root)
+		original, edit, sidecar, err := c.load(store)
 		lost := map[string]bool{}
 		hashes := map[string]string{}
 		if err == nil {
@@ -39,7 +43,7 @@ func CheckHooks(root string, recorded map[string]map[string]string) []HookViolat
 				if list != nil && list.kind != '[' {
 					list = nil
 				}
-				_, _, missing := claimHooks(canonicalItems(edit, list), sidecar.events[event])
+				_, missing := claimHooks(canonicalItems(edit, list), sidecar.events[event])
 				for _, h := range missing {
 					lost[h.source] = true
 				}
@@ -55,8 +59,7 @@ func CheckHooks(root string, recorded map[string]map[string]string) []HookViolat
 			case !sidecar.present:
 				v.Missing, v.Reason, v.Repair = true, c.sidecar()+" is missing", repairAdds
 			case hashes[source] == "":
-				v.Reason = fmt.Sprintf("%s no longer lists the hooks of %s", c.sidecar(), source)
-				v.Repair = repairAdds
+				v.Missing, v.Reason, v.Repair = true, fmt.Sprintf("%s no longer lists the hooks of %s", c.sidecar(), source), repairAdds
 			case hashes[source] != recorded[config][source]:
 				v.Reason = fmt.Sprintf("the hooks of %s in %s are not those apm.lock.yaml records", source, c.sidecar())
 				v.Repair = repairAdds

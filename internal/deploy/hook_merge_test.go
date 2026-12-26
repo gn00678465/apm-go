@@ -242,51 +242,23 @@ func (d realHookDisk) violations(recorded map[string]map[string]string) []HookVi
 	return CheckHooks(d.root, recorded)
 }
 
-type memoryHookDisk struct {
-	t       *testing.T
-	config  []byte
-	sidecar hookSidecar
+type memoryHookDisk struct{ memoryHooks }
+
+func (d memoryHookDisk) reconcile(entries []HookEntry, recorded map[string]map[string]string) *HookOutcome {
+	return reconcileHooks(d.memoryHooks, HookRequest{Entries: entries, Recorded: recorded})
 }
 
-func (d *memoryHookDisk) reconcile(entries []HookEntry, recorded map[string]map[string]string) *HookOutcome {
-	d.t.Helper()
-	c, _ := hookConfigOf("codex")
-	out := &HookOutcome{Recorded: map[string]map[string]string{}, Removed: map[string][]string{}, Blocked: map[string]string{}}
-	edit, err := c.parse(d.config)
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	m := &hookMerge{c: c, plan: uniqueHookEntries(entries), old: recorded[c.path], out: out, original: d.config, edit: edit, sidecar: d.sidecar}
-	if err := m.prepare(nil); err != nil {
-		d.t.Fatal(err)
-	}
-	next, err := m.merge()
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	data, err := next.encode()
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	d.config, d.sidecar = slices.Clone(m.edit.data), hookSidecar{events: map[string][]ownedHook{}}
-	if len(data) > 0 {
-		if d.sidecar, err = parseHookSidecar(data); err != nil {
-			d.t.Fatal(err)
-		}
-		out.Recorded[c.path] = next.hashes()
-	}
-	return out
+func (d memoryHookDisk) text() string { return string(d.memoryHooks[codexHooksPath]) }
+
+func (d memoryHookDisk) violations(recorded map[string]map[string]string) []HookViolation {
+	return checkHooks(d.memoryHooks, recorded)
 }
-
-func (d *memoryHookDisk) text() string { return string(d.config) }
-
-func (d *memoryHookDisk) violations(map[string]map[string]string) []HookViolation { return nil }
 
 func TestReconcileHooks_AnyUserFileIsTheSameAfterwards(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 11))
 	for range 5000 {
 		user := randomHookFile(r)
-		installThenUninstall(t, r, user, &memoryHookDisk{t: t, config: []byte(user), sidecar: hookSidecar{events: map[string][]ownedHook{}}})
+		installThenUninstall(t, r, user, memoryHookDisk{memoryHooks{codexHooksPath: []byte(user)}})
 	}
 	for shard := range 8 {
 		t.Run(fmt.Sprint(shard), func(t *testing.T) {
