@@ -1,7 +1,9 @@
 package deploy
 
 import (
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -222,6 +224,118 @@ func TestRun_HooksOfOneNameDoNotConflict(t *testing.T) {
 			t.Errorf("%v: diags %q, want none", targets, result.Diags)
 		}
 	}
+}
+
+func TestRun_HookScriptsOfOnePackageName(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		dir := t.TempDir()
+		for _, owner := range []string{"o1", "o2"} {
+			script := "echo one\n"
+			if owner == "o2" && !same {
+				script = "echo two\n"
+			}
+			pkg := filepath.Join(dir, "apm_modules", owner, "tools")
+			mkFile(t, pkg, "hooks/"+owner+".json", `{"hooks":{"Stop":[{"type":"command","command":"bash ./run.sh `+owner+`"}]}}`)
+			mkFile(t, pkg, "hooks/run.sh", script)
+		}
+		m, resolved := depManifest("o1/tools", "o2/tools")
+		result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readDeployed(t, dir, ".claude/hooks/tools/run.sh"); got != "echo one\n" {
+			t.Errorf("same %v: run.sh = %q", same, got)
+		}
+		var sources []string
+		for _, h := range result.Hooks {
+			sources = append(sources, h.DepKey)
+		}
+		want := []string{"o1/tools", "o2/tools"}
+		if !same {
+			want = want[:1]
+		}
+		if !slices.Equal(sources, want) {
+			t.Errorf("same %v: hooks of %v, want %v", same, sources, want)
+		}
+		if named := slices.ContainsFunc(result.CommandNotes, func(n CommandNote) bool {
+			return n.DepKey == "o2/tools" && strings.Contains(n.Text, "alias")
+		}); named == same {
+			t.Errorf("same %v: notes %+v", same, result.CommandNotes)
+		}
+	}
+}
+
+func linkedHookScripts(t *testing.T, link func(t *testing.T, link, target string)) {
+	t.Helper()
+	const hook = `{"hooks":{"Stop":[{"type":"command","command":"bash ${PLUGIN_ROOT}/lib/run.sh"}]}}`
+	for _, target := range []string{"claude", "codex", "copilot", "antigravity"} {
+		t.Run(target, func(t *testing.T) {
+			for _, tt := range []struct {
+				name             string
+				link, points     string
+				copied, deployed bool
+			}{
+				{"source outside the package", "apm_modules/o/kit/lib", "outside", false, true},
+				{"source elsewhere in the package", "apm_modules/o/kit/lib", "proj/apm_modules/o/kit/real", true, true},
+				{"companion outside the package", "apm_modules/o/kit/lib/more", "outside", true, true},
+				{"destination outside the target root", "DEST", "outside", false, false},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					base := t.TempDir()
+					dir := filepath.Join(base, "proj")
+					mkFile(t, base, "outside/run.sh", "echo outside\n")
+					mkFile(t, base, "outside/keep.txt", "keep\n")
+					mkFile(t, dir, "apm_modules/o/kit/hooks/h.json", hook)
+					mkFile(t, dir, "apm_modules/o/kit/real/run.sh", "echo real\n")
+					if !strings.HasSuffix(tt.link, "/lib") {
+						mkFile(t, dir, "apm_modules/o/kit/lib/run.sh", "echo real\n")
+					}
+					dest := map[string]string{"claude": ".claude/hooks", "codex": ".codex/hooks", "copilot": ".github/hooks/scripts", "antigravity": ".agents/plugins/kit/hooks"}[target]
+					link(t, filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(tt.link, "DEST", dest))), filepath.Join(base, filepath.FromSlash(tt.points)))
+					m, resolved := depManifest("o/kit")
+					result, err := Run([]string{target}, dir, m, resolved, nil, "", nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					scripts := map[string]string{}
+					for _, d := range result.PerDep {
+						for _, f := range d.Files {
+							if strings.HasSuffix(f, ".sh") || strings.HasSuffix(f, ".txt") {
+								data, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+								scripts[path.Base(f)] = string(data)
+							}
+						}
+					}
+					want := map[string]string{}
+					if tt.copied {
+						want["run.sh"] = "echo real\n"
+					}
+					if !maps.Equal(scripts, want) {
+						t.Errorf("deployed scripts %q, want %q", scripts, want)
+					}
+					if tt.deployed && !tt.copied && len(result.CommandNotes) == 0 {
+						t.Error("no warning about the script")
+					}
+					if !tt.deployed && !strings.Contains(strings.Join(result.Diags, "\n"), "to "+target+" failed: ") {
+						t.Errorf("diags %q, want the failed deploy", result.Diags)
+					}
+					if target == "claude" || target == "codex" {
+						if got := len(result.Hooks) == 1; got != tt.deployed {
+							t.Errorf("hook planned: %v, want %v", got, tt.deployed)
+						}
+					}
+					entries, err := os.ReadDir(filepath.Join(base, "outside"))
+					if data, _ := os.ReadFile(filepath.Join(base, "outside", "run.sh")); err != nil || len(entries) != 2 || string(data) != "echo outside\n" {
+						t.Errorf("outside changed: %v %q %v", entries, data, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestRun_HookScriptsThroughSymlinks(t *testing.T) {
+	linkedHookScripts(t, symlink)
 }
 
 // Two packages whose directories have one name write one copilot file:

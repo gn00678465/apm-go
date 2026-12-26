@@ -220,7 +220,7 @@ func withoutKeys(o *orderedObject, drop ...string) *orderedObject {
 	return out
 }
 
-func (c hookConfig) entriesOf(p Primitive, source string, data []byte) ([]HookEntry, []string, error) {
+func (c hookConfig) entriesOf(p Primitive, source string, data []byte, scripts *hookRewriter) ([]HookEntry, []string, error) {
 	events, err := c.parseHookFile(data)
 	if err != nil {
 		return nil, nil, err
@@ -242,7 +242,7 @@ func (c hookConfig) entriesOf(p Primitive, source string, data []byte) ([]HookEn
 				invalid = true
 				continue
 			}
-			for _, entry := range c.native(name, raw) {
+			for _, entry := range c.native(name, scripts.entry(raw)) {
 				out = append(out, HookEntry{Target: c.target, Config: c.path, DepKey: p.DepKey, Source: source,
 					Event: name, File: hookFileName(p), entry: entry,
 					rawIn: event.in, rawEvent: event.name, raw: canonicalJSON(raw)})

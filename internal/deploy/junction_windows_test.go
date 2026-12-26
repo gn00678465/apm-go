@@ -73,3 +73,7 @@ func TestRun_CopilotHookIsNotWrittenThroughAJunction(t *testing.T) {
 func TestReconcileHooks_JunctionTargetRoot(t *testing.T) {
 	linkedHookDirectory(t, junction)
 }
+
+func TestRun_HookScriptsThroughJunctions(t *testing.T) {
+	linkedHookScripts(t, junction)
+}

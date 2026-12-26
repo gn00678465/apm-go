@@ -321,7 +321,7 @@ func copyDirContents(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(dstPath, data, 0644); err != nil {
+		if err := os.WriteFile(dstPath, data, info.Mode().Perm()|0o600); err != nil {
 			return err
 		}
 	}
@@ -771,7 +771,7 @@ func copyTreeDereferencing(srcDir, dstDir, pkgRoot string, visited []string) err
 		if err != nil {
 			return errors.New(pyOSError(err))
 		}
-		if err := os.WriteFile(dstPath, data, 0o644); err != nil {
+		if err := os.WriteFile(dstPath, data, info.Mode().Perm()|0o600); err != nil {
 			return err
 		}
 	}

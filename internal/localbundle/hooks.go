@@ -3,41 +3,55 @@ package localbundle
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/rootfs"
 )
 
-func copilotHookDest(root, slug, rel string) bundleDest {
-	if slug == "" {
-		slug = "local-bundle"
-	}
-	return bundleDest{root: root, rel: path.Join("hooks", slug+"-"+path.Base(rel)), render: deploy.CopilotHook}
+func isBundleHookPart(rel string) bool {
+	return deploy.IsBundleHookFile(rel) || strings.HasPrefix(strings.ToLower(rel), "hooks/")
 }
 
-func collectBundleHooks(bundleDir, slug, target, rel string, result *IntegrateResult) error {
-	if !deploy.HasHookConfig(target) {
-		result.diag(fmt.Sprintf("the bundle's hooks are not installed for %s, which reads no hook file", target))
-		return nil
-	}
+func readBundleHook(bundleDir, slug, target, rel string) (*deploy.BundleHook, error) {
 	src := filepath.Join(bundleDir, filepath.FromSlash(rel))
 	info, err := os.Lstat(src)
-	if err != nil || !info.Mode().IsRegular() || hasReparsePointAncestor(bundleDir, rel) {
-		return nil
+	if !deploy.IsBundleHookFile(rel) || !safeBundleRelPath(rel) || err != nil || !info.Mode().IsRegular() || hasReparsePointAncestor(bundleDir, rel) {
+		return nil, nil
 	}
 	data, err := os.ReadFile(src)
 	if err != nil {
-		return fmt.Errorf("read bundle file %s: %w", rel, err)
+		return nil, fmt.Errorf("read bundle file %s: %w", rel, err)
 	}
-	result.Raw[lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data))] = true
-	entries, diags := deploy.BundleHookEntries(bundleDir, slug, target, rel, data)
-	result.Hooks = append(result.Hooks, entries...)
-	for _, d := range diags {
+	return deploy.ReadBundleHook(bundleDir, slug, target, rel, data), nil
+}
+
+func integrateBundleHook(bundleDir, slug, target, rel, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
+	hook, err := readBundleHook(bundleDir, slug, target, rel)
+	if err != nil || hook == nil {
+		return err
+	}
+	for _, d := range hook.Diags {
 		result.diag(d)
 	}
+	result.Raw[lockfile.HashBytes(lockfile.CanonicalDeployedBytes(hook.Source))] = true
+	for i, f := range hook.Files {
+		root, below, _ := strings.Cut(f.Rel, "/")
+		if err := writeBundleFile(rel, bundleDest{root: root, rel: below}, f.Data, f.Mode, target, projectDir, projectRW, opts, result); err != nil {
+			return err
+		}
+		if slices.Contains(result.Kept, f.Rel) {
+			if i == len(hook.Files)-1 && target == "copilot" {
+				return nil
+			}
+			result.diag(fmt.Sprintf("the bundle's hooks of %s are not installed for %s, because %s is not the bundle's file", rel, target, f.Rel))
+			return nil
+		}
+	}
+	result.Hooks = append(result.Hooks, hook.Entries...)
 	return nil
 }
 

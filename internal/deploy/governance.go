@@ -41,7 +41,7 @@ var governedPaths = map[string]governedRoots{
 	"opencode":     sameForBothBuckets(".opencode", ".agents/skills"),
 	"agent-skills": sameForBothBuckets(".agents/skills"),
 	"antigravity": {
-		local:      []string{".agents/skills", ".agents/rules", ".agents/agents", ".agents/hooks.json"},
+		local:      []string{".agents/skills", ".agents/rules", ".agents/agents", ".agents/hooks.json", ".agents/hooks"},
 		dependency: []string{antigravityBundleRoot},
 	},
 }

@@ -85,8 +85,8 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 				result.diag(takenDirDiag(slug, taken, StagingTargets(targets)))
 				continue
 			}
-			if deploy.IsBundleHookFile(rel) && target != "copilot" {
-				if err := collectBundleHooks(bundleDir, slug, target, rel, result); err != nil {
+			if isBundleHookPart(rel) {
+				if err := integrateBundleHook(bundleDir, slug, target, rel, projectDir, projectRW, opts, result); err != nil {
 					result.Unfinished = err
 					return result.sorted(), nil
 				}
@@ -143,7 +143,12 @@ func DeployPaths(bundleDir string, meta *bundle.PackMetadata, projectDir string,
 	taken := opts.packageIn(projectDir, slug)
 	for _, rel := range bundleDeployFileRels(bundleDir, meta) {
 		for target, routing := range targetRoutingTable {
-			if deploy.IsBundleHookFile(rel) && target != "copilot" {
+			if isBundleHookPart(rel) {
+				if hook, err := readBundleHook(bundleDir, slug, target, rel); err == nil && hook != nil {
+					for _, f := range hook.Files {
+						paths[f.Rel] = true
+					}
+				}
 				continue
 			}
 			if dest, refusal := routing.dest(target, slug, rel); refusal == "" && !(dest.staged && taken != "") {
@@ -161,9 +166,6 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	}
 	if strings.HasPrefix(rel, bundleInstructionsDir) {
 		return instructionDest(target, root, slug, rel)
-	}
-	if deploy.IsBundleHookFile(rel) {
-		return copilotHookDest(root, slug, rel), ""
 	}
 	if record := path.Join(root, rel); deploy.NamesMCPConfig(record) {
 		return dest, fmt.Sprintf("skipped bundle file %q: %s is an MCP config file, which only the MCP servers of a bundle are written to", rel, record)
@@ -189,7 +191,6 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		result.diag(refusal)
 		return nil
 	}
-	record := path.Join(dest.root, dest.rel)
 
 	if hasReparsePointAncestor(bundleDir, rel) {
 		return nil
@@ -198,22 +199,6 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 	srcPath := filepath.Join(bundleDir, filepath.FromSlash(rel))
 	info, lerr := os.Lstat(srcPath)
 	if lerr != nil || isSymlinkOrReparsePoint(info) || !info.Mode().IsRegular() {
-		return nil
-	}
-
-	if slices.Contains(result.Kept, record) {
-		return nil
-	}
-	if diag := linkedSkillDiag(projectDir, record); diag != "" {
-		result.keep(record, diag)
-		return nil
-	}
-	if diag := fileInTheWayDiag(projectDir, record); diag != "" {
-		result.keep(record, diag)
-		return nil
-	}
-	if _, derr := build.EnsureWithinRoot(inProject(projectDir, dest.root), filepath.FromSlash(dest.rel)); derr != nil {
-		result.keep(record, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
 		return nil
 	}
 
@@ -232,6 +217,27 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		}
 		data = rendered
 	}
+	return writeBundleFile(rel, dest, data, 0o644, target, projectDir, projectRW, opts, result)
+}
+
+func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode, target, projectDir string, projectRW *rootfs.RootWriter, opts Options, result *IntegrateResult) error {
+	record := path.Join(dest.root, dest.rel)
+	if slices.Contains(result.Kept, record) {
+		return nil
+	}
+	if diag := linkedSkillDiag(projectDir, record); diag != "" {
+		result.keep(record, diag)
+		return nil
+	}
+	if diag := fileInTheWayDiag(projectDir, record); diag != "" {
+		result.keep(record, diag)
+		return nil
+	}
+	if _, derr := build.EnsureWithinRoot(inProject(projectDir, dest.root), filepath.FromSlash(dest.rel)); derr != nil {
+		result.keep(record, fmt.Sprintf("skipped unsafe bundle entry %q: %v", rel, derr))
+		return nil
+	}
+
 	hash := lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data))
 	hashes, recorded := result.Hashes, opts.Recorded
 	if dest.staged {
@@ -256,7 +262,7 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 		return rerr
 	}
 	defer rootRW.Close()
-	if err := rootRW.WriteFileAtomic(dest.onDisk(projectDir), data); err != nil {
+	if err := rootRW.WriteFileAtomicMode(dest.onDisk(projectDir), data, mode); err != nil {
 		return fmt.Errorf("write bundle file %s: %w", rel, err)
 	}
 	hashes[record] = hash

@@ -752,6 +752,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if _, exErr := archive.SafeExtract(bytes.NewReader(data), destDir, archive.Limits{
 					MaxBytes:   deps.maxArchiveBytes,
 					MaxEntries: deps.maxEntries,
+					KeepModes:  true,
 				}); exErr != nil {
 					return fmt.Errorf("frozen install: %w", exErr)
 				}
@@ -780,6 +781,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			if _, exErr := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
 				MaxBytes:   deps.maxArchiveBytes,
 				MaxEntries: deps.maxEntries,
+				KeepModes:  true,
 			}); exErr != nil {
 				return fmt.Errorf("frozen install: %w", exErr)
 			}

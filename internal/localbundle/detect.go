@@ -122,7 +122,7 @@ func detectArchiveBundle(archivePath string, extract func(archivePath, dest stri
 }
 
 func extractZipArchive(archivePath, dest string) error {
-	_, err := archive.SafeExtractZip(archivePath, dest, archive.Limits{})
+	_, err := archive.SafeExtractZip(archivePath, dest, archive.Limits{KeepModes: true})
 	return err
 }
 
@@ -132,7 +132,7 @@ func extractTarGzArchive(archivePath, dest string) error {
 		return err
 	}
 	defer f.Close()
-	_, err = archive.SafeExtract(f, dest, archive.Limits{})
+	_, err = archive.SafeExtract(f, dest, archive.Limits{KeepModes: true})
 	return err
 }
 

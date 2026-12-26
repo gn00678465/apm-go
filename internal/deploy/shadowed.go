@@ -87,13 +87,13 @@ func shadowedPrimitives(targets []string, ordered []Primitive, targetSubsets map
 }
 
 func shadowedContent(adapter TargetAdapter, p Primitive, destRel string) (same, deployed []byte, text bool, err error) {
-	src, err := os.ReadFile(p.SrcPath)
+	src, err := p.hookSource()
 	if err != nil {
 		return nil, nil, false, err
 	}
 	switch _, commander := adapter.(promptCommander); {
 	case p.Type == TypeHooks:
-		deployed, err = copilotHookBytes(src)
+		deployed, err = copilotHookBytes(src, newHookRewriter("copilot", p))
 		return nil, deployed, false, err
 	case writesRule(adapter, p) && adapter.Name() == "claude":
 		rule, err := claudeRule(p, destRel)

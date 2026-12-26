@@ -20,8 +20,9 @@ var activeDeployMode struct {
 	// content is named after (projectHookPackage).
 	hookPackage string
 	// links is the link rewriting of the Run, nil outside one.
-	links *linkRun
-	force bool
+	links     *linkRun
+	force     bool
+	hookFiles map[string]hookFileOwner
 }
 
 type TargetAdapter interface {

@@ -255,6 +255,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	activeDeployMode.projectDir = projectDir
 	activeDeployMode.adopted = map[string]bool{}
+	activeDeployMode.hookFiles = map[string]hookFileOwner{}
 	activeDeployMode.force = o.force
 	activeDeployMode.unmanaged = newUnmanagedGuard(managed)
 	activeDeployMode.hookPackage = projectHookPackage(projectDir)
@@ -277,6 +278,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
 		activeDeployMode.links = nil
 		activeDeployMode.force = false
+		activeDeployMode.hookFiles = nil
 	}()
 	// 1. Collect primitives in priority order
 	var ordered []Primitive
@@ -651,6 +653,15 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		if !ok {
 			continue
 		}
+		noteHook := func(p Primitive, text string) {
+			n := CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey], Text: text, phase: phaseHooks}
+			if !slices.Contains(result.CommandNotes, n) {
+				result.CommandNotes = append(result.CommandNotes, n)
+			}
+		}
+		if adapterSupports(adapter, TypeHooks) {
+			winnersByTarget[target] = routeHooks(target, winnersByTarget[target], noteHook)
+		}
 		for _, p := range winnersByTarget[target] {
 			if !adapterSupports(adapter, p.Type) || usesHookConfig(target, p) {
 				continue
@@ -661,6 +672,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			var err error
 			if c, ok := adapter.(promptCommander); ok && p.Type == TypePrompts {
 				files, notes, err = deployPromptCommand(p, deployDir, c.commandPath(p.Name), target)
+			} else if target == "copilot" && p.Type == TypeHooks {
+				var texts []string
+				files, texts, err = deployCopilotHook(p, deployDir)
+				for _, text := range texts {
+					noteHook(p, text)
+				}
 			} else {
 				files, err = adapter.DeployPrimitive(p, deployDir)
 			}
@@ -711,6 +728,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				result.Diags = append(result.Diags,
 					fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
 				result.failed(p.DepKey)
+				record(target, p.DepKey, files)
 				continue
 			}
 
@@ -756,14 +774,12 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 
 			record(target, p.DepKey, files)
 		}
-		entries := planHooks(target, winnersByTarget[target], result.HookSource,
-			func(p Primitive, text string) {
-				result.CommandNotes = append(result.CommandNotes, CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey], Text: text, phase: phaseHooks})
-			},
+		entries := planHooks(target, winnersByTarget[target], result.HookSource, deployDir, noteHook,
 			func(p Primitive, err error) {
 				result.Diags = append(result.Diags, fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
 				result.failed(p.DepKey)
-			})
+			},
+			func(depKey string, files []string) { record(target, depKey, files) })
 		result.Hooks = append(result.Hooks, entries...)
 		if target == "antigravity" {
 			deployBundleHooks(result, deployDir, func(depKey string, files []string) { record(target, depKey, files) })

@@ -149,6 +149,7 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 	if _, err := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
 		MaxBytes:   l.MaxBytes,
 		MaxEntries: l.MaxEntries,
+		KeepModes:  true,
 	}); err != nil {
 		return nil, err
 	}

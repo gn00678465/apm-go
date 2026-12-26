@@ -60,8 +60,11 @@ func summaryKindOf(f string) string {
 	case "skill":
 		return "skills"
 	}
-	if _, ok := deploy.HookConfigTarget(f); ok || path.Base(f) == "hooks.json" || strings.Contains(f, "/hooks/") {
+	if _, ok := deploy.HookConfigTarget(f); ok || path.Base(f) == "hooks.json" || path.Dir(f) == ".github/hooks" {
 		return "hooks"
+	}
+	if strings.Contains(f, "/hooks/") {
+		return "hook scripts"
 	}
 	return "files"
 }

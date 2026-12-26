@@ -35,34 +35,46 @@ func copilotHookPath(p Primitive) string {
 	return ".github/hooks/" + copilotHookFile(p) + ".json"
 }
 
-func deployCopilotHook(p Primitive, projectDir string) ([]string, error) {
-	src, err := os.ReadFile(p.SrcPath)
+func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, err error) {
+	src, err := p.hookSource()
 	if err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return nil, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	data, err := copilotHookBytes(src)
+	scripts := newHookRewriter("copilot", p)
+	data, err := copilotHookBytes(src, scripts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	destPath := copilotHookPath(p)
 	if err := CheckDeployWrite(projectDir, destPath); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if placeFile(p, destPath) == placeSkip {
-		return nil, nil
+		return nil, nil, nil
+	}
+	files, taken, err := scripts.deploy(p, projectDir)
+	if err != nil {
+		return files, scripts.notes, err
+	}
+	if taken != "" {
+		return files, append(scripts.notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil
 	}
 	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
 	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
 	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	return []string{destPath}, nil
+	return append(files, destPath), scripts.notes, nil
 }
 
-func copilotHookBytes(src []byte) ([]byte, error) {
+func copilotHookBytes(src []byte, scripts *hookRewriter) ([]byte, error) {
 	doc, err := copilotHookDocument(src)
+	if err == nil {
+		scripts.document(doc)
+		err = scripts.err
+	}
 	if err != nil {
 		return nil, &copilotHookError{err}
 	}

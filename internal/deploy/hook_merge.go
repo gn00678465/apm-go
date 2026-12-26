@@ -369,7 +369,7 @@ func HookHashes(entries []HookEntry) map[string]map[string]string {
 func (m *hookMerge) prepare(written *WrittenHookFile) (err error) {
 	m.claimed, m.lost = map[string]map[int]string{}, map[string][]ownedHook{}
 	if written != nil {
-		had, _, err := m.c.entriesOf(Primitive{DepKey: written.Source, Origin: m.c.path}, written.Source, m.original)
+		had, _, err := m.c.entriesOf(Primitive{DepKey: written.Source, Origin: m.c.path}, written.Source, m.original, nil)
 		if m.keeps(written.Source) {
 			if err != nil {
 				return fmt.Errorf("%s is %w", m.c.path, err)

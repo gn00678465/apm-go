@@ -28,7 +28,7 @@ func usesHookConfig(target string, p Primitive) bool {
 
 type hookNote func(p Primitive, text string)
 
-func planHooks(target string, winners []Primitive, projectSource string, note hookNote, failed func(p Primitive, err error)) []HookEntry {
+func planHooks(target string, winners []Primitive, projectSource, deployDir string, note hookNote, failed func(p Primitive, err error), record func(depKey string, files []string)) []HookEntry {
 	c, ok := hookConfigOf(target)
 	if !ok {
 		return nil
@@ -39,18 +39,35 @@ func planHooks(target string, winners []Primitive, projectSource string, note ho
 	})
 	var out []HookEntry
 	for _, p := range hooks {
-		data, err := os.ReadFile(p.SrcPath)
+		data, err := p.hookSource()
 		if err != nil {
 			failed(p, err)
 			continue
 		}
-		entries, warnings, err := c.entriesOf(p, cmp.Or(p.DepKey, projectSource), data)
+		scripts := newHookRewriter(target, p)
+		entries, warnings, err := c.entriesOf(p, cmp.Or(p.DepKey, projectSource), data, scripts)
+		if err == nil {
+			err = scripts.err
+		}
 		if err != nil {
 			note(p, fmt.Sprintf("Skipped %s hook %s: %v.", target, hookFileName(p), err))
 			continue
 		}
 		for _, w := range warnings {
 			note(p, w)
+		}
+		written, taken, err := scripts.deploy(p, deployDir)
+		record(p.DepKey, written)
+		for _, w := range scripts.notes {
+			note(p, w)
+		}
+		if err != nil {
+			failed(p, err)
+			continue
+		}
+		if taken != "" {
+			note(p, fmt.Sprintf("Skipped %s hook %s: %s.", target, hookFileName(p), taken))
+			continue
 		}
 		out = append(out, entries...)
 	}
