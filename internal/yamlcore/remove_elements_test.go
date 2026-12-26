@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func TestSpliceSequenceElement_RemovedElementTakesItsOwnComments(t *testing.T) {
@@ -448,5 +450,31 @@ func TestRebuildSequence_StopsWhenAnotherValueWouldHaveToChange(t *testing.T) {
 	}
 	if out, ok, err := RebuildSequence(src, want, []string{"apm"}); ok || err != nil || out != nil {
 		t.Errorf("ok %v, %v, got\n%s", ok, err, out)
+	}
+}
+
+func TestRebuildSequence_KeepsTheCommentsOfTheListAndOfANewElement(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"an empty list", "apm: []\n# end\n", "apm:\n  # of new\n  - new\n# end\n"},
+		{"a comment with the same text", "apm: [one] # of new\n", "apm: # of new\n  - one\n  # of new\n  - new\n"},
+		{"a comment on the section's line", "s: !!map # note\n  ? apm\n  : [one,\n     two]\n", "s: !!map # note\n  apm:\n    - one\n    - two\n    # of new\n    - new\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := SafeLoad([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := []string{"apm"}
+			if tc.src[0] == 's' {
+				path = []string{"s", "apm"}
+			}
+			seq, _ := locateSequence(want, path)
+			seq.Style &^= yaml.FlowStyle
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "new", HeadComment: "# of new"})
+			out, ok, err := RebuildSequence([]byte(tc.src), want, path)
+			if err != nil || !ok || string(out) != tc.want {
+				t.Errorf("ok %v, %v, got\n%s\nwant\n%s", ok, err, out, tc.want)
+			}
+		})
 	}
 }

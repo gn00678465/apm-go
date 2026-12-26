@@ -283,7 +283,12 @@ func RebuildSequence(src []byte, want *yaml.Node, path []string) ([]byte, bool, 
 }
 
 func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string) ([]byte, bool, error) {
+	before, err := SafeLoad(src)
+	if err != nil {
+		return nil, false, err
+	}
 	kept := without(documentComments(src), owned)
+	kept = append(kept, without(nodeComments(want), nodeComments(before))...)
 	if len(owned) > 0 {
 		left := slices.Clone(kept)
 		eachComment(want, func(comment *string) {
@@ -313,9 +318,11 @@ func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string)
 			}
 			*comment = strings.TrimSpace(strings.Join(lost, "\n") + "\n" + *comment)
 		}
-		eachComment(seq, func(comment *string) {
-			*comment = strings.Join(without(strings.Split(*comment, "\n"), twice), "\n")
-		})
+		for _, n := range []*yaml.Node{sequenceKey(want, path), seq} {
+			eachComment(n, func(comment *string) {
+				*comment = strings.Join(without(strings.Split(*comment, "\n"), twice), "\n")
+			})
+		}
 	}
 }
 
@@ -328,6 +335,17 @@ func sequenceKey(doc *yaml.Node, path []string) *yaml.Node {
 		at = findMappingKeyIndex(cur, key)
 	}
 	return cur.Content[at]
+}
+
+func nodeComments(n *yaml.Node) (comments []string) {
+	eachComment(n, func(comment *string) {
+		for line := range strings.Lines(*comment) {
+			if line = strings.TrimSpace(line); line != "" {
+				comments = append(comments, line)
+			}
+		}
+	})
+	return comments
 }
 
 func without(comments, removed []string) []string {
