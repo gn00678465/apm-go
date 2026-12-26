@@ -122,7 +122,7 @@ func writeZipArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel string
 	// the boundary and truncates in place, so a hard link planted at the
 	// archive name would have its other name destroyed before a byte of the
 	// archive was written.
-	f, err := outRW.CreateAtomic(archiveRel)
+	f, err := outRW.CreateAtomic(archiveRel, archiveRel)
 	if err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func writeTarGzArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel stri
 	// the boundary and truncates in place, so a hard link planted at the
 	// archive name would have its other name destroyed before a byte of the
 	// archive was written.
-	f, err := outRW.CreateAtomic(archiveRel)
+	f, err := outRW.CreateAtomic(archiveRel, archiveRel)
 	if err != nil {
 		return err
 	}
