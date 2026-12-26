@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
@@ -14,6 +16,12 @@ import (
 )
 
 const legacyGlobalNote = "a leftover of apm-go's earlier --global install (it links into ~/.apm/apm_modules); check it and remove it by hand, or take it over with 'apm-go global install --force'"
+
+var objectFaults = map[globalskill.FindingKind]globalskill.ObjectFault{
+	globalskill.FindingMissingObject:    globalskill.ObjectMissing,
+	globalskill.FindingModifiedObject:   globalskill.ObjectModified,
+	globalskill.FindingUnreadableObject: globalskill.ObjectUnreadable,
+}
 
 type globalDoctorFinding struct {
 	Kind    globalskill.FindingKind `json:"kind"`
@@ -30,6 +38,7 @@ type globalDoctorOutput struct {
 	Findings  []globalDoctorFinding `json:"findings"`
 	Leftovers []string              `json:"leftovers"`
 	Unowned   []string              `json:"unowned"`
+	Kept      []string              `json:"kept"`
 	Cleaned   []string              `json:"cleaned"`
 	Warnings  []string              `json:"warnings"`
 	Fixed     []globalDoctorFix     `json:"fixed"`
@@ -53,11 +62,18 @@ func globalDoctorCmd(d globalDeps) *cobra.Command {
 It reports dangling links, missing and orphan projections, skills that
 ~/.agents/skills shadows, copy deploys, copies apm-go cannot prove it made,
 skills whose active revision does not satisfy the version constraint, and
-skills in a target's directory that apm-go does not manage. --fix repairs
-the first three kinds and removes apm-go's own leftovers; it never removes
-a directory of the user's. It exits 1 when a finding needs attention: one
---fix can repair, a copy apm-go cannot prove it made, or a revision that
-does not satisfy the version constraint.`,
+skills in a target's directory that apm-go does not manage. It also hashes
+the stored content the skills are deployed from, and reports stored content
+that is missing, that was modified since it was stored, or that it cannot
+read; a __pycache__ directory and a .DS_Store file do not count. --fix
+repairs the first three kinds and removes apm-go's own leftovers; it never
+removes a directory of the user's and never replaces stored content:
+'apm-go global upgrade' and 'apm-go global install' do that, and delete the
+changes made inside it. Content that a replace which did not finish took out
+of the store is listed as kept and stays. It exits 1 when a finding needs
+attention: one --fix can repair, a copy apm-go cannot prove it made, a
+revision that does not satisfy the version constraint, or damaged stored
+content.`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -74,6 +90,9 @@ does not satisfy the version constraint.`,
 				return err
 			}
 			out := globalDoctorReport(rep, home)
+			if err := noteDamagedObjects(svc, out.Findings); err != nil {
+				return err
+			}
 			if asJSON {
 				data, err := json.MarshalIndent(out, "", "  ")
 				if err != nil {
@@ -97,7 +116,7 @@ does not satisfy the version constraint.`,
 }
 
 func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorOutput {
-	out := globalDoctorOutput{Findings: []globalDoctorFinding{}, Leftovers: nonNil(rep.Leftovers), Unowned: nonNil(rep.Unowned), Cleaned: nonNil(rep.Cleaned), Warnings: []string{}, Fixed: []globalDoctorFix{}}
+	out := globalDoctorOutput{Findings: []globalDoctorFinding{}, Leftovers: nonNil(rep.Leftovers), Unowned: nonNil(rep.Unowned), Kept: nonNil(rep.Kept), Cleaned: nonNil(rep.Cleaned), Warnings: []string{}, Fixed: []globalDoctorFix{}}
 	for _, f := range rep.Findings {
 		row := globalDoctorFinding{Kind: f.Kind, Target: f.Key.Target, Skill: f.Key.Skill, Path: f.Path, Detail: f.Detail, Fixable: f.Kind.Fixable()}
 		if f.Kind == globalskill.FindingDiscoveredUnmanaged && linksIntoLegacyModules(f.Path, home) {
@@ -118,6 +137,58 @@ func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorO
 		}
 	}
 	return out
+}
+
+func noteDamagedObjects(svc globalskill.Service, findings []globalDoctorFinding) error {
+	if !slices.ContainsFunc(findings, func(f globalDoctorFinding) bool { return objectFaults[f.Kind] != "" }) {
+		return nil
+	}
+	cfg, st, err := readGlobalLedger(svc)
+	if err != nil {
+		return err
+	}
+	for i, f := range findings {
+		fault, ok := objectFaults[f.Kind]
+		switch {
+		case !ok:
+		case cfg.Skills[f.Skill].Source.Type == globalskill.SourceLocalLink:
+			findings[i].Note = linkedSkillRepair(cfg, st, f)
+		default:
+			findings[i].Note = objectRepair(f.Skill, fault)
+		}
+	}
+	return nil
+}
+
+func linkedSkillRepair(cfg globalskill.Config, st globalskill.State, f globalDoctorFinding) string {
+	wanted := globalskill.TargetListPolicy{}.Desired(cfg)
+	var link, remove []string
+	for _, t := range projector.TargetKeys() {
+		k := globalskill.ProjectionKey{Target: t, Skill: f.Skill}
+		rec, ok := st.Projections[k]
+		switch {
+		case !ok || !projector.SameLocation(rec.SourcePath, f.Path) && (rec.Pending == nil || !projector.SameLocation(rec.Pending.SourcePath, f.Path)):
+		case wanted[k]:
+			link = append(link, string(t))
+		default:
+			remove = append(remove, string(t))
+		}
+	}
+	var steps []string
+	if len(link) > 0 {
+		step := fmt.Sprintf("run '%s' to deploy the skill's own directory in place of the stored copy", skillCommand("enable", f.Skill, "--target "+strings.Join(link, ",")))
+		if f.Kind == globalskill.FindingModifiedObject {
+			step += ", without the changes made inside that copy"
+		}
+		steps = append(steps, step)
+	}
+	if len(remove) > 0 {
+		steps = append(steps, fmt.Sprintf("run 'apm-go global doctor --fix' to remove it from %s", strings.Join(remove, ", ")))
+	}
+	if len(steps) == 0 {
+		return "no target uses the stored copy any more"
+	}
+	return strings.Join(steps, "; ")
 }
 
 func nonNil(s []string) []string {
@@ -148,12 +219,15 @@ func linksIntoLegacyModules(p, home string) bool {
 }
 
 func printGlobalDoctor(out globalDoctorOutput, fix bool) {
-	if len(out.Findings) == 0 && len(out.Leftovers) == 0 && len(out.Unowned) == 0 {
+	if len(out.Findings) == 0 && len(out.Leftovers) == 0 && len(out.Unowned) == 0 && len(out.Kept) == 0 {
 		ux.Success(os.Stdout, "No problems found")
 	}
 	for _, f := range out.Findings {
 		where := f.Path
-		if f.Skill != "" || f.Target != "" {
+		switch {
+		case objectFaults[f.Kind] != "":
+			where = fmt.Sprintf("%s %s", f.Skill, f.Path)
+		case f.Skill != "" || f.Target != "":
 			where = fmt.Sprintf("%s:%s %s", f.Target, f.Skill, f.Path)
 		}
 		line := fmt.Sprintf("%s: %s", f.Kind, where)
@@ -179,6 +253,9 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 	for _, u := range out.Unowned {
 		ux.Info(os.Stdout, "not apm-go's, left as it is: %s", u)
 	}
+	for _, k := range out.Kept {
+		ux.Warn(os.Stdout, "kept: %s (content taken out of the store by a replace that did not finish; copy what you need, then delete it by hand)", k)
+	}
 	for _, fx := range out.Fixed {
 		if fx.Error != "" {
 			ux.Error(os.Stdout, "fix %s:%s failed: %s", fx.Target, fx.Skill, fx.Error)
@@ -195,7 +272,7 @@ func printGlobalDoctor(out globalDoctorOutput, fix bool) {
 }
 
 func needsUser(k globalskill.FindingKind) bool {
-	return k == globalskill.FindingUnprovenCopy || k == globalskill.FindingVersionMismatch
+	return k == globalskill.FindingUnprovenCopy || k == globalskill.FindingVersionMismatch || objectFaults[k] != ""
 }
 
 func doctorAttention(out globalDoctorOutput, fix bool) int {

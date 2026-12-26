@@ -39,6 +39,7 @@ type Outcome string
 
 const (
 	OutcomeUnchanged Outcome = "unchanged"
+	OutcomeRefreshed Outcome = "refreshed"
 	OutcomeProjected Outcome = "projected"
 	OutcomeRemoved   Outcome = "removed"
 	OutcomeReleased  Outcome = "released"
@@ -68,6 +69,14 @@ func (r ReconcileReport) Problems() []ProjectionResult {
 		}
 	}
 	return out
+}
+
+func (r *ReconcileReport) refresh(st State, replaced func(SkillID) bool) {
+	for i, res := range r.Results {
+		if res.Outcome == OutcomeUnchanged && st.Projections[res.Key].Mode != projector.ModeCopy && replaced(res.Key.Skill) {
+			r.Results[i].Outcome = OutcomeRefreshed
+		}
+	}
 }
 
 func (r Reconciler) Apply(cfg Config, st State, scope Scope, force bool) (State, ReconcileReport, error) {
@@ -368,19 +377,27 @@ func (r Reconciler) whole(st State, rec SkillProjection, src string) (bool, erro
 	for _, rev := range st.Skills[rec.SkillID].Revisions {
 		sources = append(sources, r.Paths.ObjectDir(rec.SkillID, rev.Rev))
 	}
+	store := NewObjectStore(r.Paths)
+	known := []projector.Digest{rec.SourceHash}
 	var unread error
 	for _, s := range sources {
+		if rev, ok := store.revAt(rec.SkillID, s); ok {
+			known = append(known, rev)
+			if objectFault(store.Check(rec.SkillID, rev)) == ObjectModified {
+				continue
+			}
+		}
 		ok, err := holdsTree(rec.TargetPath, s)
 		if ok {
 			return true, nil
 		}
 		unread = errors.Join(unread, err)
 	}
-	if unread != nil || rec.SourceHash == "" {
+	if unread != nil {
 		return false, unread
 	}
 	h, err := projector.HashTree(rec.TargetPath)
-	return h == rec.SourceHash, unlessMissing(err)
+	return h != "" && slices.Contains(known, h), unlessMissing(err)
 }
 
 func holdsTree(dir, source string) (bool, error) {
@@ -625,7 +642,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			claim.Pending = &PendingProjection{TargetPath: next.TargetPath, SourcePath: next.SourcePath, Mode: next.Mode, SourceHash: next.SourceHash}
 			return claim
 		}
-		next.Status, next.LastError, next.Pending = ProjectionError, errText("apm-go was putting this projection in place and did not finish; a reconcile finishes it"), rec.Pending
+		next.Status, next.LastError, next.Pending = ProjectionError, errText(unfinishedText), rec.Pending
 		return next
 	}
 	claimed := false
@@ -700,12 +717,8 @@ func (r Reconciler) source(cfg Config, st State, id SkillID) (string, projector.
 			return "", "", err
 		}
 	}
-	ok, err := NewObjectStore(r.Paths).Has(id, s.ActiveRev)
-	if err != nil {
+	if err := NewObjectStore(r.Paths).Check(id, s.ActiveRev); err != nil {
 		return "", "", err
-	}
-	if !ok {
-		return "", "", fmt.Errorf("revision %s of skill %s is not in the object store; upgrade it to fetch it again", s.ActiveRev, id)
 	}
 	return r.Paths.ObjectDir(id, s.ActiveRev), s.ActiveRev, nil
 }
@@ -756,3 +769,5 @@ func samePath(a, b string) bool {
 	}
 	return a == b
 }
+
+const unfinishedText = "apm-go was putting this projection in place and did not finish; a reconcile finishes it"

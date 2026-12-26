@@ -167,6 +167,8 @@ func printResult(r globalskill.ProjectionResult, place string, reason error) (fa
 		ux.SuccessAt(os.Stdout, "  ", "%s -> %s (%s)", where, place, r.Mode)
 	case globalskill.OutcomeUnchanged:
 		ux.InfoAt(os.Stdout, "  ", "%s unchanged (%s)", where, place)
+	case globalskill.OutcomeRefreshed:
+		ux.SuccessAt(os.Stdout, "  ", "%s refreshed (%s)", where, place)
 	case globalskill.OutcomeRemoved:
 		ux.SuccessAt(os.Stdout, "  ", "%s removed %s", where, place)
 	case globalskill.OutcomeReleased:
@@ -178,6 +180,7 @@ func printResult(r globalskill.ProjectionResult, place string, reason error) (fa
 		if reason != nil {
 			failed = 1
 			ux.ErrorAt(os.Stdout, "  ", "%s failed at %s: %v", where, place, reason)
+			printObjectRepair("    ", reason)
 		}
 	}
 	if r.Fallback != nil {
@@ -187,6 +190,30 @@ func printResult(r globalskill.ProjectionResult, place string, reason error) (fa
 		ux.WarnAt(os.Stdout, "    ", "left %s behind; apm-go global doctor --fix removes it", r.Leftover)
 	}
 	return failed
+}
+
+func printObjectRepair(indent string, err error) {
+	var damaged *globalskill.ObjectError
+	if errors.As(err, &damaged) {
+		ux.InfoAt(os.Stdout, indent, "%s", objectRepair(damaged.Skill, damaged.Fault))
+	}
+}
+
+func objectRepair(id globalskill.SkillID, fault globalskill.ObjectFault) string {
+	if fault == globalskill.ObjectUnreadable {
+		return "close the program that holds it or restore its permissions, then run the command again"
+	}
+	repair := fmt.Sprintf("run '%s', or install the skill again, to store its source's content", upgradeHint([]globalskill.SkillID{id}))
+	if fault == globalskill.ObjectModified {
+		repair += "; that deletes every change made inside the stored copy"
+	}
+	return repair
+}
+
+func printReplaced(id globalskill.SkillID, path string) {
+	if path != "" {
+		ux.Info(os.Stdout, "%s: replaced the changed content of %s; changes made inside it are gone", id, path)
+	}
 }
 
 func targetsNotUpdated(n int) error {

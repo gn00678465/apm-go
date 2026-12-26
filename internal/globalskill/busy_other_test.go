@@ -25,6 +25,10 @@ func holdUnreadable(path string) (func() error, error) {
 	return func() error { return os.Chmod(path, info.Mode().Perm()) }, nil
 }
 
+func unreadableKinds() map[string]func(path string) (func() error, error) {
+	return map[string]func(path string) (func() error, error){"mode 0": holdUnreadable}
+}
+
 func blockStateSave(t *testing.T, e svcEnv) func() {
 	t.Helper()
 	root := e.svc.Paths.Root()

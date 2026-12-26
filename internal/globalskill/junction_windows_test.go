@@ -25,12 +25,12 @@ func TestObjectStore_JunctionInSourceIsCheckedLikeASymlink(t *testing.T) {
 	outside := filepath.Join(filepath.Dir(src), "outside")
 	writeTree(t, outside, map[string]string{"secret.txt": "s"})
 	junction(t, filepath.Join(src, "j"), outside)
-	if _, err := NewObjectStore(p).Ingest("demo", src); err == nil || !strings.Contains(err.Error(), "outside the package") {
+	if _, _, err := NewObjectStore(p).Ingest("demo", src); err == nil || !strings.Contains(err.Error(), "outside the package") {
 		t.Fatalf("Ingest of a source with a junction out of it = %v", err)
 	}
 	inside := skillSource(t, map[string]string{"SKILL.md": "x", "docs/a.md": "a"})
 	junction(t, filepath.Join(inside, "j"), filepath.Join(inside, "docs"))
-	rev, err := NewObjectStore(p).Ingest("demo", inside)
+	rev, _, err := NewObjectStore(p).Ingest("demo", inside)
 	if err != nil {
 		t.Fatal(err)
 	}

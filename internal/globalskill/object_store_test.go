@@ -43,7 +43,7 @@ func TestObjectStore_IngestStoresTheTree(t *testing.T) {
 	p := testPaths(t)
 	files := map[string]string{"SKILL.md": "# demo\n", "scripts/run.sh": "echo hi\r\n", "ref/a.md": "a"}
 	src := skillSource(t, files)
-	rev, err := NewObjectStore(p).Ingest("demo", src)
+	rev, _, err := NewObjectStore(p).Ingest("demo", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestObjectStore_IngestStoresTheTree(t *testing.T) {
 func TestObjectStore_SameContentReusesTheObject(t *testing.T) {
 	p := testPaths(t)
 	s := NewObjectStore(p)
-	first, err := s.Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x", "b.txt": "b"}))
+	first, _, err := s.Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x", "b.txt": "b"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestObjectStore_SameContentReusesTheObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.Ingest("demo", skillSource(t, map[string]string{"b.txt": "b", "SKILL.md": "x"}))
+	second, _, err := s.Ingest("demo", skillSource(t, map[string]string{"b.txt": "b", "SKILL.md": "x"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestObjectStore_IngestRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := testPaths(t)
 			src := tt.setup(t, p)
-			rev, err := NewObjectStore(p).Ingest("demo", src)
+			rev, _, err := NewObjectStore(p).Ingest("demo", src)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Ingest = %s, %v; want an error with %q", rev, err, tt.want)
 			}
@@ -165,7 +165,7 @@ func TestObjectStore_InternalSymlinksAreStoredAsWhatTheyPointAt(t *testing.T) {
 	src := skillSource(t, map[string]string{"SKILL.md": "x", "docs/a.md": "a"})
 	symlink(t, filepath.Join(src, "docs", "a.md"), filepath.Join(src, "alias.md"))
 	symlink(t, filepath.Join(src, "docs"), filepath.Join(src, "more"))
-	rev, err := NewObjectStore(p).Ingest("demo", src)
+	rev, _, err := NewObjectStore(p).Ingest("demo", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestObjectStore_SourceInsideStagingIsIngested(t *testing.T) {
 		t.Fatalf("CreateStaging returned %s: %v", stage, err)
 	}
 	writeTree(t, stage, map[string]string{"SKILL.md": "x"})
-	rev, err := s.Ingest("demo", stage)
+	rev, _, err := s.Ingest("demo", stage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestObjectStore_ObjectPathThatIsNotADirectoryIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTree(t, p.SkillObjectsDir("demo"), map[string]string{string(rev): "not a dir"})
-	if _, err := s.Ingest("demo", src); err == nil || !strings.Contains(err.Error(), "not a directory") {
+	if _, _, err := s.Ingest("demo", src); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Fatalf("Ingest over a file at the object path = %v", err)
 	}
 	data, err := os.ReadFile(p.ObjectDir("demo", rev))
@@ -227,7 +227,7 @@ func TestObjectStore_SkillObjectsDirLinkedOutsideIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	symlink(t, outside, p.SkillObjectsDir("demo"))
-	_, err := NewObjectStore(p).Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x"}))
+	_, _, err := NewObjectStore(p).Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x"}))
 	wantStoreDirError(t, err, p.SkillObjectsDir("demo"))
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("Ingest wrote %d entries outside the root", len(entries))
@@ -236,7 +236,7 @@ func TestObjectStore_SkillObjectsDirLinkedOutsideIsRefused(t *testing.T) {
 
 func TestObjectStore_IngestRejectsBadID(t *testing.T) {
 	p := testPaths(t)
-	if _, err := NewObjectStore(p).Ingest("../x", skillSource(t, map[string]string{"SKILL.md": "x"})); err == nil {
+	if _, _, err := NewObjectStore(p).Ingest("../x", skillSource(t, map[string]string{"SKILL.md": "x"})); err == nil {
 		t.Fatal("Ingest accepted the id ../x")
 	}
 	if _, err := os.Stat(p.ObjectsDir()); !errors.Is(err, os.ErrNotExist) {

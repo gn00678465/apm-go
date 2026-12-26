@@ -422,6 +422,53 @@ func TestGlobalDoctor_FindsAndFixes(t *testing.T) {
 	e.mustRun("global", "doctor")
 }
 
+func TestGlobalDamagedObject_NoMessageHoldsTheCredentialsOfTheSource(t *testing.T) {
+	const plain = "https://127.0.0.1:2/foo/demo"
+	secret := "https://u:" + urlSecret + "@127.0.0.1:2/foo/demo?token=" + urlSecretTail
+	e := newGlobalEnv(t)
+	e.repos[secret] = e.gitRepo(plain, map[string]string{"SKILL.md": skillDoc("demo", "one")})
+	e.mustRun("global", "install", plain, "--target", "claude")
+	for _, name := range []string{"config.yaml", "state.json"} {
+		p := filepath.Join(e.paths().Root(), name)
+		before := readTestFile(t, p)
+		after := strings.ReplaceAll(before, plain, secret)
+		if after == before {
+			t.Fatalf("%s does not hold the source, so it proves nothing:\n%s", name, before)
+		}
+		writeTestFile(t, p, after)
+	}
+	object := e.paths().ObjectDir("demo", e.state().Skills["demo"].ActiveRev)
+	broken := map[string]func(){
+		"modified": func() { writeTestFile(t, filepath.Join(object, "SKILL.md"), "edited") },
+		"missing": func() {
+			if err := os.RemoveAll(object); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for fault, breakIt := range broken {
+		for _, c := range []struct {
+			argv []string
+			says string
+		}{
+			{args("global", "doctor"), fault + "-object"},
+			{args("global", "doctor", "--fix"), fault + "-object"},
+			{args("global", "doctor", "--json"), fault + "-object"},
+			{args("global", "enable", "demo", "--target", "codex"), "apm-go global upgrade demo"},
+			{args("global", "rollback", "demo"), "no earlier revision"},
+			{args("global", "install", secret), ""},
+			{args("global", "upgrade", "demo"), "demo: "},
+		} {
+			breakIt()
+			stdout, stderr, _ := e.run(c.argv...)
+			noSecretIn(t, c.argv, stdout+stderr)
+			if !strings.Contains(stdout+stderr, c.says) {
+				t.Errorf("%s: %q prints %q, want %q", fault, c.argv, stdout+stderr, c.says)
+			}
+		}
+	}
+}
+
 func TestGlobalDoctor_NotesLegacyGlobalLeftover(t *testing.T) {
 	e := newGlobalEnv(t)
 	legacyYML := filepath.Join(e.home, ".apm", "apm.yml")

@@ -64,6 +64,7 @@ const (
 	opInstallDefault
 	opEditConfig
 	opBatchInstall
+	opDamage
 )
 
 var opNames = map[opKind]string{
@@ -76,7 +77,7 @@ var opNames = map[opKind]string{
 	opEmptyPending: "pending-place-emptied", opLastCopy: "incomplete-copy-forced",
 	opGroupCreate: "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
 	opGroupEnable: "enable-group", opGroupDisable: "disable-group", opInstallGroup: "install-into-group",
-	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config", opBatchInstall: "batch-install",
+	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config", opBatchInstall: "batch-install", opDamage: "damage-object",
 }
 
 type oOp struct {
@@ -217,6 +218,8 @@ func (o oOp) String() string {
 		}
 	case opUpstream:
 		s += fmt.Sprintf(" %s source %d -> v%d", o.Skill, o.Src, o.Version)
+	case opDamage:
+		s += fmt.Sprintf(" of %s: %s (the active one: %v, else pick %d)", o.Skill, o.Broken, o.On, o.Keep)
 	case opTamperDelete:
 		s += fmt.Sprintf(" %s/%s", o.Target, o.Skill)
 	case opTamperUser:
@@ -264,7 +267,7 @@ func genHistory(seed uint64, index, steps int) oHistory {
 		{opInstall, 14}, {opEnable, 10}, {opDisable, 10}, {opUpgrade, 8}, {opUpstream, 8}, {opRollback, 7},
 		{opUninstall, 5}, {opGC, 6}, {opDoctor, 8}, {opTamperDelete, 7}, {opTamperUser, 7}, {opSymFail, 5}, {opTargetFail, 5},
 		{opReinstall, 5}, {opMove, 5}, {opRemoveFail, 4}, {opAlias, 4}, {opEditSource, 5}, {opNest, 9}, {opLoop, 3},
-		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4}, {opLastCopy, 4}, {opBatchInstall, 8},
+		{opBusy, 6}, {opSaveFail, 6}, {opHashless, 4}, {opEmptyPending, 4}, {opLastCopy, 4}, {opBatchInstall, 8}, {opDamage, 8},
 	}
 	total := 0
 	for _, w := range weights {
@@ -403,6 +406,8 @@ func genHistory(seed uint64, index, steps int) oHistory {
 			op.On = rng.IntN(3) == 0
 		case opBatchInstall:
 			op = genBatch(rng, pickTargets(), "")
+		case opDamage:
+			op = genDamage(rng)
 		}
 		h.ops = append(h.ops, op)
 	}
@@ -437,6 +442,8 @@ type oWorld struct {
 	users                         map[string]string
 	userKinds                     map[string]string
 	objectsSeen                   map[string]string
+	objectVer                     map[string]int
+	hurt                          map[string]string
 	gitS2                         bool
 	userSeq                       int
 	unproven                      map[dKey]string
@@ -453,6 +460,7 @@ type oWorld struct {
 	swapAborts                    bool
 	swapAborted                   bool
 	lastErr                       error
+	damages                       map[string]int
 }
 
 type countingFetcher struct {
@@ -605,8 +613,8 @@ func newWorld(parent string, h oHistory) (*oWorld, error) {
 	w := &oWorld{
 		base: base, home: filepath.Join(base, "home"), srcRoot: filepath.Join(base, "src"), userRoot: filepath.Join(base, "user"),
 		symOK: true, failing: map[string]bool{}, rmFailing: map[string]bool{}, pjFailing: map[string]bool{}, dir: map[string]int{}, clock: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
-		users: map[string]string{}, userKinds: map[string]string{}, objectsSeen: map[string]string{}, gitS2: h.gitS2,
-		unproven: map[dKey]string{},
+		users: map[string]string{}, userKinds: map[string]string{}, objectsSeen: map[string]string{}, objectVer: map[string]int{}, hurt: map[string]string{}, gitS2: h.gitS2,
+		unproven: map[dKey]string{}, damages: map[string]int{},
 	}
 	w.canSym = canMakeSymlinks(base)
 	w.canBusy = canHoldUnreadable(base)
@@ -807,6 +815,8 @@ func (w *oWorld) applyEnv(op oOp) error {
 			}
 		}
 		w.m.src[op.Skill][op.Src] = op.Version
+	case opDamage:
+		return w.damageObject(op)
 	case opTamperDelete:
 		k := w.tamperAt(op)
 		p := w.pathAt(k)
@@ -1183,7 +1193,10 @@ func (w *oWorld) command(op oOp) error {
 			err = errors.Join(err, f.Err)
 		}
 	case opDoctor:
-		_, err = w.svc.Doctor(op.Fix)
+		want := w.m.damageFindings()
+		var rep DoctorReport
+		rep, err = w.svc.Doctor(op.Fix)
+		w.lost = append(w.lost, w.damageDiffs(op, rep, want)...)
 	case opBatchInstall:
 		err = w.batchInstall(op)
 	default:
@@ -1347,7 +1360,7 @@ func (w *oWorld) recordVersion(s, sourcePath string) int {
 	if filepath.Dir(sourcePath) != filepath.Join(w.objectsDir(), s) {
 		return -1
 	}
-	return readVersion(sourcePath, s)
+	return w.objectVersion(sourcePath, s)
 }
 
 type observed struct {
@@ -1371,11 +1384,22 @@ func (w *oWorld) observe(k dKey) observed {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		target, _ := os.Readlink(p)
-		return observed{entry: mEntry{kind: eOurs, version: readVersion(p, k.s), mode: observedLinkKind(p)}, target: target}
+		version := readVersion(p, k.s)
+		if v, ok := w.objectVer[target]; ok {
+			version = v
+		}
+		return observed{entry: mEntry{kind: eOurs, version: version, mode: observedLinkKind(p)}, target: target}
 	case info.IsDir():
 		v := readVersion(p, k.s)
 		files, err := treeFiles(p)
-		o := observed{entry: mEntry{kind: eOurs, version: v, mode: "copy"}}
+		used := 0
+		for f, body := range usedFiles {
+			if files[f] == body {
+				used++
+				delete(files, f)
+			}
+		}
+		o := observed{entry: mEntry{kind: eOurs, version: v, mode: "copy", used: used == len(usedFiles)}}
 		if err != nil || !reflect.DeepEqual(files, versionContent(k.s, v)) {
 			o.bad = fmt.Sprintf("copy at %s does not hold version %d of %s: %v", p, v, k.s, files)
 		}
@@ -1467,7 +1491,7 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 			sources = append(sources, rec.Pending.SourcePath)
 		}
 		for _, src := range sources {
-			if strings.HasPrefix(src, w.objectsDir()) {
+			if strings.HasPrefix(src, w.objectsDir()) && !w.m.userBroke(skill, w.objectVer[src]) {
 				if _, err := os.ReadFile(filepath.Join(src, "SKILL.md")); err != nil {
 					bad("Law 6 (GC Reachability Safety): projection %s refers to %s, which cannot be read: %v", key, src, err)
 				}
@@ -1475,7 +1499,7 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 		}
 	}
 	for s, sk := range led.Skills {
-		if sk.ActiveRev == "" {
+		if sk.ActiveRev == "" || w.m.userBroke(s, w.objectVer[filepath.Join(w.objectsDir(), s, sk.ActiveRev)]) {
 			continue
 		}
 		if _, err := os.ReadFile(filepath.Join(w.objectsDir(), s, sk.ActiveRev, "SKILL.md")); err != nil {
@@ -1504,11 +1528,24 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 				continue
 			}
 			fp := fingerprint(p)
+			if left, hurt := w.hurt[p]; hurt {
+				if w.m.damaged[s][w.objectVer[p]] != "" {
+					if fp != left {
+						bad("Law 4 (Immutable Upgrade & Rollback): %s changed the content of object %s, which only an install or an upgrade that fetched it may put back: %q -> %q", op, p, left, fp)
+					}
+					continue
+				}
+				delete(w.hurt, p)
+				w.damages["put-back"]++
+			}
 			if old, seen := w.objectsSeen[p]; seen && old != fp {
 				bad("Law 4 (Immutable Upgrade & Rollback): object %s changed: %q -> %q", p, old, fp)
 			}
 			w.objectsSeen[p] = fp
-			if ver := readVersion(p, s); ver > 0 {
+			if _, known := w.objectVer[p]; !known {
+				w.objectVer[p] = readVersion(p, s)
+			}
+			if ver := w.objectVer[p]; ver > 0 {
 				for _, d := range objectDiff(p, versionContent(s, ver)) {
 					bad("Law 4 (Immutable Upgrade & Rollback): object %s is not the v%d it was stored as: %s", p, ver, d)
 				}
@@ -1551,7 +1588,7 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 			bad("Law 1 (Idempotence): %s links to %q, state.json records source_path %q", key, o.target, rec.SourcePath)
 		}
 	}
-	if op.Kind == opTargetFail || op.Kind == opTamperUser || op.Kind == opTamperDelete || op.Kind == opUpstream || op.Kind == opSymFail || op.Kind == opRemoveFail {
+	if op.Kind == opTargetFail || op.Kind == opTamperUser || op.Kind == opTamperDelete || op.Kind == opUpstream || op.Kind == opSymFail || op.Kind == opRemoveFail || op.Kind == opDamage {
 		return append(v, w.compareModel(led)...)
 	}
 	if op.reconciles() && sutErr == nil && len(want.scope) > 0 {
@@ -1659,7 +1696,7 @@ func (w *oWorld) recordDiffs(led oLedger) []string {
 			if mrec.status != "ok" && got.version != mrec.version {
 				v = append(v, fmt.Sprintf("Law 4 (Immutable Upgrade & Rollback): the failed projection %s records v%d, it has to keep v%d until a rerun converges", key, got.version, mrec.version))
 			}
-			if got != mrec {
+			if mrec.blames = 0; got != mrec {
 				v = append(v, fmt.Sprintf("reference model: projection %s is %+v, the model expects %+v", key, got, mrec))
 			}
 		}
@@ -1688,7 +1725,7 @@ func (w *oWorld) compareModel(led oLedger) []string {
 		var got []int
 		entries, _ := os.ReadDir(filepath.Join(w.objectsDir(), s))
 		for _, e := range entries {
-			got = append(got, readVersion(filepath.Join(w.objectsDir(), s, e.Name()), s))
+			got = append(got, w.objectVersion(filepath.Join(w.objectsDir(), s, e.Name()), s))
 		}
 		slices.Sort(got)
 		var want []int
@@ -1708,10 +1745,10 @@ func (w *oWorld) compareModel(led oLedger) []string {
 		if !has || msk.link {
 			continue
 		}
-		active := readVersion(filepath.Join(w.objectsDir(), s, sk.ActiveRev), s)
+		active := w.objectVersion(filepath.Join(w.objectsDir(), s, sk.ActiveRev), s)
 		var revs []int
 		for _, r := range sk.Revisions {
-			revs = append(revs, readVersion(filepath.Join(w.objectsDir(), s, r.Rev), s))
+			revs = append(revs, w.objectVersion(filepath.Join(w.objectsDir(), s, r.Rev), s))
 		}
 		if active != msk.active || !slices.Equal(revs, msk.revs) {
 			bad("skill %s has active v%d and revisions %v, the model expects v%d and %v", s, active, revs, msk.active, msk.revs)
@@ -1868,6 +1905,13 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 		return nil, 0, err
 	}
 	defer os.RemoveAll(w.base)
+	defer func() {
+		if nests != nil {
+			for what, n := range w.damages {
+				nests["damage:"+what] += n
+			}
+		}
+	}()
 	for i, op := range h.ops {
 		before := w.targetSnapshot()
 		agentsBefore := fingerprint(filepath.Join(w.home, ".agents", "skills"))
@@ -1879,7 +1923,7 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 			return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 		}
 		switch op.Kind {
-		case opUpstream, opTamperDelete, opTamperUser, opSymFail, opTargetFail, opRemoveFail:
+		case opUpstream, opTamperDelete, opTamperUser, opSymFail, opTargetFail, opRemoveFail, opDamage:
 			if err := w.applyEnv(op); err != nil {
 				return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 			}
@@ -2044,11 +2088,16 @@ func TestOracles_RandomHistoriesKeepTheSixLaws(t *testing.T) {
 			t.Errorf("no history failed twice with an incomplete copy on its way to the %s place: %v", goal, nests)
 		}
 	}
+	for _, what := range append(slices.Clone(oDamages), "put-back") {
+		if histories >= 100 && nests["damage:"+what] == 0 {
+			t.Errorf("no history reached the damaged object %q: %v", what, nests)
+		}
+	}
 	var kinds []string
 	for k := opInstall; k <= opLastCopy; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
-	kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[opBatchInstall], counts[opBatchInstall]))
+	kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[opBatchInstall], counts[opBatchInstall]), fmt.Sprintf("%s=%d", opNames[opDamage], counts[opDamage]))
 	for _, k := range slices.Sorted(maps.Keys(nests)) {
 		kinds = append(kinds, fmt.Sprintf("ran:%s=%d", k, nests[k]))
 	}
@@ -2093,7 +2142,7 @@ func (w *oWorld) pickRollback(op *oOp) {
 	}
 	want := revs[op.Keep%len(revs)]
 	for _, r := range led.Skills[op.Skill].Revisions {
-		if readVersion(filepath.Join(w.objectsDir(), op.Skill, r.Rev), op.Skill) == want {
+		if w.objectVersion(filepath.Join(w.objectsDir(), op.Skill, r.Rev), op.Skill) == want {
 			op.Rev, op.RevID = want, r.Rev
 			return
 		}

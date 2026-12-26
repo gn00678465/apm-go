@@ -53,10 +53,14 @@ func listDir(dir, rel string, out *[]TreeEntry) error {
 		case info.Mode().IsRegular():
 			*out = append(*out, TreeEntry{Rel: name, Abs: abs, Exec: info.Mode().Perm()&0o111 != 0, Size: info.Size()})
 		default:
-			return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
+			return notInTree(name, info)
 		}
 	}
 	return nil
+}
+
+func notInTree(name string, info os.FileInfo) error {
+	return fmt.Errorf("%s: %s is not a regular file or directory", name, info.Mode().Type())
 }
 
 func HashTree(root string) (Digest, error) {
@@ -67,6 +71,10 @@ func HashTree(root string) (Digest, error) {
 	if err != nil {
 		return "", err
 	}
+	return hashEntries(entries)
+}
+
+func hashEntries(entries []TreeEntry) (Digest, error) {
 	h := sha256.New()
 	for _, e := range entries {
 		switch {

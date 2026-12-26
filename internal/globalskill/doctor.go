@@ -23,6 +23,9 @@ const (
 	FindingDiscoveredUnmanaged FindingKind = "discovered-unmanaged"
 	FindingUnprovenCopy        FindingKind = "unproven-copy"
 	FindingVersionMismatch     FindingKind = "version-mismatch"
+	FindingMissingObject       FindingKind = "missing-object"
+	FindingModifiedObject      FindingKind = "modified-object"
+	FindingUnreadableObject    FindingKind = "unreadable-object"
 )
 
 func (k FindingKind) Fixable() bool {
@@ -40,6 +43,7 @@ type DoctorReport struct {
 	Findings   []Finding
 	Leftovers  []string
 	Unowned    []string
+	Kept       []string
 	Fixed      *ReconcileReport
 	Cleaned    []string
 	Warnings   []error
@@ -52,15 +56,16 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		if err != nil {
 			return err
 		}
-		rep.Findings, err = ss.diagnose(reg)
+		var faults map[string]error
+		rep.Findings, faults, err = ss.diagnose(reg)
 		if err != nil {
 			return err
 		}
-		leftovers, unowned, err := ss.leftovers(reg)
+		leftovers, unowned, kept, err := ss.leftovers(reg)
 		if err != nil {
 			return err
 		}
-		rep.Leftovers, rep.Unowned = leftovers, unowned
+		rep.Leftovers, rep.Unowned, rep.Kept = leftovers, unowned, kept
 		if fix {
 			var keys []ProjectionKey
 			for _, f := range rep.Findings {
@@ -74,6 +79,9 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 				if err != nil {
 					return err
 				}
+			}
+			if err := ss.fixObjectRecords(rep, faults); err != nil {
+				return err
 			}
 		}
 		discovered, err := ss.discover(reg)
@@ -114,12 +122,8 @@ func sameDiscovered(a, b DiscoveredSkill) bool {
 		(a.ImportedSkillID == nil || *a.ImportedSkillID == *b.ImportedSkillID)
 }
 
-func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
-	policy := ss.svc.Policy
-	if policy == nil {
-		policy = TargetListPolicy{}
-	}
-	desired := policy.Desired(ss.cfg)
+func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, map[string]error, error) {
+	desired := ss.policy().Desired(ss.cfg)
 	var out []Finding
 	for _, k := range sortedProjectionKeys(ss.st.Projections) {
 		rec := ss.st.Projections[k]
@@ -145,7 +149,7 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 	for _, k := range keys {
 		dir, err := reg.SkillsDir(k.Target)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		p := filepath.Join(dir, ss.cfg.Skills[k.Skill].Name)
 		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
@@ -155,11 +159,13 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 			out = append(out, Finding{Kind: FindingVersionMismatch, Key: k, Path: p, Detail: err.Error()})
 		}
 	}
+	damaged, faults := ss.damagedObjects()
+	out = append(out, damaged...)
 	var scanned []string
 	for _, t := range projector.TargetKeys() {
 		dirs, err := reg.ScanDirs(t)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, dir := range dirs {
 			if slices.ContainsFunc(scanned, func(s string) bool { return samePath(s, dir) }) {
@@ -181,13 +187,61 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, error) {
 		}
 		p, err := reg.Profile(k.Target)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if slices.Contains(p.AllowedModes, projector.ModeSymlink) || slices.Contains(p.AllowedModes, projector.ModeJunction) {
 			out = append(out, Finding{Kind: FindingDegradedCopy, Key: k, Path: rec.TargetPath, Detail: "a copy deploy; turn on Windows Developer Mode so apm-go can link instead"})
 		}
 	}
-	return out, nil
+	return out, faults, nil
+}
+
+func (ss *session) damagedObjects() ([]Finding, map[string]error) {
+	kinds := map[ObjectFault]FindingKind{ObjectMissing: FindingMissingObject, ObjectModified: FindingModifiedObject, ObjectUnreadable: FindingUnreadableObject}
+	store := NewObjectStore(ss.svc.Paths)
+	var out []Finding
+	faults := map[string]error{}
+	for _, id := range sortedKeys(ss.cfg.Skills) {
+		var active projector.Digest
+		if ss.cfg.Skills[id].Source.Type != SourceLocalLink {
+			active = ss.st.Skills[id].ActiveRev
+		}
+		for _, rev := range ss.deployedRevs(id, active) {
+			err := store.Check(id, rev)
+			var oe *ObjectError
+			if err == nil || errors.As(err, &oe) && oe.Fault == ObjectMissing && rev != active {
+				continue
+			}
+			out = append(out, Finding{Kind: kinds[oe.Fault], Key: ProjectionKey{Skill: id}, Path: oe.Path, Detail: textOfErr(oe.Err)})
+			faults[oe.Path] = err
+		}
+	}
+	return out, faults
+}
+
+func (ss *session) deployedRevs(id SkillID, active projector.Digest) []projector.Digest {
+	var revs []projector.Digest
+	if active != "" {
+		revs = append(revs, active)
+	}
+	for _, k := range sortedProjectionKeys(ss.st.Projections) {
+		if k.Skill != id {
+			continue
+		}
+		for _, rev := range NewObjectStore(ss.svc.Paths).recordedRevs(ss.st.Projections[k]) {
+			if !slices.Contains(revs, rev) {
+				revs = append(revs, rev)
+			}
+		}
+	}
+	return revs
+}
+
+func textOfErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
@@ -199,26 +253,26 @@ func sortedProjectionKeys(m map[ProjectionKey]SkillProjection) []ProjectionKey {
 	return keys
 }
 
-func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []string, err error) {
+func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned, kept []string, err error) {
 	store, err := projector.Resolve(ss.svc.Paths.Root())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, t := range projector.TargetKeys() {
 		dir, err := reg.SkillsDir(t)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", dir, err)
+			return nil, nil, nil, fmt.Errorf("read %s: %w", dir, err)
 		}
 		real, err := projector.Resolve(dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		inStore := projector.Inside(store, real)
 		for _, e := range entries {
@@ -233,18 +287,28 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned []str
 			}
 		}
 	}
-	staging, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
+	staging, _, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "staging")
 	if err != nil || !ok {
-		return owned, unowned, err
+		return owned, unowned, nil, err
 	}
 	entries, err := os.ReadDir(staging)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", staging, err)
+		return nil, nil, nil, fmt.Errorf("read %s: %w", staging, err)
 	}
 	for _, e := range entries {
-		owned = append(owned, filepath.Join(staging, e.Name()))
+		p := filepath.Join(staging, e.Name())
+		if old := filepath.Join(p, replacedDir); e.IsDir() && !isMissing(old) {
+			kept = append(kept, old)
+			continue
+		}
+		owned = append(owned, p)
 	}
-	return owned, unowned, nil
+	return owned, unowned, kept, nil
+}
+
+func isMissing(p string) bool {
+	_, err := os.Lstat(p)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func driverStage(dir string) bool {

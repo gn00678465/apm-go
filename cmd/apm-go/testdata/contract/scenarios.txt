@@ -280,3 +280,12 @@ added added/update-branch-moved-dry-run
 added added/update-many-harnesses
 added added/update-missing-package
 added added/validate-name-ref
+added global/doctor/kept
+added global/doctor/missing-object
+added global/doctor/modified
+added global/doctor/modified-fix
+added global/doctor/modified-json
+added global/enable/modified
+added global/install/replaced
+added global/rollback/modified
+added global/upgrade/replaced

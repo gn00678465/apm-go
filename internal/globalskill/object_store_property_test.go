@@ -297,7 +297,7 @@ func TestObjectStore_Property_StoredObjectsNeverChange(t *testing.T) {
 		m := pool[rng.IntN(len(pool))]
 		src := filepath.Join(srcBase, fmt.Sprint(step))
 		materialize(t, rng, src, m, true)
-		rev, err := s.Ingest(id, src)
+		rev, _, err := s.Ingest(id, src)
 		if err != nil {
 			t.Fatalf("step %d: Ingest: %v", step, err)
 		}

@@ -45,7 +45,7 @@ func (s Service) GC(keep int, dryRun bool) (rep GCReport, err error) {
 func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 	rep := GCReport{DryRun: dryRun}
 	store := NewObjectStore(ss.svc.Paths)
-	objects, ok, err := store.realDir(false, "objects")
+	objects, _, ok, err := store.realDir(false, "objects")
 	if err != nil || !ok {
 		return rep, err
 	}

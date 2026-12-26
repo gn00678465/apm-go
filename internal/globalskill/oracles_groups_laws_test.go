@@ -481,6 +481,20 @@ func (c *lawsCheck) sameRecord(k mKey) bool {
 	return reflect.DeepEqual(was, is)
 }
 
+func (c *lawsCheck) contentPutBack(k mKey) bool {
+	was, _ := c.b.recs[k.t+":"+k.s].(map[string]any)
+	is, _ := c.recs[k.t+":"+k.s].(map[string]any)
+	text, _ := was["last_error"].(string)
+	blamed := strings.Contains(text, "the stored content of revision") || strings.HasSuffix(text, "is no longer in the object store")
+	healed := is["status"] == "ok" && is["last_error"] == nil || is["pending"] != nil && is["last_error"] == unfinishedText
+	put := c.op.Kind == opInstallGroup && c.op.Skill == k.s && was["status"] == "error" && blamed && healed &&
+		reflect.DeepEqual(withoutMark(was), withoutMark(is))
+	if put {
+		c.ran("law10:outside-record-healed")
+	}
+	return put
+}
+
 func withoutMark(rec any) any {
 	fields, ok := rec.(map[string]any)
 	if !ok {
@@ -504,7 +518,7 @@ func (c *lawsCheck) scoped(sutErr error) {
 		if got := fingerprint(p); got != c.b.disk[at] {
 			c.bad(lawScope, "%s is outside the named scope %v, it changed: %q -> %q", p, named, c.b.disk[at], got)
 		}
-		if key := k.t + ":" + k.s; at.d == 0 && c.fault != opHashless && !c.sameRecord(k) {
+		if key := k.t + ":" + k.s; at.d == 0 && c.fault != opHashless && !c.sameRecord(k) && !c.contentPutBack(k) {
 			c.bad(lawScope, "the record of %s is outside the named scope %v, it changed: %v -> %v", key, named, c.b.recs[key], c.recs[key])
 		}
 		if c.op.Force && c.b.m.desired(k) && at == c.b.m.here(k) && c.b.m.disk[at].kind == eUser {

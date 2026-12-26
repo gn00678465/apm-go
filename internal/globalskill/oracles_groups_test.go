@@ -331,7 +331,7 @@ func TestOracles_RandomHistoriesKeepTheGroupLaws(t *testing.T) {
 		}
 	}
 	var kinds []string
-	for k := opInstall; k <= opBatchInstall; k++ {
+	for k := opInstall; k <= opDamage; k++ {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", opNames[k], counts[k]))
 	}
 	for _, k := range slices.Sorted(maps.Keys(cover)) {

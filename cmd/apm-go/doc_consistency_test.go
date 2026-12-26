@@ -391,6 +391,9 @@ func TestDocs_GlobalDoctorHelpNamesEveryFindingKind(t *testing.T) {
 		"unproven-copy":        `copies apm-go cannot prove it made`,
 		"discovered-unmanaged": `skills in a target's directory that apm-go does not manage`,
 		"version-mismatch":     `active revision does not satisfy (its|the) version constraint`,
+		"missing-object":       `stored content that is missing`,
+		"modified-object":      `that was modified since it was stored`,
+		"unreadable-object":    `or that it cannot read`,
 	}
 	help := strings.Join(strings.Fields(globalDoctorCmd(defaultGlobalDeps()).Long), " ")
 	kinds := findingKinds(t)

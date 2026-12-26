@@ -45,7 +45,12 @@ root is installed, else the one skill of the package; a package with several
 skills and none at its root needs --skill.
 
 With --group the skills join that group, and go to the targets that have the
-group enabled in place of the default targets.`,
+group enabled in place of the default targets.
+
+When the stored content of the revision it fetches was changed on disk, the
+fetched content takes its place, which deletes the changes made there, also
+those made through a link in a skills directory. 'apm-go global doctor' lists
+the skills whose stored content was changed.`,
 		Args:         usageArgs(cobra.ExactArgs(1)),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -133,6 +138,9 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 		ux.Warn(os.Stdout, "%s", n)
 	}
 	printGlobalWarnings(res.Warnings)
+	for _, sk := range res.Skills {
+		printReplaced(sk.ID, sk.Replaced)
+	}
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ func storeWithObject(t *testing.T) (Paths, ObjectStore, string, map[string]strin
 	t.Helper()
 	p := testPaths(t)
 	s := NewObjectStore(p)
-	rev, err := s.Ingest("first", skillSource(t, map[string]string{"SKILL.md": "v1"}))
+	rev, _, err := s.Ingest("first", skillSource(t, map[string]string{"SKILL.md": "v1"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestObjectStore_SkillObjectsDirLinkedToAnExistingRevIsRefused(t *testing.T)
 		t.Run(kind, func(t *testing.T) {
 			p, s, existing, before := storeWithObject(t)
 			link(t, existing, p.SkillObjectsDir("second"))
-			_, err := s.Ingest("second", skillSource(t, map[string]string{"SKILL.md": "v2"}))
+			_, _, err := s.Ingest("second", skillSource(t, map[string]string{"SKILL.md": "v2"}))
 			wantStoreDirError(t, err, p.SkillObjectsDir("second"))
 			assertUnchanged(t, existing, before)
 			if ok, err := s.Has("second", "sha256-0000000000000000000000000000000000000000000000000000000000000000"); ok || err == nil {
@@ -68,7 +68,7 @@ func TestObjectStore_StagingLinkedToAnExistingRevIsRefused(t *testing.T) {
 			} else {
 				wantStoreDirError(t, err, p.StagingDir())
 			}
-			_, err := s.Ingest("other", skillSource(t, map[string]string{"SKILL.md": "v2"}))
+			_, _, err := s.Ingest("other", skillSource(t, map[string]string{"SKILL.md": "v2"}))
 			wantStoreDirError(t, err, p.StagingDir())
 			assertUnchanged(t, existing, before)
 		})
@@ -84,7 +84,7 @@ func TestObjectStore_ObjectsDirLinkedToAnotherStoreIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			link(t, other.ObjectsDir(), p.ObjectsDir())
-			_, err := NewObjectStore(p).Ingest("first", skillSource(t, map[string]string{"SKILL.md": "v2"}))
+			_, _, err := NewObjectStore(p).Ingest("first", skillSource(t, map[string]string{"SKILL.md": "v2"}))
 			wantStoreDirError(t, err, p.ObjectsDir())
 			assertUnchanged(t, existing, before)
 			if entries, _ := os.ReadDir(other.SkillObjectsDir("first")); len(entries) != 1 {
@@ -98,7 +98,7 @@ func TestObjectStore_IngestReportsAStagingDirectoryItCannotRemove(t *testing.T) 
 	p := testPaths(t)
 	s := NewObjectStore(p)
 	s.removeAll = func(string) error { return errors.New("injected removal failure") }
-	rev, err := s.Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x"}))
+	rev, _, err := s.Ingest("demo", skillSource(t, map[string]string{"SKILL.md": "x"}))
 	var ce *StagingCleanupError
 	if !errors.As(err, &ce) {
 		t.Fatalf("Ingest with a failing cleanup = %v, want a *StagingCleanupError", err)
@@ -120,7 +120,7 @@ func TestObjectStore_IngestJoinsACleanupFailureToTheMainError(t *testing.T) {
 			p, s, existing, _ := storeWithObject(t)
 			link(t, existing, p.SkillObjectsDir("second"))
 			s.removeAll = func(string) error { return errors.New("injected removal failure") }
-			_, err := s.Ingest("second", skillSource(t, map[string]string{"SKILL.md": "v2"}))
+			_, _, err := s.Ingest("second", skillSource(t, map[string]string{"SKILL.md": "v2"}))
 			wantStoreDirError(t, err, p.SkillObjectsDir("second"))
 			var ce *StagingCleanupError
 			if !errors.As(err, &ce) {
