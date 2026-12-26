@@ -94,6 +94,10 @@ func lawScripts(s script) map[string]lawScript {
 			[]oOp{s.add(s.g, s.x), s.group(s.g, false, s.t), s.disable(s.x), {Kind: opUninstall, Skill: s.x}}, nil},
 		"a skill of a group, then uninstalled": {
 			[]oOp{s.add(s.g, s.x, s.y), s.group(s.g, false, s.t), {Kind: opUninstall, Skill: s.x}}, nil},
+		"an unfinished move over damaged stored content, then the skill is installed into a group of another target": {
+			[]oOp{s.add(s.g, s.y), s.group(s.g, false, s.t), s.on(s.u, s.enable(s.x, false)), {Kind: opMove, Target: s.u, Fail: true},
+				{Kind: opDamage, Skill: s.x, Broken: dmgChanged, On: true}, s.on(s.u, s.enable(s.x, false)), s.into(s.g, s.x, false)},
+			[]string{"law10:outside-record-healed", "law10:outside-unfinished-move-kept"}},
 		"an install on default targets that exclude the skill": {
 			[]oOp{s.add(s.g, s.x), s.group(s.g, false, oTargets...), {Kind: opDisable, Skill: s.x, Targets: oTargets}, {Kind: opInstallDefault, Skill: s.x, Force: true},
 				{Kind: opEnable, Skill: s.x, Targets: []string{s.t}}, {Kind: opInstallDefault, Skill: s.x}}, nil},
@@ -173,7 +177,7 @@ func TestOracles_FixedHistoriesKeepTheGroupLaws(t *testing.T) {
 		{t: "antigravity", u: "claude", x: "s3", y: "s0", g: "g1", h: "g2"},
 	} {
 		for name, sc := range lawScripts(s) {
-			if s.x == oLinkSkill && strings.Contains(name, "source_hash") {
+			if s.x == oLinkSkill && (strings.Contains(name, "source_hash") || strings.Contains(name, "stored content")) {
 				s := s
 				s.x, s.y = s.y, s.x
 				sc = lawScripts(s)[name]

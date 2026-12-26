@@ -203,6 +203,7 @@ M.update({
  'doctor-fix-leaves-the-records-of-damaged-content': [(G+'object_records.go', '		if damaged >= 0 {\n', '		if damaged >= 0 {\n			continue\n')],
  'doctor-fix-marks-what-the-user-took-over': [(G+'object_records.go', 'return inPlace(rec) && putRecord(', 'return putRecord(')],
  'install-keeps-the-error-of-the-other-targets': [(G+'object_records.go', '		changed = ss.clearObject(rec, rev) || changed\n		if !replaced', '		if !replaced')],
+ 'install-heals-an-unfinished-move': [(G+'object_records.go', '	if rec.Pending != nil {\n		return putRecord(&ss.st, rec.marked(ProjectionError, errors.New(unfinishedText)))\n	}\n', '	_ = errors.New(unfinishedText)\n')],
  'install-refreshes-only-the-named-targets': [(G+'object_records.go', '		if !replaced || rec.Mode', '		if true || !replaced || rec.Mode')],
  'install-calls-a-copy-refreshed': [(G+'object_records.go', 'rec.Mode == projector.ModeCopy || ', '')],
 })
