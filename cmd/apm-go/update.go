@@ -215,16 +215,15 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 			return err
 		}
 		for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
-			if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
+			if err := marketplaces.admitLocal(dep); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 
 	if dryRun {
-		return runUpdateDryRun(m, existingLock, deps, resolverCfg, marketplaceProvenance, func() (string, error) {
+		return runUpdateDryRun(m, existingLock, deps, marketplaces, marketplaceProvenance, func() (string, error) {
 			err := resolveDirect()
 			return pkg, err
 		})
@@ -284,6 +283,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
@@ -307,7 +307,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// fed to both buildLockfile and deployAndFinalize so update's lockfile
 	// and deploy filter never disagree.
 	effectiveSubsets := effectiveSkillSubsets(m, nil, nil)
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m), "apm_modules")
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}

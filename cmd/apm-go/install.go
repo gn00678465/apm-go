@@ -328,7 +328,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// are computed the same way BEFORE existing/existingIsDev is indexed.
 	// Decided before anything is written: apm.yml, apm_modules and the lock
 	// are untouched when two local packages collide.
-	locals := make(localSources)
+	locals := marketplaces.locals
 	for _, d := range m.ParsedDeps {
 		normalizeLocalDep(d)
 		if err := locals.add(d); err != nil {
@@ -864,10 +864,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 
-		if err := copyMissingLocalPackages(deps, m); err != nil {
+		if err := copyMissingLocal(deps.loader, marketplaces, allDirectDeps(m)); err != nil {
 			return err
 		}
-		if err := marketplaces.checkLockedDependencies(); err != nil {
+		if err := marketplaces.checkLockedDependencies(deps.loader); err != nil {
 			return err
 		}
 		if deployPlan != nil {
@@ -953,7 +953,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		err := checkInsecureDirect(allDirectDeps(m), deps.allowInsecure, m.DefaultHost)
 		for _, dep := range allDirectDeps(m) {
 			if err == nil {
-				err = locals.add(dep)
+				err = marketplaces.admitLocal(dep)
 			}
 		}
 		if err != nil {
@@ -985,7 +985,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			Cached:          lockedRegistryResolution(existingLock, "apm_modules"),
 		}
 
-		newLocalCopies := absentLocalCopies(m)
+		newLocalCopies := absentCopies(allDirectDeps(m)...)
 		insecure := &insecureLoader{next: regLoader, refs: map[string]*manifest.DependencyReference{},
 			policy: newInsecurePolicy(allDirectDeps(m), deps.allowInsecure, deps.allowInsecureHosts, m.DefaultHost)}
 		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{},
@@ -1003,7 +1003,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			err = insecure.reportInsecure(result.Deps)
 		}
 		if err != nil {
-			removeNewLocalCopies(newLocalCopies)
+			removeNewLocalCopies(append(newLocalCopies, marketplaces.absent...))
 			if isSilentExit(err) {
 				return err
 			}
@@ -1041,7 +1041,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m), "apm_modules")
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
@@ -1071,7 +1071,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
 	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
-		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
+		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
 }
@@ -3360,13 +3360,9 @@ func sanitizePathSegment(s string) string {
 	return out
 }
 
-// absentLocalCopies lists the apm_modules directories of the direct local
-// packages that do not exist yet. A failed resolve removes exactly these
-// (ruling R20): the loader copies a local package before the resolver can
-// refuse it, and a refused package must not stay in apm_modules.
-func absentLocalCopies(m *manifest.Manifest) []string {
+func absentCopies(deps ...*manifest.DependencyReference) []string {
 	var absent []string
-	for _, d := range allDirectDeps(m) {
+	for _, d := range deps {
 		if d.LocalSourcePath == "" {
 			continue
 		}
@@ -3378,9 +3374,6 @@ func absentLocalCopies(m *manifest.Manifest) []string {
 	return absent
 }
 
-// removeNewLocalCopies deletes the directories absentLocalCopies or
-// fetchedDirsLoader listed, and the parent directories that leaves empty,
-// apm_modules included.
 func removeNewLocalCopies(dirs []string) {
 	for _, dir := range dirs {
 		if _, err := deploy.SafeRemoveModuleDir(".", dir); err != nil {
@@ -3569,14 +3562,10 @@ func localDirectDeps(m *manifest.Manifest) map[string]*manifest.DependencyRefere
 	return local
 }
 
-// localDeclaredPaths maps the apm_modules key of each direct local package
-// to its path as declared, after normalizeLocalDep.
-func localDeclaredPaths(m *manifest.Manifest) map[string]string {
+func declaredPaths(locals map[string]*manifest.DependencyReference) map[string]string {
 	declared := make(map[string]string)
-	for _, d := range allDirectDeps(m) {
-		if d.LocalSourcePath != "" {
-			declared[deploy.DepRefKey(d)] = d.LocalDeclaredPath
-		}
+	for key, d := range locals {
+		declared[key] = d.LocalDeclaredPath
 	}
 	return declared
 }

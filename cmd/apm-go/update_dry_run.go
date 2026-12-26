@@ -33,7 +33,7 @@ const (
 	removeRetryWait     = 50 * time.Millisecond
 )
 
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, resolverCfg resolver.ResolverConfig, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
+func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
@@ -55,7 +55,7 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 			done <- fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 			return
 		}
-		done <- run.preview(deps, resolverCfg)
+		done <- run.preview(deps, marketplaces)
 	}()
 
 	interrupted := false
@@ -142,7 +142,7 @@ type updateDryRun struct {
 	left leftModules
 }
 
-func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverConfig) error {
+func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResolver) error {
 	oldLock := &lockfile.Lockfile{}
 	if r.existingLock != nil {
 		oldLock = r.existingLock
@@ -174,6 +174,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		loader.pin = copies.pinCheckout
 	}
 
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 	var result *resolver.ResolutionResult
 	if r.pkg == "" {
 		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)
@@ -188,7 +189,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 	}
 	mergeMarketplaceProvenance(r.provenance, result.MarketplaceProvenance)
 	subsets := effectiveSkillSubsets(r.m, nil, nil)
-	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, localDirectDeps(r.m), r.modulesDir)
+	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, marketplaces.localDeps(r.m), r.modulesDir)
 	if err != nil {
 		return err
 	}

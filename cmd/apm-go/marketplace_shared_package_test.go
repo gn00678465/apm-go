@@ -117,7 +117,7 @@ func TestEntriesThatShareAPackageAreRemovedOneByOne(t *testing.T) {
 	type entry struct{ arg, text string }
 	for _, kind := range []string{"git", "local"} {
 		for _, other := range []string{"written source", "dependency by marketplace", "dependency by source"} {
-			if kind == "local" && other != "written source" {
+			if kind == "local" && other == "dependency by source" {
 				continue
 			}
 			for _, order := range []string{"marketplace entry first", "marketplace entry last"} {
@@ -176,7 +176,7 @@ func TestEntriesThatShareAPackageAreRemovedOneByOne(t *testing.T) {
 }
 
 func TestInstallAfterRemovingOneOfTwoEntriesSettlesTheLock(t *testing.T) {
-	for _, kind := range []string{"git"} {
+	for _, kind := range []string{"git", "local"} {
 		t.Run(kind, func(t *testing.T) {
 			p := sharedPackageProject(t, kind)
 			subdirGitRepo(t, "acme/par", agentPackage("par", "dependencies:\n  apm:\n"+pluginEntry("dup@tools")))
@@ -193,7 +193,7 @@ func TestInstallAfterRemovingOneOfTwoEntriesSettlesTheLock(t *testing.T) {
 }
 
 func TestPackageOfTwoDependenciesStaysUntilBothAreRemoved(t *testing.T) {
-	for _, kind := range []string{"git"} {
+	for _, kind := range []string{"git", "local"} {
 		for _, order := range [][2]string{{"acme/one", "acme/two"}, {"acme/two", "acme/one"}} {
 			t.Run(kind+" "+order[0], func(t *testing.T) {
 				p := sharedPackageProject(t, kind)

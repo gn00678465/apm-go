@@ -1,29 +1,139 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+const upToDateLine = " i Already up to date\n"
 
 func writeLocalCatalog(t *testing.T, dir, source string) {
 	t.Helper()
 	writeTestFile(t, filepath.Join(dir, "marketplace.json"), `{"name":"shop","owner":{"name":"o"},"plugins":[{"name":"demo","source":`+source+`}]}`)
 }
 
+func needsDemo(t *testing.T, marketplace string) {
+	t.Helper()
+	subdirGitRepo(t, "acme/par", agentPackage("par", "dependencies:\n  apm:\n"+pluginEntry("demo@"+marketplace)))
+}
+
+func TestDependencyUsesALocalMarketplace(t *testing.T) {
+	for _, declared := range []bool{true, false} {
+		name := map[bool]string{true: "declared", false: "registered"}[declared]
+		t.Run(name, func(t *testing.T) {
+			declaringProject(t)
+			dir := localCatalogDir(t, "from a")
+			needsDemo(t, "shop")
+			marketplaces := declareShop(dir)
+			if !declared {
+				marketplaces = ""
+				wantRun(t, 0, "marketplace", "add", dir, "--name", "shop")
+			}
+			writeDeclaring(t, marketplaces, "    - acme/par\n")
+			p := sharedPackage{row: "_local/demo"}
+
+			if out := wantRun(t, 0, "update", "--dry-run"); !strings.Contains(out, " + "+filepath.Join(dir, "demo")+" (new)\n") {
+				t.Errorf("update --dry-run printed\n%s", out)
+			}
+			mustNotExist(t, "apm_modules", "apm.lock.yaml")
+			wantSettled(t)
+			p.wantInstalled(t)
+			row := readLock(t).FindByKey("_local/demo")
+			if row.Source != "local" || row.LocalPath != filepath.Join(dir, "demo") || row.ResolvedBy != "acme/par" || row.Depth != 2 ||
+				row.DiscoveredVia != "shop" || row.MarketplacePluginName != "demo" || row.ResolvedCommit != "" {
+				t.Errorf("lock row = %+v", *row)
+			}
+			if out := wantRun(t, 0, "update", "--dry-run"); !strings.Contains(out, upToDateLine) {
+				t.Errorf("update --dry-run printed\n%s", out)
+			}
+
+			for _, gone := range []string{"apm_modules/_local", ".claude"} {
+				if err := os.RemoveAll(gone); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantRun(t, 0, "install", "--frozen")
+			p.wantInstalled(t)
+
+			for rel, content := range demoPackage("from b") {
+				writeTestFile(t, filepath.Join(dir, "demo", filepath.FromSlash(rel)), content)
+			}
+			if out := wantRun(t, 0, "update", "--dry-run"); strings.Contains(out, upToDateLine) {
+				t.Errorf("update --dry-run printed\n%s", out)
+			}
+			wantRun(t, 0, "update")
+			wantDemoText(t, "from b")
+			wantRun(t, 0, "install", "--frozen")
+
+			wantRun(t, 0, "uninstall", "acme/par")
+			p.wantGone(t)
+		})
+	}
+}
+
+func TestLocalPackageOfAMarketplaceIsCheckedLikeADirectOne(t *testing.T) {
+	declaringProject(t)
+	dir := localCatalogDir(t, "from a")
+	needsDemo(t, "shop")
+	for rel, content := range demoPackage("mine") {
+		writeTestFile(t, filepath.Join("demo", filepath.FromSlash(rel)), content)
+	}
+	writeDeclaring(t, declareShop(dir), "    - ./demo\n")
+	wantRun(t, 0, "install")
+
+	writeDeclaring(t, declareShop(dir), "    - ./demo\n    - acme/par\n")
+	for _, argv := range [][]string{{"install"}, {"update"}, {"update", "--dry-run"}} {
+		out := wantRun(t, 1, argv...)
+		if !strings.Contains(out, "have the same directory name \"demo\"") {
+			t.Errorf("apm-go %v printed\n%s", argv, out)
+		}
+		wantDemoText(t, "mine")
+	}
+
+	project, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	above := t.TempDir()
+	writeLocalCatalog(t, above, `"./project"`)
+	inner := filepath.Join(above, "project", "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(above, "project", "apm.yml"), "name: outer\nversion: 1.0.0\n")
+	if err := os.Rename(filepath.Join(project, "acme"), filepath.Join(inner, "acme")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(inner)
+	writeDeclaring(t, declareShop(above), "    - acme/par\n")
+	for _, argv := range [][]string{{"install"}, {"update"}, {"update", "--dry-run"}} {
+		if out := wantRun(t, 1, argv...); !strings.Contains(out, "is the project directory or one of its parent directories") {
+			t.Errorf("apm-go %v printed\n%s", argv, out)
+		}
+		mustNotExist(t, "apm_modules/_local", "apm.lock.yaml", ".claude")
+	}
+}
+
 func TestSelectionOfALocalMarketplaceIsFollowed(t *testing.T) {
 	const git, dir = `{"source":"github","repo":"acme/other"}`, `"./demo"`
-	for _, requested := range []string{"root"} {
+	for _, requested := range []string{"root", "dependency"} {
 		for _, change := range [][2]string{{git, dir}, {dir, git}} {
 			name := requested + " " + map[string]string{git: "git to directory", dir: "directory to git"}[change[0]]
 			t.Run(name, func(t *testing.T) {
 				declaringProject(t)
 				catalog := localCatalogDir(t, "from a")
+				needsDemo(t, "shop")
+				entry := pluginEntry("demo@shop")
+				if requested == "dependency" {
+					entry = "    - acme/par\n"
+				}
 				text := map[string]string{git: "from b", dir: "from a"}
 				row := map[string]string{git: "acme/other", dir: "_local/demo"}
 				shown := map[string]string{git: "acme/other", dir: filepath.Join(catalog, "demo")}
 				writeLocalCatalog(t, catalog, change[0])
-				writeDeclaring(t, declareShop(catalog), demoObjectEntry)
+				writeDeclaring(t, declareShop(catalog), entry)
 				wantSettled(t)
 				wantDemoText(t, text[change[0]])
 

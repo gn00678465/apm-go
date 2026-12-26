@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,10 +30,13 @@ type marketplaceResolver struct {
 	frozen   bool
 	updates  func(dep *manifest.DependencyReference, row *lockfile.LockedDep) bool
 	say      func(func())
+	locals   localSources
+	copies   map[string]*manifest.DependencyReference
+	absent   []string
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
-	r := &marketplaceResolver{say: func(line func()) { line() }}
+	r := &marketplaceResolver{say: func(line func()) { line() }, locals: localSources{}, copies: map[string]*manifest.DependencyReference{}}
 	declared, err := marketplace.ParseDeclarations(m.Marketplaces, func(text string) {
 		r.say(func() { ux.Info(os.Stdout, "%s", text) })
 	})
@@ -55,7 +59,41 @@ func withoutPrefixOfMarketplaces(prefix string, err error) error {
 
 func (r *marketplaceResolver) resolve(dep *manifest.DependencyReference, requiredBy string) (*manifest.DependencyReference, *resolver.MarketplaceProvenance, error) {
 	resolved, provenance, err := r.resolveDependency(dep, requiredBy)
-	return resolved, provenance, dependencyError(dep, requiredBy, err)
+	if err != nil {
+		return nil, nil, dependencyError(dep, requiredBy, err)
+	}
+	normalizeLocalDep(resolved)
+	if requiredBy != "" {
+		err = r.copyOf(resolved)
+	}
+	return resolved, provenance, err
+}
+
+func (r *marketplaceResolver) copyOf(dep *manifest.DependencyReference) error {
+	if dep.LocalSourcePath == "" {
+		return nil
+	}
+	if err := r.admitLocal(dep); err != nil {
+		return err
+	}
+	if r.copies[dep.RepoURL] == nil {
+		r.copies[dep.RepoURL] = dep
+		r.absent = append(r.absent, absentCopies(dep)...)
+	}
+	return nil
+}
+
+func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) error {
+	if dep.LocalSourcePath == "" {
+		return nil
+	}
+	return r.locals.add(dep)
+}
+
+func (r *marketplaceResolver) localDeps(m *manifest.Manifest) map[string]*manifest.DependencyReference {
+	deps := maps.Clone(r.copies)
+	maps.Copy(deps, localDirectDeps(m))
+	return deps
 }
 
 func dependencyError(dep *manifest.DependencyReference, requiredBy string, err error) error {
@@ -187,7 +225,6 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 			if err != nil {
 				return err
 			}
-			normalizeLocalDep(resolved)
 			if r.frozen {
 				if row := lockedMarketplaceRow(r.lock, dep); !rowIsSelection(row, resolved, dep.MarketplaceVersionSpec) {
 					return errFrozenSelection(dep, "", resolved, lockedLabel(row))
@@ -324,37 +361,54 @@ func lockedMarketplaceRef(row *lockfile.LockedDep) *manifest.DependencyReference
 	return ref
 }
 
-func (r *marketplaceResolver) checkLockedDependencies() error {
+func (r *marketplaceResolver) checkLockedDependencies(loader resolver.PackageLoader) error {
 	for i := range r.lock.Dependencies {
 		row := &r.lock.Dependencies[i]
-		m, err := materializedManifest(row)
+		m, err := packageManifest(filepath.Join("apm_modules", filepath.FromSlash(row.ModuleDir())))
 		if err != nil {
 			return fmt.Errorf("frozen install: read apm.yml of %s: %w", row.Label(), err)
 		}
 		if err := m.RefuseDependencyMarketplaces(); err != nil {
 			return err
 		}
-		if m == nil || r.declared == nil {
+		if m == nil {
 			continue
 		}
 		for _, dep := range m.ParsedDeps {
 			if dep.Source != "marketplace" {
 				continue
 			}
-			err := r.declared.RequireDeclared(dep.MarketplaceName)
-			if err == nil {
-				err = r.checkOrigins(dep.MarketplaceName, dep.MarketplacePluginName)
-			}
-			if err != nil {
-				return dependencyError(dep, row.UniqueKey(), err)
+			if err := r.checkLockedDependency(dep, row.UniqueKey(), loader); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
 
-func materializedManifest(row *lockfile.LockedDep) (*manifest.Manifest, error) {
-	dir := filepath.Join("apm_modules", filepath.FromSlash(row.ModuleDir()))
+func (r *marketplaceResolver) checkLockedDependency(dep *manifest.DependencyReference, requiredBy string, loader resolver.PackageLoader) error {
+	err := r.declared.RequireDeclared(dep.MarketplaceName)
+	if err == nil {
+		err = r.checkOrigins(dep.MarketplaceName, dep.MarketplacePluginName)
+	}
+	if err != nil || !r.declared.IsLocal(dep.MarketplaceName) {
+		return dependencyError(dep, requiredBy, err)
+	}
+	selected, err := r.selectedNow(dep)
+	if err != nil {
+		return dependencyError(dep, requiredBy, err)
+	}
+	pinned := "no such package"
+	if row := lockedMarketplaceRow(r.lock, dep); row != nil {
+		pinned = lockedLabel(row)
+	}
+	if !slices.ContainsFunc(r.lock.Dependencies, func(row lockfile.LockedDep) bool { return rowIsPackage(&row, selected) }) {
+		return errFrozenSelection(dep, requiredBy, selected, pinned)
+	}
+	return copyMissingLocal(loader, r, []*manifest.DependencyReference{selected})
+}
+
+func packageManifest(dir string) (*manifest.Manifest, error) {
 	if _, err := os.Lstat(dir); deploy.IsAbsent(err) {
 		return nil, nil
 	}
