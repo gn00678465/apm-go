@@ -48,3 +48,16 @@ func linkDirectory(t *testing.T, target, link string) {
 		t.Fatal(err)
 	}
 }
+
+func holdUncreatable(t *testing.T, dir string) (release func()) {
+	t.Helper()
+	return withMode(t, dir, 0o555)
+}
+
+func holdUnwritable(t *testing.T, path string, replaced bool) (release func()) {
+	t.Helper()
+	if replaced {
+		return withMode(t, filepath.Dir(path), 0o555)
+	}
+	return withMode(t, path, 0o444)
+}

@@ -1957,6 +1957,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// config was written and the install ends with exit 1 once the lock is.
 	var mcpFailure error
 	var unfinished error
+	var writeErrors []*deploy.WriteError
 	// apmPhase: a dependency or the project's own content was deployed.
 	var apmPhase bool
 	var failedBuckets, refused map[string]bool
@@ -2033,12 +2034,13 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if deployResult.Unfinished != nil {
 			unfinished = fmt.Errorf("deploy: %w", deployResult.Unfinished)
 		}
-		// A path left to the user is content the Oracle integrated too.
 		hooks := &deploy.HookOutcome{}
 		if unfinished == nil {
 			hooks = reconcileHooks(m, prevLock, newLock, deployResult, targets, only, ".")
-			if hooks.Err != nil {
-				unfinished = fmt.Errorf("deploy: %w", hooks.Err)
+			hookWrites, err := deploy.SplitWriteErrors(hooks.Err)
+			deployResult.WriteErrors = append(deployResult.WriteErrors, hookWrites...)
+			if err != nil {
+				unfinished = fmt.Errorf("deploy: %w", err)
 			}
 			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
 			if oldPrev != nil {
@@ -2075,7 +2077,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				}
 			}
 		}
-		failedBuckets, refused = deployResult.FailedBuckets, rejectedSet(deployResult.RejectedPaths)
+		failedBuckets, refused = deployResult.FailedBuckets, keptPaths(deployResult)
 		skippedDeps, shadowed, unmanaged = deployResult.SkippedDeps, deployResult.Shadowed, deployResult.Unmanaged
 		skipped := make(map[string]bool, len(skippedDeps))
 		for _, sd := range skippedDeps {
@@ -2119,6 +2121,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 
 		printRemovedHooks(hooks, deployResult.HookSource)
+		writeErrors = deployResult.WriteErrors
 
 		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
@@ -2256,6 +2259,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	warnMissingBundleFiles(run, newLock)
+	if failed := writeFailuresError(writeErrors, othersInstalled); failed != nil && mcpFailure != nil {
+		mcpFailure = errors.Join(mcpFailure, failed)
+	} else {
+		unfinished = errors.Join(unfinished, failed)
+	}
 	if run != nil {
 		return run.finish(installOutcome{
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,

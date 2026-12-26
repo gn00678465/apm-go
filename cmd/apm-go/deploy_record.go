@@ -73,7 +73,7 @@ func cleanStaleDeployments(m *manifest.Manifest, prevLock, existingLock, newLock
 	if existingLock == nil {
 		return out
 	}
-	refused := rejectedSet(deployed.RejectedPaths)
+	refused := keptPaths(deployed)
 	if only == nil {
 		out.orphans = cleanOrphanedDeployedFiles(orphans, newLock, refused, root)
 	}

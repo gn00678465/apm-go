@@ -275,7 +275,7 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 		return map[string]any{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read existing %s: %w", rw.Path(rel), err)
+		return nil, mcpFileFailed(projectDir, rel, fmt.Errorf("read existing %s: %w", rw.Path(rel), err))
 	}
 	root := map[string]any{}
 	if err := unmarshal(data, &root); err != nil {
@@ -322,5 +322,5 @@ func writeMCPFile(projectDir, rel string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	defer rw.Close()
-	return rw.WriteFileAtomicMode(rel, data, perm)
+	return writeMCPBytes(rw, rel, data, perm)
 }

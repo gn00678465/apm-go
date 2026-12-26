@@ -448,7 +448,7 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 			continue
 		}
 		if placed[i] != placeAdopt {
-			if err := writeHookFile(filepath.Join(deployDir, filepath.FromSlash(f.Rel)), f); err != nil {
+			if err := writeHookFile(deployDir, f); err != nil {
 				return nil, "", err
 			}
 		}
@@ -463,14 +463,17 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 	return written, "", nil
 }
 
-func writeHookFile(abs string, f HookFile) error {
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+func writeHookFile(root string, f HookFile) error {
+	if err := writeDeployed(root, f.Rel, f.Data, f.Mode); err != nil {
 		return err
 	}
-	if err := os.WriteFile(abs, f.Data, f.Mode); err != nil {
-		return err
+	abs := filepath.Join(root, filepath.FromSlash(f.Rel))
+	if err := os.Chmod(abs, f.Mode); err != nil {
+		if info, statErr := os.Stat(abs); statErr != nil || info.Mode().Perm() != f.Mode.Perm() {
+			return &WriteError{f.Rel, err}
+		}
 	}
-	return os.Chmod(abs, f.Mode)
+	return nil
 }
 
 func (p Primitive) hookSource() ([]byte, error) {

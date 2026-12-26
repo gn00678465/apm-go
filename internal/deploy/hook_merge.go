@@ -702,11 +702,11 @@ func (m *hookMerge) write(next hookSidecar) error {
 	}
 	dir := filepath.Dir(m.abs(m.c.path))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return &WriteError{m.c.path, err}
 	}
 	rw, err := rootfs.OpenRootWriter(dir)
 	if err != nil {
-		return err
+		return &WriteError{m.c.path, err}
 	}
 	defer rw.Close()
 	remove := len(m.edit.root.parts) == 0 && slices.Contains(next.created, createdFile)
@@ -720,7 +720,7 @@ func (m *hookMerge) write(next hookSidecar) error {
 			return err
 		}
 		if err := writeIfOther(rw, hookSidecarName, union); err != nil {
-			return err
+			return &WriteError{m.c.sidecar(), err}
 		}
 		if remove {
 			err = os.Remove(m.abs(m.c.path))
@@ -728,15 +728,18 @@ func (m *hookMerge) write(next hookSidecar) error {
 			err = rw.WriteFileAtomic(path.Base(m.c.path), m.edit.data)
 		}
 		if err != nil {
-			return err
+			return &WriteError{m.c.path, err}
 		}
 		m.out.Written = append(m.out.Written, m.c.path)
 	}
 	if len(final) > 0 {
-		return writeIfOther(rw, hookSidecarName, final)
+		if err := writeIfOther(rw, hookSidecarName, final); err != nil {
+			return &WriteError{m.c.sidecar(), err}
+		}
+		return nil
 	}
 	if err := os.Remove(m.abs(m.c.sidecar())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return &WriteError{m.c.sidecar(), err}
 	}
 	rw.Close()
 	cleanupEmptyParents(m.root, dir)

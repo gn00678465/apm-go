@@ -166,9 +166,13 @@ func frozenHookError(v deploy.HookViolation) error {
 	return fmt.Errorf("frozen install: %s: %s; %s", v.Config, v.Reason, v.Repair)
 }
 
-func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) ([]deploy.HookEntry, error) {
+func mergedHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) []deploy.HookEntry {
 	whole := writtenHookFiles(lock, "")
-	entries = slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return len(whole[h.Config]) > 0 })
+	return slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return len(whole[h.Config]) > 0 })
+}
+
+func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) ([]deploy.HookEntry, error) {
+	entries = mergedHooks(entries, lock)
 	planned := deploy.HookHashes(entries)
 	for _, config := range slices.Sorted(maps.Keys(planned)) {
 		for _, source := range slices.Sorted(maps.Keys(planned[config])) {

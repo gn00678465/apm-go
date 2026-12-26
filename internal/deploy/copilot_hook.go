@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -59,12 +57,8 @@ func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, e
 	if taken != "" {
 		return files, append(scripts.notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil
 	}
-	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return files, scripts.notes, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	if err := writeDeployed(projectDir, destPath, data, 0o644); err != nil {
+		return files, scripts.notes, err
 	}
 	return append(files, destPath), scripts.notes, nil
 }

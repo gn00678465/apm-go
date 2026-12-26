@@ -425,7 +425,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	}
 
 	recorded := recordedMCP(lock)
-	removeUninstallStandaloneMCP(plan.mcpNames, recorded, lock)
+	mcpFailed := removeUninstallStandaloneMCP(plan.mcpNames, recorded, lock)
 
 	// un-061: transitive MCP stale-diff. removeUninstallStandaloneMCP above
 	// only reverse-removes MCP servers the user named directly on the
@@ -448,11 +448,17 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 		if len(stale) > 0 {
 			sort.Strings(stale)
-			for _, d := range deploy.RemoveMCPServersFromTargets(removeRoot, stale, recorded) {
+			diags, err := deploy.RemoveMCPServersFromTargets(removeRoot, stale, recorded)
+			for _, d := range diags {
 				ux.Warn(os.Stderr, "%s", d)
 			}
+			mcpFailed = errors.Join(mcpFailed, err)
 		}
 		lock.MCPServers = remaining
+	}
+	if mcpFailed != nil {
+		refreshes.rollback()
+		return uninstallFilesError(errors.New(strings.ReplaceAll(mcpFailed.Error(), "\n", "; ")))
 	}
 
 	handover.record(lock)
@@ -729,17 +735,17 @@ type uninstallCleaned struct {
 // file, and drops its name from lock.MCPServers so a later uninstall's
 // transitive-stale diff (un-061, deferred to 8b) doesn't see a stale name
 // that's already gone from every target.
-func removeUninstallStandaloneMCP(mcpNames map[string]bool, recorded map[string]map[string]bool, lock *lockfile.Lockfile) {
+func removeUninstallStandaloneMCP(mcpNames map[string]bool, recorded map[string]map[string]bool, lock *lockfile.Lockfile) error {
 	if len(mcpNames) == 0 {
-		return
+		return nil
 	}
 	names := sortedStringSet(mcpNames)
-	diags := deploy.RemoveMCPServersFromTargets(".", names, recorded)
+	diags, failed := deploy.RemoveMCPServersFromTargets(".", names, recorded)
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
 	if lock == nil || len(lock.MCPServers) == 0 {
-		return
+		return failed
 	}
 	kept := lock.MCPServers[:0]
 	for _, s := range lock.MCPServers {
@@ -748,6 +754,7 @@ func removeUninstallStandaloneMCP(mcpNames map[string]bool, recorded map[string]
 		}
 	}
 	lock.MCPServers = kept
+	return failed
 }
 
 // lockModeledTopKeys are the top-level keys of apm.lock.yaml that hold only

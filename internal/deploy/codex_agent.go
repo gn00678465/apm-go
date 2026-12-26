@@ -3,7 +3,6 @@ package deploy
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
@@ -151,12 +150,8 @@ func deployCodexAgentTOML(p Primitive, projectDir string) ([]string, error) {
 	case placeAdopt:
 		return []string{destPath}, nil
 	}
-	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	if err := writeDeployed(projectDir, destPath, data, 0o644); err != nil {
+		return nil, err
 	}
 	return []string{destPath}, nil
 }

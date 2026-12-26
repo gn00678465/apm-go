@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -43,11 +44,17 @@ var mcpRemoveTargets = []mcpRemoveTarget{
 
 const userCopilotMCPPath = ".copilot/mcp-config.json"
 
-func RemoveMCPServersFromTargets(projectDir string, serverNames []string, recorded map[string]map[string]bool) (diags []string) {
+func RemoveMCPServersFromTargets(projectDir string, serverNames []string, recorded map[string]map[string]bool) (diags []string, failed error) {
 	for _, t := range mcpRemoveTargets {
 		present, err := MCPServersIn(projectDir, t.target)
 		if err != nil {
-			diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, err))
+			writes, rest := SplitWriteErrors(err)
+			owned := slices.ContainsFunc(serverNames, func(name string) bool { return recorded[t.target][name] })
+			if rest == nil && owned {
+				failed = errors.Join(failed, writes[0])
+			} else {
+				diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, err))
+			}
 			continue
 		}
 		var names []string
@@ -64,10 +71,16 @@ func RemoveMCPServersFromTargets(projectDir string, serverNames []string, record
 			continue
 		}
 		if _, err := removeMCPServers(projectDir, t, names); err != nil {
-			diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, err))
+			writes, rest := SplitWriteErrors(err)
+			for _, w := range writes {
+				failed = errors.Join(failed, w)
+			}
+			if rest != nil {
+				diags = append(diags, fmt.Sprintf("mcp uninstall %s: %v", t.relPath, rest))
+			}
 		}
 	}
-	return diags
+	return diags, failed
 }
 
 func MCPTargets() []string {

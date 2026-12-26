@@ -1,6 +1,7 @@
 package localbundle
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -107,8 +108,11 @@ func IntegrateLocalBundle(bundleDir string, meta *bundle.PackMetadata, targets [
 				continue
 			}
 			result.Diags = append(result.Diags, added.Diags...)
-			if err != nil {
-				result.Diags = append(result.Diags, fmt.Sprintf("write mcp config for %s failed: %v", target, err))
+			if writes, rest := deploy.SplitWriteErrors(err); rest != nil {
+				result.Diags = append(result.Diags, fmt.Sprintf("write mcp config for %s failed: %v", target, rest))
+				continue
+			} else if len(writes) > 0 {
+				result.Unfinished = errors.Join(result.Unfinished, err)
 				continue
 			}
 			handled = true

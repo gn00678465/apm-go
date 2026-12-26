@@ -1,10 +1,9 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -88,21 +87,19 @@ func (a *antigravityAdapter) ValidateBundleNames(depKeys []string) error {
 // re-install never drops it from deployed_files provenance.
 func (a *antigravityAdapter) FinalizeBundles(depKeys []string, projectDir string) (map[string][]string, error) {
 	out := make(map[string][]string, len(depKeys))
+	var failed []error
 	for _, dk := range depKeys {
 		name := bundleNameFromDepKey(dk)
 		manifestRel := path.Join(antigravityBundleRoot, name, "plugin.json")
 		if err := CheckDeployWrite(projectDir, manifestRel); err != nil {
-			return out, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
-		}
-		absManifest := filepath.Join(projectDir, filepath.FromSlash(manifestRel))
-		if err := os.MkdirAll(filepath.Dir(absManifest), 0755); err != nil {
-			return out, fmt.Errorf("create plugin bundle dir for %s: %w", dk, err)
+			return out, errors.Join(append(failed, fmt.Errorf("write plugin manifest for %s: %w", dk, err))...)
 		}
 		body := fmt.Sprintf("{\"name\": %q}\n", name)
-		if err := os.WriteFile(absManifest, []byte(body), 0644); err != nil {
-			return out, fmt.Errorf("write plugin manifest for %s: %w", dk, err)
+		if err := writeDeployed(projectDir, manifestRel, []byte(body), 0o644); err != nil {
+			failed = append(failed, err)
+			continue
 		}
 		out[dk] = []string{manifestRel}
 	}
-	return out, nil
+	return out, errors.Join(failed...)
 }

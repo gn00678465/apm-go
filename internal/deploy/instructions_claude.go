@@ -56,11 +56,8 @@ func deployRule(p Primitive, projectDir, destPath string, render func(Primitive,
 	if !activeDeployMode.force {
 		noteAdopted(destPath, absDest, rule, false)
 	}
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, rule, 0644); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	if err := writeDeployed(projectDir, destPath, rule, 0o644); err != nil {
+		return nil, err
 	}
 	return []string{destPath}, nil
 }

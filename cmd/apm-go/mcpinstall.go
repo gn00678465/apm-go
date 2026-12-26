@@ -172,7 +172,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return err
 	}
-	deployed, skipped, dropped, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), opts.Force)
+	deployed, skipped, dropped, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), opts.Force)
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,11 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		ux.Info(os.Stdout, "Skipped MCP config for %s  (active targets: %s)",
 			strings.Join(skipped, ", "), strings.Join(deployed, ", "))
 	}
+	failed := writeFailuresError(writes, othersInstalled)
 	if len(deployed) == 0 {
+		if failed != nil {
+			return failed
+		}
 		ux.Warn(os.Stdout, "MCP server %q declared in apm.yml but not deployed to any target; see diagnostics above", opts.Name)
 		return syncLockProvenance(opts.NoProvenance, func(lock *lockfile.Lockfile) bool {
 			return dropMCPTargetServer(lock, opts.Name, dropped)
@@ -228,6 +232,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	if err != nil {
 		return err
+	}
+	if failed != nil {
+		return failed
 	}
 
 	verb := "Added"
@@ -770,7 +777,7 @@ func nodeToValue(n *yamllib.Node) any {
 	return nil
 }
 
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, force bool) (deployedTargets, skippedTargets, droppedTargets []string, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -794,8 +801,13 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			ux.Warn(os.Stderr, "write mcp config for %s failed: %v", t, werr)
 			continue
 		}
+		failed, werr := deploy.SplitWriteErrors(werr)
 		if werr != nil {
-			return deployedTargets, skippedTargets, droppedTargets, fmt.Errorf("deploy to %s: %w", t, werr)
+			return deployedTargets, skippedTargets, droppedTargets, writes, fmt.Errorf("deploy to %s: %w", t, werr)
+		}
+		if len(failed) > 0 {
+			writes = append(writes, failed...)
+			continue
 		}
 		if len(written) > 0 {
 			deployedTargets = append(deployedTargets, t)
@@ -803,7 +815,7 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			droppedTargets = append(droppedTargets, t)
 		}
 	}
-	return deployedTargets, skippedTargets, droppedTargets, nil
+	return deployedTargets, skippedTargets, droppedTargets, writes, nil
 }
 
 // ── small yaml.Node / map builders, shared by the functions above ──

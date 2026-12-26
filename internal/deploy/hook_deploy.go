@@ -111,8 +111,7 @@ func deployBundleHooks(result *DeployResult, deployDir string, record func(depKe
 		}
 		written, changed, err := writeBundleHooks(key, rel, events, deployDir)
 		if err != nil {
-			result.Diags = append(result.Diags, fmt.Sprintf("deploy hooks to antigravity failed: %v", err))
-			result.failed(key)
+			result.deployFailed(Primitive{Name: "hooks", DepKey: key}, "antigravity", err)
 			continue
 		}
 		if written {
@@ -144,10 +143,7 @@ func writeBundleHooks(depKey, rel string, events *orderedObject, deployDir strin
 	}
 	abs := filepath.Join(deployDir, filepath.FromSlash(rel))
 	old, readErr := os.ReadFile(abs)
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return false, false, err
-	}
-	if err := os.WriteFile(abs, data, 0o644); err != nil {
+	if err := writeDeployed(deployDir, rel, data, 0o644); err != nil {
 		return false, false, err
 	}
 	return true, readErr != nil || string(old) != string(data), nil

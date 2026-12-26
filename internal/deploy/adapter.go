@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -267,7 +268,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	info, err := os.Lstat(absDestDir)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if err := os.Remove(absDestDir); err != nil {
-			return nil, fmt.Errorf("replace skill destination: %w", err)
+			return nil, &WriteError{destDir, err}
 		}
 	} else {
 		for _, dirs := range []bool{false, true} {
@@ -286,33 +287,40 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 		}
 	}
 	if err := os.MkdirAll(absDestDir, 0755); err != nil {
-		return nil, fmt.Errorf("create skill dir: %w", err)
+		return nil, mkdirFailed(projectDir, destDir, err)
 	}
 	var deployed []string
+	var failed []error
 	err = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
 		dst := filepath.Join(absDestDir, filepath.FromSlash(rel))
 		if isDir {
-			return os.MkdirAll(dst, 0755)
+			if err := os.MkdirAll(dst, 0755); err != nil {
+				failed = append(failed, mkdirFailed(projectDir, path.Join(destDir, rel), err))
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(dst); err != nil {
-				return err
+				failed = append(failed, &WriteError{path.Join(destDir, rel), err})
+				return nil
 			}
 		}
 		data, err := skillFileBytes(p, destDir, rel, src)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(dst, data, 0644); err != nil {
-			return err
+		if err := writeDeployed(projectDir, path.Join(destDir, rel), data, 0o644); err != nil {
+			failed = append(failed, err)
+			return nil
 		}
 		deployed = append(deployed, path.Join(destDir, rel))
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("deploy skill %s: %w", p.Name, err)
+		failed = append(failed, fmt.Errorf("deploy skill %s: %w", p.Name, err))
 	}
-	return deployed, nil
+	return deployed, errors.Join(failed...)
 }
 
 // skillLinks is what walkSkillDir does with a symlink in a skill.
@@ -394,11 +402,12 @@ func deployFileToPath(p Primitive, destPath, projectDir string) ([]string, error
 			noteAdopted(destPath, absDest, comparedContent(p, destPath, src), true)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, err
-	}
-	if err := copyPrimitiveFile(p, destPath, absDest); err != nil {
+	data, err := os.ReadFile(p.SrcPath)
+	if err != nil {
 		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	}
+	if err := writeDeployed(projectDir, destPath, copiedBytes(p, destPath, data), 0o644); err != nil {
+		return nil, err
 	}
 	return []string{destPath}, nil
 }

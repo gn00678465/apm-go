@@ -81,8 +81,9 @@ type DeployResult struct {
 	// Oracle's install validates every server before it writes any
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
-	MCPFailure error
-	Unfinished error
+	MCPFailure  error
+	Unfinished  error
+	WriteErrors []*WriteError
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a
@@ -725,9 +726,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				continue
 			}
 			if err != nil {
-				result.Diags = append(result.Diags,
-					fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
-				result.failed(p.DepKey)
+				result.deployFailed(p, target, err)
 				record(target, p.DepKey, files)
 				continue
 			}
@@ -775,10 +774,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			record(target, p.DepKey, files)
 		}
 		entries := planHooks(target, winnersByTarget[target], result.HookSource, deployDir, noteHook,
-			func(p Primitive, err error) {
-				result.Diags = append(result.Diags, fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
-				result.failed(p.DepKey)
-			},
+			func(p Primitive, err error) { result.deployFailed(p, target, err) },
 			func(depKey string, files []string) { record(target, depKey, files) })
 		result.Hooks = append(result.Hooks, entries...)
 		if target == "antigravity" {
@@ -811,7 +807,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					left = append(left, key)
 				}
 			}
-			result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, err), left...)
+			writes, rest := SplitWriteErrors(err)
+			result.WriteErrors = append(result.WriteErrors, writes...)
+			for _, key := range left {
+				result.failed(key)
+			}
+			if rest != nil {
+				result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, rest))
+			}
 		}
 		for depKey, files := range filesByDep {
 			depResult := result.PerDep[depKey]
@@ -848,10 +851,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			files, written, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, o.force)
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
-			if err != nil {
-				d := fmt.Sprintf("write mcp config for %s failed: %v", target, err)
+			if writes, rest := SplitWriteErrors(err); rest == nil {
+				result.WriteErrors = append(result.WriteErrors, writes...)
+			} else {
+				d := fmt.Sprintf("write mcp config for %s failed: %v", target, rest)
 				result.Diags = append(result.Diags, d)
 				result.MCPDiags = append(result.MCPDiags, d)
+			}
+			if err != nil {
 				continue
 			}
 			for _, f := range files {

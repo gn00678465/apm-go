@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -439,6 +440,11 @@ func (r *installRun) finish(o installOutcome) error {
 		removeLegacyLocalModules(o.existingLock, lock)
 	}
 	if o.unfinished != nil {
+		var failed *writeFailures
+		if errors.As(o.unfinished, &failed) {
+			r.noteDiagnostic()
+			r.printDiagnostics(o)
+		}
 		return o.unfinished
 	}
 	if manifestBytes != nil {

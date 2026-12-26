@@ -157,7 +157,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	managed.NoAdopt = true
 	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed)
 	if err == nil {
-		err = trial.Unfinished
+		err = errors.Join(trial.Unfinished, writeFailuresError(trial.WriteErrors, "Nothing is installed: the trial deploy in the temporary directory failed."))
 	}
 	if err == nil && trial.MCPFailure != nil {
 		// The deploy in place would write no MCP config either.
@@ -198,16 +198,22 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	if err := frozenDeployMatchesLock(deployed, lock); err != nil {
 		return err
 	}
-	entries, err := p.planHooks(deployed.Hooks, lock)
-	if err != nil {
-		return err
+	entries := mergedHooks(deployed.Hooks, lock)
+	if len(deployed.WriteErrors) == 0 {
+		if entries, err = p.planHooks(deployed.Hooks, lock); err != nil {
+			return err
+		}
 	}
 	out := deploy.ReconcileHooks(".", deploy.HookRequest{Entries: entries, Recorded: lock.HookConfigs, Keep: func(string, string) bool { return true }})
-	if out.Err != nil {
-		return fmt.Errorf("frozen install: deploy: %w", out.Err)
+	hookWrites, err := deploy.SplitWriteErrors(out.Err)
+	if err != nil {
+		return fmt.Errorf("frozen install: deploy: %w", err)
 	}
 	for _, d := range out.Diags {
 		ux.Warn(os.Stderr, "%s", d)
+	}
+	if err := writeFailuresError(append(deployed.WriteErrors, hookWrites...), othersInstalled); err != nil {
+		return fmt.Errorf("frozen install: %w", err)
 	}
 	if hooks := deploy.CheckHooks(".", lock.HookConfigs); len(hooks) > 0 {
 		return frozenHookError(hooks[0])

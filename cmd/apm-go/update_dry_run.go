@@ -210,8 +210,8 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 	}
 	rows := r.rows(prevLock, newLock, planned, outcome)
 	printUpdatePlan(rows)
-	if outcome.mcpFailure != nil {
-		return outcome.mcpFailure
+	if err := errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten)); err != nil {
+		return err
 	}
 	if len(rows) == 0 {
 		ux.Info(os.Stdout, upToDate)
@@ -226,6 +226,8 @@ type dryRunOutcome struct {
 	moduleDirs []string
 	rewritten  []string
 	mcpFailure error
+
+	writeErrors []*deploy.WriteError
 }
 
 func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLock *lockfile.Lockfile, subsets map[string][]string, targets []string) (*dryRunOutcome, error) {
@@ -268,11 +270,13 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if err := refuseLinkedPaths(deployed); err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
-		failed, refused = deployed.FailedBuckets, rejectedSet(deployed.RejectedPaths)
 		hooks := reconcileHooks(r.m, prevLock, newLock, deployed, targets, only, r.root)
-		if hooks.Err != nil {
-			return nil, fmt.Errorf("deploy: %w", hooks.Err)
+		hookWrites, err := deploy.SplitWriteErrors(hooks.Err)
+		if err != nil {
+			return nil, fmt.Errorf("deploy: %w", err)
 		}
+		deployed.WriteErrors = append(deployed.WriteErrors, hookWrites...)
+		failed, refused = deployed.FailedBuckets, keptPaths(deployed)
 		out.hookSource = deployed.HookSource
 		oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(r.existingLock, hooks.Blocked)
 		if r.existingLock != nil {
@@ -298,6 +302,10 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if out.rewritten, err = r.rewritten(refused); err != nil {
 			return nil, err
 		}
+		if out.writeErrors, err = r.unwritable(refused); err != nil {
+			return nil, err
+		}
+		out.writeErrors = append(out.writeErrors, deployed.WriteErrors...)
 	}
 	mergeOldRecords(newLock, oldPrev, oldLock, kept, failed, refused, targets, r.root)
 	newLock.PathTargets = pathTargets(newLock, r.existingLock, targets)
@@ -531,6 +539,26 @@ func (r *updateDryRun) rewritten(refused map[string]bool) ([]string, error) {
 		return nil
 	})
 	return paths, err
+}
+
+func (r *updateDryRun) unwritable(refused map[string]bool) ([]*deploy.WriteError, error) {
+	var out []*deploy.WriteError
+	err := filepath.WalkDir(r.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(r.root, p)
+		if err != nil {
+			return err
+		}
+		if f := filepath.ToSlash(rel); !refused[f] && !sameBytes(p, rel) && !isSymlink(deploy.SkillDirOf(f)) {
+			writes, rest := deploy.SplitWriteErrors(deploy.CheckWritable(".", f))
+			out = append(out, writes...)
+			return rest
+		}
+		return nil
+	})
+	return out, err
 }
 
 func isSymlink(rel string) bool {

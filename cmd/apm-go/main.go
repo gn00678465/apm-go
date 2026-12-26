@@ -76,6 +76,10 @@ func renderRootError(cmd *cobra.Command, err error) int {
 		ux.Error(os.Stderr, "%s", reason)
 	case isStderrError(err):
 		fmt.Fprintf(os.Stderr, "Error: %s\n", reason)
+	case errors.As(err, new(*writeFailures)):
+		first, rest, _ := strings.Cut(reason, "\n")
+		ux.Error(os.Stderr, "%s", first)
+		ux.Plain(os.Stdout, "%s", rest)
 	default:
 		ux.Error(os.Stderr, "%s", reason)
 	}

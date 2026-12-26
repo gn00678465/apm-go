@@ -1,10 +1,12 @@
 package deploy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/apm-go/apm/internal/rootfs"
 )
@@ -38,10 +40,27 @@ var (
 const mcpPermKeep os.FileMode = 0
 
 func writeMCPBytes(rw *rootfs.RootWriter, rel string, data []byte, perm os.FileMode) error {
+	var err error
 	if perm == mcpPermKeep {
-		return rw.WriteFileAtomic(rel, data)
+		err = rw.WriteFileAtomic(rel, data)
+	} else {
+		err = rw.WriteFileAtomicMode(rel, data, perm)
 	}
-	return rw.WriteFileAtomicMode(rel, data, perm)
+	if err == nil {
+		return nil
+	}
+	if there, readErr := rw.ReadFile(rel); readErr == nil && bytes.Equal(there, data) && keepsMode(rw.Path(rel), perm) {
+		return nil
+	}
+	return mcpFileFailed(rw.Path("."), rel, err)
+}
+
+func keepsMode(abs string, perm os.FileMode) bool {
+	if perm == mcpPermKeep || runtime.GOOS == "windows" {
+		return true
+	}
+	info, err := os.Stat(abs)
+	return err == nil && info.Mode().Perm() == perm
 }
 
 func writeOrderedMCP(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string]bool, names []string, f orderedMCPFile) error {
