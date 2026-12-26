@@ -581,8 +581,8 @@ func (l checkoutCopyLoader) pinCheckout(dir string, pin gitops.Pin) {
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" {
-		l.run.clones[dir] = true
+	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
+		l.run.clones[dir] = ref.VirtualPath == ""
 		if l.pin != nil && !slices.Contains(l.cleared, dir) {
 			if err := l.offerCheckout(dir, ref.Alias); err != nil {
 				return nil, err

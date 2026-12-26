@@ -3421,7 +3421,12 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 		}
 		fetch := absent
-		if !absent && ref.LocalSourcePath == "" {
+		if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok {
+			if l.pin != nil {
+				l.pin(rel, pin)
+			}
+			fetch = absent || !gitops.Reusable(dir, ref, resolvedRef, pin)
+		} else if !absent && ref.LocalSourcePath == "" {
 			fetch = l.fetches(ref, resolvedRef, rel, dir)
 		}
 		if l.fetched != nil && !l.fetched[key] && fetch {
@@ -3431,7 +3436,8 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 		}
 	}
-	return l.next.LoadPackage(ref, resolvedRef)
+	m, err := l.next.LoadPackage(ref, resolvedRef)
+	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
@@ -3485,14 +3491,17 @@ func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			return nil, err
 		}
 	}
-	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
+	if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok && l.pin != nil && !l.scope.has(deploy.DepRefKey(ref), true) {
+		l.pin(deploy.DepRefDir(ref), pin)
+	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
 		if l.changed(ref) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
 		} else if ref.VirtualPath == "" {
 			l.pin(deploy.DepRefDir(ref), updatePin(ref, resolvedRef, l.locked(ref), l.scope, l.tags))
 		}
 	}
-	return l.next.LoadPackage(ref, resolvedRef)
+	m, err := l.next.LoadPackage(ref, resolvedRef)
+	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l remoteChangeLoader) locked(ref *manifest.DependencyReference) *lockfile.LockedDep {

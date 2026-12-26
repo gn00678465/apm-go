@@ -46,6 +46,7 @@ type Pin struct {
 	Refetch     bool
 	Head        string
 	Latest      bool
+	Locked      bool
 	Checkout    string
 	Take        func() error
 }
@@ -68,7 +69,7 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 		hash, err := lockfile.ComputePackageHash(installDir)
 		return err == nil && hash == pin.ContentHash
 	}
-	if resolvedRef == "" {
+	if resolvedRef == "" || pin.Locked {
 		resolvedRef = pin.Commit
 	}
 	if !checkoutMatchesRef(installDir, resolvedRef) {
@@ -154,15 +155,19 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return nil, err
 	}
 
+	want := cloneTarget{ref: resolvedRef}
+	if pin.Locked {
+		want.commit = pin.Commit
+	}
 	insecureHTTP := ref.IsInsecure() && ref.HTTPApproved
 	if ref.VirtualPath != "" && ref.VirtualType == "file" {
-		return r.cloneAndExtractFile(cloneURL, installDir, resolvedRef, ref, insecureHTTP)
+		return r.cloneAndExtractFile(cloneURL, installDir, want, ref, insecureHTTP)
 	}
 	if isVirtualRef(ref) {
-		return r.cloneAndExtractSubdir(cloneURL, installDir, resolvedRef, ref.RepoURL, ref.VirtualPath, insecureHTTP)
+		return r.cloneAndExtractSubdir(cloneURL, installDir, want, ref.RepoURL, ref.VirtualPath, insecureHTTP)
 	}
 
-	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
+	if err := r.cloneTo(cloneURL, installDir, want, ref.RepoURL, insecureHTTP); err != nil {
 		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
@@ -173,7 +178,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 // moves only the VirtualPath subdirectory into installDir. This mirrors the
 // Oracle's download_subdirectory_package (github_downloader.py:1363):
 // clone to temp, locate subdir, copy contents to target, delete temp.
-func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolvedRef, repo, virtualPath string, insecureHTTP bool) (*manifest.Manifest, error) {
+func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir string, want cloneTarget, repo, virtualPath string, insecureHTTP bool) (*manifest.Manifest, error) {
 	tmpDir, err := os.MkdirTemp("", "apm-subdir-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for subdirectory clone: %w", err)
@@ -181,7 +186,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 	defer os.RemoveAll(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
-	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, repo, insecureHTTP); err != nil {
+	if err := r.cloneTo(cloneURL, tmpClone, want, repo, insecureHTTP); err != nil {
 		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 
@@ -222,7 +227,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir, resolved
 	return r.parseSubManifest(installDir)
 }
 
-func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRef string, ref *manifest.DependencyReference, insecureHTTP bool) (*manifest.Manifest, error) {
+func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir string, want cloneTarget, ref *manifest.DependencyReference, insecureHTTP bool) (*manifest.Manifest, error) {
 	tmpDir, err := os.MkdirTemp("", "apm-file-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for virtual file clone: %w", err)
@@ -230,7 +235,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir, resolvedRe
 	defer os.RemoveAll(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
-	if err := r.cloneRepo(cloneURL, tmpClone, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
+	if err := r.cloneTo(cloneURL, tmpClone, want, ref.RepoURL, insecureHTTP); err != nil {
 		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
 	}
 	commit, err := ResolveCommit(tmpClone)
@@ -450,6 +455,43 @@ func (r *RealPackageLoader) defaultHost() string {
 	return "github.com"
 }
 
+type cloneTarget struct {
+	ref    string
+	commit string
+}
+
+type MissingCommitError struct {
+	Ref, Repo, URL, Reason string
+}
+
+func (e *MissingCommitError) Error() string {
+	return fmt.Sprintf("Could not resolve commit '%s' in repository %s: %s", e.Ref, e.Repo, e.Reason)
+}
+
+func (r *RealPackageLoader) cloneTo(url, dir string, want cloneTarget, repo string, insecureHTTP bool) error {
+	if want.commit == "" {
+		return r.cloneRepo(url, dir, want.ref, repo, insecureHTTP)
+	}
+	if !IsCommitRef(want.ref) {
+		if r.cloneRepo(url, dir, want.ref, repo, insecureHTTP) == nil && headIs(dir, want.commit) {
+			return nil
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return r.cloneRepoAtCommit(url, dir, want.commit, repo, insecureHTTP)
+}
+
+func headIs(dir, ref string) bool {
+	head, err := ResolveCommit(dir)
+	if err != nil {
+		return false
+	}
+	commit, err := resolveRefLocally(dir, ref)
+	return err == nil && commit == head
+}
+
 // cloneRepo clones url into dir at ref. repo is the dependency's repository
 // path, which the Oracle names when a commit ref does not resolve.
 // insecureHTTP lets this clone, and no other git command, use http.
@@ -498,8 +540,8 @@ func (r *RealPackageLoader) cloneRepoAtCommit(url, dir, ref, repo string, insecu
 	revParse.Stderr = &stderr
 	out, err := revParse.Output()
 	if err != nil {
-		return errors.Join(fmt.Errorf("Could not resolve commit '%s' in repository %s: %s",
-			ref, repo, strings.TrimSpace(SanitizeGitOutput(stderr.String()))), os.RemoveAll(dir))
+		missing := &MissingCommitError{Ref: ref, Repo: repo, URL: SafeURL(url), Reason: strings.TrimSpace(SanitizeGitOutput(stderr.String()))}
+		return errors.Join(missing, os.RemoveAll(dir))
 	}
 	checkoutCmd := gitCommand("-c", autocrlfOff, "checkout", "--detach", strings.TrimSpace(string(out)))
 	checkoutCmd.Dir = dir

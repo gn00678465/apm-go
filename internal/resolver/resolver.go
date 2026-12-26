@@ -120,21 +120,10 @@ func Resolve(
 		var currentPin string
 		switch kind {
 		case KindGitSemver:
-			// Lock replay: if lockfile has this dep with character-equal constraint,
-			// reuse the locked tag without hitting the network (req-lk-009)
-			if lock != nil && len(constraints[key]) == 1 {
-				action := ReplayDecision(entry.ref, lock)
-				if action == ReplayLocked {
-					locked := lock.FindByKey(key)
-					if locked != nil && locked.ResolvedTag != "" {
-						pins[key] = semver.TagInfo{
-							Name:   locked.ResolvedTag,
-							Commit: locked.ResolvedCommit,
-						}
-						currentPin = locked.ResolvedTag
-						break
-					}
-				}
+			if pin, ok := lockedTag(depRefs[key], constraints[key], lock); ok {
+				pins[key] = pin
+				currentPin = pin.Name
+				break
 			}
 
 			// Fresh resolve: list tags and pick highest in intersection

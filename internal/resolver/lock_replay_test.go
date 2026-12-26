@@ -1,10 +1,13 @@
 package resolver
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 func TestShouldReplay(t *testing.T) {
@@ -114,5 +117,46 @@ func TestReplayDecision_HostChangedReResolves(t *testing.T) {
 	ref.Host = "gitlab.com"
 	if got := ReplayDecision(ref, lock); got != ReplayLocked {
 		t.Errorf("ReplayDecision on the same host = %v, want ReplayLocked", got)
+	}
+}
+
+type noTagLister struct{ t *testing.T }
+
+func (l noTagLister) ListTags(repoURL string) ([]semver.TagInfo, error) {
+	l.t.Errorf("listed the tags of %s", repoURL)
+	return nil, errors.New("asked the remote")
+}
+
+func TestResolve_ReplaysTheLockedTagWithoutAskingTheRemote(t *testing.T) {
+	for _, tc := range []struct {
+		name, repo, host string
+	}{
+		{"github.com", "acme/lib", "github.com"},
+		{"mixed case", "Acme/Lib", "github.com"},
+		{"another host", "acme/lib", "gitlab.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, repo, _ := strings.Cut(tc.repo, "/")
+			dep := func(constraint string) *manifest.DependencyReference {
+				return &manifest.DependencyReference{RepoURL: tc.repo, Owner: owner, Repo: repo, Host: tc.host, Reference: constraint, Source: "git"}
+			}
+			top := &manifest.DependencyReference{RepoURL: "acme/top", Owner: "acme", Repo: "top", Reference: "main", Source: "git"}
+			root := &manifest.Manifest{Name: "root", ParsedDeps: []*manifest.DependencyReference{dep("^1.0.0"), top}}
+			loader := &mockPackageLoader{packages: map[string]*manifest.Manifest{
+				"acme/top@main": {Name: "top", ParsedDeps: []*manifest.DependencyReference{dep("~1.0.0")}},
+			}}
+			lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{
+				{RepoURL: tc.repo, Host: tc.host, Constraint: "^1.0.0", ResolvedTag: "v1.0.0", ResolvedCommit: strings.Repeat("a", 40)},
+			}}
+			result, err := Resolve(root, lock, noTagLister{t}, loader, ResolverConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range result.Deps {
+				if d.RepoURL == tc.repo && d.ResolvedTag != "v1.0.0" {
+					t.Errorf("resolved_tag = %q, want v1.0.0", d.ResolvedTag)
+				}
+			}
+		})
 	}
 }

@@ -123,22 +123,22 @@ func TestInstall_UnpinnedGitPackageRefetchesChangedCheckout(t *testing.T) {
 				t.Fatalf("first install: %v\n%s", err, out)
 			}
 			marker := gitFetchMarker(t, "o/a")
-			second := gitFetchAdvance(t, "o/a", "a", "second")
+			gitFetchAdvance(t, "o/a", "a", "second")
 			tc.change(t)
 
 			out, err := gitFetchInstall(t, false)
 			if err != nil {
 				t.Fatalf("second install: %v\n%s", err, out)
 			}
-			fetched := "   + o/a #main @" + second[:8] + "\n"
+			fetched := "   + o/a @" + first[:8] + "\n"
 			if !strings.Contains(out, " > Resolving o/a...\n") || !strings.Contains(out, fetched) || strings.Contains(out, "(cached)") {
-				t.Errorf("second install output:\n%s\nwant a Resolving line and the header %q (first commit %s)", out, fetched, first[:8])
+				t.Errorf("second install output:\n%s\nwant a Resolving line and the header %q", out, fetched)
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Errorf("second install kept the checkout (marker: %v)", err)
 			}
-			if got := gitFetchLockedCommit(t, "o/a"); got != second {
-				t.Errorf("resolved_commit = %s, want the fetched %s", got, second)
+			if got := gitFetchLockedCommit(t, "o/a"); got != first {
+				t.Errorf("resolved_commit = %s, want the locked %s", got, first)
 			}
 		})
 	}
@@ -258,22 +258,22 @@ func TestInstall_SubdirectoryPackageRefetchesChangedCopy(t *testing.T) {
 	if out, err := gitFetchInstall(t, false); err != nil {
 		t.Fatalf("first install: %v\n%s", err, out)
 	}
-	second := gitFetchAdvance(t, "o/m/pkg", "p", "second")
+	gitFetchAdvance(t, "o/m/pkg", "p", "second")
 	writeCompileFile(t, filepath.Join("apm_modules", "o", "m", "pkg"), "stray.txt", "stray\n")
 
 	out, err := gitFetchInstall(t, false)
 	if err != nil {
 		t.Fatalf("second install: %v\n%s", err, out)
 	}
-	fetched := " #default @" + second[:8] + "\n"
+	fetched := " #default @" + first[:8] + "\n"
 	if !strings.Contains(out, " > Resolving m-pkg...\n") || !strings.Contains(out, fetched) || strings.Contains(out, "(cached)") {
-		t.Errorf("second install output:\n%s\nwant a Resolving line and a header ending %q (first commit %s)", out, fetched, first[:8])
+		t.Errorf("second install output:\n%s\nwant a Resolving line and a header ending %q", out, fetched)
 	}
 	if _, err := os.Stat(filepath.Join("apm_modules", "o", "m", "pkg", "stray.txt")); !os.IsNotExist(err) {
 		t.Errorf("second install kept the changed copy (stray.txt: %v)", err)
 	}
-	if got := gitFetchLockedCommit(t, "o/m/pkg"); got != second {
-		t.Errorf("resolved_commit = %s, want the fetched %s", got, second)
+	if got := gitFetchLockedCommit(t, "o/m/pkg"); got != first {
+		t.Errorf("resolved_commit = %s, want the locked %s", got, first)
 	}
 }
 
