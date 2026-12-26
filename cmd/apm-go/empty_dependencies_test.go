@@ -4,6 +4,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/yamlcore"
+	yamllib "go.yaml.in/yaml/v4"
 )
 
 const emptyDepsHead = "name: p\nversion: 1.0.0\ntargets: [claude]\n"
@@ -186,6 +189,15 @@ func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
 		"a comma on the next line": {"a",
 			"dependencies:\n  mcp: [\n    " + inline("b") + ", # keep b\n    " + inline("a") + " # about a\n    , " + inline("c") + "]\n",
 			"dependencies:\n  mcp: [\n    " + inline("b") + ", # keep b\n    " + inline("c") + "]\n"},
+		"a list with a tag": {"./lib",
+			"dependencies:\n  apm: !!seq # tagged\n    # about lib\n    - ./lib\n    # about it\n    - ./other\n",
+			"dependencies:\n  apm: !!seq # tagged\n    # about it\n    - ./other\n"},
+		"the last development package of a list with a tag": {"./lib",
+			"devDependencies: !!map\n  # packages\n  apm: !!seq\n    - ./lib\n  mcp: !!seq\n" + stdio("b"),
+			"devDependencies: !!map\n  mcp: !!seq\n" + stdio("b")},
+		"keys with a question mark": {"a",
+			"? dependencies\n:\n  ? mcp\n  :\n    - ? name # b\n      : b\n      registry: false\n      transport: stdio\n      command: b\n" + stdio("a"),
+			"? dependencies\n:\n  ? mcp\n  :\n    - ? name # b\n      : b\n      registry: false\n      transport: stdio\n      command: b\n"},
 		"the last package of a section in braces": {"./lib",
 			"dependencies: {\n  apm: [ ./lib ], # keep this\n  mcp: null\n  } # hi\n",
 			"dependencies: {\n  apm: [], # keep this\n  mcp: null\n  } # hi\n"},
@@ -196,6 +208,7 @@ func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := emptyDepsProject(t, tc.before)
+			p.write(map[string]string{"other/apm.yml": "name: other\nversion: 1.0.0\n"})
 			p.install()
 			if res := p.run("uninstall", tc.arg); res.code != 0 {
 				t.Fatalf("exit = %d\n%s", res.code, res.text())
@@ -207,17 +220,47 @@ func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
 	}
 }
 
-func TestUninstall_AListItCannotEditChangesNoFile(t *testing.T) {
-	t.Parallel()
-	p := emptyDepsProject(t, "dependencies:\n  apm: !!seq # tagged\n    - ./lib\n    - ./other\n")
-	p.write(map[string]string{"other/apm.yml": "name: other\nversion: 1.0.0\n"})
-	p.install()
-	manifest, lock, agent := p.file("apm.yml"), p.file("apm.lock.yaml"), p.file(".claude/agents/ag.md")
-	if res := p.run("uninstall", "./lib"); res.code != 1 || !strings.Contains(res.text(), " x ") {
-		t.Errorf("exit = %d, want 1\n%s", res.code, res.text())
+func TestInstall_AnUnusualLayoutGetsTheNewEntryAlone(t *testing.T) {
+	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
+	const server = "- name: srv\n      registry: false\n      transport: http\n      url: https://example.com/mcp\n"
+	for name, tc := range map[string]struct {
+		args        []string
+		before, new string
+	}{
+		"a package into a list with a tag":          {[]string{"install", "./lib"}, "dependencies: !!map\n  apm: !!seq # list\n    # about other\n    - !!str ./other\n", "    - ./lib\n"},
+		"a server into a list with a tag":           {mcp, "dependencies: !!map # section\n  mcp: !!seq # list\n    - !!map # b\n      name: b\n      registry: false\n      transport: stdio\n      command: b\n      args: !!seq\n        - x\n", "    " + server},
+		"a server into a list with a question mark": {mcp, "dependencies:\n  ? mcp # list\n  :\n    - ? name\n      : b\n      registry: false\n      transport: stdio\n      command: b\n", "    " + server},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := emptyDepsProject(t, tc.before+"...\n# after\n")
+			p.write(map[string]string{"other/apm.yml": "name: other\nversion: 1.0.0\n"})
+			if res := p.run(tc.args...); res.code != 0 {
+				t.Fatalf("exit = %d\n%s", res.code, res.text())
+			}
+			got, want := p.file("apm.yml"), emptyDepsHead+tc.before+tc.new+"...\n# after\n"
+			gotNode, err := yamlcore.SafeLoad([]byte(got))
+			if err != nil {
+				t.Fatalf("%v\n%s", err, got)
+			}
+			wantNode, err := yamlcore.SafeLoad([]byte(want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !yamlcore.SameValue(gotNode, wantNode) || !strings.HasSuffix(got, "...\n# after\n") || tc.args[1] == "./lib" && got != want {
+				t.Errorf("apm.yml =\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
-	if p.file("apm.yml") != manifest || p.file("apm.lock.yaml") != lock || p.file(".claude/agents/ag.md") != agent {
-		t.Errorf("a file changed: apm.yml =\n%s", p.file("apm.yml"))
+}
+
+func TestDumpManifest_RefusesTextThatReadsBackAsAnotherManifest(t *testing.T) {
+	node := &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map", Content: []*yamllib.Node{
+		{Kind: yamllib.ScalarNode, Tag: "!!str", Value: "name"},
+		{Kind: yamllib.ScalarNode, Tag: "!!str", Value: "p", HeadComment: "# note\nversion: 1.0.0"},
+	}}
+	if out, err := dumpManifest(node); err == nil || out != nil {
+		t.Errorf("err = %v, got\n%s", err, out)
 	}
 }
 

@@ -136,6 +136,8 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	if newNode == nil {
 		return nil, false, fmt.Errorf("yamlcore: SpliceSequenceElement add requires a non-nil newNode")
 	}
+	l := &layout{src: src}
+	seq = l.untagged(seq)
 	indent := dashIndent(seq)
 	item, err := renderSequenceItem(newNode, indent)
 	if err != nil {
@@ -143,7 +145,7 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	}
 	fragment := matchLineEndings(src, item)
 
-	items, ok := (&layout{src: src}).items(seq)
+	items, ok := l.items(seq)
 	if !ok {
 		return nil, false, nil
 	}
@@ -171,6 +173,7 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 		return nil, false, fmt.Errorf("yamlcore: SpliceSequenceElement set requires a non-nil newNode")
 	}
 	l := &layout{src: src}
+	seq = l.untagged(seq)
 	items, ok := l.items(seq)
 	if !ok {
 		return nil, false, nil

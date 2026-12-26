@@ -96,18 +96,37 @@ func TestPackageEdits_AListInBracketsKeepsItsComments(t *testing.T) {
 	}
 }
 
-func TestRemovePackage_AListItCannotEditStaysAsItIs(t *testing.T) {
-	const src = "name: demo\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: acme\n  packages: !!seq # tagged\n    - name: a\n      source: ./pkgs/a\n    # about b\n    - name: b\n      source: ./pkgs/b\n"
-	dir := t.TempDir()
-	writeFile(t, dir, "apm.yml", src)
-	if _, err := RemovePackage(dir, "a"); err == nil {
-		t.Error("no error")
-	}
-	got, err := os.ReadFile(filepath.Join(dir, "apm.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != src {
-		t.Errorf("the file changed:\n%s", got)
+func TestEditPackages_AListWithATagKeepsItsLayout(t *testing.T) {
+	const (
+		head = "---\nname: demo\nversion: 1.0.0\nmarketplace: !!map\n  owner:\n    name: acme\n  packages: !!seq # tagged\n"
+		a    = "    # about a\n    - !!map\n      name: a\n      source: ./pkgs/a\n"
+		b    = "    # about b\n    - ? name\n      : b\n      source: !!str ./pkgs/b\n"
+		tail = "...\n# after\n"
+	)
+	version := "^2.0.0"
+	for name, tc := range map[string]struct {
+		edit func(dir string) error
+		want string
+	}{
+		"remove": {func(dir string) error { _, err := RemovePackage(dir, "a"); return err }, head + b + tail},
+		"set": {func(dir string) error {
+			_, err := SetPackage(dir, "a", SetOptions{Version: &version}, nil)
+			return err
+		}, head + "    # about a\n    - name: a\n      source: ./pkgs/a\n      version: ^2.0.0\n" + b + tail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "apm.yml", head+a+b+tail)
+			if err := tc.edit(dir); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "apm.yml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("apm.yml =\n%s\nwant\n%s", got, tc.want)
+			}
+		})
 	}
 }

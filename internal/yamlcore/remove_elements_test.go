@@ -25,6 +25,19 @@ func TestSpliceSequenceElement_RemovedElementTakesItsOwnComments(t *testing.T) {
 		{"text of the element above that looks like a comment", "apm:\n  - git: |\n      # text\n  - two\n", 1, "apm:\n  - git: |\n      # text\n"},
 		{"the only element", "apm: # why\n  # the list\n\n  # about one\n  - one # first\n  # after\nmcp: 1\n", 0,
 			"apm: [] # why\n  # the list\n\n  # after\nmcp: 1\n"},
+		{"a tag beside the key", "apm: !!seq # why\n  # about one\n  - one\n  # about two\n  - two\n", 0, "apm: !!seq # why\n  # about two\n  - two\n"},
+		{"a tag below the key", "apm:\n  !!seq # why\n  - one\n  - two\n", 1, "apm:\n  !!seq # why\n  - one\n"},
+		{"a tag in its long form", "apm: !<tag:yaml.org,2002:seq>\n  - one\n  - two\n", 1, "apm: !<tag:yaml.org,2002:seq>\n  - one\n"},
+		{"the only element of a tagged list", "apm: !!seq # why\n  - one\nmcp: 1\n", 0, "apm: [] # why\nmcp: 1\n"},
+		{"tagged elements", "apm:\n  - !!map # one\n    git: one\n    refs: !!seq\n    - a\n    # in one\n    - !!str b\n  -\n    !!map\n    git: !!str\n      two\n  - !!str three\n", 1,
+			"apm:\n  - !!map # one\n    git: one\n    refs: !!seq\n    - a\n    # in one\n    - !!str b\n  - !!str three\n"},
+		{"a tagged flow list", "apm: !!seq [!!str one, !!map {git: two}, three] # why\n", 1, "apm: !!seq [!!str one, three] # why\n"},
+		{"keys with a question mark", "apm:\n  - ? git\n    # in one\n    : one\n    ref: x\n  - ? git # two\n    : two\n", 0, "apm:\n  - ? git # two\n    : two\n"},
+		{"the only element of a list with a question mark", "a: 1\n? apm # why\n: # list\n  - one\n? mcp\n: 1\n", 0, "a: 1\n? apm # why\n: [] # list\n? mcp\n: 1\n"},
+		{"document markers", "--- # start\napm:\n  - one\n  - two\n... # end\n# after\n", 1, "--- # start\napm:\n  - one\n... # end\n# after\n"},
+		{"the only element before the end marker", "---\napm:\n  - one\n...\n# after\n", 0, "---\napm: []\n...\n# after\n"},
+		{"line breaks of YAML 1.1", "a: 'x\u2028y' # n\u0085b: 1\napm:\n  - one # \u2029\n  - two\n", 1, "a: 'x\u2028y' # n\u0085b: 1\napm:\n  - one # \u2029\n"},
+		{"a text that keeps its blank lines, then the element", "apm:\n  - git: |+\n      one\n\n  # about two\n  - two\n \t\n\nmcp: 1\n", 1, "apm:\n  - git: |+\n      one\n\nmcp: 1\n"},
 		{"flow, first", "apm: [one, two, three] # why\n", 0, "apm: [two, three] # why\n"},
 		{"flow, middle", "apm:   [ one,  two , three ]   # why\n", 1, "apm:   [ one, three ]   # why\n"},
 		{"flow, last", "apm: [one, two, 'th]r,ee'] # why\n", 2, "apm: [one, two] # why\n"},
@@ -105,7 +118,7 @@ func (w *listWriter) comment(owner int) string {
 
 func (w *listWriter) value(i int) string {
 	quote := w.pick("", "'", "\"")
-	return fmt.Sprintf("%sp%d%s", quote, i, quote)
+	return fmt.Sprintf("%s%sp%d%s", w.pick("", "", "", "!!str "), quote, i, quote)
 }
 
 func (w *listWriter) tail(i int) string {
@@ -121,8 +134,8 @@ func (w *listWriter) quotedLines(deep string) string {
 }
 
 func (w *listWriter) flowMap(i int, deep, low string) string {
-	return w.pick(
-		fmt.Sprintf("{git: p%d, ref: 'a, ]'}", i),
+	return w.pick("", "", "", "!!map ") + w.pick(
+		fmt.Sprintf("{? git : p%d, ref: 'a, ]'}", i),
 		fmt.Sprintf("{git: p%d,\n%sref: \"x # }\"}", i, low),
 		fmt.Sprintf("{git: p%d, %s\n%s%s\n\n%s  skills: [x, y] %s\n%s}", i, w.comment(i), low, w.comment(i), deep, w.comment(i), low),
 		fmt.Sprintf("{git: p%d\n%s, note: 'a\n%s  # b'\n%s}", i, low, deep, deep),
@@ -138,9 +151,10 @@ func (w *listWriter) blockElement(i int) {
 	inside := func() string {
 		return w.pick("", "", "\n", low+w.comment(i)+"\n", low+w.comment(i)+"\n\n", "\n"+low+w.comment(i)+"\n", w.in+"\t"+w.comment(i)+"\n")
 	}
-	start := dash
+	start, mapStart := dash, dash
 	if w.maybe(4) {
 		start = w.in + "-" + w.tail(i) + "\n" + inside() + deep
+		mapStart = w.pick(start, w.in+"- !!map"+w.tail(i)+"\n"+inside()+deep, start+"!!map"+w.tail(i)+"\n"+deep)
 	}
 	field := func(text string) string { return deep + text + "\n" }
 	switch w.r.Intn(4) {
@@ -149,7 +163,7 @@ func (w *listWriter) blockElement(i int) {
 	case 1:
 		w.add(i, "%s%s%s\n", start, w.flowMap(i, deep, w.in+" "), w.tail(i))
 	default:
-		text := fmt.Sprintf("%sgit: p%d%s\n", start, i, w.tail(i))
+		text := mapStart + w.pick("git", "git", "? git"+w.tail(i)+"\n"+inside()+deep) + fmt.Sprintf(": p%d%s\n", i, w.tail(i))
 		for range w.r.Intn(4) {
 			text += inside()
 			w.notes++
@@ -167,7 +181,7 @@ func (w *listWriter) blockElement(i int) {
 				text += field(key + w.flowMap(i, deep, w.in+" "))
 			case 4:
 				list := deep + w.pick("", "  ")
-				text += field(fmt.Sprintf("%s\n%s- a\n%s%s- b", key, list, inside(), list))
+				text += field(fmt.Sprintf("%s%s\n%s- a\n%s%s- b", key, w.pick("", "!!seq"), list, inside(), list))
 			default:
 				text += field(key)
 			}
@@ -273,11 +287,11 @@ func (w *listWriter) text(drop []int) string {
 
 func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing.T) {
 	r := rand.New(rand.NewSource(85))
-	refused, rebuilt := 0, 0
+	refused, rebuilt, stopped := 0, 0, 0
 	for run := range 20000 {
 		w := &listWriter{r: r}
 		n := 2 + r.Intn(3)
-		key := "name: x\napm:"
+		key := w.pick("", "", "---\n", "--- # start\n") + "name: x\n" + w.pick("apm:", "apm:", "apm: !!seq", "? apm\n:", "? apm # key\n: !!seq")
 		end := ""
 		if w.maybe(2) {
 			w.in = w.pick("  ", "      ")
@@ -289,7 +303,7 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			key += w.pick("", " # the key", "   # the key: x") + "\n"
 			w.blockList(n)
 		}
-		end += "# about mcp\nmcp: 1\n"
+		end += "# about mcp\nmcp: 1\n" + w.pick("", "", "...\n", "... # end\n# after\n")
 		var drop []int
 		for i := range n {
 			if r.Intn(3) == 0 && len(drop) < n-1 {
@@ -316,6 +330,22 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 		for _, i := range slices.Backward(slices.Sorted(slices.Values(drop))) {
 			seq.Content = slices.Delete(seq.Content, i, i+1)
 		}
+		if run%50 == 0 {
+			again, ok, err := rebuildSequence([]byte(src), cloneNode(expected), []string{"apm"}, nil)
+			if err != nil || ok && !holds(again, expected) {
+				t.Fatalf("run %d, drop %v: written again as another list: %v\n%s\ngot\n%s", run, drop, err, src, again)
+			}
+			if !ok {
+				stopped++
+			}
+			for _, part := range w.parts {
+				for _, note := range noteText.FindAllString(part.text, -1) {
+					if ok && strings.Count(string(again), note) != 1 {
+						t.Fatalf("run %d, drop %v: written again, %q is not there once\n%s\ngot\n%s", run, drop, note, src, again)
+					}
+				}
+			}
+		}
 		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm"}, drop)
 		if ok && !holds([]byte(want), expected) {
 			rebuilt++
@@ -338,8 +368,8 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			t.Fatalf("run %d, drop %v: another list\n%s\ngot\n%s", run, drop, src, out)
 		}
 	}
-	if rebuilt > 100 {
-		t.Errorf("%d lists were written again", rebuilt)
+	if rebuilt > 100 || stopped > 100 {
+		t.Errorf("%d lists were written again, %d could not be", rebuilt, stopped)
 	}
 }
 
@@ -407,5 +437,16 @@ func TestRemoveSequenceElements_TextBeforeTheElementDoesNotGrow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRebuildSequence_StopsWhenAnotherValueWouldHaveToChange(t *testing.T) {
+	src := []byte("apm:\n  - one\n  - two\nmcp: 1\n")
+	want, err := SafeLoad([]byte("apm:\n  - one\nmcp: 2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, ok, err := RebuildSequence(src, want, []string{"apm"}); ok || err != nil || out != nil {
+		t.Errorf("ok %v, %v, got\n%s", ok, err, out)
 	}
 }

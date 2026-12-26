@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -37,14 +38,12 @@ func (l *layout) node(n *yaml.Node, indent int) (s span, ok bool) {
 	}
 	s = span{at, at}
 	if tagged {
-		for at < len(l.src) && bytes.IndexByte([]byte(" \t\r\n,]}"), l.src[at]) < 0 {
-			at++
-		}
-		s.end = at
+		s.end = tagEnd(l.src, at)
 		if n.Kind == yaml.ScalarNode && n.Value == "" && quoted == 0 {
 			return s, true
 		}
-		at = l.gap(at)
+		at = l.gap(s.end)
+		n = l.untagged(n)
 	}
 	switch {
 	case n.Kind == yaml.ScalarNode:
@@ -64,6 +63,29 @@ func (l *layout) node(n *yaml.Node, indent int) (s span, ok bool) {
 		}
 	}
 	return s, ok
+}
+
+func tagEnd(src []byte, at int) int {
+	if bytes.HasPrefix(src[at:], []byte("!<")) {
+		return at + bytes.IndexByte(src[at:], '>') + 1
+	}
+	for at < len(src) && bytes.IndexByte([]byte(" \t\r\n,]}"), src[at]) < 0 {
+		at++
+	}
+	return at
+}
+
+func (l *layout) untagged(n *yaml.Node) *yaml.Node {
+	at, ok := nodeOffset(l.src, n)
+	if !ok || n.Style&yaml.TaggedStyle == 0 {
+		return n
+	}
+	at = l.gap(tagEnd(l.src, at))
+	c := *n
+	c.Style &^= yaml.TaggedStyle
+	c.Line = lineNumber(l.src, at)
+	c.Column = utf8.RuneCount(l.src[lineStart(l.src, at):at]) + 1
+	return &c
 }
 
 func scalarEnd(src []byte, n *yaml.Node, at, indent int) (end int, ok bool) {
@@ -99,7 +121,7 @@ func blockScalarEnd(src []byte, at, indent int) int {
 		width, _ = strconv.Atoi(header[i : i+1])
 		width += max(indent, 0)
 	}
-	for line := lineEnd(src, at) + 1; line < len(src); line = lineEnd(src, line) + 1 {
+	for line := nextLine(src, at); line < len(src); line = nextLine(src, line) {
 		text := src[line:lineEnd(src, line)]
 		in := len(text) - len(bytes.TrimLeft(text, " "))
 		if len(bytes.TrimSpace(text)) == 0 {
@@ -223,6 +245,8 @@ func (l *layout) gap(at int) int {
 		switch {
 		case isBlank(l.src[at]):
 			at++
+		case breakWidth(l.src, at) > 0:
+			at += breakWidth(l.src, at)
 		case l.src[at] == '#':
 			at = lineEnd(l.src, at)
 		default:
@@ -267,16 +291,55 @@ func isBlank(c byte) bool {
 }
 
 func lineStart(src []byte, at int) int {
-	return bytes.LastIndexByte(src[:at], '\n') + 1
+	for start := at; start > 0; start-- {
+		for width := 1; width <= min(start, 3); width++ {
+			if breakWidth(src, start-width) == width {
+				return start
+			}
+		}
+	}
+	return 0
 }
 
 func lineEnd(src []byte, at int) int {
-	if i := bytes.IndexByte(src[at:], '\n'); i >= 0 {
-		return at + i
+	for at < len(src) && breakWidth(src, at) == 0 {
+		at++
 	}
-	return len(src)
+	return at
 }
 
 func nextLine(src []byte, at int) int {
-	return min(lineEnd(src, at)+1, len(src))
+	end := lineEnd(src, at)
+	return end + breakWidth(src, end)
+}
+
+func lineNumber(src []byte, at int) int {
+	line := 1
+	for i := 0; i < at; i++ {
+		if breakWidth(src, i) > 0 {
+			line++
+		}
+	}
+	return line
+}
+
+func breakWidth(src []byte, at int) int {
+	switch {
+	case at >= len(src):
+		return 0
+	case src[at] == '\n':
+		return 1
+	case src[at] == '\r':
+		if at+1 < len(src) && src[at+1] == '\n' {
+			return 0
+		}
+		return 1
+	case src[at] < 0x80:
+		return 0
+	case bytes.HasPrefix(src[at:], []byte("\u0085")):
+		return 2
+	case bytes.HasPrefix(src[at:], []byte("\u2028")), bytes.HasPrefix(src[at:], []byte("\u2029")):
+		return 3
+	}
+	return 0
 }

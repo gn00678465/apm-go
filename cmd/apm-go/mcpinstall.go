@@ -157,9 +157,8 @@ func runMCPInstall(opts mcpInstallOpts) error {
 			return fmt.Errorf("serialize apm.yml: %w", err)
 		}
 		if !patched {
-			manifestBytes, err = yamlcore.SafeDump(node)
-			if err != nil {
-				return fmt.Errorf("serialize apm.yml: %w", err)
+			if manifestBytes, err = dumpManifest(node); err != nil {
+				return err
 			}
 		}
 		if err := writeProjectManifest(manifestBytes); err != nil {

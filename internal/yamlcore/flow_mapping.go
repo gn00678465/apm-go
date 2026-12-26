@@ -99,7 +99,8 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 }
 
 func isEmpty(n *yaml.Node) bool {
-	return n.ShortTag() == "!!null" || n.Kind != yaml.ScalarNode && len(n.Content) == 0
+	tag := n.ShortTag()
+	return tag == "!!null" || len(n.Content) == 0 && n.Value == "" && (tag == "!!seq" || tag == "!!map")
 }
 
 func (l *layout) fillInline(pair element, old, value *yaml.Node, dump dumpFunc) ([]byte, bool) {

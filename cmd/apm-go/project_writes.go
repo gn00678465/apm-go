@@ -75,12 +75,23 @@ func (o installOutcome) manifestToWrite(source []byte) ([]byte, error) {
 		content = e.apply(content)
 	}
 	if got, err := yamlcore.SafeLoad(content); err != nil || !yamlcore.SameValue(got, o.node) {
-		if content, err = yamlcore.SafeDump(o.node); err != nil {
-			return nil, fmt.Errorf("serialize apm.yml: %w", err)
+		if content, err = dumpManifest(o.node); err != nil {
+			return nil, err
 		}
 	}
 	if crlf {
 		content = bytes.ReplaceAll(content, []byte("\n"), []byte("\r\n"))
+	}
+	return content, nil
+}
+
+func dumpManifest(node *yamllib.Node) ([]byte, error) {
+	content, err := yamlcore.SafeDump(node)
+	if err != nil {
+		return nil, fmt.Errorf("serialize apm.yml: %w", err)
+	}
+	if got, err := yamlcore.SafeLoad(content); err != nil || !yamlcore.SameValue(got, node) {
+		return nil, errors.New("serialize apm.yml: apm-go cannot write this layout again without changing its content")
 	}
 	return content, nil
 }

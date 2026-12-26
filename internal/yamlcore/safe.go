@@ -90,6 +90,9 @@ func writable(n *yaml.Node, inFlow bool) *yaml.Node {
 	if inFlow && c.Kind == yaml.ScalarNode && c.Value == "" && c.ShortTag() == "!!null" {
 		c.Value = "null"
 	}
+	if tag := c.ShortTag(); tag == "!!map" || tag == "!!seq" {
+		c.Style &^= yaml.TaggedStyle
+	}
 	c.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
 		c.Content[i] = writable(child, inFlow || isFlow(n))

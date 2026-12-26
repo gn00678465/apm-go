@@ -99,3 +99,23 @@ func TestPatchMappingPath_FillingAnEmptyKeyChangesNothingElse(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchMappingPath_ANewSectionGoesBeforeTheEndMarker(t *testing.T) {
+	for _, end := range []string{"...\n", "... # end\n# after\n", "..."} {
+		src := []byte("---\nname: x\n" + end)
+		want, err := SafeLoad(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := func(value string) *yaml.Node {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
+		}
+		list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{text("./lib")}}
+		section := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{text("apm"), list}}
+		want.Content[0].Content = append(want.Content[0].Content, text("dependencies"), section)
+		out, ok, err := PatchMappingPath(src, want, []string{"dependencies"})
+		if err != nil || !ok || string(out) != "---\nname: x\ndependencies:\n  apm:\n    - ./lib\n"+end {
+			t.Errorf("ok %v, %v, got\n%s", ok, err, out)
+		}
+	}
+}

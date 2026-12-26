@@ -41,15 +41,13 @@ func takeElements(src []byte, doc *yaml.Node, path []string, indices []int, take
 	}
 	for _, step := range steps {
 		var comments []string
-		if out, comments, ok = cutElements(out, path, step, taken); !ok {
-			return nil, false, nil
+		if out, comments, ok = cutElements(out, path, step, taken, want); !ok {
+			return rebuildSequence(src, want, path, nil)
 		}
 		owned = append(owned, comments...)
 	}
 	if len(left.Content) == 0 && !isFlow(seq) {
-		if out, ok, _ = emptySequence(out, path); !ok {
-			return nil, false, nil
-		}
+		out, _, _ = emptySequence(out, path)
 	}
 	if holds(out, want) {
 		return out, true, nil
@@ -99,7 +97,7 @@ func emptySequence(src []byte, path []string) ([]byte, bool, error) {
 	return PatchMappingPath(src, doc, path)
 }
 
-func cutElements(src []byte, path []string, indices []int, taken *yaml.Node) (out []byte, owned []string, ok bool) {
+func cutElements(src []byte, path []string, indices []int, taken, want *yaml.Node) (out []byte, owned []string, ok bool) {
 	doc, err := SafeLoad(src)
 	if err != nil {
 		return nil, nil, false
@@ -109,6 +107,7 @@ func cutElements(src []byte, path []string, indices []int, taken *yaml.Node) (ou
 		return nil, nil, false
 	}
 	l := &layout{src: src}
+	seq = l.untagged(seq)
 	var cuts []span
 	if isFlow(seq) {
 		cuts, ok = l.flowCuts(seq, indices[0])
@@ -117,6 +116,11 @@ func cutElements(src []byte, path []string, indices []int, taken *yaml.Node) (ou
 		if items, ok = l.items(seq); ok {
 			for _, idx := range indices {
 				cuts = append(cuts, items[idx].span)
+			}
+			if len(indices) < len(items) && !holds(cut(src, cuts), want) {
+				for i := range cuts {
+					cuts[i].end = afterBlankLines(src, cuts[i].end)
+				}
 			}
 		}
 	}
@@ -130,6 +134,13 @@ func cutElements(src []byte, path []string, indices []int, taken *yaml.Node) (ou
 		giveComments(taken, seq.Content[indices[0]], owned, len(l.comments(cuts[0].start, min(cuts[0].end, l.valueStart(cuts[0].start)))))
 	}
 	return cut(src, cuts), owned, true
+}
+
+func afterBlankLines(src []byte, at int) int {
+	for at < len(src) && len(bytes.TrimSpace(src[at:lineEnd(src, at)])) == 0 {
+		at = nextLine(src, at)
+	}
+	return at
 }
 
 func (l *layout) valueStart(at int) int {
@@ -150,9 +161,6 @@ func (l *layout) flowCuts(n *yaml.Node, idx int) ([]span, bool) {
 	open, ok := nodeOffset(l.src, n)
 	if !ok {
 		return nil, false
-	}
-	if n.Style&yaml.TaggedStyle != 0 {
-		open += bytes.IndexAny(l.src[open:], "[{")
 	}
 	elements, end, ok := l.flow(n, open)
 	if !ok || idx >= len(elements) {
@@ -275,35 +283,51 @@ func RebuildSequence(src []byte, want *yaml.Node, path []string) ([]byte, bool, 
 }
 
 func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string) ([]byte, bool, error) {
-	comments, ok := documentComments(src)
-	if !ok {
-		return nil, false, nil
-	}
-	kept := without(comments, owned)
+	kept := without(documentComments(src), owned)
 	if len(owned) > 0 {
 		left := slices.Clone(kept)
 		eachComment(want, func(comment *string) {
 			*comment = keepLines(*comment, &left)
 		})
 	}
-	for range 2 {
+	seq, _ := locateSequence(want, path)
+	for try := 0; ; try++ {
 		out, ok, err := PatchMappingPath(src, want, path)
 		if err != nil || !ok {
 			return nil, false, err
 		}
-		written, _ := documentComments(out)
-		lost := without(kept, written)
-		if len(lost) == 0 {
+		written := documentComments(out)
+		lost, twice := without(kept, written), without(written, kept)
+		switch {
+		case len(lost) == 0 && (len(twice) == 0 || try == 4):
 			return out, true, nil
+		case try == 4:
+			return nil, false, nil
+		case len(lost) > 0 && isFlow(seq) && len(seq.Content) > 0:
+			seq.Style &^= yaml.FlowStyle
+			continue
+		case len(lost) > 0:
+			comment := &sequenceKey(want, path).FootComment
+			if len(seq.Content) > 0 {
+				comment = &seq.Content[0].HeadComment
+			}
+			*comment = strings.TrimSpace(strings.Join(lost, "\n") + "\n" + *comment)
 		}
-		seq, _ := locateSequence(want, path)
-		if len(seq.Content) == 0 {
-			break
-		}
-		seq.Style &^= yaml.FlowStyle
-		seq.Content[0].HeadComment = strings.TrimSpace(strings.Join(lost, "\n") + "\n" + seq.Content[0].HeadComment)
+		eachComment(seq, func(comment *string) {
+			*comment = strings.Join(without(strings.Split(*comment, "\n"), twice), "\n")
+		})
 	}
-	return nil, false, nil
+}
+
+func sequenceKey(doc *yaml.Node, path []string) *yaml.Node {
+	cur, at := doc.Content[0], 0
+	for i, key := range path {
+		if i > 0 {
+			cur = cur.Content[at+1]
+		}
+		at = findMappingKeyIndex(cur, key)
+	}
+	return cur.Content[at]
 }
 
 func without(comments, removed []string) []string {
@@ -316,12 +340,19 @@ func without(comments, removed []string) []string {
 	return comments
 }
 
-func documentComments(src []byte) ([]string, bool) {
+func documentComments(src []byte) (comments []string) {
 	doc, err := SafeLoad(src)
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	l := &layout{src: src}
-	_, ok := l.node(doc.Content[0], -1)
-	return l.comments(0, len(src)), ok
+	for at := 0; at < len(src); at++ {
+		if src[at] != '#' {
+			continue
+		}
+		if end := lineEnd(src, at); holds(slices.Concat(src[:at+1], src[end:]), doc) {
+			comments = append(comments, string(bytes.TrimSpace(src[at:end])))
+			at = end
+		}
+	}
+	return comments
 }

@@ -101,8 +101,30 @@ func spanEndOffset(src []byte, frames []pathFrame, level int) int {
 			return lineStartOffset(src, valueEndLine(src, keyNode, next.Line))
 		}
 	}
-	lines := bytes.Count(bytes.TrimSuffix(src, []byte("\n")), []byte("\n")) + 1
-	return lineStartOffset(src, valueEndLine(src, keyNode, lines+1))
+	end := documentEnd(src)
+	line := lineNumber(src, end)
+	if lineStart(src, end) < end {
+		line++
+	}
+	return lineStartOffset(src, valueEndLine(src, keyNode, line))
+}
+
+func documentEnd(src []byte) int {
+	for at := 0; at < len(src); at = nextLine(src, at) {
+		if rest, found := bytes.CutPrefix(src[at:], []byte("...")); found && (len(rest) == 0 || isBlank(rest[0])) {
+			return at
+		}
+	}
+	return len(src)
+}
+
+func keyIndent(src []byte, keyNode *yaml.Node) int {
+	line := src[lineStartOffset(src, keyNode.Line):]
+	in := len(line) - len(bytes.TrimLeft(line, " "))
+	if in < len(line) && line[in] == '?' {
+		return in
+	}
+	return keyNode.Column - 1
 }
 
 // valueEndLine backs off from the next key's line over the blank lines and
@@ -111,17 +133,17 @@ func spanEndOffset(src []byte, frames []pathFrame, level int) int {
 // A comment indented deeper than the key belongs to the old value and is
 // replaced with it.
 func valueEndLine(src []byte, keyNode *yaml.Node, nextLine int) int {
-	lines := strings.Split(string(src), "\n")
-	keyIndent := keyNode.Column - 1
+	indent := keyIndent(src, keyNode)
 	end := nextLine
 	for end-1 > keyNode.Line {
-		line := lines[end-2] // 0-based index of line end-1
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+		start := lineStartOffset(src, end-1)
+		line := src[start:lineEnd(src, start)]
+		text := bytes.TrimLeft(line, " \t")
+		if len(bytes.TrimSpace(text)) == 0 {
 			end--
 			continue
 		}
-		if strings.HasPrefix(trimmed, "#") && len(line)-len(strings.TrimLeft(line, " \t")) <= keyIndent {
+		if text[0] == '#' && len(line)-len(text) <= indent {
 			end--
 			continue
 		}
@@ -131,19 +153,11 @@ func valueEndLine(src []byte, keyNode *yaml.Node, nextLine int) int {
 }
 
 func lineStartOffset(src []byte, line int) int {
-	if line <= 1 {
-		return 0
+	at := 0
+	for ; line > 1 && at < len(src); line-- {
+		at = nextLine(src, at)
 	}
-	count := 1
-	for i := 0; i < len(src); i++ {
-		if src[i] == '\n' {
-			count++
-			if count == line {
-				return i + 1
-			}
-		}
-	}
-	return len(src)
+	return at
 }
 
 func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump dumpFunc) ([]byte, bool, error) {
@@ -160,10 +174,7 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 		return nil, false, nil
 	}
 
-	indent := keyNode.Column - 1
-	if indent < 0 {
-		indent = 0
-	}
+	indent := max(keyIndent(src, keyNode), 0)
 	key := *keyNode
 	if first, _, _ := strings.Cut(key.FootComment, "\n"); bytes.HasPrefix(bytes.TrimSpace(src[end:]), []byte(first)) {
 		key.FootComment = ""
@@ -193,7 +204,8 @@ func onOneLine(src []byte, keyNode *yaml.Node) bool {
 			continue
 		}
 		indent := len(b) - len(bytes.TrimLeft(b, " "))
-		return indent < keyNode.Column-1 || indent == keyNode.Column-1 && !bytes.ContainsAny(text[:1], "-]}")
+		key := keyIndent(src, keyNode)
+		return indent < key || indent == key && !bytes.ContainsAny(text[:1], "-]}:")
 	}
 }
 
@@ -210,15 +222,15 @@ func insertMissingPath(src []byte, root *yaml.Node, frames []pathFrame, cur *yam
 	var insertAt, indent int
 	if len(frames) == 0 {
 		indent = 0
-		insertAt = len(src)
+		insertAt = documentEnd(src)
 	} else {
 		level := len(frames) - 1
 		parentKeyNode := frames[level].mapping.Content[frames[level].keyIdx]
-		indent = parentKeyNode.Column - 1 + 2
+		indent = keyIndent(src, parentKeyNode) + 2
 		insertAt = spanEndOffset(src, frames, level)
 	}
 	if first := cur.Content[0]; first.Line > 0 {
-		indent = first.Column - 1
+		indent = keyIndent(src, first)
 	}
 	if idx > 0 && idx+2 < len(cur.Content) && cur.Content[idx-2].Line > 0 && cur.Content[idx+2].Line > 0 {
 		insertAt = lineStartOffset(src, valueEndLine(src, cur.Content[idx-2], cur.Content[idx+2].Line))
@@ -235,7 +247,7 @@ func insertMissingPath(src []byte, root *yaml.Node, frames []pathFrame, cur *yam
 
 	var buf bytes.Buffer
 	buf.Write(src[:insertAt])
-	if insertAt > 0 && src[insertAt-1] != '\n' {
+	if insertAt > 0 && lineStart(src, insertAt) < insertAt {
 		if usesCRLF(src) {
 			buf.WriteString("\r\n")
 		} else {
