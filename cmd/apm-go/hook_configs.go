@@ -186,15 +186,71 @@ func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.
 	return entries, nil
 }
 
-func removeUninstallHooks(lock *lockfile.Lockfile, removed, refreshed map[string]bool, trial *uninstallHandover) (*deploy.HookOutcome, error) {
+type wholeHookFiles struct {
+	files map[string][]deploy.WrittenHookFile
+	lock  *lockfile.Lockfile
+}
+
+func takeWholeHookFiles(lock *lockfile.Lockfile, removed, refreshed map[string]bool) wholeHookFiles {
+	if lock == nil {
+		return wholeHookFiles{}
+	}
+	before := *lock
+	whole := wholeHookFiles{lock: &before, files: writtenHookFiles(lock, deploy.ProjectHookSource(".", func(key string) bool { return lock.FindByKey(key) != nil }))}
+	others := map[string]string{}
+	for config, files := range whole.files {
+		if !slices.ContainsFunc(files, func(f deploy.WrittenHookFile) bool { return removed[f.Source] || refreshed[f.Source] }) {
+			delete(whole.files, config)
+			others[config] = "no package of this uninstall"
+		}
+	}
+	*lock = *withoutHookFiles(lock, others)
+	return whole
+}
+
+func (w wholeHookFiles) configs() []string {
+	return slices.Sorted(maps.Keys(w.files))
+}
+
+func (w wholeHookFiles) putBack(lock *lockfile.Lockfile, blocked map[string]string) {
+	restore := func(files, oldFiles []string, hashes, oldHashes map[string]string) ([]string, map[string]string) {
+		for _, f := range oldFiles {
+			config := normalizeDeployPath(f)
+			if len(w.files[config]) == 0 || blocked[config] == "" {
+				continue
+			}
+			files = mergedPaths(files, []string{f})
+			if hash := oldHashes[f]; hash != "" {
+				if hashes == nil {
+					hashes = map[string]string{}
+				}
+				hashes[f] = hash
+			}
+		}
+		return files, hashes
+	}
+	for i := range lock.Dependencies {
+		dep := &lock.Dependencies[i]
+		if old := w.lock.FindByKey(dep.UniqueKey()); old != nil {
+			dep.DeployedFiles, dep.DeployedHashes = restore(dep.DeployedFiles, old.DeployedFiles, dep.DeployedHashes, old.DeployedHashes)
+		}
+	}
+	lock.LocalDeployedFiles, lock.LocalDeployedHashes = restore(lock.LocalDeployedFiles, w.lock.LocalDeployedFiles, lock.LocalDeployedHashes, w.lock.LocalDeployedHashes)
+	for f := range w.lock.LocalBundleFiles {
+		if config := normalizeDeployPath(f); len(w.files[config]) > 0 && blocked[config] != "" {
+			lock.LocalBundleFiles[f] = true
+		}
+	}
+}
+
+func removeUninstallHooks(lock *lockfile.Lockfile, removed, refreshed map[string]bool, whole wholeHookFiles, trial *uninstallHandover) (*deploy.HookOutcome, error) {
 	if lock == nil {
 		return &deploy.HookOutcome{}, nil
 	}
-	dropped, _ := collectUninstallDeployedProvenance(lock, removed)
 	var entries []deploy.HookEntry
 	if trial != nil {
 		for _, h := range trial.hooks {
-			if refreshed[h.DepKey] || slices.Contains(dropped, h.Config) {
+			if refreshed[h.DepKey] || len(whole.files[h.Config]) > 0 {
 				entries = append(entries, h)
 			}
 		}
@@ -203,8 +259,10 @@ func removeUninstallHooks(lock *lockfile.Lockfile, removed, refreshed map[string
 		Entries:  entries,
 		Keep:     func(_, source string) bool { return !removed[source] && !refreshed[source] },
 		Recorded: lock.HookConfigs,
+		Whole:    whole.files,
 	})
 	lock.HookConfigs = out.Recorded
+	whole.putBack(lock, out.Blocked)
 	for _, d := range out.Diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

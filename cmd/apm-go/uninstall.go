@@ -389,7 +389,8 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		}
 	}
 	removeRoot := "."
-	handover, err := planUninstallHandover(lock, left, allRemovalKeys, plan.refreshedKeys(lock))
+	whole := takeWholeHookFiles(lock, allRemovalKeys, plan.refreshedKeys(lock))
+	handover, err := planUninstallHandover(lock, left, allRemovalKeys, plan.refreshedKeys(lock), whole.configs())
 	if err != nil {
 		warnReintegrationSkipped(err)
 	}
@@ -410,7 +411,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		refreshes.rollback()
 		return uninstallFilesError(fmt.Errorf("could not remove %s", strings.Join(unremoved, ", ")))
 	}
-	hooks, err := removeUninstallHooks(lock, allRemovalKeys, plan.refreshedKeys(lock), handover)
+	hooks, err := removeUninstallHooks(lock, allRemovalKeys, plan.refreshedKeys(lock), whole, handover)
 	if err != nil {
 		refreshes.rollback()
 		return uninstallFilesError(err)

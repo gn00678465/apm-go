@@ -67,13 +67,13 @@ type uninstallHandover struct {
 	recorded   map[string]bool
 }
 
-func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
+func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool, hookFiles []string) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
 		return nil, nil
 	}
 	removed, _ := collectUninstallDeployedProvenance(lock, removalKeys)
-	governed := append([]string(nil), removed...)
+	governed := slices.Concat(removed, hookFiles)
 	var refreshedPaths []string
 	refreshedOld := map[string][]string{}
 	for key := range refreshed {

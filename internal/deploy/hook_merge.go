@@ -124,6 +124,9 @@ func (m *hookMerge) run() {
 	if err == nil {
 		err = m.write(next)
 	}
+	if err == nil && written != nil && !m.keeps(written.Source) && !m.plans(written.Source) {
+		m.out.Removed[m.c.path] = append(m.out.Removed[m.c.path], written.Source)
+	}
 	if err != nil {
 		m.keepRecords()
 		m.out.Err = errors.Join(m.out.Err, fmt.Errorf("write hooks to %s: %w", m.c.path, err))
@@ -152,12 +155,12 @@ func (m *hookMerge) block(err error) {
 	}
 	text += "."
 	var left []string
-	for source := range m.old {
+	for _, source := range m.sources() {
 		if !m.keeps(source) && !m.plans(source) {
 			left = append(left, source)
 		}
 	}
-	if sort.Strings(left); len(left) > 0 {
+	if len(left) > 0 {
 		text += fmt.Sprintf(" The hooks of %s may still be in it: fix the file and run 'apm-go install', which removes them, or delete them by hand.", strings.Join(left, ", "))
 	} else {
 		text += " Fix the file, then run 'apm-go install' again."
@@ -166,12 +169,16 @@ func (m *hookMerge) block(err error) {
 }
 
 func (m *hookMerge) removes() bool {
-	for source := range m.old {
-		if !m.keeps(source) {
-			return true
-		}
+	return slices.ContainsFunc(m.sources(), func(source string) bool { return !m.keeps(source) })
+}
+
+func (m *hookMerge) sources() []string {
+	names := slices.Collect(maps.Keys(m.old))
+	for _, w := range m.req.Whole[m.c.path] {
+		names = append(names, w.Source)
 	}
-	return false
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func (m *hookMerge) sourcesOf(entries []HookEntry) []string {

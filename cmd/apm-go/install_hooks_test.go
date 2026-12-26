@@ -251,16 +251,13 @@ func TestInstallHooks_DryRunShowsAndWritesNothing(t *testing.T) {
 	}
 }
 
-func legacyHookLock(t *testing.T, proj string) {
+func legacyHookLock(t *testing.T, proj string, deps ...string) {
 	t.Helper()
 	run(t, 0, "install")
-	raw := hookSourceText("Stop", "echo one")
-	if err := os.RemoveAll(".codex"); err != nil {
-		t.Fatal(err)
+	if len(deps) == 0 {
+		deps = []string{"one"}
 	}
-	writeCompileFile(t, proj, codexHooks, raw)
-	hash, err := lockfile.HashDeployedFile(filepath.Join(proj, ".codex", "hooks.json"))
-	if err != nil {
+	if err := os.RemoveAll(".codex"); err != nil {
 		t.Fatal(err)
 	}
 	lock := hookFile(t, "apm.lock.yaml")
@@ -268,10 +265,24 @@ func legacyHookLock(t *testing.T, proj string) {
 	if i < 0 {
 		t.Fatalf("no hook_configs:\n%s", lock)
 	}
-	lock = strings.Replace(lock[:i], "  package_type: apm_package\n", "  package_type: apm_package\n  deployed_files:\n  - .codex/hooks.json\n  deployed_file_hashes:\n    .codex/hooks.json: "+hash+"\n", 1)
-	writeCompileFile(t, proj, "apm.lock.yaml", lock)
-	if got := crlfLock(t, proj); got.Dependencies[0].DeployedHashes[codexHooks] != hash {
-		t.Fatalf("lock:\n%s", lock)
+	parts := strings.Split(lock[:i], "  package_type: apm_package\n")
+	if len(parts) != len(deps)+1 {
+		t.Fatalf("%d packages, want %d:\n%s", len(parts)-1, len(deps), lock)
+	}
+	text := parts[0]
+	for i, dep := range deps {
+		writeCompileFile(t, proj, codexHooks, hookSourceText("Stop", "echo "+dep))
+		hash, err := lockfile.HashDeployedFile(filepath.Join(proj, ".codex", "hooks.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += "  package_type: apm_package\n  deployed_files:\n  - .codex/hooks.json\n  deployed_file_hashes:\n    .codex/hooks.json: " + hash + "\n" + parts[i+1]
+	}
+	writeCompileFile(t, proj, "apm.lock.yaml", text)
+	for _, dep := range crlfLock(t, proj).Dependencies {
+		if dep.DeployedHashes[codexHooks] == "" {
+			t.Fatalf("lock:\n%s", text)
+		}
 	}
 }
 
@@ -310,9 +321,52 @@ func TestInstallHooks_LockOfAnEarlierRelease(t *testing.T) {
 	t.Run("uninstall first", func(t *testing.T) {
 		proj := hookProject(t, "codex", "one")
 		legacyHookLock(t, proj)
-		run(t, 0, "uninstall", "./one")
+		wantIn(t, run(t, 0, "uninstall", "./one"), "Removed the hooks of _local/one from "+codexHooks)
 		if got := hookFile(t, codexHooks); got != "<none>" {
 			t.Errorf("left %s", got)
+		}
+	})
+	for _, removed := range []string{"one", "two"} {
+		t.Run("uninstall first, file of two packages, "+removed, func(t *testing.T) {
+			proj := hookProject(t, "codex", "one", "two")
+			legacyHookLock(t, proj, "one", "two")
+			stays := map[string]string{"one": "two", "two": "one"}[removed]
+			wantNotIn(t, run(t, 0, "uninstall", "./"+removed), "keeping", "were modified", "was changed")
+			if got := hookFile(t, codexHooks); strings.Count(got, "echo "+stays) != 1 || strings.Contains(got, "echo "+removed) {
+				t.Errorf("want one hook of %s and none of %s:\n%s", stays, removed, got)
+			}
+			lock := crlfLock(t, proj)
+			if len(lock.Dependencies) != 1 || len(lock.Dependencies[0].DeployedFiles) != 0 || lock.HookConfigs[codexHooks]["_local/"+stays] == "" {
+				t.Errorf("lock:\n%s", hookFile(t, "apm.lock.yaml"))
+			}
+			run(t, 0, "install", "--frozen")
+			run(t, 0, "uninstall", "./"+stays)
+			if got := hookFile(t, codexHooks); got != "<none>" {
+				t.Errorf("left %s", got)
+			}
+		})
+	}
+	t.Run("uninstall first, file the user edited", func(t *testing.T) {
+		proj := hookProject(t, "codex", "one", "two")
+		legacyHookLock(t, proj, "one", "two")
+		writeCompileFile(t, proj, codexHooks, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo two"}]},{"hooks":[{"type":"command","command":"echo user"}]}]}}`)
+		wantIn(t, run(t, 0, "uninstall", "./one"), codexHooks+" was changed since an earlier apm-go wrote it")
+		got := hookFile(t, codexHooks)
+		wantIn(t, got, "echo user")
+		if strings.Count(got, "echo two") != 1 {
+			t.Errorf("want one hook of two:\n%s", got)
+		}
+	})
+	t.Run("uninstall first, file that is no JSON", func(t *testing.T) {
+		proj := hookProject(t, "codex", "one", "two")
+		legacyHookLock(t, proj, "one", "two")
+		writeCompileFile(t, proj, codexHooks, "{ mine")
+		wantIn(t, run(t, 0, "uninstall", "./one"), codexHooks+" is not valid JSON", "The hooks of _local/one may still be in it")
+		if got := hookFile(t, codexHooks); got != "{ mine" {
+			t.Errorf("wrote %s", got)
+		}
+		if lock := crlfLock(t, proj); len(lock.Dependencies) != 1 || lock.Dependencies[0].DeployedHashes[codexHooks] == "" {
+			t.Errorf("the record of two is gone:\n%s", hookFile(t, "apm.lock.yaml"))
 		}
 	})
 }
