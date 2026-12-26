@@ -226,6 +226,22 @@ func TestResolvePluginTakesTheDeclaredCatalogOverTheRegisteredOne(t *testing.T) 
 	}
 }
 
+func TestIsLocalAsksTheDeclarationBeforeTheRegistration(t *testing.T) {
+	t.Setenv("APM_CONFIG_DIR", t.TempDir())
+	dir := localCatalog(t, t.TempDir(), "demo")
+	for _, name := range []string{"both", "here"} {
+		if err := AddSource(MarketplaceSource{Name: name, URL: filepath.FromSlash(dir)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := declare(t, "marketplaces:\n  - name: both\n    source: acme/catalog\n  - name: shop\n    source: "+dir+"\n")
+	for name, want := range map[string]bool{"both": false, "Shop": true, "HERE": true, "none": false} {
+		if got := d.IsLocal(name); got != want {
+			t.Errorf("IsLocal(%s) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestRefSwapWarningNamesTheDeclaredMarketplaceAlone(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	dir := t.TempDir()

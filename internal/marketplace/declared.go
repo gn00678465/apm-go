@@ -187,6 +187,14 @@ func (d *Declarations) find(name string) *declaration {
 	return d.entries[strings.ToLower(name)]
 }
 
+func (d *Declarations) IsLocal(name string) bool {
+	if entry := d.find(name); entry != nil {
+		return entry.source.Kind() == KindLocal
+	}
+	registered, err := registeredSource(name)
+	return err == nil && registered != nil && registered.Kind() == KindLocal
+}
+
 func (d *Declarations) RequireDeclared(name string) error {
 	if d == nil || d.find(name) != nil {
 		return nil

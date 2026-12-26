@@ -81,12 +81,16 @@ func (r *marketplaceResolver) resolveDependency(dep *manifest.DependencyReferenc
 	}
 	row := lockedMarketplaceRow(r.lock, dep)
 	if row != nil && (r.updates == nil || !r.updates(dep, row)) && lockedRowSatisfies(row, dep.MarketplaceVersionSpec) {
-		if row.Source != "local" && !r.declared.OriginChanged(dep.MarketplaceName, row.SourceURL) {
+		if row.Source != "local" && !r.declared.OriginChanged(dep.MarketplaceName, row.SourceURL) && r.catalogKeeps(dep, row) {
 			return lockedMarketplaceRef(row), &resolver.MarketplaceProvenance{
 				DiscoveredVia: row.DiscoveredVia, MarketplacePluginName: row.MarketplacePluginName, SourceURL: row.SourceURL, SourceDigest: row.SourceDigest}, nil
 		}
 	}
-	resolved, provenance, err := r.lookup(dep.MarketplacePluginName, dep.MarketplaceName, dep.MarketplaceVersionSpec)
+	spec := dep.MarketplaceVersionSpec
+	if r.frozen {
+		spec = ""
+	}
+	resolved, provenance, err := r.lookup(dep.MarketplacePluginName, dep.MarketplaceName, spec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,18 +112,63 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	if err := r.checkOrigins(name, plugin); err != nil {
 		return nil, nil, err
 	}
-	res, err := marketplace.ResolvePlugin(context.Background(), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
+	resolved, res, err := r.selection(plugin, name, spec)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, w := range res.Warnings {
 		r.say(func() { ux.Warn(os.Stderr, "%s", w) })
 	}
-	if res.DepRef != nil {
-		return res.DepRef, res.Provenance, nil
+	return resolved, res.Provenance, nil
+}
+
+func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.DependencyReference, *marketplace.Resolution, error) {
+	res, err := marketplace.ResolvePlugin(context.Background(), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
+	if err != nil {
+		return nil, nil, err
 	}
-	resolved, err := depRefFromMarketplaceCanonical(res.Canonical)
-	return resolved, res.Provenance, err
+	resolved := res.DepRef
+	if resolved == nil {
+		if resolved, err = depRefFromMarketplaceCanonical(res.Canonical); err != nil {
+			return nil, nil, err
+		}
+	}
+	return resolved, res, nil
+}
+
+func (r *marketplaceResolver) selectedNow(dep *manifest.DependencyReference) (*manifest.DependencyReference, error) {
+	selected, _, err := r.selection(dep.MarketplacePluginName, dep.MarketplaceName, "")
+	if err == nil {
+		normalizeLocalDep(selected)
+	}
+	return selected, err
+}
+
+func (r *marketplaceResolver) catalogKeeps(dep *manifest.DependencyReference, row *lockfile.LockedDep) bool {
+	if !r.declared.IsLocal(dep.MarketplaceName) {
+		return true
+	}
+	selected, err := r.selectedNow(dep)
+	return err == nil && rowIsSelection(row, selected, dep.MarketplaceVersionSpec)
+}
+
+func rowIsSelection(row *lockfile.LockedDep, selected *manifest.DependencyReference, spec string) bool {
+	switch {
+	case !rowIsPackage(row, selected):
+		return false
+	case row.Source == "local" || spec != "":
+		return true
+	case selected.Reference == "":
+		return row.ResolvedRef == ""
+	}
+	return lockedRowSatisfies(row, selected.Reference)
+}
+
+func rowIsPackage(row *lockfile.LockedDep, selected *manifest.DependencyReference) bool {
+	if row.Source == "local" || selected.LocalSourcePath != "" {
+		return row.Source == "local" && selected.LocalSourcePath != "" && samePath(selected.LocalSourcePath, resolveLocalSourceAbs(row.LocalPath))
+	}
+	return lockedUniqueKey(row) == refUniqueKey(selected)
 }
 
 func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[string]*marketplace.Provenance) error {
@@ -140,8 +189,8 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 			}
 			normalizeLocalDep(resolved)
 			if r.frozen {
-				if err := checkFrozenLocalCatalog(dep, resolved, lockedMarketplaceRow(r.lock, dep)); err != nil {
-					return err
+				if row := lockedMarketplaceRow(r.lock, dep); !rowIsSelection(row, resolved, dep.MarketplaceVersionSpec) {
+					return errFrozenSelection(dep, "", resolved, lockedLabel(row))
 				}
 			}
 			selected := deploy.CanonicalDepKey(resolved) + "\x00" + resolved.LocalSourcePath
@@ -172,19 +221,24 @@ func errSharedPackage(first, second, resolved *manifest.DependencyReference) err
 		marketplaceLabel(first), marketplaceLabel(second), manifest.SafeSource(source))}
 }
 
-func checkFrozenLocalCatalog(dep, resolved *manifest.DependencyReference, row *lockfile.LockedDep) error {
-	if row.Source != "local" {
-		return nil
+func errFrozenSelection(dep *manifest.DependencyReference, requiredBy string, selected *manifest.DependencyReference, pinned string) error {
+	now := cmp.Or(selected.LocalDeclaredPath, withRef(refUniqueKey(selected), selected.Reference))
+	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. Nothing was changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
+		manifest.SafeSource(now), pinned)})
+}
+
+func lockedLabel(row *lockfile.LockedDep) string {
+	if row.Source == "local" {
+		return manifest.SafeSource(row.LocalPath)
 	}
-	selected := resolved.LocalDeclaredPath
-	if selected != "" && samePath(resolveLocalSourceAbs(selected), resolveLocalSourceAbs(row.LocalPath)) {
-		return nil
+	return manifest.SafeSource(withRef(lockedUniqueKey(row), row.ResolvedRef))
+}
+
+func withRef(source, ref string) string {
+	if ref == "" {
+		return source
 	}
-	if selected == "" {
-		selected = deploy.DepRefKey(resolved)
-	}
-	return &manifest.MarketplacesError{Text: fmt.Sprintf("Failed to resolve marketplace dependency '%s' from marketplace '%s': declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. Nothing was changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
-		dep.MarketplacePluginName, dep.MarketplaceName, manifest.SafeSource(selected), manifest.SafeSource(row.LocalPath))}
+	return source + "#" + ref
 }
 
 func samePath(a, b string) bool {
