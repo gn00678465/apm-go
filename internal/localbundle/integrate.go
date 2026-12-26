@@ -27,6 +27,7 @@ type IntegrateResult struct {
 	Staged       []string
 	StagedHashes map[string]string
 	Diags        []string
+	Notes        []deploy.CommandNote
 	Kept         []string
 	Slug         string
 	Hooks        []deploy.HookEntry
@@ -171,6 +172,9 @@ func (r targetRouting) dest(target, slug, rel string) (dest bundleDest, refusal 
 	if strings.HasPrefix(rel, bundleInstructionsDir) {
 		return instructionDest(target, root, slug, rel)
 	}
+	if dest, refusal, ok := primitiveDest(target, root, slug, rel); ok {
+		return dest, refusal
+	}
 	if record := path.Join(root, rel); deploy.NamesMCPConfig(record) {
 		return dest, fmt.Sprintf("skipped bundle file %q: %s is an MCP config file, which only the MCP servers of a bundle are written to", rel, record)
 	}
@@ -212,6 +216,9 @@ func deployBundleFile(bundleDir, rel string, routing targetRouting, target, slug
 	}
 	if normalized, isText := normalizedBundleText(rel, data); isText {
 		data = normalized
+	}
+	if dest.primitive != nil {
+		dest.render = dest.renderPrimitive
 	}
 	if dest.render != nil {
 		rendered, cerr := dest.render(data)
@@ -270,6 +277,7 @@ func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode,
 		return fmt.Errorf("write bundle file %s: %w", rel, err)
 	}
 	hashes[record] = hash
+	result.Notes = append(result.Notes, dest.notes...)
 	return nil
 }
 

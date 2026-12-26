@@ -36,6 +36,10 @@ func opencodeAgentNotes(src, file, pkg string) []CommandNote {
 	if err != nil || !utf8.Valid(content) {
 		return nil
 	}
+	return opencodeNotesOf(content, file, pkg)
+}
+
+func opencodeNotesOf(content []byte, file, pkg string) []CommandNote {
 	m := agentFrontmatterRE.FindSubmatch(oracleText(content))
 	if m == nil {
 		return nil

@@ -17,18 +17,18 @@ const (
 )
 
 var ownerBundleFiles = map[string]string{
-	".claude/agents/rev.agent.md": "---\nname: rev\ndescription: d\n---\nAGENT\n",
-	".claude/commands/do.md":      "---\ndescription: d\n---\nDO\n",
-	".claude/rules/ts.md":         bundleClaudeRule,
-	".claude/skills/sk/SKILL.md":  "---\nname: sk\ndescription: d\n---\nSK\n",
-	".claude/skills/sk/ref/a.md":  "REF\n",
+	".claude/agents/rev.md":      "---\nname: rev\ndescription: d\n---\nAGENT\n",
+	".claude/commands/do.md":     "---\ndescription: d\n---\n\nDO",
+	".claude/rules/ts.md":        bundleClaudeRule,
+	".claude/skills/sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nSK\n",
+	".claude/skills/sk/ref/a.md": "REF\n",
 }
 
 func newOwnerBox(t *testing.T, files map[string]string) staleBox {
 	t.Helper()
 	all := map[string]string{
-		"pub/.apm/agents/rev.agent.md":               ownerBundleFiles[".claude/agents/rev.agent.md"],
-		"pub/.apm/prompts/do.prompt.md":              ownerBundleFiles[".claude/commands/do.md"],
+		"pub/.apm/agents/rev.agent.md":               ownerBundleFiles[".claude/agents/rev.md"],
+		"pub/.apm/prompts/do.prompt.md":              "---\ndescription: d\n---\nDO\n",
 		"pub/.apm/skills/sk/ref/a.md":                "REF\n",
 		"dep/apm.yml":                                "name: dep\nversion: 1.0.0\n",
 		"dep/.apm/instructions/dep.instructions.md":  "DEP\n",
@@ -156,14 +156,14 @@ func TestBundleOwner_Clone(t *testing.T) {
 	b.run(t, "install", third)
 	lock := b.read(t, "apm.lock.yaml")
 	both := maps.Clone(ownerBundleFiles)
-	both[".claude/commands/other.md"] = "---\ndescription: d\n---\nTHIRD\n"
+	both[".claude/commands/other.md"] = "---\ndescription: d\n---\n\nTHIRD"
 	b.checkBundle(t, "both bundles", both)
 
 	b.clone(t)
 	before := b.files(t)
 	res := mustRunChild(t, b.path("."), filepath.Join(b.root, "home"), nil, "install", "--frozen")
 	want := " x frozen install: apm.lock.yaml records 6 files of a local bundle that are not on disk, and a frozen install cannot restore them.\n" +
-		"  - .claude/agents/rev.agent.md\n  - .claude/commands/do.md\n  - .claude/commands/other.md\n  - .claude/rules/ts.md\n  - .claude/skills/sk/SKILL.md\n  - .claude/skills/sk/ref/a.md\n" +
+		"  - .claude/agents/rev.md\n  - .claude/commands/do.md\n  - .claude/commands/other.md\n  - .claude/rules/ts.md\n  - .claude/skills/sk/SKILL.md\n  - .claude/skills/sk/ref/a.md\n" +
 		" i Run 'apm-go install <bundle>' with that bundle, or commit the deployed files together with apm.lock.yaml.\n"
 	if res.code != 1 || res.stdout != want {
 		t.Errorf("frozen install of a clone: exit %d\n%s\nwant:\n%s", res.code, res.stdout, want)
@@ -210,7 +210,7 @@ func TestBundleOwner_CloneOfABundleAlone(t *testing.T) {
 }
 
 func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
-	const agent = ".claude/agents/rev.agent.md"
+	const agent = ".claude/agents/rev.md"
 	for _, how := range []string{"the file deleted", "a file in the place of its directory"} {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
@@ -219,7 +219,7 @@ func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 			b.run(t, "install", bundleArg)
 			next := b.repack(t, "next", map[string]string{"prompts/do.prompt.md": "---\ndescription: d\n---\nDO TWO\n"})
 			want := maps.Clone(ownerBundleFiles)
-			want[".claude/commands/do.md"] = "---\ndescription: d\n---\nDO TWO\n"
+			want[".claude/commands/do.md"] = "---\ndescription: d\n---\n\nDO TWO"
 			b.run(t, "install", next)
 			b.checkBundle(t, "a bundle without the agent", want)
 			b.run(t, "install", "--frozen")
@@ -251,7 +251,7 @@ func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 }
 
 func TestBundleOwner_MissingRecordGoesWhenEveryFileIsKept(t *testing.T) {
-	const rule, agent = ".claude/rules/ts.md", ".claude/agents/rev.agent.md"
+	const rule, agent = ".claude/rules/ts.md", ".claude/agents/rev.md"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
 	b.run(t, "install", b.repack(t, "first", map[string]string{"agents/rev.agent.md": ownerBundleFiles[agent], "instructions/ts.instructions.md": bundleRuleSource}))
 	if err := os.Remove(b.path(rule)); err != nil {
@@ -433,7 +433,7 @@ func TestBundleOwner_UpdateDryRunAgreesWithUpdate(t *testing.T) {
 			if out := b.run(t, "update", "--dry-run"); out != upToDate {
 				t.Errorf("with the bundle's files in place:\n%s", out)
 			}
-			agent := ".claude/agents/rev.agent.md"
+			agent := ".claude/agents/rev.md"
 			if err := os.Remove(b.path(agent)); err != nil {
 				t.Fatal(err)
 			}

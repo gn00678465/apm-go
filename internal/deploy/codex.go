@@ -10,6 +10,13 @@ func (a *codexAdapter) SupportedTypes() []PrimitiveType {
 	return []PrimitiveType{TypeAgents, TypeSkills, TypeHooks}
 }
 
+func (a *codexAdapter) filePath(p Primitive) string {
+	if p.Type == TypeAgents {
+		return codexAgentPath(p.Name)
+	}
+	return ""
+}
+
 func (a *codexAdapter) skillRoot(Primitive) string { return sharedSkillRoot }
 
 func (a *codexAdapter) DeployPrimitive(p Primitive, projectDir string) ([]string, error) {

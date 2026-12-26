@@ -89,6 +89,17 @@ func bundleOptions(lf *lockfile.Lockfile, m *manifest.Manifest, force bool) loca
 	return opts
 }
 
+func claimEarlierBundleFiles(lf *lockfile.Lockfile, earlier []localbundle.EarlierFile) {
+	if len(lf.LocalBundleFiles) > 0 {
+		return
+	}
+	for _, f := range earlier {
+		if hash, ok := lf.LocalDeployedHashes[f.Path]; ok && f.Path == f.Place && hash == f.Hash {
+			lf.RecordBundleFile(f.Path, hash)
+		}
+	}
+}
+
 func newNames(root string, recorded, names []string) map[string]string {
 	byFold := map[string][]string{}
 	for _, f := range names {

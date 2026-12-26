@@ -40,7 +40,10 @@ func transformCodexAgent(sourcePath, fileName string) (codexAgentDoc, error) {
 	if err != nil {
 		return codexAgentDoc{}, err
 	}
+	return codexAgentOf(data, fileName), nil
+}
 
+func codexAgentOf(data []byte, fileName string) codexAgentDoc {
 	doc := codexAgentDoc{Name: pyStr(fileName), Description: pyStr("")}
 	text := string(oracleText(data))
 	body := text
@@ -52,8 +55,10 @@ func transformCodexAgent(sourcePath, fileName string) (codexAgentDoc, error) {
 		}
 	}
 	doc.DeveloperInstructions = pyStrip(body)
-	return doc, nil
+	return doc
 }
+
+func codexAgentPath(name string) string { return fmt.Sprintf(".codex/agents/%s.toml", name) }
 
 func loadFrontmatterDict(text string) *pyDict {
 	node, err := yamlcore.SafeLoad([]byte(text))
@@ -140,7 +145,7 @@ func deployCodexAgentTOML(p Primitive, projectDir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	destPath := fmt.Sprintf(".codex/agents/%s.toml", p.Name)
+	destPath := codexAgentPath(p.Name)
 	if err := CheckDeployWrite(projectDir, destPath); err != nil {
 		return nil, err
 	}

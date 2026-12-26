@@ -17,7 +17,7 @@ func keptLine(f string) string {
 
 func TestBundleUser_FilesStayThroughEveryCommand(t *testing.T) {
 	mine := map[string]string{
-		".claude/agents/rev.agent.md": "MINE\n", ".claude/commands/do.md": "MINE\n",
+		".claude/agents/rev.md": "MINE\n", ".claude/commands/do.md": "MINE\n",
 		".claude/rules/ts.md": "MINE\n",
 	}
 	const skill = ".claude/skills/sk/SKILL.md"
@@ -62,13 +62,13 @@ func TestBundleUser_FilesStayThroughEveryCommand(t *testing.T) {
 }
 
 func TestBundleUser_EveryFileKept(t *testing.T) {
-	files := map[string]string{"proj/.claude/rules/ts.md": "MINE\n", "proj/.claude/agents/rev.agent.md": "MINE\n"}
+	files := map[string]string{"proj/.claude/rules/ts.md": "MINE\n", "proj/.claude/agents/rev.md": "MINE\n"}
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", files)
 	next := b.repack(t, "next", map[string]string{
-		"agents/rev.agent.md": ownerBundleFiles[".claude/agents/rev.agent.md"], "instructions/ts.instructions.md": bundleRuleSource,
+		"agents/rev.agent.md": ownerBundleFiles[".claude/agents/rev.md"], "instructions/ts.instructions.md": bundleRuleSource,
 	})
 	before := b.files(t)
-	want := keptLine(".claude/agents/rev.agent.md") + keptLine(".claude/rules/ts.md") + " i No files deployed from local bundle (2 skipped)\n"
+	want := keptLine(".claude/agents/rev.md") + keptLine(".claude/rules/ts.md") + " i No files deployed from local bundle (2 skipped)\n"
 	if out := b.run(t, "install", next); out != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out, want)
 	}
@@ -78,7 +78,7 @@ func TestBundleUser_EveryFileKept(t *testing.T) {
 }
 
 func TestBundleUser_EditedBundleFileKeepsItsRecord(t *testing.T) {
-	const agent, rule = ".claude/agents/rev.agent.md", ".claude/rules/ts.md"
+	const agent, rule = ".claude/agents/rev.md", ".claude/rules/ts.md"
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
 	b.run(t, "install", bundleArg)
@@ -453,7 +453,7 @@ func (b staleBox) recorded(t *testing.T) []string {
 }
 
 func TestBundleUser_StagedHashIsNoRecordOfADeployedFile(t *testing.T) {
-	const agent = ".claude/agents/rev.agent.md"
+	const agent = ".claude/agents/rev.md"
 	hash := lockfile.HashBytes([]byte("MINE\n"))
 	for name, lock := range map[string]string{
 		"hash alone":    "local_staged_file_hashes:\n  " + agent + ": " + hash + "\n",

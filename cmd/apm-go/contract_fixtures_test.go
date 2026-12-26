@@ -231,7 +231,7 @@ var brokenBundle = steps(
 
 var bundleBesideUserFiles = steps(
 	file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n"),
-	file("p/.claude/agents/rev.agent.md", "MINE.\n"),
+	file("p/.claude/agents/rev.md", "MINE.\n"),
 	file("p/.claude/skills/a/SKILL.md", "MINE.\n"),
 	file("b/plugin.json", "{\"name\": \"b\", \"version\": \"1.0.0\"}\n"),
 	file("b/agents/rev.agent.md", "REV.\n"),

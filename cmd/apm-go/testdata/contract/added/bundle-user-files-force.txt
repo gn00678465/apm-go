@@ -16,8 +16,8 @@ work/b/agents/rev.agent.md 2451dd4d171eeaff
 work/b/commands/do.md 0410550520f7455a
 work/b/plugin.json cae6d255e9811b92
 work/b/skills/a/SKILL.md 40d4e33241a5e8e8
-work/p/.claude/agents/rev.agent.md 2451dd4d171eeaff
-work/p/.claude/commands/do.md 0410550520f7455a
+work/p/.claude/agents/rev.md 2451dd4d171eeaff
+work/p/.claude/commands/do.md cf775137c8c372d7
 work/p/.claude/skills/a/SKILL.md 40d4e33241a5e8e8
-work/p/apm.lock.yaml e88d7323e04bfbad
+work/p/apm.lock.yaml 8a97fbdb080a4491
 work/p/apm.yml 7c277f2f69edc7f7

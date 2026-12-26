@@ -89,9 +89,10 @@ func readPromptDoc(content []byte) (promptDoc, error) {
 // not one.
 func isWorkflowPrompt(path string) bool {
 	content, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
+	return err == nil && isWorkflow(content)
+}
+
+func isWorkflow(content []byte) bool {
 	doc, err := readPromptDoc(content)
 	if err != nil || doc.meta == nil {
 		return false

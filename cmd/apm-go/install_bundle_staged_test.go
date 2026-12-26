@@ -117,7 +117,7 @@ func TestBundleStaged_LinkedApmModulesWorks(t *testing.T) {
 func TestBundleStaged_DirectoryOfAPackage(t *testing.T) {
 	const (
 		project = "name: p\nversion: 1.0.0\ntargets: [codex]\n"
-		agent   = ".codex/agents/a.agent.md"
+		agent   = ".codex/agents/a.toml"
 	)
 	skill := map[string]string{
 		"agents/a.agent.md": summaryAgentFile("a", "a"), "instructions/ts.instructions.md": "RULE\n",

@@ -34,13 +34,15 @@ const placedCopilotHook = `{
 }
 `
 
+const placedCommand = "---\n{}\n---\n\nDO"
+
 var placedFiles = map[string]map[string]string{
 	"claude": {
-		".claude/agents/rev.agent.md": "AGENT\n", ".claude/commands/do.md": "DO\n",
+		".claude/agents/rev.md": "AGENT\n", ".claude/commands/do.md": placedCommand,
 		".claude/rules/ts.md": "RULE\n", ".claude/skills/sk/SKILL.md": "SK\n", ".claude/skills/sk/ref/a.md": "REF\n",
 	},
 	"copilot": {
-		".github/agents/rev.agent.md": "AGENT\n", ".github/commands/do.md": "DO\n", ".github/hooks/p-hooks.json": placedCopilotHook,
+		".github/agents/rev.agent.md": "AGENT\n", ".github/prompts/do.prompt.md": "DO\n", ".github/hooks/p-hooks.json": placedCopilotHook,
 		".github/instructions/ts.instructions.md": "RULE\n", ".agents/skills/sk/SKILL.md": "SK\n", ".agents/skills/sk/ref/a.md": "REF\n",
 	},
 }
@@ -64,7 +66,7 @@ func TestBundlePlace_UserFileOfEachKind(t *testing.T) {
 				want        placement
 			}{
 				{"other content", "MINE\n", Options{}, users},
-				{"CRLF of the same text", content[:len(content)-1] + "\r\n", Options{}, users},
+				{"CRLF of the same text", strings.ReplaceAll(content, "\n", "\r\n"), Options{}, users},
 				{"other content, --force", "MINE\n", Options{Force: true}, placeWrite},
 				{"other content of the project", "MINE\n", Options{Deployed: map[string]string{f: lockfile.HashBytes([]byte("MINE\n"))}}, placeKeep},
 				{"other content of the project, edited", "MINE\n", Options{Deployed: map[string]string{f: lockfile.HashBytes([]byte(old))}}, placeKeep},
@@ -103,7 +105,7 @@ func TestBundlePlace_UserFileOfEachKind(t *testing.T) {
 }
 
 func TestBundlePlace_SameTextOfAnEarlierInstallIsNotWrittenAgain(t *testing.T) {
-	const f = ".claude/agents/rev.agent.md"
+	const f = ".claude/agents/rev.md"
 	bundleDir := instructionBundle(t, placedBundle)
 	project := t.TempDir()
 	mustWriteFile(t, filepath.Join(project, filepath.FromSlash(f)), "AGENT\r\n")
@@ -138,8 +140,8 @@ func TestBundlePlace_SharedSkillDirectoryWarnsOnce(t *testing.T) {
 
 func TestBundlePlace_DirectoryOrFileInTheWay(t *testing.T) {
 	tests := []struct{ name, there, kept, diag string }{
-		{"a directory at an agent", ".claude/agents/rev.agent.md/x", ".claude/agents/rev.agent.md",
-			`keeping ".claude/agents/rev.agent.md": a directory is there; move it away and run again to install the bundle's file`},
+		{"a directory at an agent", ".claude/agents/rev.md/x", ".claude/agents/rev.md",
+			`keeping ".claude/agents/rev.md": a directory is there; move it away and run again to install the bundle's file`},
 		{"a directory at SKILL.md", ".claude/skills/sk/SKILL.md/x", ".claude/skills/sk/SKILL.md",
 			`keeping ".claude/skills/sk/SKILL.md": a directory is there; move it away and run again to install the bundle's file`},
 		{"a file at the commands directory", ".claude/commands", ".claude/commands/do.md",
@@ -215,7 +217,7 @@ func TestBundlePlace_LinkBelowTheCommandsDirectory(t *testing.T) {
 			result := integrate(t, instructionBundle(t, bundle), project, Options{}, "claude")
 			want := map[string]string{}
 			if tt.written != "" {
-				want[tt.written] = "DO\n"
+				want[tt.written] = placedCommand
 			}
 			if got := filesBelow(t, project); !maps.Equal(got, want) || (len(result.Kept) == 0) != (tt.written != "") {
 				t.Errorf("files = %q, want %q; Kept = %q, Diags = %q", got, want, result.Kept, result.Diags)
@@ -227,7 +229,7 @@ func TestBundlePlace_LinkBelowTheCommandsDirectory(t *testing.T) {
 func TestBundlePlace_LinkToTheSameContentIsKept(t *testing.T) {
 	const f = ".claude/commands/do.md"
 	project := t.TempDir()
-	mustWriteFile(t, filepath.Join(project, ".claude", "commands", "mine.md"), "DO\n")
+	mustWriteFile(t, filepath.Join(project, ".claude", "commands", "mine.md"), placedCommand)
 	if err := os.Symlink("mine.md", filepath.Join(project, filepath.FromSlash(f))); err != nil {
 		t.Skipf("symlink: %v", err)
 	}
@@ -238,7 +240,7 @@ func TestBundlePlace_LinkToTheSameContentIsKept(t *testing.T) {
 }
 
 func TestBundlePlace_LinkedFileOfEachKind(t *testing.T) {
-	for _, f := range []string{".claude/agents/rev.agent.md", ".claude/commands/do.md", ".claude/skills/sk/SKILL.md"} {
+	for _, f := range []string{".claude/agents/rev.md", ".claude/commands/do.md", ".claude/skills/sk/SKILL.md"} {
 		for _, force := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/force %v", f, force), func(t *testing.T) {
 				project := t.TempDir()

@@ -1170,6 +1170,8 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	if err != nil {
 		return err
 	}
+	earlier := localbundle.EarlierFiles(info.SourceDir, packMeta, targets)
+	claimEarlierBundleFiles(lock, earlier)
 	opts := bundleOptions(lock, m, force)
 	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", opts)
 	if err != nil {
@@ -1178,6 +1180,13 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	useBundleNames(lock, result)
 	for _, d := range result.Diags {
 		ux.Warn(os.Stderr, "%s", d)
+	}
+	for _, n := range result.Notes {
+		if n.Info {
+			ux.Info(os.Stdout, "%s", commandNoteText(n))
+		} else {
+			ux.Warn(os.Stderr, "%s", commandNoteText(n))
+		}
 	}
 	written := len(result.Files) + len(result.Staged)
 	var unfinished error
@@ -1191,6 +1200,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	} else {
 		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
 		cleaned = cleanRetiredFiles(lock, "hook", localbundle.RetiredHookFiles(targets, lock.LocalDeployedFiles, lock.LocalBundleFiles)) || cleaned
+		cleaned = cleanRetiredFiles(lock, "agent and command", result.RetiredPrimitiveFiles(earlier, lock.LocalDeployedFiles)) || cleaned
 		before := lock
 		lock, hooks = installBundleHooks(lock, result, targets)
 		if hooks.Err != nil {

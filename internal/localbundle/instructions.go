@@ -50,6 +50,10 @@ type bundleDest struct {
 	rel    string
 	render func([]byte) ([]byte, error)
 	staged bool
+
+	primitive *deploy.BundlePrimitive
+	pkg       string
+	notes     []deploy.CommandNote
 }
 
 func instructionDest(target, root, slug, rel string) (dest bundleDest, refusal string) {

@@ -290,8 +290,8 @@ func TestBundleCase_LockTakesTheNewNames(t *testing.T) {
 	if !foldsCase(t) {
 		t.Skip("the file system tells the two names apart")
 	}
-	const agent, staged = ".claude/agents/rev.agent.md", "apm_modules/bun/.apm/instructions/ts.instructions.md"
-	oldAgent, oldStaged := ".claude/agents/REV.agent.md", "apm_modules/bun/.apm/instructions/TS.instructions.md"
+	const agent, staged = ".claude/agents/rev.md", "apm_modules/bun/.apm/instructions/ts.instructions.md"
+	oldAgent, oldStaged := ".claude/agents/REV.md", "apm_modules/bun/.apm/instructions/TS.instructions.md"
 	t.Chdir(t.TempDir())
 	for _, f := range []string{agent, staged} {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o755), os.WriteFile(f, []byte("x\n"), 0o644)); err != nil {
