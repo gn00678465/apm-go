@@ -53,6 +53,7 @@ type Manifest struct {
 	ParsedDevDeps      []*DependencyReference
 	MCPServers         []*MCPDependency
 	MCPDevServers      []*MCPDependency
+	Marketplaces       *yaml.Node
 
 	node *yaml.Node
 }
@@ -151,7 +152,7 @@ func ParseManifestQuietly(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 			m.Registries = regs
 			m.DefaultRegistry = def
 		case "dependencies":
-			deps, mcpServers, cr, err := validateDepBlock(val)
+			deps, mcpServers, cr, err := validateDepBlock(k, val)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -161,7 +162,7 @@ func ParseManifestQuietly(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 				m.ConflictResolution = cr
 			}
 		case "devDependencies":
-			deps, mcpServers, _, err := validateDepBlock(val)
+			deps, mcpServers, _, err := validateDepBlock(k, val)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -183,6 +184,8 @@ func ParseManifestQuietly(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 			if err := validateMarketplaceBlock(val); err != nil {
 				return nil, nil, err
 			}
+		case "marketplaces":
+			m.Marketplaces = val
 		case "allowExecutables":
 			diags = append(diags, Diagnostic{
 				Level:   LevelWarning,
@@ -459,11 +462,12 @@ func isLoopbackOrPrivate(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
-// validateDepBlock checks structural validity of a dependencies/devDependencies block.
-// Returns collected DependencyReferences and conflict_resolution value.
-func validateDepBlock(val *yaml.Node) ([]*DependencyReference, []*MCPDependency, string, error) {
+func validateDepBlock(section string, val *yaml.Node) ([]*DependencyReference, []*MCPDependency, string, error) {
+	if val.ShortTag() == "!!null" {
+		return nil, nil, "", nil
+	}
 	if val.Kind != yaml.MappingNode {
-		return nil, nil, "", fmt.Errorf("dependencies must be a mapping")
+		return nil, nil, "", fmt.Errorf("%s must be a mapping", section)
 	}
 	var deps []*DependencyReference
 	var mcpServers []*MCPDependency
@@ -471,6 +475,9 @@ func validateDepBlock(val *yaml.Node) ([]*DependencyReference, []*MCPDependency,
 	for i := 0; i < len(val.Content)-1; i += 2 {
 		k := val.Content[i].Value
 		list := val.Content[i+1]
+		if (k == "apm" || k == "mcp") && list.ShortTag() == "!!null" {
+			continue
+		}
 
 		if k == "conflict_resolution" {
 			if list.Kind == yaml.ScalarNode {
@@ -478,7 +485,7 @@ func validateDepBlock(val *yaml.Node) ([]*DependencyReference, []*MCPDependency,
 			}
 		} else if k == "apm" {
 			if list.Kind != yaml.SequenceNode {
-				return nil, nil, "", fmt.Errorf("dependencies.apm must be a list")
+				return nil, nil, "", fmt.Errorf("%s.apm must be a list", section)
 			}
 			for idx, entry := range list.Content {
 				if entry.Kind == yaml.MappingNode {
@@ -497,7 +504,7 @@ func validateDepBlock(val *yaml.Node) ([]*DependencyReference, []*MCPDependency,
 			}
 		} else if k == "mcp" {
 			if list.Kind != yaml.SequenceNode {
-				return nil, nil, "", fmt.Errorf("dependencies.mcp must be a list")
+				return nil, nil, "", fmt.Errorf("%s.mcp must be a list", section)
 			}
 			for _, entry := range list.Content {
 				m, err := ParseMCPEntry(entry)

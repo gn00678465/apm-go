@@ -100,6 +100,18 @@ apm-go compile               # 將已安裝的 instructions 編譯為 AGENTS.md
 
 `apm-go init` 會以互動方式帶你完成專案設定 — 上方 hero 的終端機畫面就是它實際的樣子。
 
+專案可以在 `apm.yml` 宣告 plugin 來自哪些 marketplace，其他人安裝前不必先執行 `marketplace add`：
+
+```yaml
+marketplaces:
+  - name: shop
+    source: acme-org/agent-marketplace   # OWNER/REPO、git 或 marketplace.json 的 URL，或本機絕對路徑
+dependencies:
+  apm:
+    - name: demo
+      marketplace: shop
+```
+
 <img src="./assets/readme/section-commands.zh-TW.svg" width="100%" alt="指令 — 完整指令面">
 
 | 指令 | 說明 |

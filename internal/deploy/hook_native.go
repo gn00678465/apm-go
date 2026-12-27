@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -17,6 +18,7 @@ type hookConfig struct {
 	named     bool
 	events    map[string]string
 	matcher   string
+	settings  bool
 	flat      func(event string) bool
 }
 
@@ -31,7 +33,7 @@ func (c hookConfig) sidecar() string {
 var hookConfigs = []hookConfig{
 	{target: "antigravity", path: ".agents/hooks.json", container: "apm", named: true, matcher: "*",
 		flat: func(event string) bool { return event != "PreToolUse" && event != "PostToolUse" }},
-	{target: "claude", path: ".claude/settings.json", container: "hooks", matcher: "*", events: map[string]string{
+	{target: "claude", path: ".claude/settings.json", container: "hooks", settings: true, matcher: "*", events: map[string]string{
 		"preToolUse": "PreToolUse", "postToolUse": "PostToolUse", "sessionStart": "SessionStart", "AgentStop": "Stop", "agentStop": "Stop",
 	}},
 	{target: "codex", path: ".codex/hooks.json", container: "hooks"},
@@ -74,7 +76,13 @@ type HookEntry struct {
 	rawEvent, raw string
 }
 
-func (h HookEntry) Commands() []string {
+type HookCommand struct {
+	Kind, Text string
+}
+
+const HookArguments = "args"
+
+func (h HookEntry) Commands() []HookCommand {
 	handlers := []*orderedObject{h.entry}
 	if nested, ok := h.entry.vals["hooks"].([]any); ok {
 		handlers = nil
@@ -84,19 +92,53 @@ func (h HookEntry) Commands() []string {
 			}
 		}
 	}
-	var out []string
+	var out []HookCommand
 	for _, handler := range handlers {
-		for _, key := range hookCommandKeys {
-			if command, ok := handler.vals[key].(string); ok && strings.TrimSpace(command) != "" {
-				out = append(out, strings.Join(strings.Fields(command), " "))
-				break
+		out = append(out, handlerCommands(handler)...)
+	}
+	return out
+}
+
+func handlerCommands(handler *orderedObject) []HookCommand {
+	var out []HookCommand
+	add := func(kind, text string) {
+		if c := (HookCommand{kind, text}); strings.TrimSpace(text) != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	args, direct := stringsOf(handler.vals["args"])
+	for _, key := range hookCommandKeys {
+		command, _ := handler.vals[key].(string)
+		if key == "command" && direct && command != "" {
+			add(HookArguments, strings.Join(quotedWords(append([]string{command}, args...)), " "))
+			continue
+		}
+		add("", command)
+	}
+	if len(out) == 0 {
+		for _, key := range []string{"url", "tool", "prompt"} {
+			if text, ok := handler.vals[key].(string); ok {
+				add(key, text)
 			}
 		}
 	}
 	return out
 }
 
-var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx"}
+func quotedWords(words []string) []string {
+	out := make([]string, len(words))
+	for i, word := range words {
+		if out[i] = word; word == "" || strings.Contains(word, `"`) || strings.ContainsFunc(word, unicode.IsSpace) {
+			out[i] = strconv.Quote(word)
+		}
+	}
+	return out
+}
+
+var (
+	hookCommandKeys    = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
+	windowsCommandKeys = []string{"windows", "commandWindows", "command_windows"}
+)
 
 type hookEvent struct {
 	in      []string
@@ -228,7 +270,12 @@ func (c hookConfig) entriesOf(p Primitive, source string, data []byte, scripts *
 	var out []HookEntry
 	var unknown []string
 	invalid := false
+	var reserved []string
 	for _, event := range events {
+		if strings.HasPrefix(event.name, hookReservedPrefix) {
+			reserved = append(reserved, event.name)
+			continue
+		}
 		name, renamed := c.events[event.name]
 		if !renamed {
 			name = event.name
@@ -250,6 +297,10 @@ func (c hookConfig) entriesOf(p Primitive, source string, data []byte, scripts *
 		}
 	}
 	var warnings []string
+	if len(reserved) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Hook events of %s not installed: %s. A name that starts with %s is one apm-go keeps for its own records; rename the event, then reinstall.",
+			hookFileName(p), strings.Join(reserved, ", "), hookReservedPrefix))
+	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
 		warnings = append(warnings, fmt.Sprintf("Hook events for target '%s' may not be recognized: %s. Target expects PascalCase (e.g. PreToolUse). Rename events to match the PascalCase convention, then reinstall.",

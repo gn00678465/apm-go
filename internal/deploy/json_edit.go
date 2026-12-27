@@ -52,6 +52,10 @@ func (e *jsonEdit) parse() error {
 	}
 	s := jsonScanner{data: e.data, at: skip}
 	e.root = s.value()
+	if s.twice != nil {
+		line, _ := lineAndColumn(e.data[skip:], s.twice.start-skip+1)
+		return fmt.Errorf("ambiguous: one object in it has the key %q twice (line %d)", s.twice.name, line)
+	}
 	return nil
 }
 
@@ -65,8 +69,9 @@ func lineAndColumn(data []byte, offset int) (line, col int) {
 }
 
 type jsonScanner struct {
-	data []byte
-	at   int
+	data  []byte
+	at    int
+	twice *jsonPart
 }
 
 func (s *jsonScanner) space() {
@@ -91,6 +96,7 @@ func (s *jsonScanner) str() string {
 func (s *jsonScanner) value() *jsonNode {
 	s.space()
 	n := &jsonNode{start: s.at}
+	names := map[string]bool{}
 	switch c := s.data[s.at]; c {
 	case '{', '[':
 		n.kind = c
@@ -108,6 +114,10 @@ func (s *jsonScanner) value() *jsonNode {
 			p := jsonPart{start: s.at}
 			if c == '{' {
 				p.name = s.str()
+				if names[p.name] && s.twice == nil {
+					s.twice = &jsonPart{name: p.name, start: p.start}
+				}
+				names[p.name] = true
 				s.space()
 				s.at++
 			}

@@ -239,6 +239,9 @@ func collectPackage(t sourceTree) ([]Primitive, error) {
 
 	// Skill collection: skills/<name>/SKILL.md
 	skills, err := collectSkills(t, "skills")
+	if _, statErr := os.Stat(filepath.Join(t.dir, "apm.yml")); err == nil && statErr != nil && m == nil && len(prims)+len(skills) == 0 {
+		skills, err = collectSkills(t, ".")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +391,7 @@ func collectSkills(t sourceTree, rel string) ([]Primitive, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !isDir {
+		if !isDir || rel == "." && strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		if ok, err := t.hasSkillMD(rel + "/" + e.Name()); !ok {

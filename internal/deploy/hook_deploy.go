@@ -44,23 +44,25 @@ func planHooks(target string, winners []Primitive, projectSource, deployDir stri
 			failed(p, err)
 			continue
 		}
-		scripts := newHookRewriter(target, p)
-		entries, warnings, err := c.entriesOf(p, cmp.Or(p.DepKey, projectSource), data, scripts)
-		if err == nil {
-			err = scripts.err
-		}
-		if err != nil {
-			note(p, fmt.Sprintf("Skipped %s hook %s: %v.", target, hookFileName(p), err))
+		var entries []HookEntry
+		var warnings []string
+		hook := rewriteHook(target, p, activeDeployMode.hookFiles, func(scripts *hookRewriter) (err error) {
+			entries, warnings, err = c.entriesOf(p, cmp.Or(p.DepKey, projectSource), data, scripts)
+			return err
+		})
+		if hook.skipped != nil {
+			note(p, fmt.Sprintf("Skipped %s hook %s: %v.", target, hookFileName(p), hook.skipped))
 			continue
 		}
-		for _, w := range warnings {
+		for _, w := range slices.Concat(warnings, hook.scripts.notes) {
 			note(p, w)
 		}
-		written, taken, err := scripts.deploy(p, deployDir)
+		if hook.err != nil {
+			failed(p, hook.err)
+			continue
+		}
+		written, taken, err := placeHookFiles(p, hook.files, deployDir)
 		record(p.DepKey, written)
-		for _, w := range scripts.notes {
-			note(p, w)
-		}
 		if err != nil {
 			failed(p, err)
 			continue

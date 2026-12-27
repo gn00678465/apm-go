@@ -141,9 +141,12 @@ func validateCmd() *cobra.Command {
 				return nil
 			}
 
-			_, diags, err := manifest.ParseManifest(node)
+			m, diags, err := manifest.ParseManifest(node)
 			if err != nil {
 				return fmt.Errorf("%s: %w", args[0], err)
+			}
+			if err := checkMarketplaceDeclarations(m); err != nil {
+				return err
 			}
 			if len(diags) > 0 {
 				ux.Warn(os.Stderr, "%d diagnostic(s) found in %s", len(diags), args[0])

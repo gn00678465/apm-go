@@ -54,8 +54,12 @@ func routeHooks(target string, winners []Primitive, note hookNote) []Primitive {
 		}
 		if slices.Contains(routes[i], target) {
 			specific[p.DepKey] = true
-			note(p, fmt.Sprintf("Hook file %s is installed for %s alone because of its name, which is deprecated. Set 'targets:' on the dependency in apm.yml instead.",
-				hookFileName(p), strings.Join(routes[i], ", ")))
+			text := fmt.Sprintf("Hook file %s is installed for %s alone because of its name", hookFileName(p), strings.Join(routes[i], ", "))
+			if isBundleHook(p) {
+				note(p, text+".")
+			} else {
+				note(p, text+", which is deprecated. Set 'targets:' on the dependency in apm.yml instead.")
+			}
 		}
 	}
 	var out []Primitive

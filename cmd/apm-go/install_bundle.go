@@ -147,6 +147,7 @@ func withLocalNames(lf *lockfile.Lockfile, names map[string]string) *lockfile.Lo
 	out.LocalDeployedFiles = renamedPaths(lf.LocalDeployedFiles, names)
 	out.LocalDeployedHashes = renamedKeys(lf.LocalDeployedHashes, names)
 	out.LocalBundleFiles = renamedKeys(lf.LocalBundleFiles, names)
+	out.HookConfigs = renamedKeys(lf.HookConfigs, names)
 	return &out
 }
 
@@ -209,10 +210,26 @@ func dropPaths(files []string, hashes map[string]string, paths []string) []strin
 	return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return slices.Contains(paths, f) })
 }
 
+func retiredHookFiles(result *localbundle.IntegrateResult, targets []string, lock *lockfile.Lockfile) []string {
+	retired, unknown := result.RetiredHookFiles(targets, lock)
+	for _, f := range unknown {
+		if _, err := os.Lstat(f); deploy.IsAbsent(err) {
+			retired = append(retired, f)
+			continue
+		}
+		ux.Warn(os.Stderr, "keeping %q: an earlier bundle install left this hook file, and apm.lock.yaml does not say which bundle it is from; if you no longer use that bundle, delete the file and run this command again", f)
+	}
+	return retired
+}
+
 func dropDeployedRecords(lf *lockfile.Lockfile, paths []string) {
 	lf.LocalDeployedFiles = dropPaths(lf.LocalDeployedFiles, lf.LocalDeployedHashes, paths)
 	for _, p := range paths {
 		delete(lf.LocalBundleFiles, p)
+		if _, shared := deploy.HookConfigTarget(p); !shared && lf.HookConfigs[p] != nil {
+			lf.HookConfigs = maps.Clone(lf.HookConfigs)
+			delete(lf.HookConfigs, p)
+		}
 	}
 }
 
@@ -227,6 +244,13 @@ func recordBundleFiles(lf *lockfile.Lockfile, result *localbundle.IntegrateResul
 	for _, f := range files {
 		lf.RecordBundleFile(f, result.Hashes[f])
 	}
+	lf.HookConfigs = maps.Clone(lf.HookConfigs)
+	for _, f := range result.CopilotHooks {
+		if lf.HookConfigs == nil {
+			lf.HookConfigs = map[string]map[string]string{}
+		}
+		lf.HookConfigs[f] = map[string]string{deploy.BundleHookSource + result.Slug: result.Hashes[f]}
+	}
 }
 
 func carryBundleFiles(newLock, existingLock *lockfile.Lockfile) {
@@ -239,6 +263,11 @@ func carryBundleFiles(newLock, existingLock *lockfile.Lockfile) {
 			newLock.RecordBundleFile(f, existingLock.LocalDeployedHashes[f])
 		}
 	}
+	newLock.HookConfigs = maps.Clone(newLock.HookConfigs)
+	maps.DeleteFunc(newLock.HookConfigs, func(f string, _ map[string]string) bool {
+		_, shared := deploy.HookConfigTarget(f)
+		return !shared && !newLock.LocalBundleFiles[f]
+	})
 }
 
 func missingBundleFiles(lock *lockfile.Lockfile) []string {

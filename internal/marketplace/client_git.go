@@ -78,6 +78,7 @@ func readClonedManifest(dir, path, repo string) (*MarketplaceManifest, error) {
 		if err := json.Unmarshal(data, &manifest); err != nil {
 			return nil, fmt.Errorf("parse marketplace manifest %q of %s: %w", rel, repo, err)
 		}
+		manifest.SourceDigest = catalogDigest(data)
 		return &manifest, nil
 	}
 	return nil, fmt.Errorf("no marketplace manifest found in %s (tried %s)", repo, strings.Join(candidates, ", "))

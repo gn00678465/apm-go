@@ -74,6 +74,9 @@ func nodeOffset(src []byte, node *yaml.Node) (int, bool) {
 		return 0, false
 	}
 	off := lineStartOffset(src, node.Line)
+	if off == 0 && bytes.HasPrefix(src, []byte("\ufeff")) {
+		off = len("\ufeff")
+	}
 	for col := 1; col < node.Column; col++ {
 		if off >= len(src) || src[off] == '\n' {
 			return 0, false

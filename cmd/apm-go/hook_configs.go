@@ -6,7 +6,10 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/localbundle"
@@ -50,6 +53,13 @@ func hookRecords(lock *lockfile.Lockfile) map[string]map[string]string {
 		return nil
 	}
 	return lock.HookConfigs
+}
+
+func sharedHookConfigs(lock *lockfile.Lockfile) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(lock.HookConfigs)), func(config string) bool {
+		_, shared := deploy.HookConfigTarget(config)
+		return !shared
+	})
 }
 
 func writtenHookFiles(lock *lockfile.Lockfile, projectSource string) map[string][]deploy.WrittenHookFile {
@@ -103,19 +113,61 @@ func hookSourceLabel(source, projectSource string) string {
 	return strings.TrimPrefix(source, deploy.BundleHookSource)
 }
 
+type hookAction struct {
+	event, file string
+	command     deploy.HookCommand
+}
+
+func (a hookAction) String() string {
+	does := "runs"
+	switch a.command.Kind {
+	case "":
+	case deploy.HookArguments:
+		does = "runs, without a shell"
+	default:
+		does = "uses " + a.command.Kind
+	}
+	event, text, file := shownName(a.event), a.command.Text, shownName(a.file)
+	switch {
+	case text == "":
+		return fmt.Sprintf("%s: a hook without a command (%s)", event, file)
+	case !isPrintable(text):
+		text = ", escaped: " + strconv.Quote(text)
+	case a.command.Kind == deploy.HookArguments:
+		text = ": " + text
+	default:
+		text = " " + text
+	}
+	return event + ": " + does + text + " (" + file + ")"
+}
+
+func isPrintable(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+func shownName(name string) string {
+	if !isPrintable(name) || strings.ContainsAny(name, `:()"`) {
+		return strconv.Quote(name)
+	}
+	return name
+}
+
 func hookActions(entries []deploy.HookEntry) []string {
-	var out []string
+	var actions []hookAction
 	for _, h := range entries {
 		commands := h.Commands()
 		if len(commands) == 0 {
-			commands = []string{"a hook without a command"}
+			commands = []deploy.HookCommand{{}}
 		}
 		for _, command := range commands {
-			line := onOneLine(fmt.Sprintf("%s: runs %s (%s)", h.Event, command, h.File))
-			if !slices.Contains(out, line) {
-				out = append(out, line)
+			if a := (hookAction{h.Event, h.File, command}); !slices.Contains(actions, a) {
+				actions = append(actions, a)
 			}
 		}
+	}
+	out := make([]string, len(actions))
+	for i, a := range actions {
+		out[i] = a.String()
 	}
 	return out
 }

@@ -1,24 +1,10 @@
-// This file (pins.go) implements mkt-034a's ref-swap-pin advisory: recording
-// a (marketplace, plugin, version) -> ref mapping on disk, and warning when a
-// later resolution of the same triple observes a DIFFERENT ref -- a possible
-// ref-swap attack where an attacker rewrote which commit an existing tagged
-// version points to. Mirrors the Python original's version_pins.py, wired
-// into resolve_marketplace_plugin (resolver.py:968-994).
-//
-// Storage (design.md gaps A7, cross-checked against version_pins.py:1-65):
-// ~/.apm/cache/marketplace/version-pins.json, a FLAT dict
-// {"<marketplace>/<plugin>/<version>": "<ref>"} (the version segment is
-// omitted entirely -- not even an empty segment -- when the plugin has no
-// declared version), every key lowercased. All operations are fail-open: a
-// missing file, an unreadable file, or malformed JSON all silently degrade
-// to "no pin recorded yet" rather than surfacing an error to the caller, and
-// a write failure is likewise swallowed -- this is strictly an advisory
-// security signal, never a blocking one.
 package marketplace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,40 +29,68 @@ func pinsPath() (string, error) {
 	return filepath.Join(dir, "cache", "marketplace", pinsFileName), nil
 }
 
-// pinKey builds the flat-dict key for a (marketplace, plugin, version)
-// triple, mirroring version_pins.py's _pin_key (:53-64): "<mkt>/<plugin>"
-// lowercased, with "/<version>" appended (and the whole key re-lowercased)
-// only when version is non-empty -- an empty version omits the third segment
-// entirely rather than leaving a trailing "/".
-func pinKey(mktName, pluginName, version string) string {
-	key := mktName + "/" + pluginName
-	if version != "" {
-		key = key + "/" + version
-	}
-	return strings.ToLower(key)
+type RefPin struct {
+	key, Ref string
 }
 
-// loadRefPins reads the flat pin dict from disk. Fail-open (version_pins.py's
-// load_ref_pins, :72-106): a missing file, an unreadable file, JSON that
-// doesn't parse, or JSON that parses to something other than a flat
-// string-to-string object all degrade to an empty map, never an error.
-func loadRefPins() map[string]string {
+func newRefPin(src *MarketplaceSource, plugin, version, ref string) *RefPin {
+	if version != "" {
+		plugin += "/" + version
+	}
+	return &RefPin{catalogIdentity(src) + "#" + strings.ToLower(plugin), ref}
+}
+
+func catalogIdentity(src *MarketplaceSource) string {
+	switch src.Kind() {
+	case KindLocal:
+		dir := LocalFilesystemPath(src.URL)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		return "local:" + dir + ":" + src.Path
+	case KindURL:
+		return "url:" + originKey(src.URL)
+	}
+	return originKey(src.URL) + ":" + src.Path
+}
+
+func (p *RefPin) changeWarning(plugin, mktName string) string {
+	pins, _ := loadRefPins()
+	previous, recorded := pins[p.key]
+	if !recorded || previous == p.Ref {
+		return ""
+	}
+	return fmt.Sprintf("Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.", plugin, mktName, previous, p.Ref)
+}
+
+func RecordRefPins(installed []*RefPin) {
+	pins, err := loadRefPins()
+	if err != nil {
+		return
+	}
+	before := maps.Clone(pins)
+	for _, p := range installed {
+		pins[p.key] = p.Ref
+	}
+	if !maps.Equal(pins, before) {
+		saveRefPins(pins)
+	}
+}
+
+func loadRefPins() (map[string]string, error) {
 	p, err := pinsPath()
 	if err != nil {
-		return map[string]string{}
+		return nil, err
 	}
 	data, err := os.ReadFile(p)
-	if err != nil {
-		return map[string]string{}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	var pins map[string]string
-	if err := json.Unmarshal(data, &pins); err != nil {
-		return map[string]string{}
+	if err := json.Unmarshal(data, &pins); err != nil || pins == nil {
+		return map[string]string{}, nil
 	}
-	if pins == nil {
-		return map[string]string{}
-	}
-	return pins
+	return pins, nil
 }
 
 // saveRefPins atomically overwrites the pin file with pins: write a temp
@@ -114,28 +128,4 @@ func saveRefPins(pins map[string]string) {
 	if err := renameWithRetry(tmpPath, p); err != nil {
 		os.Remove(tmpPath)
 	}
-}
-
-// checkAndRecordRefPin implements mkt-034a end to end: look up the pin
-// previously recorded for (mktName, pluginName, version); if one exists and
-// differs from ref, return a non-empty ref-swap warning. Either way, the pin
-// is then unconditionally overwritten with ref (mirrors resolver.py's
-// check_ref_pin + record_ref_pin call pair, :968-994: the current ref is
-// always (re-)recorded, even right after a swap is detected). A first-time
-// key (no previous pin) never warns -- only a genuine CHANGE does, so a
-// legitimate version bump (a different pinKey entirely, since version is
-// part of the key) never produces a false positive.
-func checkAndRecordRefPin(mktName, pluginName, version, ref string) string {
-	pins := loadRefPins()
-	key := pinKey(mktName, pluginName, version)
-	var warning string
-	if previous, existed := pins[key]; existed && previous != ref {
-		warning = fmt.Sprintf(
-			"Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.",
-			pluginName, mktName, previous, ref,
-		)
-	}
-	pins[key] = ref
-	saveRefPins(pins)
-	return warning
 }

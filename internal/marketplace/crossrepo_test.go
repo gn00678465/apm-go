@@ -82,10 +82,16 @@ func TestDetectCrossRepoMisconfigRisk(t *testing.T) {
 			wantRisk: false,
 		},
 		{
-			name:     "non-github dict type is exempt (git-subdir)",
-			plugin:   &MarketplacePlugin{Name: "p", Source: map[string]any{"type": "git-subdir", "repo": "some-org/some-repo"}},
+			name:     "bare git-subdir url triggers",
+			plugin:   &MarketplacePlugin{Name: "p", Source: map[string]any{"type": "git-subdir", "url": "some-org/some-repo"}},
 			src:      enterpriseMkt,
-			wantRisk: false,
+			wantRisk: true,
+		},
+		{
+			name:     "bare url source triggers",
+			plugin:   &MarketplacePlugin{Name: "p", Source: map[string]any{"type": "url", "url": "some-org/some-repo"}},
+			src:      enterpriseMkt,
+			wantRisk: true,
 		},
 		{
 			name:     "repo field missing a slash is exempt",
