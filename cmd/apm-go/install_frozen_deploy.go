@@ -101,10 +101,9 @@ func copyMissingLocal(loader resolver.PackageLoader, marketplaces *marketplaceRe
 			return err
 		}
 	}
-	absent := absentCopies(missing...)
+	marketplaces.noteAbsent(missing)
 	for _, dep := range missing {
 		if _, err := loader.LoadPackage(dep, ""); err != nil {
-			removeNewLocalCopies(absent)
 			return fmt.Errorf("frozen install: copy local package %s: %w", dep.LocalDeclaredPath, err)
 		}
 	}

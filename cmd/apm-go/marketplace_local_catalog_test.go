@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +141,7 @@ func TestSelectionOfALocalMarketplaceIsFollowed(t *testing.T) {
 
 				writeLocalCatalog(t, catalog, change[1])
 				out := wantRun(t, 1, "install", "--frozen")
-				want := "declared source differs from apm.lock.yaml: the catalog now selects " + shown[change[1]] + ", but apm.lock.yaml pins " + shown[change[0]] + ". Nothing was changed."
+				want := "declared source differs from apm.lock.yaml: the catalog now selects " + shown[change[1]] + ", but apm.lock.yaml pins " + shown[change[0]] + ". apm.yml, apm.lock.yaml and the deployed files were not changed."
 				if !strings.Contains(out, want) {
 					t.Errorf("install --frozen printed\n%s\nwant\n%s", out, want)
 				}
@@ -306,6 +308,91 @@ func TestLocalPackageWithALinkedManifestOutsideItIsNotCopied(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func modulesTree(t *testing.T) string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir("apm_modules", func(path string, d fs.DirEntry, err error) error {
+		if d == nil {
+			return nil
+		}
+		if d.IsDir() {
+			paths = append(paths, filepath.ToSlash(path)+"/")
+			return err
+		}
+		paths = append(paths, filepath.ToSlash(path)+" "+readTestFile(t, path))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(paths, "\n")
+}
+
+func TestFailedFrozenCheckLeavesNoNewCopies(t *testing.T) {
+	const catalog = `{"name":"shop","owner":{"name":"o"},"plugins":[{"name":"one","source":"./one"},{"name":"two","source":"./two"}%s]}`
+	three := fmt.Sprintf(catalog, `,{"name":"three","source":"./three"}`)
+	failures := map[string]func(t *testing.T, file string){
+		"another directory": func(t *testing.T, file string) {
+			writeTestFile(t, file, strings.Replace(three, "./three", "./four", 1))
+		},
+		"no plugin":  func(t *testing.T, file string) { writeTestFile(t, file, fmt.Sprintf(catalog, "")) },
+		"no catalog": func(t *testing.T, file string) { mustRemoveAll(t, file) },
+		"a broken source": func(t *testing.T, file string) {
+			writeTestFile(t, filepath.Join(filepath.Dir(file), "three", "apm.yml"), "name: [\n")
+		},
+		"a source that is gone": func(t *testing.T, file string) { mustRemoveAll(t, filepath.Join(filepath.Dir(file), "three")) },
+	}
+	before := map[string]func(t *testing.T){
+		"no apm_modules":       func(t *testing.T) { mustRemoveAll(t, "apm_modules") },
+		"an empty apm_modules": func(t *testing.T) { mustRemoveAll(t, "apm_modules/_local") },
+		"an empty _local": func(t *testing.T) {
+			mustRemoveAll(t, "apm_modules")
+			if err := os.MkdirAll("apm_modules/_local", 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"one copy": func(t *testing.T) {
+			for _, name := range []string{"first", "last", "two", "three"} {
+				mustRemoveAll(t, "apm_modules/_local/"+name)
+			}
+			writeTestFile(t, "apm_modules/_local/one/mine.txt", "mine\n")
+		},
+	}
+	for failure, fail := range failures {
+		for state, prepare := range before {
+			t.Run(failure+" with "+state, func(t *testing.T) {
+				declaringProject(t)
+				dir := filepath.Join(t.TempDir(), "catalog")
+				write := func(root, name, needs string) {
+					if needs != "" {
+						needs = "dependencies:\n  apm:\n" + pluginEntry(needs+"@shop")
+					}
+					for rel, content := range agentPackage(name, needs) {
+						writeTestFile(t, filepath.Join(root, name, filepath.FromSlash(rel)), content)
+					}
+				}
+				write(".", "first", "one")
+				write(".", "last", "two")
+				write(dir, "one", "")
+				write(dir, "two", "three")
+				write(dir, "three", "")
+				file := filepath.Join(dir, "marketplace.json")
+				writeTestFile(t, file, three)
+				writeDeclaring(t, declareShop(dir), "    - ./first\n    - ./last\n")
+				wantRun(t, 0, "install")
+
+				prepare(t)
+				want := modulesTree(t)
+				fail(t, file)
+				wantRefusal(t, "", "install", "--frozen")
+				if got := modulesTree(t); got != want {
+					t.Errorf("apm_modules after the failure:\n%s\nbefore:\n%s", got, want)
+				}
+			})
+		}
 	}
 }
 

@@ -865,10 +865,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 
 		if err := copyMissingLocal(deps.loader, marketplaces, allDirectDeps(m)); err != nil {
-			return err
+			return marketplaces.removeCopies(err)
 		}
 		if err := marketplaces.checkLockedDependencies(deps.loader); err != nil {
-			return err
+			return marketplaces.removeCopies(err)
 		}
 		if deployPlan != nil {
 			if err := deployPlan.run(deps, m, existingLock); err != nil {

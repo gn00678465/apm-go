@@ -232,7 +232,7 @@ func (d *Declarations) NoteOriginChange(name, lockedOrigin string) {
 }
 
 func (d *Declarations) FrozenOriginError(name, plugin, lockedOrigin string) error {
-	return declarationErrorf("marketplace '%s' in apm.yml now points at %s, but apm.lock.yaml recorded '%s' from %s. Nothing was changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.",
+	return declarationErrorf("marketplace '%s' in apm.yml now points at %s, but apm.lock.yaml recorded '%s' from %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.",
 		name, d.originConflict(name, lockedOrigin), plugin, shownSource(lockedOrigin))
 }
 

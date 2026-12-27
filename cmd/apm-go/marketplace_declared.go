@@ -35,6 +35,7 @@ type marketplaceResolver struct {
 	asked    map[string]bool
 	copies   map[string]*manifest.DependencyReference
 	absent   []string
+	parents  []string
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
@@ -84,6 +85,35 @@ func (r *marketplaceResolver) copyOf(dep *manifest.DependencyReference) error {
 		r.absent = append(r.absent, absentCopies(dep)...)
 	}
 	return nil
+}
+
+func (r *marketplaceResolver) noteAbsent(deps []*manifest.DependencyReference) {
+	copies := absentCopies(deps...)
+	if len(copies) == 0 {
+		return
+	}
+	r.absent = append(r.absent, copies...)
+	for _, dir := range []string{filepath.Join("apm_modules", "_local"), "apm_modules"} {
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			r.parents = append(r.parents, dir)
+		}
+	}
+}
+
+func (r *marketplaceResolver) removeCopies(cause error) error {
+	for _, dir := range r.absent {
+		err := deploy.CheckModuleDir(".", dir)
+		if err == nil {
+			err = os.RemoveAll(filepath.Join("apm_modules", filepath.FromSlash(dir)))
+		}
+		if err != nil {
+			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
+		}
+	}
+	for _, dir := range r.parents {
+		_ = os.Remove(dir)
+	}
+	return cause
 }
 
 func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) error {
@@ -307,7 +337,7 @@ func errSharedPackage(first, second, resolved *manifest.DependencyReference) err
 
 func errFrozenSelection(dep *manifest.DependencyReference, requiredBy string, selected *manifest.DependencyReference, pinned string) error {
 	now := cmp.Or(selected.LocalDeclaredPath, withRef(refUniqueKey(selected), selected.Reference))
-	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. Nothing was changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
+	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
 		manifest.SafeSource(now), pinned)})
 }
 
