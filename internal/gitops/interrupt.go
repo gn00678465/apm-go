@@ -12,9 +12,11 @@ import (
 var ErrInterrupted = errors.New("interrupted")
 
 const (
-	stoppedGitWait  = time.Second
-	removeRetries   = 40
-	removeRetryWait = 50 * time.Millisecond
+	stoppedGitWait   = time.Second
+	stoppedChildWait = 2 * time.Second
+	stoppedChildPoll = 20 * time.Millisecond
+	removeRetries    = 40
+	removeRetryWait  = 50 * time.Millisecond
 )
 
 type commandRun struct {
@@ -74,6 +76,14 @@ func AtFirstWrite(do func()) {
 func Writing() bool {
 	run := currentRun.Load()
 	return run != nil && run.writing.Load()
+}
+
+func OwnChildren() { _ = ownChildren() }
+
+func StopChildren() {
+	if !Writing() {
+		stopOwnChildren()
+	}
 }
 
 func RemoveTemp(dir string) error {

@@ -5,50 +5,133 @@ package gitops
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 )
 
+var ownsChildren atomic.Bool
+
+func ownChildren() error {
+	ownsChildren.Store(true)
+	return adoptOrphans()
+}
+
 func terminate(p *os.Process) error {
-	children := childProcesses()
-	pids := []int{p.Pid}
-	for i := 0; i < len(pids); i++ {
-		pids = append(pids, children[pids[i]]...)
+	return stopTree(p.Pid, true)
+}
+
+func stopOwnChildren() {
+	if ownsChildren.Load() {
+		_ = stopTree(os.Getpid(), false)
 	}
+}
+
+type process struct {
+	pid, parent int
+	started     string
+}
+
+func stopTree(root int, withRoot bool) error {
+	known := map[process]bool{}
 	var errs []error
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			errs = append(errs, err)
+	signal := syscall.SIGTERM
+	start := time.Now()
+	for time.Since(start) < stoppedGitWait+stoppedChildWait {
+		running := treeOf(root, withRoot, known)
+		if len(running) == 0 {
+			break
 		}
+		if time.Since(start) >= stoppedGitWait {
+			signal = syscall.SIGKILL
+		}
+		for _, p := range running {
+			if known[p] && signal == syscall.SIGTERM {
+				continue
+			}
+			known[p] = true
+			if err := syscall.Kill(p.pid, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+				errs = append(errs, err)
+			}
+		}
+		time.Sleep(stoppedChildPoll)
 	}
 	return errors.Join(errs...)
 }
 
-func childProcesses() map[int][]int {
-	children := map[int][]int{}
+func treeOf(root int, withRoot bool, known map[process]bool) []process {
+	all := runningProcesses()
+	children := map[int][]process{}
+	var tree []process
+	for _, p := range all {
+		children[p.parent] = append(children[p.parent], p)
+		if withRoot && p.pid == root || knownProcess(known, p) {
+			tree = append(tree, p)
+		}
+	}
+	if !withRoot {
+		tree = append(tree, children[root]...)
+	}
+	seen := map[int]bool{os.Getpid(): true}
+	var running []process
+	for i := 0; i < len(tree); i++ {
+		if p := tree[i]; !seen[p.pid] {
+			seen[p.pid] = true
+			running = append(running, p)
+			tree = append(tree, children[p.pid]...)
+		}
+	}
+	return running
+}
+
+func knownProcess(known map[process]bool, p process) bool {
+	for k := range known {
+		if k.pid == p.pid && k.started == p.started {
+			return true
+		}
+	}
+	return false
+}
+
+func runningProcesses() []process {
+	var running []process
 	if stats, _ := filepath.Glob("/proc/[0-9]*/stat"); len(stats) > 0 {
 		for _, path := range stats {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				continue
 			}
-			var pid, parent int
-			var state string
-			_, _ = fmt.Sscan(filepath.Base(filepath.Dir(path)), &pid)
-			_, _ = fmt.Sscan(string(data[bytes.LastIndexByte(data, ')')+1:]), &state, &parent)
-			children[parent] = append(children[parent], pid)
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(path)))
+			fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+			if len(fields) < 20 || fields[0] == "Z" || fields[0] == "X" {
+				continue
+			}
+			parent, _ := strconv.Atoi(fields[1])
+			running = append(running, process{pid, parent, fields[19]})
 		}
-		return children
+		return running
 	}
-	out, _ := exec.Command("ps", "-A", "-o", "ppid=,pid=").Output()
-	for r := bytes.NewReader(out); ; {
-		var parent, pid int
-		if _, err := fmt.Fscan(r, &parent, &pid); err != nil {
-			return children
+	ps := exec.Command("ps", "-A", "-o", "ppid=,pid=,stat=,lstart=")
+	out, err := ps.Output()
+	if err != nil {
+		return nil
+	}
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || strings.HasPrefix(fields[2], "Z") {
+			continue
 		}
-		children[parent] = append(children[parent], pid)
+		parent, _ := strconv.Atoi(fields[0])
+		pid, _ := strconv.Atoi(fields[1])
+		if ps.Process != nil && pid == ps.Process.Pid {
+			continue
+		}
+		running = append(running, process{pid, parent, strings.Join(fields[3:], " ")})
 	}
+	return running
 }

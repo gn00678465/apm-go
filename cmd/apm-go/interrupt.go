@@ -21,6 +21,7 @@ func runUntilInterrupted(run func() (*cobra.Command, error)) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer gitops.UseContext(ctx)()
+	gitops.OwnChildren()
 	defer ux.SetPromptContext(ctx)()
 	transport := http.DefaultTransport
 	http.DefaultTransport = interruptibleTransport{ctx: ctx, next: transport}
@@ -62,7 +63,9 @@ func runUntilInterrupted(run func() (*cobra.Command, error)) int {
 		os.Exit(interruptedExitCode)
 	}()
 	cancel()
+	gitops.StopChildren()
 	<-done
+	gitops.StopChildren()
 	switch {
 	case err == nil:
 		ux.SetConsoleStderr(jsonRequested(cmd))
