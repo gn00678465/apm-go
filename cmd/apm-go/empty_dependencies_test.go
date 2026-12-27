@@ -152,22 +152,33 @@ func TestEmptyDependencyKeys_InBracesAreFilledInPlace(t *testing.T) {
 		{mcp, "dependencies", "mcp", server},
 		{append(append([]string{}, mcp...), "--dev"), "devDependencies", "mcp", server},
 	} {
-		for _, empty := range []string{"~", "null", "Null", "", "[ ]"} {
-			t.Run(strings.Join(tc.args[:2], " ")+"/"+tc.section+"/"+empty, func(t *testing.T) {
-				t.Parallel()
-				other := map[string]string{"apm": "mcp", "mcp": "apm"}[tc.key]
-				layout := func(value string) string {
-					return emptyDepsHead + tc.section + ": {\n  # packages\n  " + tc.key + ":" + strings.TrimRight(" "+value, " ") + ", # keep this\n\n     " + other + ": null\n  } # hi\n\n# the end\nscripts:   {}\n"
-				}
-				p := emptyDepsProject(t, "")
-				p.write(map[string]string{"apm.yml": layout(empty)})
-				if res := p.run(tc.args...); res.code != 0 {
-					t.Fatalf("exit = %d\n%s", res.code, res.text())
-				}
-				if got, want := p.file("apm.yml"), layout(tc.item); got != want {
-					t.Errorf("apm.yml =\n%s\nwant\n%s", got, want)
-				}
-			})
+		tagged := func(prefix, note string) string { return prefix + "[" + strings.TrimSuffix(tc.item[1:], "]") + note }
+		for empty, filled := range map[string]string{
+			"~": tc.item, "null": tc.item, "Null": tc.item, "": tc.item, "[ ]": tc.item, "!!null ~": tc.item,
+			"!!seq []":                     tagged("!!seq ", "]"),
+			"[ # why [x]\n  ]":             tagged("", " # why [x]\n  ]"),
+			"!!seq [ # why\n  ]":           tagged("!!seq ", " # why\n  ]"),
+			"!!seq # why [x]\n    [ ]":     tagged("!!seq # why [x]\n    ", "]"),
+			"!!null # why [x]\n    ~":      tagged("# why [x]\n    ", "]"),
+			"!<tag:yaml.org,2002:seq> [ ]": tagged("!<tag:yaml.org,2002:seq> ", "]"),
+		} {
+			for _, tag := range []string{"", "!!map "} {
+				t.Run(strings.Join(tc.args[:2], " ")+"/"+tc.section+"/"+tag+empty, func(t *testing.T) {
+					t.Parallel()
+					other := map[string]string{"apm": "mcp", "mcp": "apm"}[tc.key]
+					layout := func(value string) string {
+						return emptyDepsHead + tc.section + ": " + tag + "{\n  # packages\n  " + tc.key + ":" + strings.TrimRight(" "+value, " ") + ", # keep this\n\n     " + other + ": null\n  } # hi\n\n# the end\nscripts:   {}\n"
+					}
+					p := emptyDepsProject(t, "")
+					p.write(map[string]string{"apm.yml": layout(empty)})
+					if res := p.run(tc.args...); res.code != 0 {
+						t.Fatalf("exit = %d\n%s", res.code, res.text())
+					}
+					if got, want := p.file("apm.yml"), layout(filled); got != want {
+						t.Errorf("apm.yml =\n%s\nwant\n%s", got, want)
+					}
+				})
+			}
 		}
 	}
 }
@@ -280,6 +291,67 @@ func TestDependencyBlocks_AWrongTypeNamesItsField(t *testing.T) {
 		res := p.run("install")
 		if res.code != 1 || !strings.Contains(res.text(), " "+want) {
 			t.Errorf("%q: exit = %d, want 1 and %q\n%s", section, res.code, want, res.text())
+		}
+	}
+}
+
+func TestInstall_AListWithATagChangesOnlyTheEntry(t *testing.T) {
+	const old = "{name: old, registry: false, transport: stdio, command: old}"
+	server := func(indent string) string {
+		return indent + "- name: srv\n" + indent + "  registry: false\n" + indent + "  transport: http\n" + indent + "  url: https://example.com/mcp\n"
+	}
+	inline := "{name: srv, registry: false, transport: http, url: 'https://example.com/mcp'}"
+	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
+	pkg := []string{"install", "./lib"}
+	for name, tc := range map[string]struct {
+		args          []string
+		before, after string
+	}{
+		"server into a list": {mcp,
+			"!!map # section\n  # servers\n  mcp: !!seq # why\n      # about old\n      - " + old + " # old\n\n      # note\n\n  # packages\n  apm: !!seq []\n",
+			"!!map # section\n  # servers\n  mcp: !!seq # why\n      # about old\n      - " + old + " # old\n" + server("      ") + "\n      # note\n\n  # packages\n  apm: !!seq []\n"},
+		"server into a list in brackets": {mcp,
+			"!!map # section\n  # servers\n  mcp: !!seq [" + old + "] # why\n  apm: []\n",
+			"!!map # section\n  # servers\n  mcp: !!seq # why\n  - " + old + "\n" + server("  ") + "  apm: []\n"},
+		"server into braces": {mcp,
+			"!!map { # section\n  mcp: !!seq [ # why\n    " + old + " # old\n  ], # after\n  apm: ~}\n",
+			"!!map { # section\n  mcp: !!seq [ # why\n    " + old + ", " + inline + " # old\n  ], # after\n  apm: ~}\n"},
+		"server in place of another": {append(append([]string{}, mcp...), "--force"),
+			"!!map # section\n  mcp: !!seq # why\n    # about srv\n    - {name: srv, registry: false, transport: stdio, command: srv}\n    # about old\n    - " + old + "\n",
+			"!!map # section\n  mcp: !!seq # why\n    # about srv\n" + server("    ") + "    # about old\n    - " + old + "\n"},
+		"server below a text that keeps its blank lines": {mcp,
+			"\n  mcp:\n    - name: old\n      registry: false\n      transport: stdio\n      command: |+\n        old\n\n    # note\n",
+			"\n  mcp:\n    - name: old\n      registry: false\n      transport: stdio\n      command: |+\n        old\n\n" + server("    ") + "\n    # note\n"},
+		"package into a list": {pkg,
+			"!!map # section\n  # packages\n  apm: !!seq # why\n    # about own\n    - ./own # own\n\n    # note\n",
+			"!!map # section\n  # packages\n  apm: !!seq # why\n    # about own\n    - ./own # own\n    - ./lib\n\n    # note\n"},
+		"package into braces": {pkg,
+			"!!map { # section\n  apm: !!seq [ # why\n    ./own # own\n  ], # after\n  mcp: ~}\n",
+			"!!map { # section\n  apm: !!seq [ # why\n    ./own, ./lib # own\n  ], # after\n  mcp: ~}\n"},
+	} {
+		for _, section := range []string{"dependencies", "devDependencies"} {
+			for _, crlf := range []bool{false, true} {
+				t.Run(section+"/"+name+map[bool]string{true: "/CRLF"}[crlf], func(t *testing.T) {
+					t.Parallel()
+					const tail = "\n# the scripts\nscripts:   {}  # none\n"
+					before, after := emptyDepsHead+section+": "+tc.before+tail, emptyDepsHead+section+": "+tc.after+tail
+					if crlf {
+						before, after = strings.ReplaceAll(before, "\n", "\r\n"), strings.ReplaceAll(after, "\n", "\r\n")
+					}
+					args := append([]string{}, tc.args...)
+					if section == "devDependencies" {
+						args = append(args, "--dev")
+					}
+					p := emptyDepsProject(t, "")
+					p.write(map[string]string{"apm.yml": before, "own/apm.yml": "name: own\nversion: 1.0.0\n"})
+					if res := p.run(args...); res.code != 0 {
+						t.Fatalf("exit = %d\n%s", res.code, res.text())
+					}
+					if got := p.file("apm.yml"); got != after {
+						t.Errorf("apm.yml =\n%s\nwant\n%s", got, after)
+					}
+				})
+			}
 		}
 	}
 }

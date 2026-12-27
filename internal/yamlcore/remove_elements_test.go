@@ -389,7 +389,7 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			seq.Content = slices.Delete(seq.Content, i, i+1)
 		}
 		if run%50 == 0 {
-			again, ok, err := rebuildSequence([]byte(src), cloneNode(expected), []string{"apm"}, nil)
+			again, ok, err := rebuildSequence([]byte(src), cloneNode(expected), []string{"apm"}, nil, SafeDump)
 			if err != nil || ok && !holds(again, expected) {
 				t.Fatalf("run %d, drop %v: written again as another list: %v\n%s\ngot\n%s", run, drop, err, src, again)
 			}

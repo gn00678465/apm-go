@@ -20,14 +20,6 @@ func PatchMappingPath(src []byte, doc *yaml.Node, path []string) (out []byte, ok
 	return patchMappingPath(src, doc, path, SafeDump)
 }
 
-// PatchMappingPathCompact is PatchMappingPath with the rewritten block in
-// the Oracle's PyYAML layout (SafeDumpManifest): a sequence is not indented
-// under its key. It is for a block apm-go creates; a block whose existing
-// items the user indented keeps that layout through PatchMappingPath.
-func PatchMappingPathCompact(src []byte, doc *yaml.Node, path []string) (out []byte, ok bool, err error) {
-	return patchMappingPath(src, doc, path, SafeDumpManifest)
-}
-
 type dumpFunc func(*yaml.Node) ([]byte, error)
 
 func patchMappingPath(src []byte, doc *yaml.Node, path []string, dump dumpFunc) (out []byte, ok bool, err error) {
@@ -337,6 +329,9 @@ func renderKeyValue(keyNode *yaml.Node, valNode *yaml.Node, indent int, dump dum
 	}
 	text := strings.TrimSuffix(string(rendered), "\n")
 	lines := strings.Split(text, "\n")
+	if valNode.Kind != yaml.ScalarNode && valNode.Style&yaml.TaggedStyle != 0 {
+		lines[0] = strings.Replace(lines[0], ":", ": "+valNode.ShortTag(), 1)
+	}
 	comment := keyNode.LineComment
 	if comment == "" && len(lines) > 1 && valNode.Style&yaml.FlowStyle == 0 {
 		comment = valNode.LineComment

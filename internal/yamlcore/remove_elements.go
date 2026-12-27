@@ -42,7 +42,7 @@ func takeElements(src []byte, doc *yaml.Node, path []string, indices []int, take
 	for _, step := range steps {
 		var comments []string
 		if out, comments, ok = cutElements(out, path, step, taken, want); !ok {
-			return rebuildSequence(src, want, path, nil)
+			return rebuildSequence(src, want, path, nil, SafeDump)
 		}
 		owned = append(owned, comments...)
 	}
@@ -52,7 +52,7 @@ func takeElements(src []byte, doc *yaml.Node, path []string, indices []int, take
 	if holds(out, want) {
 		return out, true, nil
 	}
-	return rebuildSequence(src, want, path, owned)
+	return rebuildSequence(src, want, path, owned, SafeDump)
 }
 
 func isFlow(n *yaml.Node) bool {
@@ -276,13 +276,18 @@ func keepLines(comment string, owned *[]string) string {
 }
 
 func RebuildSequence(src []byte, want *yaml.Node, path []string) ([]byte, bool, error) {
-	if _, ok := locateSequence(want, path); !ok {
-		return PatchMappingPath(src, want, path)
-	}
-	return rebuildSequence(src, want, path, nil)
+	return rebuildSequence(src, want, path, nil, SafeDump)
 }
 
-func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string) ([]byte, bool, error) {
+func RebuildSequenceCompact(src []byte, want *yaml.Node, path []string) ([]byte, bool, error) {
+	return rebuildSequence(src, want, path, nil, SafeDumpManifest)
+}
+
+func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string, dump dumpFunc) ([]byte, bool, error) {
+	seq, ok := locateSequence(want, path)
+	if !ok {
+		return patchMappingPath(src, want, path, dump)
+	}
 	before, err := SafeLoad(src)
 	if err != nil {
 		return nil, false, err
@@ -295,9 +300,8 @@ func rebuildSequence(src []byte, want *yaml.Node, path []string, owned []string)
 			*comment = keepLines(*comment, &left)
 		})
 	}
-	seq, _ := locateSequence(want, path)
 	for try := 0; ; try++ {
-		out, ok, err := PatchMappingPath(src, want, path)
+		out, ok, err := patchMappingPath(src, want, path, dump)
 		if err != nil || !ok {
 			return nil, false, err
 		}

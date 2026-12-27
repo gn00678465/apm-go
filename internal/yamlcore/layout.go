@@ -88,6 +88,30 @@ func (l *layout) untagged(n *yaml.Node) *yaml.Node {
 	return &c
 }
 
+func (l *layout) settleTagComments(n *yaml.Node) {
+	for i := 1; n.Kind == yaml.MappingNode && i < len(n.Content); i += 2 {
+		key, value := n.Content[i-1], n.Content[i]
+		if value.Style&yaml.TaggedStyle == 0 || isFlow(value) || len(value.Content) == 0 {
+			continue
+		}
+		at, ok := nodeOffset(l.src, value)
+		if !ok {
+			continue
+		}
+		comment := string(bytes.TrimSpace(l.src[tagEnd(l.src, at):lineEnd(l.src, at)]))
+		first := value.Content[0]
+		for len(first.Content) > 0 {
+			first = first.Content[0]
+		}
+		if rest, found := strings.CutPrefix(first.LineComment, comment); found && comment != "" {
+			key.LineComment, first.LineComment = comment, strings.TrimPrefix(rest, "\n")
+		}
+	}
+	for _, child := range n.Content {
+		l.settleTagComments(child)
+	}
+}
+
 func scalarEnd(src []byte, n *yaml.Node, at, indent int) (end int, ok bool) {
 	switch {
 	case at >= len(src):

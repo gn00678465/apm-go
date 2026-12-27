@@ -38,6 +38,7 @@ func SafeLoad(data []byte) (*yaml.Node, error) {
 	if err := validateNode(&doc); err != nil {
 		return nil, err
 	}
+	(&layout{src: data}).settleTagComments(&doc)
 	return &doc, nil
 }
 

@@ -10,11 +10,11 @@ import (
 
 func patchFlowMapping(src []byte, path []string, value *yaml.Node, at int, dump dumpFunc) ([]byte, bool) {
 	last := len(path) - 1
-	mapping, ok := originalMapping(src, path[:last])
+	l := &layout{src: src}
+	mapping, ok := l.originalMapping(path[:last])
 	if !ok {
 		return nil, false
 	}
-	l := &layout{src: src}
 	open, ok := nodeOffset(src, mapping)
 	if !ok || src[open] != '{' {
 		return nil, false
@@ -37,8 +37,8 @@ func patchFlowMapping(src []byte, path []string, value *yaml.Node, at int, dump 
 	return l.fillInline(pairs[i/2], mapping.Content[i+1], value, dump)
 }
 
-func originalMapping(src []byte, path []string) (*yaml.Node, bool) {
-	doc, err := SafeLoad(src)
+func (l *layout) originalMapping(path []string) (*yaml.Node, bool) {
+	doc, err := SafeLoad(l.src)
 	if err != nil {
 		return nil, false
 	}
@@ -50,12 +50,13 @@ func originalMapping(src []byte, path []string) (*yaml.Node, bool) {
 		}
 		mapping = mapping.Content[i+1]
 	}
-	return mapping, mapping.Kind == yaml.MappingNode
+	return l.untagged(mapping), mapping.Kind == yaml.MappingNode
 }
 
 func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) ([]byte, bool) {
 	last := len(path) - 1
-	mapping, ok := originalMapping(src, path[:last])
+	l := &layout{src: src}
+	mapping, ok := l.originalMapping(path[:last])
 	if !ok || value.Kind == yaml.ScalarNode {
 		return nil, false
 	}
@@ -63,7 +64,6 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 	if i < 0 || !isEmpty(mapping.Content[i+1]) {
 		return nil, false
 	}
-	l := &layout{src: src}
 	pairs, ok := l.pairs(mapping, mapping.Column-1)
 	if !ok || pairs[i/2].colon < 0 {
 		return nil, false
@@ -79,7 +79,7 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 		return nil, false
 	}
 	body = matchLineEndings(src, body[bytes.IndexByte(body, '\n')+1:])
-	below, old := nextLine(src, pair.colon), pair.value
+	below, old := nextLine(src, pair.colon), l.replaced(pair.value, mapping.Content[i+1], value)
 	if old.start < below {
 		below = nextLine(src, max(pair.colon, old.end))
 	}
@@ -104,6 +104,13 @@ func isEmpty(n *yaml.Node) bool {
 	return tag == "!!null" || len(n.Content) == 0 && n.Value == "" && (tag == "!!seq" || tag == "!!map")
 }
 
+func (l *layout) replaced(at span, old, value *yaml.Node) span {
+	if start, ok := nodeOffset(l.src, l.untagged(old)); ok && old.Kind == value.Kind {
+		at.start = start
+	}
+	return at
+}
+
 func (l *layout) fillInline(pair element, old, value *yaml.Node, dump dumpFunc) ([]byte, bool) {
 	text, ok := flowText(value, dump)
 	if !ok {
@@ -114,14 +121,24 @@ func (l *layout) fillInline(pair element, old, value *yaml.Node, dump dumpFunc) 
 		return replace(l.src, span{pair.end, pair.end}, ": "+text), true
 	case pair.value.end == 0:
 		return replace(l.src, span{pair.colon + 1, pair.colon + 1}, " "+text), true
-	case old.Kind == value.Kind && len(l.comments(pair.value.start, pair.value.end)) > 0:
-		inside := bytes.IndexByte(l.src[pair.value.start:], text[0]) + pair.value.start + 1
-		return replace(l.src, span{inside, inside}, text[1:len(text)-1]), true
 	}
-	return replace(l.src, pair.value, text), true
+	content := l.replaced(pair.value, old, value)
+	if len(l.comments(content.start, content.end)) == 0 {
+		return replace(l.src, content, text), true
+	}
+	if old.Kind == value.Kind {
+		return replace(l.src, span{content.start + 1, content.start + 1}, text[1:len(text)-1]), true
+	}
+	tag := span{content.start, tagEnd(l.src, content.start)}
+	for l.src[tag.end] == ' ' || l.src[tag.end] == '\t' {
+		tag.end++
+	}
+	content.start, _ = nodeOffset(l.src, l.untagged(old))
+	return replace(replace(l.src, content, text), tag, ""), true
 }
 
 func (l *layout) patchFlowSequence(old, value *yaml.Node, dump dumpFunc) ([]byte, bool) {
+	old = l.untagged(old)
 	open, ok := nodeOffset(l.src, old)
 	if !ok || l.src[open] != '[' || value.Kind != yaml.SequenceNode || len(value.Content) < len(old.Content) {
 		return nil, false
@@ -142,7 +159,9 @@ func (l *layout) patchFlowSequence(old, value *yaml.Node, dump dumpFunc) ([]byte
 		if SameValue(old.Content[i], value.Content[i]) {
 			continue
 		}
-		text, ok := flowText(value.Content[i], dump)
+		bare := cloneNode(value.Content[i])
+		eachComment(bare, func(comment *string) { *comment = "" })
+		text, ok := flowText(bare, dump)
 		if !ok || len(l.comments(e.start, e.end)) > 0 {
 			return nil, false
 		}

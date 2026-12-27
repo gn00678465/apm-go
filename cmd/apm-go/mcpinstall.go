@@ -148,11 +148,23 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if status != "unchanged" {
 		// A list apm-go starts gets the Oracle's layout; a list the user
 		// already indented keeps theirs.
-		patch := yamlcore.PatchMappingPath
+		rebuild := yamlcore.RebuildSequence
 		if compactList {
-			patch = yamlcore.PatchMappingPathCompact
+			rebuild = yamlcore.RebuildSequenceCompact
 		}
-		manifestBytes, patched, err := patch(data, node, listPath)
+		before, err := yamlcore.SafeLoad(data)
+		if err != nil {
+			return fmt.Errorf("parse apm.yml: %w", err)
+		}
+		op := yamlcore.SeqSet
+		if status == "added" {
+			op = yamlcore.SeqAdd
+		}
+		list, _ := findOrCreateDepSeq(node.Content[0], opts.section(), "mcp")
+		manifestBytes, patched, err := yamlcore.SpliceSequenceElement(data, before, listPath, op, slices.Index(list.Content, entryNode), entryNode)
+		if err == nil && !patched {
+			manifestBytes, patched, err = rebuild(data, node, listPath)
+		}
 		if err != nil {
 			return fmt.Errorf("serialize apm.yml: %w", err)
 		}
