@@ -320,8 +320,8 @@ func (w *hookWorld) watch(disk memoryHooks, req HookRequest, listed map[string][
 	return out, after, append(passed, w.files(disk, after))
 }
 
-func (w *hookWorld) mayTake(entries []HookEntry, diags []string) map[string][]string {
-	take := map[string][]string{}
+func (w *hookWorld) mayTake(entries []HookEntry, diags []string) (take map[string][]string, alike map[string]int) {
+	take, alike = map[string][]string{}, map[string]int{}
 	sidecar := w.disk[codexSidecarPath]
 	changing, written := w.changing[string(sidecar)]
 	for source, items := range listedBySource(w.t, sidecar) {
@@ -336,9 +336,12 @@ func (w *hookWorld) mayTake(entries []HookEntry, diags []string) map[string][]st
 		})
 		if warned || take[source] == nil && w.listed[source] != nil && slices.Equal(items, w.listed[source]) {
 			take[source] = items
+			for _, key := range items {
+				alike[key]++
+			}
 		}
 	}
-	return take
+	return take, alike
 }
 
 func (w *hookWorld) shareWhatIsLeft(take map[string][]string) {
@@ -380,7 +383,7 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 	}
 	req := HookRequest{Entries: entries, Recorded: w.lock, Keep: func(_, source string) bool { return keep(source) }}
 	planned, listed, passed := w.watch(w.disk, req, w.listed)
-	take := w.mayTake(entries, planned.Diags)
+	take, alike := w.mayTake(entries, planned.Diags)
 	w.shareWhatIsLeft(take)
 	for _, files := range passed {
 		w.pass(files, w.user)
@@ -396,7 +399,8 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 		}
 	}
 	lockAgrees := maps.EqualFunc(listedBySource(w.t, w.disk[codexSidecarPath]), w.listed, slices.Equal)
-	ownFile := w.ownFile && w.disk[codexHooksPath] != nil && !(w.swapped && lockAgrees)
+	w.ownFile = w.ownFile && !(w.swapped && lockAgrees)
+	ownFile := w.ownFile && w.disk[codexHooksPath] != nil
 	before := w.counts()
 	w.remember(entries)
 	left := -1
@@ -438,9 +442,10 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 		least = most
 	}
 	for key, n := range least {
-		if have[key] < n {
+		if have[key] < n-alike[key] {
 			w.fail("%s: %d of %s, want %d", name, have[key], key, n)
 		}
+		w.edited = w.edited || have[key] < n
 	}
 	for key, n := range have {
 		extra := n - most[key]
@@ -490,8 +495,15 @@ func (w *hookWorld) userAdds() {
 		command = packageCommands[w.r.IntN(len(packageCommands))]
 	}
 	event := []string{"Stop", "Mine"}[w.r.IntN(2)]
-	w.history = append(w.history, "user adds "+command+" to "+event)
-	h := hookOf(w.t, codexHooksPath, "", event, commandHook(command))
+	w.userAppends(event, plainJSON(w.t, map[string]any{"hooks": []any{map[string]string{"type": "command", "command": command}}}))
+}
+
+func (w *hookWorld) userAppends(event, item string) {
+	w.history = append(w.history, "user adds "+item+" to "+event)
+	entry, err := decodeOrderedJSON([]byte(item))
+	if err != nil {
+		w.fail("%v", err)
+	}
 	w.editConfig(func(e *jsonEdit) error {
 		if e.find("hooks") == nil {
 			if err := e.insert(e.root, new("hooks"), newOrderedObject()); err != nil {
@@ -503,9 +515,9 @@ func (w *hookWorld) userAdds() {
 				return err
 			}
 		}
-		return e.insert(e.find("hooks", event), nil, h.entry)
+		return e.insert(e.find("hooks", event), nil, entry)
 	})
-	w.user[hookKey(w.t, h)]++
+	w.user[event+" "+item]++
 }
 
 func (w *hookWorld) userWritesTheHookOfAPackage() {
@@ -528,14 +540,70 @@ func (w *hookWorld) userWritesTheHookOfAPackage() {
 		return
 	}
 	p := places[w.r.IntN(len(places))]
-	from := hooks[p.event][p.at]
-	w.history = append(w.history, fmt.Sprintf("user changes hook %d of %s from %s to %s", p.at, p.event, from, p.to))
+	w.userWrites(p.event, p.at, p.to)
+}
+
+func (w *hookWorld) userWrites(event string, at int, to string) {
+	from := hooksInOrder(w.t, w.disk[codexHooksPath])[event][at]
+	w.history = append(w.history, fmt.Sprintf("user changes hook %d of %s from %s to %s", at, event, from, to))
 	w.editConfig(func(e *jsonEdit) error {
-		at := e.find("hooks", p.event).parts[p.at]
-		return e.replace(at.start, at.value.end, p.to)
+		part := e.find("hooks", event).parts[at]
+		return e.replace(part.start, part.value.end, to)
 	})
-	w.user[p.event+" "+from]--
-	w.user[p.event+" "+p.to]++
+	w.user[event+" "+from]--
+	w.user[event+" "+to]++
+}
+
+func (w *hookWorld) userWritesTheHooksOfAnEarlierRecord(then int) {
+	w.swapSidecar("an earlier one", w.sidecars[then])
+	wanted := hooksInOrder(w.t, w.configs[then].data)
+	for _, event := range slices.Sorted(maps.Keys(wanted)) {
+		missing, have := slices.Clone(wanted[event]), hooksInOrder(w.t, w.disk[codexHooksPath])[event]
+		var spare []int
+		mine := maps.Clone(w.user)
+		for _, i := range w.r.Perm(len(have)) {
+			if at := slices.Index(missing, have[i]); at >= 0 {
+				missing = slices.Delete(missing, at, at+1)
+			} else if mine[event+" "+have[i]] > 0 {
+				mine[event+" "+have[i]]--
+				spare = append(spare, i)
+			}
+		}
+		for i, item := range missing {
+			if i < len(spare) {
+				w.userWrites(event, spare[i], item)
+			} else {
+				w.userAppends(event, item)
+			}
+		}
+	}
+}
+
+func (w *hookWorld) userReturnsToAnEarlierRecord(name string) {
+	if w.stopped || w.undecided {
+		return
+	}
+	then := len(w.sidecars) - 1
+	if w.packages[name] != nil && w.r.IntN(2) == 0 {
+		delete(w.packages, name)
+		w.installAll()
+	} else {
+		first, second := w.nextVersion(name), w.nextVersion(name)
+		w.packages[name] = first
+		w.installAll()
+		if len(first) > 0 {
+			h := first[w.r.IntN(len(first))]
+			w.userAppends(h.Event, strings.TrimPrefix(hookKey(w.t, h), h.Event+" "))
+		}
+		w.packages[name] = second
+		w.installAll()
+		then = len(w.sidecars) - 1
+		w.packages[name] = first
+		w.installAll()
+	}
+	if !w.stopped && !w.undecided && len(w.listed) > 0 {
+		w.userWritesTheHooksOfAnEarlierRecord(then)
+	}
 }
 
 func (w *hookWorld) userReorders() {
@@ -587,7 +655,7 @@ func (w *hookWorld) userDeletesTheConfig() {
 
 func (w *hookWorld) swaps() {
 	recorded := len(w.lock[codexHooksPath]) > 0
-	switch pick := w.r.IntN(6); {
+	switch pick := w.r.IntN(9); {
 	case pick == 0 && len(w.configs) > 0:
 		old := w.configs[w.r.IntN(len(w.configs))]
 		w.history = append(w.history, "the config is an earlier one: "+string(old.data))
@@ -610,6 +678,8 @@ func (w *hookWorld) swaps() {
 		w.swapSidecar("an earlier one", w.sidecars[w.r.IntN(len(w.sidecars))])
 	case pick == 3 && recorded:
 		w.swapSidecar("the one of another project", w.anotherProject())
+	case pick >= 6 && recorded && len(w.sidecars) > 0:
+		w.userWritesTheHooksOfAnEarlierRecord(w.r.IntN(len(w.sidecars)))
 	case pick >= 4:
 		w.userChangesCreated()
 	}
@@ -738,7 +808,7 @@ func (w *hookWorld) step() {
 	names := []string{"acme/a", "acme/b", "acme/c"}
 	name := names[w.r.IntN(len(names))]
 	others := func(source string) bool { return source != name }
-	switch w.r.IntN(14) {
+	switch w.r.IntN(15) {
 	case 0, 1, 2:
 		w.packages[name] = w.nextVersion(name)
 		w.installAll()
@@ -777,6 +847,8 @@ func (w *hookWorld) step() {
 		w.userWritesTheHookOfAPackage()
 	case 11:
 		w.userReorders()
+	case 12:
+		w.userReturnsToAnEarlierRecord(name)
 	default:
 		w.swaps()
 	}
