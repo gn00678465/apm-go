@@ -250,3 +250,55 @@ func TestInstallHookScripts_Bundle(t *testing.T) {
 		run(t, 0, args...)
 	}
 }
+
+func TestInstallHookScripts_AnOddNameStopsNoOtherHook(t *testing.T) {
+	const targets = "claude, codex, copilot, antigravity"
+	files := map[string]string{
+		"a$b'c`d.sh": "echo odd\n",
+		"a%b.cmd":    "@echo hi\n",
+		"ok.sh":      "echo ok\n",
+	}
+	source := `{"hooks":{"Stop":[` +
+		`{"type":"command","command":"sh './a$b'\\''c` + "`" + `d.sh'"},` +
+		`{"type":"command","command":"echo","commandWindows":"\"./a%b.cmd\""},` +
+		`{"type":"command","command":"sh ./ok.sh"},` +
+		`{"type":"command","command":"echo plain"}]}}`
+	check := func(out string, configs map[string]string) {
+		t.Helper()
+		wantIn(t, out, "the name of ./a%b.cmd holds a character")
+		wantNotIn(t, out, "Skipped", "escapes the package")
+		for config, scripts := range configs {
+			text := hookFile(t, config)
+			wantIn(t, text, `/ok.sh`, `echo plain`, `\"./a%b.cmd\"`, `d.sh`)
+			wantNotIn(t, text, `sh ./ok.sh`, `sh './a$b`)
+			for _, name := range []string{"a$b'c`d.sh", "ok.sh"} {
+				wantIn(t, hookFile(t, scripts+"/"+name), files[name])
+			}
+		}
+	}
+
+	proj := hookProject(t, targets, "kit")
+	for name, text := range files {
+		writeCompileFile(t, proj, "kit/.apm/hooks/"+name, text)
+	}
+	writeCompileFile(t, proj, "kit/.apm/hooks/kit.json", source)
+	check(run(t, 0, "install"), map[string]string{
+		".claude/settings.json":          ".claude/hooks/kit",
+		".codex/hooks.json":              ".codex/hooks/kit",
+		".github/hooks/kit-kit.json":     ".github/hooks/scripts/kit",
+		".agents/plugins/kit/hooks.json": ".agents/plugins/kit/hooks",
+	})
+	run(t, 0, "install", "--frozen")
+
+	proj = hookProject(t, targets)
+	bundled := map[string]string{"hooks/kit.json": source}
+	for name, text := range files {
+		bundled["hooks/"+name] = text
+	}
+	check(run(t, 0, "install", namedBundle(t, proj, "box", "v1", bundled)), map[string]string{
+		".claude/settings.json":      ".claude/hooks/box",
+		".codex/hooks.json":          ".codex/hooks/box",
+		".github/hooks/box-kit.json": ".github/hooks/scripts/box",
+		".agents/hooks.json":         ".agents/hooks/box",
+	})
+}

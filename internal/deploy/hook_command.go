@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +12,7 @@ type shellDialect int
 const (
 	posixShell shellDialect = iota
 	powershell
+	cmdShell
 	noShell
 )
 
@@ -32,8 +32,6 @@ type commandEdit struct {
 	script     hookScript
 }
 
-var errScriptPath = errors.New("the path of a script holds a shell expansion character")
-
 var (
 	pluginRootRe    = regexp.MustCompile(`\$\{(?:CLAUDE_PLUGIN_ROOT|CURSOR_PLUGIN_ROOT|KIRO_PLUGIN_ROOT|PLUGIN_ROOT)\}`)
 	shellProgramRe  = regexp.MustCompile(`(?i)(?:^|[\\/])(?:(sh|bash|dash|zsh|ksh)|powershell|pwsh)(?:\.exe)?$`)
@@ -50,8 +48,11 @@ func splitWords(command string, dialect shellDialect) []shellWord {
 		return []shellWord{w}
 	}
 	breaks, escape := " \t\r\n;&|<>()`", byte('\\')
-	if dialect == powershell {
+	switch dialect {
+	case powershell:
 		breaks, escape = " \t\r\n;&|(){},", '`'
+	case cmdShell:
+		breaks, escape = " \t\r\n&|<>()", '^'
 	}
 	var words []shellWord
 	var w *shellWord
@@ -93,15 +94,23 @@ func splitWords(command string, dialect shellDialect) []shellWord {
 				first, called = c != '<' && c != '>' && c != ',' && c != ')' && c != '}', dialect == powershell && c == '&'
 			}
 			i++
-		case c == escape && i+1 < len(command) && (dialect == powershell || strings.IndexByte(breaks+`"'$\*?[]#~!{}`, command[i+1]) >= 0):
+		case c == escape && i+1 < len(command) && (dialect != posixShell || strings.IndexByte(breaks+`"'$\*?[]#~!{}`, command[i+1]) >= 0):
 			open(i)
 			put(i, 2, command[i+1:i+2], 0)
 			i += 2
-		case c == '\'' || c == '"':
+		case c == '\'' && dialect != cmdShell || c == '"':
 			open(i)
 			w.broken = w.broken || c == '\'' && dialect == posixShell && i > w.start && command[i-1] == '$'
-			for i++; i < len(command) && command[i] != c; {
-				if c == '"' && command[i] == escape && i+1 < len(command) && (dialect == powershell || strings.IndexByte("$`\"\\\n", command[i+1]) >= 0) {
+			for i++; i < len(command); {
+				if dialect == powershell && strings.HasPrefix(command[i:], string([]byte{c, c})) {
+					put(i, 2, string(c), c)
+					i += 2
+					continue
+				}
+				if command[i] == c {
+					break
+				}
+				if c == '"' && command[i] == escape && dialect != cmdShell && i+1 < len(command) && (dialect == powershell || strings.IndexByte("$`\"\\\n", command[i+1]) >= 0) {
 					put(i, 2, command[i+1:i+2], c)
 					i += 2
 					continue
@@ -115,10 +124,6 @@ func splitWords(command string, dialect shellDialect) []shellWord {
 				return words
 			}
 			i++
-			if dialect == powershell && i < len(command) && command[i] == c {
-				put(i-1, 2, string(c), c)
-				w.broken = true
-			}
 		default:
 			open(i)
 			put(i, 1, command[i:i+1], 0)
@@ -208,10 +213,12 @@ func escapeFor(outer shellDialect, quote byte, text string) (string, bool) {
 	switch {
 	case outer == powershell:
 		return text, isPlainPath(text)
+	case outer == cmdShell:
+		return text, isPlainPath(text) || quote == '"' && !strings.ContainsAny(text, `"%`)
 	case isPlainPath(text):
 		return text, true
 	case quote == '"':
-		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(text), true
+		return posixQuoted.Replace(text), true
 	case quote == '\'':
 		return strings.ReplaceAll(text, `'`, `'\''`), true
 	}
@@ -243,7 +250,12 @@ func (r *hookRewriter) word(w shellWord, dialect shellDialect) (commandEdit, boo
 	ref := w.text[at:]
 	alone := at == 0 || strings.IndexByte("=:,@", w.text[at-1]) >= 0
 	if script, _, ok := r.lookup(rel, dirs); ok && alone && !w.broken {
-		edit := w.edit(at, r.reference(script.dest, w.quote[at], dialect, w.first && !w.called && at == 0))
+		text, ok := r.reference(script.dest, w.quote[at], dialect, w.first && !w.called && at == 0)
+		if !ok {
+			r.note("Hook script path not rewritten: the name of %s holds a character that apm-go cannot write safely in this command. Rename the script.", ref)
+			return commandEdit{}, false
+		}
+		edit := w.edit(at, text)
 		edit.script = script
 		return edit, true
 	}
@@ -251,7 +263,10 @@ func (r *hookRewriter) word(w shellWord, dialect shellDialect) (commandEdit, boo
 	if i := strings.IndexAny(rel, " \t\n\"';&|<>()`"); i >= 0 {
 		head = rel[:i]
 	}
-	if _, _, ok := r.lookup(head, dirs); ok {
+	_, _, found := r.lookup(head, dirs)
+	if w.broken && (alone || found) {
+		r.note("Hook script path not rewritten: apm-go cannot read the quote marks around %s. Ensure they match and write the path as an argument of its own.", ref)
+	} else if found {
 		r.unsafe(ref[:len(ref)-len(rel)+len(head)])
 	} else if alone || root {
 		if _, missing, _ := r.lookup(rel, dirs); missing == "" {
@@ -297,38 +312,44 @@ func isPlainPath(text string) bool {
 	})
 }
 
-func (r *hookRewriter) reference(dest string, quote byte, dialect shellDialect, isCommand bool) string {
-	text := dest
+var (
+	posixQuoted      = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`")
+	powershellQuoted = strings.NewReplacer("`", "``", `"`, "`\"", "$", "`$", "\u201c", "`\u201c", "\u201d", "`\u201d", "\u201e", "`\u201e")
+)
+
+func (r *hookRewriter) reference(dest string, quote byte, dialect shellDialect, isCommand bool) (string, bool) {
+	prefix, below := "", dest
 	switch r.target {
 	case "antigravity":
-		text = "./" + strings.TrimPrefix(dest, r.runsIn)
+		prefix, below = "./", strings.TrimPrefix(dest, r.runsIn)
 	case "claude":
-		text = "${CLAUDE_PROJECT_DIR}/" + dest
-		if dialect == powershell {
-			text = "$env:CLAUDE_PROJECT_DIR/" + dest
+		if prefix = "${CLAUDE_PROJECT_DIR}/"; dialect == powershell {
+			prefix = "$env:CLAUDE_PROJECT_DIR/"
 		}
 	}
-	mark := `"`
+	mark, plain := `"`, isPlainPath(dest)
 	switch {
 	case dialect == noShell:
-		return text
-	case strings.ContainsFunc(dest, func(c rune) bool { return unicode.IsControl(c) || strings.ContainsRune("$`\"\\", c) }):
-		if r.target == "claude" || strings.ContainsFunc(dest, func(c rune) bool { return unicode.IsControl(c) || c == '\'' }) {
-			r.err = errScriptPath
-			return dest
-		}
-		mark = `'`
-	case r.target != "claude" && isPlainPath(dest):
-		if quote == 0 {
-			return text
-		}
+		return prefix + below, true
+	case strings.ContainsFunc(dest, unicode.IsControl) || dialect == cmdShell && strings.ContainsAny(dest, `"%`):
+		return "", false
+	case dialect == cmdShell && isCommand:
+		prefix, below = strings.ReplaceAll(prefix, "/", `\`), strings.ReplaceAll(below, "/", `\`)
+	case dialect == posixShell:
+		below = posixQuoted.Replace(below)
+	case dialect == powershell:
+		below = powershellQuoted.Replace(below)
+	}
+	text := prefix + below
+	switch {
+	case plain && quote == 0 && (r.target != "claude" || dialect == powershell && !isCommand):
+		return text, true
+	case plain && quote != 0 && r.target != "claude":
 		mark = string(quote)
-	case dialect == powershell && quote == 0 && !isCommand && isPlainPath(dest):
-		return text
 	}
 	text = mark + text + mark
 	if dialect == powershell && quote == 0 && isCommand {
 		text = "& " + text
 	}
-	return text
+	return text, true
 }

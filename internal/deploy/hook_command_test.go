@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -246,6 +247,126 @@ func TestHookCommand_TwoFilesOfOneNameStayApart(t *testing.T) {
 		}
 		if len(hook.files) != 4 {
 			t.Errorf("%s: %d files, want 4", target, len(hook.files))
+		}
+	}
+}
+
+var oddScriptNames = []string{"a b", "a'b", "a''b", "a$b", "a`b", "a$(b)", "a&b", "a;b", "a%TEMP%b", "a^b", "a!b", "a\u201cb", "a$b'c`d e"}
+
+func (r hookRun) runCmd(command string) string {
+	r.t.Helper()
+	file := filepath.Join(r.project, "run-it.cmd")
+	if err := os.WriteFile(file, []byte("@"+command+"\r\n"), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	return r.run("cmd", "/d", "/c", file)
+}
+
+func TestHookCommand_NamesThatAShellReads(t *testing.T) {
+	sh := shellFor(t, "sh")
+	names := slices.Clone(oddScriptNames)
+	if runtime.GOOS != "windows" {
+		names = append(names, `a"b`)
+	}
+	posixQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	powershellQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	files := map[string]string{".apm/hooks/ok.sh": "echo ok\n"}
+	for _, name := range names {
+		files[".apm/hooks/"+name+".sh"] = "echo sh \"$1\"\n"
+		files[".apm/hooks/"+name+".ps1"] = "\"ps $args\"\n"
+		files[".apm/hooks/"+name+".cmd"] = "@echo cmd %1\r\n"
+	}
+	shells := []string{}
+	for _, name := range []string{"pwsh", "powershell"} {
+		if found, err := exec.LookPath(name); err == nil {
+			shells = append(shells, found)
+		}
+	}
+	for _, target := range scriptTargets {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			r := newHookRun(t, target, files)
+			rewritten := func(key, source string) string {
+				t.Helper()
+				got, hook := r.command(key, source)
+				if len(hook.scripts.notes) > 0 || len(hook.scripts.scripts) != 1 {
+					t.Errorf("%s became %s with the notes %q", source, got, hook.scripts.notes)
+				}
+				return got
+			}
+			var posix, power []string
+			for _, name := range names {
+				posix = append(posix, rewritten("command", "sh "+posixQuote("./"+name+".sh")+" v1"), rewritten("command", `sh "./`+posixQuoted.Replace(name)+`.sh" v2`))
+				power = append(power, rewritten("powershell", "& "+powershellQuote("./"+name+".ps1")+" v1"))
+			}
+			if out, want := r.run(sh, "-c", strings.Join(posix, "\n")), strings.TrimSpace(strings.Repeat("sh v1 sh v2 ", len(names))); out != want {
+				t.Errorf("sh prints %q, want %q:\n%s", out, want, strings.Join(posix, "\n"))
+			}
+			for _, shell := range shells {
+				file := filepath.Join(r.project, "run-it.ps1")
+				if err := os.WriteFile(file, []byte("\ufeff"+strings.Join(power, "\n")+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if out, want := r.run(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file), strings.TrimSpace(strings.Repeat("ps v1 ", len(names))); out != want {
+					t.Errorf("%s prints %q, want %q:\n%s", shell, out, want, strings.Join(power, "\n"))
+				}
+			}
+			if runtime.GOOS != "windows" || target == "claude" {
+				return
+			}
+			for _, name := range names {
+				if strings.ContainsAny(name, "%\u201c") {
+					continue
+				}
+				got := rewritten("commandWindows", `"./`+name+`.cmd" v1`)
+				if out := r.runCmd(got); out != "cmd v1" {
+					t.Errorf("cmd: %s prints %q", got, out)
+				}
+			}
+			if got := rewritten("commandWindows", "./ok.sh"); got != strings.ReplaceAll(r.dest("ok.sh"), "/", `\`) {
+				t.Errorf("a command cmd starts became %s", got)
+			}
+		})
+	}
+}
+
+func (r hookRun) dest(name string) string {
+	if r.target == "antigravity" {
+		return "./hooks/" + name
+	}
+	return newHookRewriter(r.target, r.kit).base + "/" + name
+}
+
+func TestHookCommand_APathThatCannotBeWrittenKeepsItsCommandAlone(t *testing.T) {
+	for _, target := range scriptTargets {
+		r := newHookRun(t, target, map[string]string{".apm/hooks/a%b.cmd": "@echo hi\n", ".apm/hooks/ok.sh": "echo ok\n"})
+		handler := objectOf(t, `{"commandWindows":"\"./a%b.cmd\" v1","command":"sh ./ok.sh"}`).(*orderedObject)
+		out, hook := r.rewrite(handler)
+		if out.vals["commandWindows"] != `"./a%b.cmd" v1` || out.vals["command"] == "sh ./ok.sh" || len(hook.scripts.scripts) != 1 {
+			t.Errorf("%s: %v %v, %d scripts", target, out.vals["commandWindows"], out.vals["command"], len(hook.scripts.scripts))
+		}
+		if len(hook.scripts.notes) != 1 || !strings.Contains(hook.scripts.notes[0], "./a%b.cmd") {
+			t.Errorf("%s: notes %q", target, hook.scripts.notes)
+		}
+	}
+}
+
+func TestHookCommand_NotesSayWhatIsWrong(t *testing.T) {
+	r := newHookRun(t, "codex", map[string]string{".apm/hooks/ok.ps1": "1\n", ".apm/hooks/a'b.ps1": "1\n", ".apm/hooks/a\u201cb.ps1": "1\n"})
+	for source, want := range map[string]string{
+		`& './ok.ps1`:           "quote marks",
+		`& "./gone.ps1`:         "quote marks",
+		`& './../ok.ps1'`:       "not found",
+		`& './../../../o.ps1'`:  "escapes the package",
+		`& './gone.ps1'`:        "not found",
+		`& './a''b.ps1'`:        "",
+		`& "./a'b.ps1"`:         "",
+		"& \"./a`\u201cb.ps1\"": "",
+	} {
+		got, hook := r.command("powershell", source)
+		notes := strings.Join(hook.scripts.notes, "\n")
+		if want == "" && (notes != "" || got == source) || !strings.Contains(notes, want) || want != "" && got != source {
+			t.Errorf("%s became %s with the notes %q, want %q", source, got, notes, want)
 		}
 	}
 }

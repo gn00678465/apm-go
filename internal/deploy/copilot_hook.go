@@ -108,13 +108,10 @@ func copilotHookEntries(as HookEntry, data []byte) []HookEntry {
 
 func copilotHookBytes(src []byte, scripts *hookRewriter) ([]byte, error) {
 	doc, err := copilotHookDocument(src)
-	if err == nil {
-		scripts.document(doc)
-		err = scripts.err
-	}
 	if err != nil {
 		return nil, &copilotHookError{err}
 	}
+	scripts.document(doc)
 	out, err := encodeOrderedJSON(doc)
 	if err != nil {
 		return nil, &copilotHookError{err}

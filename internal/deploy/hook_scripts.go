@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -37,7 +38,6 @@ type hookRewriter struct {
 	clash   string
 	scripts []hookScript
 	notes   []string
-	err     error
 }
 
 func newHookRewriter(target string, p Primitive) *hookRewriter {
@@ -132,8 +132,10 @@ func (r *hookRewriter) commands(raw *orderedObject) *orderedObject {
 		case direct && key == "command":
 			words := r.arguments(append([]string{command}, args...))
 			value, args = words[0], words[1:]
-		case key == "powershell" || key == "command" && shell == "powershell":
+		case key == "powershell" || shell == "powershell" && (key == "command" || slices.Contains(windowsCommandKeys, key)):
 			value = r.rewrite(command, powershell)
+		case slices.Contains(windowsCommandKeys, key):
+			value = r.rewrite(command, cmdShell)
 		default:
 			value = r.rewrite(command, posixShell)
 		}
@@ -167,6 +169,10 @@ func (r *hookRewriter) lookup(rel string, dirs []string) (script hookScript, mis
 			continue
 		}
 		found, err := r.find(inPackage)
+		var link *archive.SymlinkError
+		if errors.As(err, &link) && link.Target == "" {
+			missing = cmp.Or(missing, inPackage)
+		}
 		if err != nil {
 			continue
 		}
@@ -355,7 +361,7 @@ func rewriteHook(target string, p Primitive, placed map[string]hookFileOwner, re
 		r := newHookRewriter(target, p)
 		r.apart = apart
 		out = rewrittenHook{scripts: r}
-		if out.skipped = cmp.Or(rewrite(r), r.err); out.skipped != nil {
+		if out.skipped = rewrite(r); out.skipped != nil {
 			return out
 		}
 		if out.files, out.err = r.files(); out.err != nil {

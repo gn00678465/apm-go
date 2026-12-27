@@ -128,7 +128,10 @@ func quotedWords(words []string) []string {
 	return out
 }
 
-var hookCommandKeys = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
+var (
+	hookCommandKeys    = []string{"command", "bash", "powershell", "windows", "linux", "osx", "commandWindows", "command_windows"}
+	windowsCommandKeys = []string{"windows", "commandWindows", "command_windows"}
+)
 
 type hookEvent struct {
 	in      []string
