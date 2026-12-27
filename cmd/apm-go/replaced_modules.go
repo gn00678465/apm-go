@@ -480,7 +480,7 @@ func treeDigest(root string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if rel == ".git" {
+		if filepath.Dir(rel) == ".git" && !slices.Contains([]string{"HEAD", "packed-refs", "refs"}, d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -557,7 +557,7 @@ func leftSteps(store string) (steps []moduleStep, kept []string, err error) {
 			}
 			if len(inside) > 0 {
 				slash := filepath.ToSlash(entry)
-				kept = append(kept, fmt.Sprintf("nothing was put back or removed for %s: apm-go cannot tell which package directory a stopped %s recorded there. If a package directory is missing below apm_modules, its content is in %s/content. Copy what you need, then delete %s.", slash, stoppedCommand(name), slash, slash))
+				kept = append(kept, fmt.Sprintf("nothing was put back or removed for %s: nothing shows which package directory a stopped %s recorded there. If a package directory is missing below apm_modules, its content is in %s/content. Copy what you need, then delete %s.", slash, stoppedCommand(name), slash, slash))
 			}
 		}
 	}
@@ -566,7 +566,7 @@ func leftSteps(store string) (steps []moduleStep, kept []string, err error) {
 
 func asideMessage(entry string) string {
 	slash := filepath.ToSlash(entry)
-	return fmt.Sprintf("%s/aside holds what was below apm_modules when a stopped %s was undone, because apm-go cannot tell whether you changed it. Copy what you need, then delete %s.", slash, stoppedCommand(filepath.Base(filepath.Dir(entry))), slash)
+	return fmt.Sprintf("%s/aside holds what was below apm_modules when a stopped %s was undone, because nothing shows whether you changed it. Copy what you need, then delete %s.", slash, stoppedCommand(filepath.Base(filepath.Dir(entry))), slash)
 }
 
 func readStep(entry, command string) (step moduleStep, whole bool, err error) {

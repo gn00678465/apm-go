@@ -100,6 +100,21 @@ func TestStoppedUpdate_WhatTheUserAddedAfterItIsNotDeleted(t *testing.T) {
 			}
 		})
 	}
+	for what, args := range map[string][][]string{
+		"a stash":        {{"stash"}},
+		"a local branch": {{"checkout", "-q", "-b", "mine"}, {"commit", "-qam", "mine"}, {"checkout", "-q", "main"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newStoppedProject(t)
+			p.stopUpdate("fetch")
+			p.write(map[string]string{"apm_modules/acme/remote/.apm/agents/r.agent.md": "mine"})
+			for _, a := range args {
+				gitCmd(t, filepath.Join(p.dir, "apm_modules", "acme", "remote"), a...)
+			}
+			p.refusesUntilDeleted("acme/remote", commands...)
+		})
+	}
 	t.Run("a link in its place", func(t *testing.T) {
 		t.Parallel()
 		p, _, _ := newStoppedProject(t)

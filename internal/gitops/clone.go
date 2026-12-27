@@ -90,10 +90,10 @@ func CleanCheckout(dir string) bool {
 			return false
 		}
 	}
-	cmd := gitCommand("for-each-ref", "--contains", "HEAD", "refs/remotes", "refs/tags")
+	cmd := gitCommand("rev-list", "-n", "1", "--all", "--not", "--remotes", "--tags")
 	cmd.Dir = dir
-	fetched, err := cmd.Output()
-	return err == nil && len(fetched) > 0 && worktreeClean(dir)
+	notFetched, err := cmd.Output()
+	return err == nil && len(notFetched) == 0 && worktreeClean(dir)
 }
 
 func isVirtualRef(ref *manifest.DependencyReference) bool {
