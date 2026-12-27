@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -42,6 +43,14 @@ type termOutput struct {
 	raw  []byte
 	last time.Time
 	sent int
+	keys []string
+}
+
+func (o *termOutput) noExit(start time.Time) error {
+	screen := renderPlain(o.bytes())
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return fmt.Errorf("no exit after %s; keys sent: %q; last of %d bytes of output after %s; the screen:\n%s", termTimeout, o.keys, len(o.raw), o.last.Sub(start), screen)
 }
 
 func (o *termOutput) add(p []byte) {
@@ -66,7 +75,7 @@ func (o *termOutput) settled(text string) bool {
 	return strings.Contains(renderPlain(o.raw), text)
 }
 
-func (o *termOutput) drive(script []termStep, done <-chan struct{}, send func(string)) {
+func (o *termOutput) drive(start time.Time, script []termStep, done <-chan struct{}, send func(string)) {
 	for _, step := range script {
 		for !o.settled(step.wait) {
 			select {
@@ -77,6 +86,7 @@ func (o *termOutput) drive(script []termStep, done <-chan struct{}, send func(st
 		}
 		o.mu.Lock()
 		o.sent = len(o.raw)
+		o.keys = append(o.keys, fmt.Sprintf("%q after %s", step.send, time.Since(start)))
 		o.mu.Unlock()
 		if path, ok := strings.CutPrefix(step.send, makeFile); ok {
 			if err := os.WriteFile(path, nil, 0o644); err != nil {

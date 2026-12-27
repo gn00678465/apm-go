@@ -43,6 +43,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 		return nil, 0, err
 	}
 
+	start := time.Now()
 	var out termOutput
 	drained := make(chan struct{})
 	go func() {
@@ -60,7 +61,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 	driven := make(chan struct{})
 	go func() {
 		defer close(driven)
-		out.drive(c.script, done, func(s string) { master.WriteString(s) })
+		out.drive(start, c.script, done, func(s string) { master.WriteString(s) })
 	}()
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(termTimeout, func() {
@@ -75,7 +76,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 	var exit *exec.ExitError
 	switch {
 	case timedOut.Load():
-		return out.bytes(), 0, fmt.Errorf("no exit after %s", termTimeout)
+		return out.bytes(), 0, out.noExit(start)
 	case err != nil && !errors.As(err, &exit):
 		return out.bytes(), 0, err
 	}
