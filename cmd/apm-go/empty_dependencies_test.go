@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -291,6 +292,28 @@ func TestDependencyBlocks_AWrongTypeNamesItsField(t *testing.T) {
 		res := p.run("install")
 		if res.code != 1 || !strings.Contains(res.text(), " "+want) {
 			t.Errorf("%q: exit = %d, want 1 and %q\n%s", section, res.code, want, res.text())
+		}
+	}
+}
+
+func TestInstall_ATagEndsAtAnyLineBreak(t *testing.T) {
+	for name, tc := range map[string]struct{ before, after string }{
+		"section": {"dependencies: !!map@  apm: []\n", "dependencies: !!map@  apm:\n    - ./lib\n"},
+		"list":    {"dependencies:\n  apm: !!seq@    - ./own\n", "dependencies:\n  apm: !!seq@    - ./own\n    - ./lib\n"},
+	} {
+		for _, lineBreak := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029"} {
+			t.Run(fmt.Sprintf("%s %+q", name, lineBreak), func(t *testing.T) {
+				t.Parallel()
+				p := emptyDepsProject(t, strings.Replace(tc.before, "@", lineBreak, 1))
+				p.write(map[string]string{"own/apm.yml": "name: own\nversion: 1.0.0\n"})
+				if res := p.run("install", "./lib"); res.code != 0 {
+					t.Fatalf("exit = %d\n%s", res.code, res.text())
+				}
+				want := emptyDepsHead + strings.Replace(tc.after, "@", lineBreak, 1)
+				if got := p.file("apm.yml"); got != want {
+					t.Errorf("apm.yml = %q\nwant %q", got, want)
+				}
+			})
 		}
 	}
 }

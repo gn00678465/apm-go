@@ -66,11 +66,11 @@ func (l *layout) node(n *yaml.Node, indent int) (s span, ok bool) {
 }
 
 func tagEnd(src []byte, at int) int {
-	if bytes.HasPrefix(src[at:], []byte("!<")) {
-		return at + bytes.IndexByte(src[at:], '>') + 1
-	}
-	for at < len(src) && bytes.IndexByte([]byte(" \t\r\n,]}"), src[at]) < 0 {
-		at++
+	verbatim := bytes.HasPrefix(src[at:], []byte("!<"))
+	for at < len(src) && !isBlank(src[at]) && breakWidth(src, at) == 0 && (verbatim || bytes.IndexByte([]byte(",]}"), src[at]) < 0) {
+		if at++; verbatim && src[at-1] == '>' {
+			break
+		}
 	}
 	return at
 }

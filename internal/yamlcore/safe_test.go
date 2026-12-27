@@ -1,6 +1,7 @@
 package yamlcore
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +159,52 @@ func TestSafeLoad_AcceptStandardTags(t *testing.T) {
 				t.Errorf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestSafeLoad_ATagEndsAtAnyLineBreak(t *testing.T) {
+	for tag, body := range map[string]string{
+		"!!map":                    "  one: 1\n  two: x\n",
+		"!!seq":                    "  - 1\n  - x\n",
+		"!<tag:yaml.org,2002:map>": "  one: 1\n  two: x\n",
+		"!<tag:yaml.org,2002:seq>": "  - 1\n  - x\n",
+	} {
+		for _, note := range []string{"", " # why"} {
+			want, err := SafeLoad([]byte("list: " + tag + note + "\n" + body + "after: 1\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, lineBreak := range []string{"\u0085", "\u2028", "\u2029", "\r", "\r\n"} {
+				t.Run(fmt.Sprintf("%s%s%+q", tag, note, lineBreak), func(t *testing.T) {
+					got, err := SafeLoad([]byte("list: " + tag + note + lineBreak + body + "after: 1\n"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !sameTree(got, want) {
+						t.Errorf("another value than with a line feed: %+v", got.Content[0].Content[1])
+					}
+					if comment := got.Content[0].Content[0].LineComment; comment != strings.TrimSpace(note) {
+						t.Errorf("comment of the key = %q, want %q", comment, strings.TrimSpace(note))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestTagEnd_StaysOnTheLineOfTheTag(t *testing.T) {
+	for _, tag := range []string{"!!map", "!<tag:yaml.org,2002:map>", "!<tag:yaml.org,2002:map", "!<", "!"} {
+		for _, rest := range []string{"", " x>", "\t>", "\n>", "\r\n>", "\r>", "\u0085>", "\u2028>", "\u2029>"} {
+			src := "a: " + tag + rest
+			if got, want := tagEnd([]byte(src), len("a: ")), len("a: "+tag); got != want {
+				t.Errorf("tagEnd of %+q = %d, want %d", src, got, want)
+			}
+		}
+	}
+	for src, want := range map[string]int{"!!seq]": 5, "!!seq,": 5, "!!seq}": 5, "!<a,b]>x": 7, "!<a,b]>\u0085": 7} {
+		if got := tagEnd([]byte(src), 0); got != want {
+			t.Errorf("tagEnd of %+q = %d, want %d", src, got, want)
+		}
 	}
 }
 
