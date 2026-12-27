@@ -311,20 +311,28 @@ func TestHookCommand_NamesThatAShellReads(t *testing.T) {
 					t.Errorf("%s prints %q, want %q:\n%s", shell, out, want, strings.Join(power, "\n"))
 				}
 			}
-			if runtime.GOOS != "windows" || target == "claude" {
-				return
+			started := strings.ReplaceAll(r.dest("ok.sh"), "/", `\`)
+			if target == "claude" {
+				started = `"%CLAUDE_PROJECT_DIR%\` + started + `"`
 			}
-			for _, name := range names {
-				if strings.ContainsAny(name, "%\u201c") {
-					continue
+			for _, key := range []string{"windows", "commandWindows", "command_windows"} {
+				if got := rewritten(key, "./ok.sh"); got != started {
+					t.Errorf("a command cmd starts became %s, want %s", got, started)
 				}
-				got := rewritten("commandWindows", `"./`+name+`.cmd" v1`)
-				if out := r.runCmd(got); out != "cmd v1" {
-					t.Errorf("cmd: %s prints %q", got, out)
+				for _, name := range names {
+					if runtime.GOOS != "windows" || strings.ContainsAny(name, "%\u201c") {
+						continue
+					}
+					for _, start := range []string{"", "call "} {
+						got := rewritten(key, start+`"./`+name+`.cmd" v1`)
+						if start != "" && strings.ContainsAny(name, "^&") {
+							continue
+						}
+						if out := r.runCmd(got); out != "cmd v1" {
+							t.Errorf("cmd: %s prints %q", got, out)
+						}
+					}
 				}
-			}
-			if got := rewritten("commandWindows", "./ok.sh"); got != strings.ReplaceAll(r.dest("ok.sh"), "/", `\`) {
-				t.Errorf("a command cmd starts became %s", got)
 			}
 		})
 	}
