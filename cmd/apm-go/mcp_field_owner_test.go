@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +32,20 @@ func (b staleBox) editServer(t *testing.T, target, name string, edit func(server
 		t.Fatal(err)
 	}
 	b.write(t, map[string]string{"proj/" + f.path: string(data)})
+}
+
+func (b staleBox) mcpState(t *testing.T) map[string]any {
+	t.Helper()
+	state := map[string]any{}
+	for _, target := range deploy.MCPTargets() {
+		state[target] = b.mcpServers(t, target)
+	}
+	_, lock, found := strings.Cut(b.read(t, "apm.lock.yaml"), "mcp_servers:")
+	if !found {
+		t.Fatal("the lock records no server")
+	}
+	state["lock"] = lock
+	return state
 }
 
 var mcpTimeoutField = map[string]string{
@@ -129,5 +146,111 @@ func TestMCPFields_BundleLeavesTheUsersField(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+var mcpFieldChanges = map[string][2]string{
+	"dropped": {
+		fmt.Sprintf(mcpStdioSrv, ", timeout: 5, timeoutSeconds: 5, tool_timeout_sec: 5"),
+		fmt.Sprintf(mcpStdioSrv, ", alwaysLoad: true"),
+	},
+	"no longer taken": {
+		fmt.Sprintf(mcpStdioSrv, ", timeout: 5, timeoutSeconds: 5, tool_timeout_sec: 5, tools: [a]"),
+		fmt.Sprintf(mcpStdioSrv, ", timeout: soon, timeoutSeconds: soon, tool_timeout_sec: soon, tools: {a: {}}"),
+	},
+	"remote to stdio": {
+		fmt.Sprintf(mcpRemoteSrv, ", headersHelper: h, http_headers_helper: h, oauthClientId: i, oauth: {}"),
+		fmt.Sprintf(mcpStdioSrv, ", headersHelper: h, http_headers_helper: h, oauthClientId: i, oauth: {}"),
+	},
+	"stdio to remote": {
+		fmt.Sprintf(mcpStdioSrv, ", cwd: ./x, env_vars: [A]"),
+		fmt.Sprintf(mcpRemoteSrv, ", cwd: ./x, env_vars: [A]"),
+	},
+}
+
+func mcpFieldKit(entry string) map[string]string {
+	return map[string]string{"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: " + writeFailTargets + "\n" + oneMCP("dependencies", entry)}
+}
+
+func TestWriteFailure_OldMCPFieldsGoOnTheRerun(t *testing.T) {
+	for change, entries := range mcpFieldChanges {
+		for i, held := range deploy.MCPTargets() {
+			if runtime.GOOS != "windows" && slices.Contains([]string{"claude", "opencode"}, held) {
+				continue
+			}
+			t.Run(change+"/"+held, func(t *testing.T) {
+				t.Parallel()
+				command := []string{"install", "update"}[i%2]
+				fresh := newStaleBox(t, mcpFieldKit(entries[1]))
+				fresh.run(t, "install")
+				b := newStaleBox(t, mcpFieldKit(entries[0]))
+				b.run(t, "install")
+				b.write(t, mcpFieldKit(entries[1]))
+				release := holdUnwritable(t, b.path(mcpUserFiles[held].path), true)
+				for range 2 {
+					if code, out := b.try(t, command); code != 1 || !strings.Contains(out, "\n  - "+mcpUserFiles[held].path+": ") {
+						t.Fatalf("%s: exit %d\n%s", command, code, out)
+					}
+				}
+				release()
+				b.run(t, command)
+				if got, want := b.mcpState(t), fresh.mcpState(t); !reflect.DeepEqual(got, want) {
+					t.Errorf("after the rerun:\n%v\na new install:\n%v", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestMCPFields_InstallMCPForOneTargetKeepsTheRecordOfTheOthers(t *testing.T) {
+	declared := ", timeout: 5, timeoutSeconds: 5, tool_timeout_sec: 5"
+	for _, target := range deploy.MCPTargets() {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			add := []string{"install", "--mcp", "srv", "--force", "--target", target, "--", "c2"}
+			fresh := newStaleBox(t, mcpFieldKit(fmt.Sprintf(mcpStdioSrv, "")))
+			if code, out := fresh.try(t, add...); code != 0 {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			if err := os.Remove(fresh.path("apm.lock.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range mcpUserFiles {
+				_ = os.Remove(fresh.path(f.path))
+			}
+			fresh.run(t, "install")
+
+			b := newStaleBox(t, mcpFieldKit(fmt.Sprintf(mcpStdioSrv, declared)))
+			b.run(t, "install")
+			if code, out := b.try(t, add...); code != 0 {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			b.run(t, "install")
+			if got, want := b.mcpState(t), fresh.mcpState(t); !reflect.DeepEqual(got, want) {
+				t.Errorf("after install:\n%v\na new install:\n%v", got, want)
+			}
+		})
+	}
+}
+
+func TestWriteFailure_TargetThatCameBackLosesTheOldMCPFields(t *testing.T) {
+	kit := func(targets, entry string) map[string]string {
+		return map[string]string{"proj/apm.yml": fmt.Sprintf(mcpHead, targets) + oneMCP("dependencies", entry)}
+	}
+	entries := mcpFieldChanges["dropped"]
+	fresh := newStaleBox(t, kit("codex, copilot", entries[1]))
+	fresh.run(t, "install")
+	b := newStaleBox(t, kit("codex, copilot", entries[0]))
+	b.run(t, "install")
+	b.write(t, kit("copilot", entries[1]))
+	release := holdUnwritable(t, b.path(".codex/config.toml"), true)
+	if code, out := b.try(t, "install"); code != 1 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	release()
+	b.write(t, kit("codex, copilot", entries[1]))
+	b.run(t, "install")
+	if got, want := b.mcpState(t), fresh.mcpState(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("after the rerun:\n%v\na new install:\n%v", got, want)
 	}
 }

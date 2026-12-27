@@ -222,6 +222,20 @@ func mcpConfigFields(config *yamllib.Node) []manifest.MCPField {
 	return fields
 }
 
+func keepUnremovedMCPFields(lock, old *lockfile.Lockfile, target, server, root string) {
+	config := lock.MCPConfigs[server]
+	if config == nil || old == nil {
+		return
+	}
+	for _, f := range deploy.MCPFieldsLeft(root, target, server, mcpConfigFields(old.MCPConfigs[server]), mcpConfigFields(config)) {
+		at := 0
+		for at < len(config.Content) && config.Content[at].Value != f.Name {
+			at += 2
+		}
+		config.Content = slices.Replace(config.Content, at, min(at+2, len(config.Content)), strNode(f.Name), f.Value)
+	}
+}
+
 func modeledMCPField(name string) bool {
 	_, modeled := manifest.MCPFieldAlias(name)
 	return modeled
@@ -248,6 +262,7 @@ func keepUnwrittenMCP(lock, old *lockfile.Lockfile, declared, targets []string, 
 				}
 			}
 			lock.MCPTargetServers[target] = append(lock.MCPTargetServers[target], server)
+			keepUnremovedMCPFields(lock, old, target, server, root)
 		}
 		sort.Strings(lock.MCPTargetServers[target])
 	}
@@ -256,10 +271,10 @@ func keepUnwrittenMCP(lock, old *lockfile.Lockfile, declared, targets []string, 
 
 func keepMCPState(lock, old *lockfile.Lockfile) {
 	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
-	addMCPState(lock, old)
+	addMCPState(lock, old, "")
 }
 
-func addMCPState(lock, old *lockfile.Lockfile) {
+func addMCPState(lock, old *lockfile.Lockfile, root string) {
 	if old == nil {
 		return
 	}
@@ -275,7 +290,13 @@ func addMCPState(lock, old *lockfile.Lockfile) {
 	if old.MCPTargetServers != nil && lock.MCPTargetServers == nil {
 		lock.MCPTargetServers = make(map[string][]string, len(old.MCPTargetServers))
 	}
-	for target, servers := range old.MCPTargetServers {
+	for _, target := range slices.Sorted(maps.Keys(old.MCPTargetServers)) {
+		servers := old.MCPTargetServers[target]
+		for _, server := range servers {
+			if written[server] && !containsString(lock.MCPTargetServers[target], server) {
+				keepUnremovedMCPFields(lock, old, target, server, root)
+			}
+		}
 		lock.MCPTargetServers[target] = sortedStringSet(stringSet(slices.Concat(lock.MCPTargetServers[target], servers)))
 	}
 }

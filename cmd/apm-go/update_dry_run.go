@@ -307,7 +307,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if out.mcpFailure == nil {
 			if err := removeStaleMCPServers(".", r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
 				out.mcpFailure = err
-				addMCPState(newLock, r.existingLock)
+				addMCPState(newLock, r.existingLock, r.root)
 			}
 		}
 		if out.rewritten, err = r.rewritten(refused); err != nil {

@@ -92,6 +92,18 @@ func MCPTargets() []string {
 }
 
 func MCPServersIn(root, target string) (map[string]bool, error) {
+	servers, err := mcpServersIn(root, target)
+	if err != nil {
+		return nil, err
+	}
+	present := make(map[string]bool, len(servers))
+	for name := range servers {
+		present[name] = true
+	}
+	return present, nil
+}
+
+func mcpServersIn(root, target string) (map[string]any, error) {
 	t, ok := mcpRemoveTargetFor(target)
 	if !ok {
 		return nil, nil
@@ -105,11 +117,7 @@ func MCPServersIn(root, target string) (map[string]bool, error) {
 		return nil, err
 	}
 	servers, _ := doc[t.topKey].(map[string]any)
-	present := make(map[string]bool, len(servers))
-	for name := range servers {
-		present[name] = true
-	}
-	return present, nil
+	return servers, nil
 }
 
 // MCPConfigLabel is the name the Oracle's stale cleanup gives target's MCP

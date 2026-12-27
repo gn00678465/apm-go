@@ -233,6 +233,12 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	declared := declaredMCPEntry(entryNode, deployDep)
 	recordMCPServer(lock, declared, deployed)
 	dropMCPTargetServer(lock, opts.Name, dropped)
+	recorded := recordedMCP(oldLock)
+	for _, target := range slices.Sorted(maps.Keys(recorded)) {
+		if recorded[target][opts.Name] && !targetSet[target] && !slices.Contains(dropped, target) {
+			keepUnremovedMCPFields(lock, oldLock, target, opts.Name, deployRoot)
+		}
+	}
 	ensureClaudeDir(deployRoot, targetSet)
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
 		map[string]map[string]bool{opts.Name: targetSet}, deployed, opts.TargetFlag != "", len(m.Target) > 0)

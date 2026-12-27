@@ -2186,7 +2186,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			}
 		} else if unfinished != nil {
 			recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot)
-			addMCPState(newLock, existingLock)
+			addMCPState(newLock, existingLock, detectRoot)
 		} else if targetsByServer := recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot); len(targetsByServer) > 0 {
 			declaredMCP := manifestMCPByName(m)
 
@@ -2283,7 +2283,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 		if mcpFailure == nil && unfinished == nil {
 			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
-				addMCPState(newLock, existingLock)
+				addMCPState(newLock, existingLock, detectRoot)
 				unfinished = err
 			}
 		}

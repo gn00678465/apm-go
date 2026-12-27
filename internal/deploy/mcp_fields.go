@@ -128,6 +128,26 @@ func writtenMCPFields(target string, current any, recorded []manifest.MCPField) 
 	return names
 }
 
+func MCPFieldsLeft(root, target, server string, old, now []manifest.MCPField) []manifest.MCPField {
+	servers, err := mcpServersIn(root, target)
+	entry, _ := servers[server].(map[string]any)
+	_, stdio := entry["command"]
+	taken := func(f manifest.MCPField) bool {
+		if err != nil {
+			return mcpFieldRefusal(target, true, f) == "" || mcpFieldRefusal(target, false, f) == ""
+		}
+		_, there := entry[f.Name]
+		return there && mcpFieldRefusal(target, stdio, f) == ""
+	}
+	var left []manifest.MCPField
+	for _, f := range old {
+		if taken(f) && !slices.ContainsFunc(now, func(n manifest.MCPField) bool { return n.Name == f.Name && taken(n) }) {
+			left = append(left, f)
+		}
+	}
+	return left
+}
+
 func mcpConfigPath(target string) string {
 	t, _ := mcpRemoveTargetFor(target)
 	return t.relPath
