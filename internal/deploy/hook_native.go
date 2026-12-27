@@ -76,7 +76,13 @@ type HookEntry struct {
 	rawEvent, raw string
 }
 
-func (h HookEntry) Commands() []string {
+type HookCommand struct {
+	Kind, Text string
+}
+
+const HookArguments = "args"
+
+func (h HookEntry) Commands() []HookCommand {
 	handlers := []*orderedObject{h.entry}
 	if nested, ok := h.entry.vals["hooks"].([]any); ok {
 		handlers = nil
@@ -86,32 +92,33 @@ func (h HookEntry) Commands() []string {
 			}
 		}
 	}
-	var out []string
+	var out []HookCommand
 	for _, handler := range handlers {
 		out = append(out, handlerCommands(handler)...)
 	}
 	return out
 }
 
-func handlerCommands(handler *orderedObject) []string {
-	var out []string
-	add := func(text string) {
-		if strings.TrimSpace(text) != "" && !slices.Contains(out, text) {
-			out = append(out, text)
+func handlerCommands(handler *orderedObject) []HookCommand {
+	var out []HookCommand
+	add := func(kind, text string) {
+		if c := (HookCommand{kind, text}); strings.TrimSpace(text) != "" && !slices.Contains(out, c) {
+			out = append(out, c)
 		}
 	}
 	args, direct := stringsOf(handler.vals["args"])
 	for _, key := range hookCommandKeys {
 		command, _ := handler.vals[key].(string)
 		if key == "command" && direct && command != "" {
-			command = strings.Join(quotedWords(append([]string{command}, args...)), " ")
+			add(HookArguments, strings.Join(quotedWords(append([]string{command}, args...)), " "))
+			continue
 		}
-		add(command)
+		add("", command)
 	}
 	if len(out) == 0 {
 		for _, key := range []string{"url", "tool", "prompt"} {
 			if text, ok := handler.vals[key].(string); ok {
-				add(key + " " + text)
+				add(key, text)
 			}
 		}
 	}
@@ -121,7 +128,7 @@ func handlerCommands(handler *orderedObject) []string {
 func quotedWords(words []string) []string {
 	out := make([]string, len(words))
 	for i, word := range words {
-		if out[i] = word; word == "" || strings.ContainsFunc(word, unicode.IsSpace) {
+		if out[i] = word; word == "" || strings.Contains(word, `"`) || strings.ContainsFunc(word, unicode.IsSpace) {
 			out[i] = strconv.Quote(word)
 		}
 	}

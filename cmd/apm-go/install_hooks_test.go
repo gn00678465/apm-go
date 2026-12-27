@@ -517,5 +517,5 @@ func TestInstallHooks_SharedLocalSlotWithTheTargetFlag(t *testing.T) {
 func TestInstallHooks_CommandOfSeveralLinesIsShownWhole(t *testing.T) {
 	proj := hookProject(t, "claude", "one")
 	writeCompileFile(t, proj, "one/.apm/hooks/one.json", hookSourceText("Stop", `echo 'a   b'\necho c`))
-	wantIn(t, run(t, 0, "install"), `Stop: runs echo 'a   b'\necho c (one.json)`)
+	wantIn(t, run(t, 0, "install"), `Stop: runs, escaped: "echo 'a   b'\necho c" (one.json)`)
 }

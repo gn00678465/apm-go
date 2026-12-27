@@ -1,11 +1,14 @@
 package main
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 )
 
@@ -238,5 +241,57 @@ func TestInstallHooks_FileOfAnUnknownBundleStays(t *testing.T) {
 	wantIn(t, run(t, 0, "install", same), "stale hook file")
 	if _, err := os.Stat(file); err == nil {
 		t.Errorf("%s of this bundle stays", file)
+	}
+}
+
+func TestHookActions_DifferentCommandsAreDifferentLines(t *testing.T) {
+	parts := []string{"a", " ", "\n", `\n`, `\`, `"`, "'", "\x1b", `\x1b`, "\u202e", `\u202e`, "\u200b", "\u00a0", "\xff", `\xff`, ", escaped: ", "args", ": ", " (a.json)", "url ", "runs ", "\u4e2d"}
+	random := rand.New(rand.NewPCG(1, 2))
+	pick := func() string {
+		var text strings.Builder
+		for range 1 + random.IntN(4) {
+			text.WriteString(parts[random.IntN(len(parts))])
+		}
+		return text.String()
+	}
+	seen := map[string]hookAction{}
+	for range 200000 {
+		a := hookAction{event: pick(), file: pick(), command: deploy.HookCommand{Kind: []string{"", deploy.HookArguments, "url", "tool", "prompt"}[random.IntN(5)], Text: pick()}}
+		line := a.String()
+		if other, ok := seen[line]; ok && other != a {
+			t.Fatalf("%#v and %#v are both shown as %s", a, other, line)
+		}
+		if !isPrintable(line) {
+			t.Fatalf("%#v is shown as %q", a, line)
+		}
+		seen[line] = a
+	}
+	if got := (hookAction{"Stop", "a.json", deploy.HookCommand{Text: `echo "a" \n`}}).String(); got != `Stop: runs echo "a" \n (a.json)` {
+		t.Errorf("a command with no control character is shown as %s", got)
+	}
+}
+
+func TestInstallHooks_EachDifferentCommandHasItsLine(t *testing.T) {
+	want := []string{`agentStop: runs echo a\nb (one.json)`, `agentStop: runs, escaped: "echo a\nb" (one.json)`}
+	source := `{"hooks":{"Stop":[{"type":"command","bash":"echo a\\nb"},{"type":"command","bash":"echo a\nb"}]}}`
+	proj := hookProject(t, "copilot, claude", "one")
+	for i, step := range []func() string{
+		func() string { return run(t, 0, "install") },
+		func() string { return run(t, 0, "update") },
+		func() string {
+			return run(t, 0, "install", bundleOf(t, proj, "v1", map[string]string{"hooks/one.json": source}))
+		},
+	} {
+		text := source
+		if i == 1 {
+			text = strings.ReplaceAll(source, "echo a", "echo  a")
+		}
+		writeCompileFile(t, proj, "one/.apm/hooks/one.json", text)
+		lines := strings.Split(strings.ReplaceAll(step(), "echo  a", "echo a"), "\n")
+		for _, line := range want {
+			if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, line) }) {
+				t.Errorf("step %d lacks %s:\n%s", i, line, strings.Join(lines, "\n"))
+			}
+		}
 	}
 }

@@ -372,7 +372,9 @@ func TestRun_PlansTheHooksOfEveryPackage(t *testing.T) {
 	}
 	var got []string
 	for _, h := range result.Hooks {
-		got = append(got, h.Config+" "+h.DepKey+" "+h.Event+" "+strings.Join(h.Commands(), ","))
+		for _, command := range h.Commands() {
+			got = append(got, h.Config+" "+h.DepKey+" "+h.Event+" "+command.Text)
+		}
 	}
 	want := []string{".codex/hooks.json acme/dep Stop echo a", ".codex/hooks.json  Stop echo l"}
 	if !slices.Equal(got, want) {

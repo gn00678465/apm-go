@@ -166,7 +166,7 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 	recorded, proven := w.lock[codexHooksPath], w.shareWhatIsLeft(entries)
 	ownFile := w.ownFile && w.disk[codexHooksPath] != nil && !(w.swapped && w.lockAgrees())
 	for _, h := range entries {
-		name += "; " + h.Source + " " + h.Event + " " + h.Commands()[0]
+		name += "; " + h.Source + " " + h.Event + " " + h.Commands()[0].Text
 	}
 	w.history = append(w.history, name)
 	if os.Getenv("APM_HOOK_SEED") != "" {
