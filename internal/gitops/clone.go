@@ -706,6 +706,32 @@ func absentDirs(dir string) []string {
 	}
 }
 
+func CheckLocalLink(dir, name string) error {
+	root, err := archive.RealPath(dir)
+	if err != nil {
+		return err
+	}
+	_, err = resolveLocalLink(filepath.Join(root, name), root)
+	return err
+}
+
+func resolveLocalLink(srcPath, pkgRoot string) (string, error) {
+	resolved, err := realpathStrict(srcPath)
+	if err != nil {
+		// pathlib turns ELOOP into RuntimeError("Symlink loop from %r"),
+		// which the Oracle does not catch: it is the whole reason.
+		var pe *os.PathError
+		if errors.As(err, &pe) && errors.Is(pe.Err, syscall.ELOOP) {
+			return "", fmt.Errorf("Symlink loop from %s", manifest.PyRepr(pe.Path))
+		}
+		return "", fmt.Errorf("Symlink '%s' has a broken or unresolvable target: %s. Remove the dangling symlink or restore its target. Local install aborted.", srcPath, pyOSError(err))
+	}
+	if !archive.Within(pkgRoot, resolved) {
+		return "", fmt.Errorf("Symlink '%s' resolves to '%s', which escapes the package root '%s'. Only in-package symlinks are dereferenced. Remove the symlink or replace it with a real file copy. Local install aborted.", srcPath, resolved, pkgRoot)
+	}
+	return resolved, nil
+}
+
 // copyTreeDereferencing copies srcDir to dstDir the way Oracle 0.33.0 copies a
 // local package (install/phases/local_content.py:91-181): a symlink is resolved
 // and its target copied as a regular file or directory when it lies inside
@@ -731,18 +757,9 @@ func copyTreeDereferencing(srcDir, dstDir, pkgRoot string, visited []string) err
 			return errors.New(pyOSError(err))
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			resolved, err := realpathStrict(srcPath)
+			resolved, err := resolveLocalLink(srcPath, pkgRoot)
 			if err != nil {
-				// pathlib turns ELOOP into RuntimeError("Symlink loop from %r"),
-				// which the Oracle does not catch: it is the whole reason.
-				var pe *os.PathError
-				if errors.As(err, &pe) && errors.Is(pe.Err, syscall.ELOOP) {
-					return fmt.Errorf("Symlink loop from %s", manifest.PyRepr(pe.Path))
-				}
-				return fmt.Errorf("Symlink '%s' has a broken or unresolvable target: %s. Remove the dangling symlink or restore its target. Local install aborted.", srcPath, pyOSError(err))
-			}
-			if !archive.Within(pkgRoot, resolved) {
-				return fmt.Errorf("Symlink '%s' resolves to '%s', which escapes the package root '%s'. Only in-package symlinks are dereferenced. Remove the symlink or replace it with a real file copy. Local install aborted.", srcPath, resolved, pkgRoot)
+				return err
 			}
 			if info, err = os.Stat(resolved); err != nil {
 				return errors.New(pyOSError(err))

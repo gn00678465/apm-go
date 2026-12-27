@@ -17,18 +17,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// marketplaceAliasPattern is mkt-004's alias/name format: a marketplace
-// alias must be safe to appear on the right of "@" in a "plugin@marketplace"
-// reference. It is consulted here only as part of mkt-018's --name fallback
-// (resolveMarketplaceAlias) -- registry.go's own FindByName/AddSource never
-// enforce it, matching the Python original's registry.py, which stores
-// whatever name it is given.
-var marketplaceAliasPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-
-func isValidMarketplaceAlias(name string) bool {
-	return name != "" && marketplaceAliasPattern.MatchString(name)
-}
-
 // hostFQDNPattern implements C5's `--host` validation: mirrors Python's
 // is_valid_fqdn (utils/github_host.py) and internal/marketplace's own
 // unexported looksLikeFQDN (source.go) -- labels of alphanumerics/hyphens
@@ -204,7 +192,7 @@ func marketplaceAddCmd() *cobra.Command {
 			if host != "" && !isValidHostFQDN(host) {
 				return usageErrorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
 			}
-			if name != "" && !isValidMarketplaceAlias(name) {
+			if name != "" && !marketplace.IsAlias(name) {
 				return usageErrorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
 			}
 
@@ -256,7 +244,7 @@ func marketplaceAddCmd() *cobra.Command {
 			ux.Check(w, "Marketplace '%s' registered (%d plugins)", effectiveName, len(m.Plugins))
 			if verbose {
 				items := []ux.Item{
-					{Text: fmt.Sprintf("source: %s", displaySource(src))},
+					{Text: fmt.Sprintf("source: %s", marketplace.SourceLabel(src))},
 					{Text: fmt.Sprintf("source type: %s", src.Kind())},
 					{Text: fmt.Sprintf("ref: %s", src.Ref)},
 					{Text: fmt.Sprintf("alias source: %s", aliasSourceLabel(name, effectiveName, m.Name))},
@@ -333,7 +321,7 @@ func resolveMarketplaceAlias(explicitName, manifestName string, src *marketplace
 	if explicitName != "" {
 		return explicitName, ""
 	}
-	if isValidMarketplaceAlias(manifestName) {
+	if marketplace.IsAlias(manifestName) {
 		return manifestName, ""
 	}
 	fallback := fallbackMarketplaceAlias(src)
@@ -358,37 +346,17 @@ func aliasSourceLabel(explicitName, effectiveName, manifestName string) string {
 	}
 }
 
-func displaySource(src *marketplace.MarketplaceSource) string {
-	if src.Kind() == marketplace.KindLocal {
-		return marketplace.LocalFilesystemPath(src.URL)
-	}
-	return marketplace.SafeSourceURL(src.URL)
-}
-
 const marketplaceAddRetryHint = "Check the source, then run 'apm-go marketplace add' again."
 
 func marketplaceAddFetchError(name string, src *marketplace.MarketplaceSource, err error) error {
-	reason, hint := err.Error(), marketplaceAddRetryHint
-	var unreachable *marketplace.UnreachableError
+	hint := marketplaceAddRetryHint
 	var rejected *marketplace.RewriteRejectedError
-	switch {
-	case errors.As(err, &unreachable):
-		reason = fmt.Sprintf("cannot reach %s: %s", displaySource(src), unreachable.Reason)
-	case errors.As(err, &rejected):
-		reason, hint = rejected.Reason, "Correct the matching Git configuration, then run 'apm-go marketplace add' again."
-	case src.Kind() == marketplace.KindLocal && strings.Contains(reason, "no marketplace manifest found under"):
-		reason = fmt.Sprintf("no marketplace.json found in '%s' (checked marketplace.json, .github/plugin/marketplace.json, .claude-plugin/marketplace.json)", displaySource(src))
+	if errors.As(err, &rejected) {
+		hint = "Correct the matching Git configuration, then run 'apm-go marketplace add' again."
 	}
-	return fmt.Errorf("Failed to register marketplace '%s': %s. %s", name, reason, hint)
+	return fmt.Errorf("Failed to register marketplace '%s': %s. %s", name, marketplace.FetchReason(src, err), hint)
 }
 
-// fallbackMarketplaceAlias derives a repo-name-shaped alias from src when
-// neither --name nor a usable manifest name is available: Owner/Repo for
-// every remote Kind that has them (SCP, full URL, shorthand), the local
-// directory's base name for KindLocal, and the parent path segment of a
-// direct-manifest-URL KindURL source. "marketplace" is the last-resort
-// fallback for a source that produces none of the above (never actually
-// invalid as an alias, since it matches marketplaceAliasPattern).
 func fallbackMarketplaceAlias(src *marketplace.MarketplaceSource) string {
 	if src.Repo != "" {
 		return src.Repo
@@ -452,9 +420,9 @@ func marketplaceListCmd() *cobra.Command {
 					ref, host = "-", "-"
 				}
 				if verbose {
-					rows = append(rows, []string{s.Name, displaySource(s), ref, host, path})
+					rows = append(rows, []string{s.Name, marketplace.SourceLabel(s), ref, host, path})
 				} else {
-					rows = append(rows, []string{s.Name, displaySource(s), ref, path})
+					rows = append(rows, []string{s.Name, marketplace.SourceLabel(s), ref, path})
 				}
 			}
 			// Ticket 26: upstream's table carries a title
@@ -568,7 +536,7 @@ func marketplaceUpdateCmd() *cobra.Command {
 				// symbol="check" for the single-marketplace completion.
 				ux.Check(w, "Marketplace '%s' updated (%d plugins)", name, len(m.Plugins))
 				if verbose {
-					ux.List(w, []ux.Item{{Text: fmt.Sprintf("source: %s", displaySource(src))}})
+					ux.List(w, []ux.Item{{Text: fmt.Sprintf("source: %s", marketplace.SourceLabel(src))}})
 				}
 				return nil
 			}
@@ -599,7 +567,7 @@ func marketplaceUpdateCmd() *cobra.Command {
 				// a dash-list item.
 				ux.Plain(w, "  %s", fmt.Sprintf("%s (%d plugins)", s.Name, len(m.Plugins)))
 				if verbose {
-					ux.List(w, []ux.Item{{Text: fmt.Sprintf("source: %s", displaySource(s))}})
+					ux.List(w, []ux.Item{{Text: fmt.Sprintf("source: %s", marketplace.SourceLabel(s))}})
 				}
 			}
 			if failed > 0 {
@@ -651,7 +619,7 @@ func marketplaceRemoveCmd() *cobra.Command {
 				// Upstream __init__.py:1023-1026's prompt names the source
 				// alongside the alias, and a decline prints "Cancelled".
 				proceed, err := confirmOrRequireYes(
-					fmt.Sprintf("Remove marketplace %q (%s)?", name, displaySource(src)),
+					fmt.Sprintf("Remove marketplace %q (%s)?", name, marketplace.SourceLabel(src)),
 					"marketplace remove requires -y/--yes in a non-interactive environment",
 				)
 				if err != nil {
@@ -669,7 +637,7 @@ func marketplaceRemoveCmd() *cobra.Command {
 			// logger.success(..., symbol="check").
 			ux.Check(cmd.OutOrStdout(), "Marketplace '%s' removed", name)
 			if verbose {
-				ux.List(cmd.OutOrStdout(), []ux.Item{{Text: fmt.Sprintf("source: %s", displaySource(src))}})
+				ux.List(cmd.OutOrStdout(), []ux.Item{{Text: fmt.Sprintf("source: %s", marketplace.SourceLabel(src))}})
 			}
 			return nil
 		},

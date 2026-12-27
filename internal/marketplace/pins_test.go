@@ -39,7 +39,7 @@ func TestCheckAndRecordRefPin_FirstTimeNoWarning(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 
 	// Act
-	warning := checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0")
+	warning := checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0")
 
 	// Assert
 	if warning != "" {
@@ -58,12 +58,12 @@ func TestCheckAndRecordRefPin_FirstTimeNoWarning(t *testing.T) {
 func TestCheckAndRecordRefPin_ChangeTriggersWarning(t *testing.T) {
 	// Arrange
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	if warning := checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0"); warning != "" {
+	if warning := checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0"); warning != "" {
 		t.Fatalf("checkAndRecordRefPin() first call = %q, want no warning", warning)
 	}
 
 	// Act
-	warning := checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0-evil-sha")
+	warning := checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0-evil-sha")
 
 	// Assert
 	if warning == "" {
@@ -85,10 +85,10 @@ func TestCheckAndRecordRefPin_ChangeTriggersWarning(t *testing.T) {
 func TestCheckAndRecordRefPin_SameRefNoWarning(t *testing.T) {
 	// Arrange
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0")
+	checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0")
 
 	// Act
-	warning := checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0")
+	warning := checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0")
 
 	// Assert
 	if warning != "" {
@@ -104,10 +104,10 @@ func TestCheckAndRecordRefPin_SameRefNoWarning(t *testing.T) {
 func TestCheckAndRecordRefPin_VersionChangeNoFalsePositive(t *testing.T) {
 	// Arrange
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	checkAndRecordRefPin("acme", "p", "1.0.0", "v1.0.0")
+	checkAndRecordRefPin("acme", "acme", "p", "1.0.0", "v1.0.0")
 
 	// Act -- same plugin/marketplace, NEW version, NEW ref.
-	warning := checkAndRecordRefPin("acme", "p", "2.0.0", "v2.0.0")
+	warning := checkAndRecordRefPin("acme", "acme", "p", "2.0.0", "v2.0.0")
 
 	// Assert
 	if warning != "" {
@@ -165,7 +165,7 @@ func TestLoadRefPins_CorruptFileFailsOpen(t *testing.T) {
 
 	// Act again -- checkAndRecordRefPin must still work (fail-open, not
 	// fail-closed) despite the corrupt file it started from.
-	warning := checkAndRecordRefPin("acme", "p", "", "v1.0.0")
+	warning := checkAndRecordRefPin("acme", "acme", "p", "", "v1.0.0")
 	if warning != "" {
 		t.Errorf("checkAndRecordRefPin() after a corrupt pins file = %q, want no warning (first-time key)", warning)
 	}

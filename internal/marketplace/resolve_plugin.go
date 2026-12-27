@@ -11,12 +11,6 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
-// Provenance is lockfile metadata recording that a dependency was
-// discovered through a marketplace (mkt-031's four fields; wiring this into
-// the lockfile writer itself is a later step). SourceURL/SourceDigest come
-// straight from the fetched manifest's own provenance fields, which are
-// only ever populated for kind=url marketplaces (client_url.go) -- every
-// other transport leaves them "".
 type Provenance struct {
 	DiscoveredVia         string
 	MarketplacePluginName string
@@ -46,9 +40,6 @@ type Resolution struct {
 	Warnings []string
 }
 
-// ErrMarketplaceNotFound is returned by ResolvePlugin when mktName does not
-// name a registered marketplace (mkt-022). Wrapped with %w so callers can
-// route it to a specific CLI hint via errors.Is.
 var ErrMarketplaceNotFound = errors.New("marketplace is not registered")
 
 // ErrPluginNotFound is returned by ResolvePlugin when pluginName does not
@@ -62,28 +53,15 @@ var ErrPluginNotFound = errors.New("plugin not found in marketplace")
 // mkt-024, mkt-025, mkt-026, mkt-027, mkt-028, mkt-034, mkt-035, and (via
 // opts.VersionSpec) mkt-021/033 version_spec resolution steps.
 func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts ResolveOptions) (*Resolution, error) {
-	// mkt-022: only the global registry is consulted, NEVER the current
-	// project's own apm.yml "marketplace:" block -- FindByName's only data
-	// source is ~/.apm/marketplaces.json (registry.go), so there is no
-	// project-manifest read path here to accidentally wire up.
-	src, err := FindByName(mktName)
-	if err != nil {
-		return nil, err
-	}
-	if src == nil {
-		return nil, fmt.Errorf(
-			"%w: %q; run `apm-go marketplace add OWNER/REPO` to register it, or `apm-go marketplace list` to see registered marketplaces",
-			ErrMarketplaceNotFound, mktName,
-		)
-	}
-
-	manifestDoc, err := Fetch(ctx, src)
+	src, manifestDoc, err := lookupCatalog(ctx, mktName, opts.Declared)
 	if err != nil {
 		return nil, err
 	}
 
-	// mkt-024: plugin name lookup is case-insensitive.
 	plugin := findPluginCaseInsensitive(manifestDoc.Plugins, pluginName)
+	if plugin == nil && opts.Declared.find(mktName) != nil {
+		return nil, fmt.Errorf("%w: %q in marketplace %q, which apm.yml declares as %s", ErrPluginNotFound, pluginName, mktName, SourceLabel(src))
+	}
 	if plugin == nil {
 		return nil, fmt.Errorf(
 			"%w: %q in marketplace %q; run `apm-go marketplace browse %s` to see available plugins",
@@ -91,10 +69,15 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 		)
 	}
 
+	pinnedAs := mktName
+	if opts.Declared.find(mktName) != nil {
+		pinnedAs += "@" + src.URL
+	}
+
 	provenance := &Provenance{
 		DiscoveredVia:         mktName,
 		MarketplacePluginName: plugin.Name,
-		SourceURL:             manifestDoc.SourceURL,
+		SourceURL:             SourceOrigin(src),
 		SourceDigest:          manifestDoc.SourceDigest,
 	}
 
@@ -194,13 +177,8 @@ func ResolvePlugin(ctx context.Context, pluginName, mktName string, opts Resolve
 	// caller to surface.
 	var warnings []string
 
-	// mkt-034a: ref-swap-pin check + record, scoped to (mktName, plugin.Name,
-	// plugin.Version) exactly like the Python original. Only meaningful when
-	// canonical actually carries a "#ref" fragment -- mirrors resolver.py's
-	// `if current_ref:` guard (:973), which treats a "#"-less canonical (and
-	// an empty ref right after a bare "#") as "nothing to pin".
 	if _, ref, hasRef := strings.Cut(canonical, "#"); hasRef && ref != "" {
-		if warning := checkAndRecordRefPin(mktName, plugin.Name, plugin.Version, ref); warning != "" {
+		if warning := checkAndRecordRefPin(pinnedAs, mktName, plugin.Name, plugin.Version, ref); warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}

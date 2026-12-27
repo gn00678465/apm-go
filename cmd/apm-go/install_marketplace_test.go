@@ -20,7 +20,7 @@ import (
 // would (no marketplace lookup attempted, no provenance attached).
 func TestResolvePositionalPackage_FallsThroughNonMarketplaceRef(t *testing.T) {
 	// Act
-	got, provenance, err := resolvePositionalPackage("acme/repo")
+	got, provenance, err := resolvePositionalPackage("acme/repo", &marketplaceResolver{say: func(line func()) { line() }})
 
 	// Assert
 	if err != nil {
@@ -44,7 +44,7 @@ func TestResolvePositionalPackage_FallsThroughNonMarketplaceRef(t *testing.T) {
 // (no APM_CONFIG_DIR setup needed here at all).
 func TestResolvePositionalPackage_SemverRangeInRefRejected(t *testing.T) {
 	// Act
-	_, _, err := resolvePositionalPackage("plugin@acme#^1.0")
+	_, _, err := resolvePositionalPackage("plugin@acme#^1.0", &marketplaceResolver{say: func(line func()) { line() }})
 
 	// Assert
 	if err == nil || !strings.Contains(err.Error(), "semver range") {
@@ -60,7 +60,7 @@ func TestResolvePositionalPackage_MarketplaceNotFound(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 
 	// Act
-	_, _, err := resolvePositionalPackage("plugin@does-not-exist")
+	_, _, err := resolvePositionalPackage("plugin@does-not-exist", &marketplaceResolver{say: func(line func()) { line() }})
 
 	// Assert
 	if !errors.Is(err, marketplace.ErrMarketplaceNotFound) {
@@ -138,7 +138,7 @@ func TestResolvePositionalPackage_LocalMarketplaceFastPath(t *testing.T) {
 	}
 
 	// Act
-	ref, provenance, err := resolvePositionalPackage("p@acme")
+	ref, provenance, err := resolvePositionalPackage("p@acme", &marketplaceResolver{say: func(line func()) { line() }})
 
 	// Assert
 	if err != nil {
@@ -188,7 +188,7 @@ func TestResolvePositionalPackage_PrefersStructuredDepRef(t *testing.T) {
 	}
 
 	// Act
-	ref, provenance, err := resolvePositionalPackage("p@acme")
+	ref, provenance, err := resolvePositionalPackage("p@acme", &marketplaceResolver{say: func(line func()) { line() }})
 
 	// Assert
 	if err != nil {
@@ -242,12 +242,7 @@ func TestBuildLockfile_MarketplaceProvenanceAttached(t *testing.T) {
 	}
 }
 
-// TestBuildLockfile_MarketplaceProvenance_SourceURLOnlyForURLKind covers
-// mkt-031's "source_url/source_digest only for kind=url" contract at the
-// data-flow level: buildLockfile copies whatever Provenance ResolvePlugin
-// handed it verbatim (the "only kind=url populates these two fields"
-// guarantee itself is enforced upstream, in internal/marketplace).
-func TestBuildLockfile_MarketplaceProvenance_SourceURLOnlyForURLKind(t *testing.T) {
+func TestBuildLockfile_RecordsTheProvenanceAsGiven(t *testing.T) {
 	// Arrange
 	result := &resolver.ResolutionResult{
 		Deps: []resolver.ResolvedDep{
@@ -276,11 +271,11 @@ func TestBuildLockfile_MarketplaceProvenance_SourceURLOnlyForURLKind(t *testing.
 	}
 	foo := byRepo["acme/foo"]
 	if foo.SourceURL == "" || foo.SourceDigest == "" {
-		t.Errorf("acme/foo (kind=url) should have source_url/source_digest, got %+v", foo)
+		t.Errorf("acme/foo should have source_url/source_digest, got %+v", foo)
 	}
 	bar := byRepo["acme/bar"]
 	if bar.SourceURL != "" || bar.SourceDigest != "" {
-		t.Errorf("acme/bar (non-url marketplace) must NOT have source_url/source_digest, got %+v", bar)
+		t.Errorf("acme/bar has no source and must NOT have source_url/source_digest, got %+v", bar)
 	}
 }
 

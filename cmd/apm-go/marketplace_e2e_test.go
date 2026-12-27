@@ -187,8 +187,8 @@ func TestIsValidMarketplaceAlias(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isValidMarketplaceAlias(tt.alias); got != tt.want {
-				t.Errorf("isValidMarketplaceAlias(%q) = %v, want %v", tt.alias, got, tt.want)
+			if got := marketplace.IsAlias(tt.alias); got != tt.want {
+				t.Errorf("marketplace.IsAlias(%q) = %v, want %v", tt.alias, got, tt.want)
 			}
 		})
 	}
@@ -495,11 +495,6 @@ func TestMarketplaceAdd_PreservesUnrelatedRegistryEntries(t *testing.T) {
 
 // ── C5: `add --name`/`--host` validation ────────────────────────────────
 
-// TestMarketplaceAdd_InvalidNameRejected covers C5's first half: an
-// explicit --name that fails mkt-004's alias format (marketplaceAliasPattern,
-// reused from resolveMarketplaceAlias's fallback path) must be rejected
-// outright -- Python (__init__.py:621-628) exits 1 rather than storing a
-// name that would break the "plugin@marketplace" install syntax.
 func TestMarketplaceAdd_InvalidNameRejected(t *testing.T) {
 	// Arrange
 	isolatedMarketplaceRegistry(t)

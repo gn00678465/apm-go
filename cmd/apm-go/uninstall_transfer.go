@@ -100,6 +100,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 	// its apm_modules key, the one a lock from before issue #50 names when it
 	// has it; without that a local package loses its declaration order and its
 	// skills: subset.
+	useLockedMarketplaceRefs(m, lock)
 	for _, d := range allDirectDeps(m) {
 		normalizeLocalDep(d)
 	}

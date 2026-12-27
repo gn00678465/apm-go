@@ -81,7 +81,7 @@ type DependencyReference struct {
 	// such an entry is the "_marketplace/<marketplace>/<name>" placeholder
 	// (mirrors the Python original's DependencyReference.to_apm_yml_entry
 	// dedup key), not a real repository coordinate.
-	MarketplaceName        string // registered marketplace name (dict "marketplace:" key), case preserved
+	MarketplaceName        string
 	MarketplacePluginName  string // plugin name within that marketplace (dict "name:" key), case preserved
 	MarketplaceVersionSpec string // dict "version:" key verbatim; "" if absent. Parse time performs no semver/format validation (mkt-033)
 

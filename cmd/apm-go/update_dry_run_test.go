@@ -481,7 +481,7 @@ func TestUpdateDryRun_FailureNamesThePathsUpdateNames(t *testing.T) {
 				return "in plugin root '" + filepath.Join(p.dir, "apm_modules", "_local", "dep") + "'"
 			}},
 		{"package with an apm.yml that is not valid", map[string]string{"dep/apm.yml": "name: [\n"},
-			func(*dryRunProject) string { return "_local/dep" }},
+			func(*dryRunProject) string { return "read apm.yml of local package ./dep: " }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

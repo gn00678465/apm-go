@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -292,6 +291,15 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 	}
 
+	marketplaces, err := newMarketplaceResolver(m)
+	if err != nil {
+		return err
+	}
+	marketplaces.frozen = frozen
+	if lock, _, err := readUninstallLockfile(); err == nil && len(packages) > 0 {
+		marketplaces.lock = lock
+	}
+
 	// 1b. Add positional packages to deps (skip if already in manifest).
 	// requestedKeys tracks every positional package's dep key for THIS call
 	// (whether newly added or already declared), so --skill can later be
@@ -320,7 +328,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// are computed the same way BEFORE existing/existingIsDev is indexed.
 	// Decided before anything is written: apm.yml, apm_modules and the lock
 	// are untouched when two local packages collide.
-	locals := make(localSources)
+	locals := marketplaces.locals
 	for _, d := range m.ParsedDeps {
 		normalizeLocalDep(d)
 		if err := locals.add(d); err != nil {
@@ -413,9 +421,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		// only the RepoURL, silently dropping it. Local/parent refs have no
 		// dep key ("") and are skipped so they don't pollute the map.
 		for _, pkg := range packages {
-			ref, provenance, err := resolvePositionalPackage(pkg)
+			ref, provenance, err := resolvePositionalPackage(pkg, marketplaces)
 			if err != nil {
-				return fmt.Errorf("parse package %q: %w", pkg, err)
+				return withoutPrefixOfMarketplaces(fmt.Sprintf("parse package %q", pkg), err)
 			}
 			if err := validatePersistableRef(pkg, ref); err != nil {
 				return err
@@ -661,6 +669,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if existingLock == nil {
 			return fmt.Errorf("frozen install requires a lockfile but none was found")
 		}
+		marketplaces.lock = existingLock
+		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
+			return err
+		}
 		if err := checkFrozenManifestSync(allDirectDeps(m), existingLock); err != nil {
 			return err
 		}
@@ -852,8 +864,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 
-		if err := copyMissingLocalPackages(deps, m); err != nil {
-			return err
+		if err := copyMissingLocal(deps.loader, marketplaces, allDirectDeps(m)); err != nil {
+			return marketplaces.removeCopies(err)
+		}
+		if err := marketplaces.checkLockedDependencies(deps.loader); err != nil {
+			return marketplaces.removeCopies(err)
 		}
 		if deployPlan != nil {
 			if err := deployPlan.run(deps, m, existingLock); err != nil {
@@ -929,6 +944,22 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 			return errNoDeployTarget(true)
 		}
+		marketplaces.lock = existingLock
+		marketplaces.say = func(line func()) { heldLines = append(heldLines, line) }
+		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
+			printHeldLines(heldLines)
+			return withoutPrefixOfMarketplaces("resolve", err)
+		}
+		err := checkInsecureDirect(allDirectDeps(m), deps.allowInsecure, m.DefaultHost)
+		for _, dep := range allDirectDeps(m) {
+			if err == nil {
+				err = marketplaces.admitLocal(dep)
+			}
+		}
+		if err != nil {
+			printHeldLines(heldLines)
+			return err
+		}
 		// Registry access is experimental (API may change); require the opt-in flag
 		// before any live registry resolution. Gates network use only — apm.yml
 		// registries parsing and lockfile schema stay unconditional.
@@ -954,7 +985,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			Cached:          lockedRegistryResolution(existingLock, "apm_modules"),
 		}
 
-		newLocalCopies := absentLocalCopies(m)
+		newLocalCopies := absentCopies(allDirectDeps(m)...)
 		insecure := &insecureLoader{next: regLoader, refs: map[string]*manifest.DependencyReference{},
 			policy: newInsecurePolicy(allDirectDeps(m), deps.allowInsecure, deps.allowInsecureHosts, m.DefaultHost)}
 		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{},
@@ -965,14 +996,14 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			fetched.pin = pinner.PinCheckout
 		}
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
-			MarketplaceResolve: newMarketplaceResolveFunc(),
+			MarketplaceResolve: marketplaces.resolve,
 		})
 		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
 		}
 		if err != nil {
-			removeNewLocalCopies(newLocalCopies)
+			removeNewLocalCopies(append(newLocalCopies, marketplaces.absent...))
 			if isSilentExit(err) {
 				return err
 			}
@@ -980,7 +1011,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			if errors.As(err, &outside) {
 				return &resolveRefusedError{err: err, reason: outside, verbose: deps.verbose, started: started}
 			}
-			return fmt.Errorf("resolve: %w", err)
+			return withoutPrefixOfMarketplaces("resolve", err)
 		}
 		newModuleDirs = fetched.keys
 		// A registry package downloaded again over its directory, because
@@ -991,12 +1022,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				fetched.fetched[d.Key] = true
 			}
 		}
-		// mkt-029/033/F1: apm.yml dict-form marketplace dependencies
-		// (dependencies.apm entries {name, marketplace, version}) are
-		// resolved by the BFS itself now (root and transitive alike), not
-		// just the CLI PLUGIN@MARKETPLACE positional-argument path above --
-		// merge their provenance into the same map buildLockfile consults.
-		mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
+		marketplaces.addProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 	}
 
 	// 5. Build lockfile. effectiveSubsets (design.md §1.2c, codex C2) is
@@ -1015,7 +1041,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, localDirectDeps(m), "apm_modules")
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, skillSubset, requestedKeys, noProvenance, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
@@ -1045,7 +1071,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
 	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
-		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
+		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
 }
@@ -1769,13 +1795,6 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
 		}
 
-		// mkt-031: marketplace provenance is purely additive metadata,
-		// attached only to the dependency a CLI `PLUGIN@MARKETPLACE[#REF]`
-		// argument actually resolved to (keyed the same way requestedKeys
-		// is, via deploy.DepRefKey/resolver's own depKey). source_url/
-		// source_digest stay "" unless that marketplace was kind=url --
-		// Provenance already only ever carries them in that case.
-		//
 		// mkt-032 (Go variant, see design.md's "mkt-032 修正" section):
 		// buildLockfile rebuilds every LockedDep from scratch on EVERY call,
 		// including a bare `apm install` that never re-supplies a
@@ -3058,7 +3077,7 @@ func newSkillSeqNode(subset []string) *yamllib.Node {
 // The returned Provenance is non-nil only when pkg was recognized as a
 // marketplace reference; callers attach it to the resulting dependency's
 // lockfile entry (mkt-031), keyed the same way as requestedKeys.
-func resolvePositionalPackage(pkg string) (*manifest.DependencyReference, *marketplace.Provenance, error) {
+func resolvePositionalPackage(pkg string, r *marketplaceResolver) (*manifest.DependencyReference, *marketplace.Provenance, error) {
 	plugin, mkt, ref, ok, err := marketplace.ParseRef(pkg)
 	if err != nil {
 		return nil, nil, err
@@ -3068,29 +3087,7 @@ func resolvePositionalPackage(pkg string) (*manifest.DependencyReference, *marke
 		return d, nil, err
 	}
 
-	res, err := marketplace.ResolvePlugin(context.Background(), plugin, mkt, marketplace.ResolveOptions{VersionSpec: ref})
-	if err != nil {
-		return nil, nil, err
-	}
-	// mkt-034: ref-swap-pin/shadow advisories are never blocking -- surface
-	// them and keep going.
-	for _, w := range res.Warnings {
-		ux.Warn(os.Stderr, "%s", w)
-	}
-
-	// mkt-027: a structured DepRef (a non-GitHub-family host's
-	// in-marketplace plugin) always wins over parsing
-	// Canonical -- it already carries the decisions Canonical alone
-	// couldn't represent unambiguously.
-	if res.DepRef != nil {
-		return res.DepRef, res.Provenance, nil
-	}
-
-	d, err := depRefFromMarketplaceCanonical(res.Canonical)
-	if err != nil {
-		return nil, nil, err
-	}
-	return d, res.Provenance, nil
+	return r.lookup(plugin, mkt, ref)
 }
 
 // depRefFromMarketplaceCanonical parses a marketplace.Resolution's Canonical
@@ -3363,13 +3360,9 @@ func sanitizePathSegment(s string) string {
 	return out
 }
 
-// absentLocalCopies lists the apm_modules directories of the direct local
-// packages that do not exist yet. A failed resolve removes exactly these
-// (ruling R20): the loader copies a local package before the resolver can
-// refuse it, and a refused package must not stay in apm_modules.
-func absentLocalCopies(m *manifest.Manifest) []string {
+func absentCopies(deps ...*manifest.DependencyReference) []string {
 	var absent []string
-	for _, d := range allDirectDeps(m) {
+	for _, d := range deps {
 		if d.LocalSourcePath == "" {
 			continue
 		}
@@ -3381,9 +3374,6 @@ func absentLocalCopies(m *manifest.Manifest) []string {
 	return absent
 }
 
-// removeNewLocalCopies deletes the directories absentLocalCopies or
-// fetchedDirsLoader listed, and the parent directories that leaves empty,
-// apm_modules included.
 func removeNewLocalCopies(dirs []string) {
 	for _, dir := range dirs {
 		if _, err := deploy.SafeRemoveModuleDir(".", dir); err != nil {
@@ -3572,14 +3562,10 @@ func localDirectDeps(m *manifest.Manifest) map[string]*manifest.DependencyRefere
 	return local
 }
 
-// localDeclaredPaths maps the apm_modules key of each direct local package
-// to its path as declared, after normalizeLocalDep.
-func localDeclaredPaths(m *manifest.Manifest) map[string]string {
+func declaredPaths(locals map[string]*manifest.DependencyReference) map[string]string {
 	declared := make(map[string]string)
-	for _, d := range allDirectDeps(m) {
-		if d.LocalSourcePath != "" {
-			declared[deploy.DepRefKey(d)] = d.LocalDeclaredPath
-		}
+	for key, d := range locals {
+		declared[key] = d.LocalDeclaredPath
 	}
 	return declared
 }

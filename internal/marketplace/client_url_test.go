@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// TestFetchURL_HappyPath covers the KindURL fetch path end to end: GET the
-// exact manifest URL, unmarshal the body, and record SHA-256 provenance
-// (mkt-023/mkt-031: SourceURL/SourceDigest are only ever populated for
-// kind=url).
 func TestFetchURL_HappyPath(t *testing.T) {
 	// Arrange
 	body := []byte(`{"name": "acme", "owner": "acme-owner", "plugins": [{"name": "p", "source": "./p"}]}`)
@@ -38,9 +34,6 @@ func TestFetchURL_HappyPath(t *testing.T) {
 	}
 	if got.Name != "acme" || got.Owner != "acme-owner" {
 		t.Errorf("fetchURL() manifest = %+v", got)
-	}
-	if got.SourceURL != src.URL {
-		t.Errorf("SourceURL = %q, want %q", got.SourceURL, src.URL)
 	}
 	wantDigestStr := "sha256:" + hex.EncodeToString(wantDigest[:])
 	if got.SourceDigest != wantDigestStr {

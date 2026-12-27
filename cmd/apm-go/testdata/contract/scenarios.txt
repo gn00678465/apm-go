@@ -289,3 +289,8 @@ added global/enable/modified
 added global/install/replaced
 added global/rollback/modified
 added global/upgrade/replaced
+added added/declared-marketplace-install
+added added/declared-marketplace-refused
+added added/declared-marketplace-by-dependency
+added added/declared-marketplace-changed
+added added/declared-marketplace-changed-frozen

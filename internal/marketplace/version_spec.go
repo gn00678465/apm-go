@@ -47,7 +47,8 @@ type ResolveOptions struct {
 	VersionSpec string
 	// Tags is consulted only when VersionSpec is itself a semver range
 	// expression (semver.IsSemverRange); nil falls back to DefaultTagLister.
-	Tags TagLister
+	Tags     TagLister
+	Declared *Declarations
 }
 
 // tagLister returns o.Tags, falling back to DefaultTagLister when unset.
