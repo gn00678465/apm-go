@@ -1,10 +1,14 @@
 package marketplace
 
 import (
+	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // TestPinKey covers mkt-034a's key format (design.md gaps A7): lowercase
@@ -232,4 +236,58 @@ func TestSaveRefPins_RoundTrip(t *testing.T) {
 			t.Errorf("cache/marketplace dir contains unexpected entry %q, want only %q", e.Name(), pinsFileName)
 		}
 	}
+}
+
+func TestCheckAndRecordRefPin_SavedWithTheFirstWriteOfTheRun(t *testing.T) {
+	for name, before := range map[string]map[string]string{"no file": nil, "a file": {"acme/p/1.0.0": "v1", "other/q": "main"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("APM_CONFIG_DIR", t.TempDir())
+			if before != nil {
+				saveRefPins(before)
+			}
+			path, err := pinsPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(stop bool) (first, second string, ended error) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				defer gitops.UseContext(ctx)()
+				first = checkAndRecordRefPin("acme", "p", "1.0.0", "v2")
+				second = checkAndRecordRefPin("acme", "p", "1.0.0", "v2")
+				if _, err := os.Lstat(path); os.IsNotExist(err) != (before == nil) || !maps.Equal(loadRefPins(), pinsOrEmpty(before)) {
+					t.Errorf("before the first write the file holds %v", loadRefPins())
+				}
+				if stop {
+					cancel()
+				}
+				return first, second, gitops.BeginWrite()
+			}
+			for range 2 {
+				first, second, err := run(true)
+				if (first != "") != (before != nil) || second != "" || err == nil {
+					t.Errorf("a run that is interrupted: %q, then %q, %v", first, second, err)
+				}
+				if !maps.Equal(loadRefPins(), pinsOrEmpty(before)) {
+					t.Errorf("an interrupted run saved %v", loadRefPins())
+				}
+			}
+			first, _, err := run(false)
+			if (first != "") != (before != nil) || err != nil {
+				t.Errorf("the run after it: %q, %v", first, err)
+			}
+			want := pinsOrEmpty(before)
+			want["acme/p/1.0.0"] = "v2"
+			if got := loadRefPins(); !maps.Equal(got, want) {
+				t.Errorf("after the first write the file holds %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func pinsOrEmpty(pins map[string]string) map[string]string {
+	if pins == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(pins)
 }

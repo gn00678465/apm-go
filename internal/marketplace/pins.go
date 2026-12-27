@@ -1,27 +1,15 @@
-// This file (pins.go) implements mkt-034a's ref-swap-pin advisory: recording
-// a (marketplace, plugin, version) -> ref mapping on disk, and warning when a
-// later resolution of the same triple observes a DIFFERENT ref -- a possible
-// ref-swap attack where an attacker rewrote which commit an existing tagged
-// version points to. Mirrors the Python original's version_pins.py, wired
-// into resolve_marketplace_plugin (resolver.py:968-994).
-//
-// Storage (design.md gaps A7, cross-checked against version_pins.py:1-65):
-// ~/.apm/cache/marketplace/version-pins.json, a FLAT dict
-// {"<marketplace>/<plugin>/<version>": "<ref>"} (the version segment is
-// omitted entirely -- not even an empty segment -- when the plugin has no
-// declared version), every key lowercased. All operations are fail-open: a
-// missing file, an unreadable file, or malformed JSON all silently degrade
-// to "no pin recorded yet" rather than surfacing an error to the caller, and
-// a write failure is likewise swallowed -- this is strictly an advisory
-// security signal, never a blocking one.
 package marketplace
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // pinsFileName is the ref-pin cache's filename inside the apm cache
@@ -116,26 +104,37 @@ func saveRefPins(pins map[string]string) {
 	}
 }
 
-// checkAndRecordRefPin implements mkt-034a end to end: look up the pin
-// previously recorded for (mktName, pluginName, version); if one exists and
-// differs from ref, return a non-empty ref-swap warning. Either way, the pin
-// is then unconditionally overwritten with ref (mirrors resolver.py's
-// check_ref_pin + record_ref_pin call pair, :968-994: the current ref is
-// always (re-)recorded, even right after a swap is detected). A first-time
-// key (no previous pin) never warns -- only a genuine CHANGE does, so a
-// legitimate version bump (a different pinKey entirely, since version is
-// part of the key) never produces a false positive.
+var heldPins struct {
+	run  context.Context
+	refs map[string]string
+}
+
 func checkAndRecordRefPin(mktName, pluginName, version, ref string) string {
-	pins := loadRefPins()
+	if run := gitops.CommandContext(); heldPins.refs == nil || heldPins.run != run {
+		heldPins.run, heldPins.refs = run, map[string]string{}
+	}
 	key := pinKey(mktName, pluginName, version)
-	var warning string
-	if previous, existed := pins[key]; existed && previous != ref {
-		warning = fmt.Sprintf(
+	previous, existed := heldPins.refs[key]
+	if !existed {
+		previous, existed = loadRefPins()[key]
+	}
+	heldPins.refs[key] = ref
+	gitops.AtFirstWrite(saveHeldPins)
+	if existed && previous != ref {
+		return fmt.Sprintf(
 			"Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.",
 			pluginName, mktName, previous, ref,
 		)
 	}
-	pins[key] = ref
+	return ""
+}
+
+func saveHeldPins() {
+	if len(heldPins.refs) == 0 {
+		return
+	}
+	pins := loadRefPins()
+	maps.Copy(pins, heldPins.refs)
+	heldPins.refs = nil
 	saveRefPins(pins)
-	return warning
 }

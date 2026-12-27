@@ -642,34 +642,48 @@ func TestInterrupt_AfterARegistryPackageWasExtracted(t *testing.T) {
 	}
 }
 
-func TestInterrupt_AfterAMarketplacePinWasWritten(t *testing.T) {
-	for how, interrupt := range interruptions {
-		t.Run(how, func(t *testing.T) {
-			t.Parallel()
-			srv := newSilentServer(t)
-			p := newDryRunProject(t, map[string]string{
-				"mk/.claude-plugin/marketplace.json": `{"name":"mk","owner":{"name":"o"},"plugins":[{"name":"pk","version":"1.0.0","source":{"source":"github","repo":"o/r","ref":"main"}}]}`,
-				"apm.yml":                            interruptHead,
-			})
-			p.must("marketplace", "add", "./mk", "--name", "mk")
-			p.env = append(p.env, "HTTPS_PROXY=http://"+srv.Addr().String(), "https_proxy=http://"+srv.Addr().String())
-			cmd, stopped, out := p.runUntilReached(srv, childAsShipped, "install", "pk@mk")
-			if err := interrupt(cmd); err != nil {
-				t.Fatal(err)
+func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
+	const dep = "dependencies:\n  apm:\n    - name: pk\n      marketplace: mk\n"
+	for name, tc := range map[string]struct {
+		manifest string
+		args     []string
+	}{
+		"install of a plugin":   {interruptHead, []string{"install", "pk@mk"}},
+		"install":               {interruptHead + dep, []string{"install"}},
+		"update":                {interruptHead + dep, []string{"update"}},
+		"uninstall of a plugin": {interruptHead + "dependencies:\n  apm:\n    - o/r#main\n", []string{"uninstall", "pk@mk"}},
+	} {
+		for how, interrupt := range interruptions {
+			for _, pins := range []string{"", `{"mk/pk/1.0.0":"v0"}`} {
+				t.Run(name+"/"+how+"/"+pins, func(t *testing.T) {
+					t.Parallel()
+					srv := newSilentServer(t)
+					p := newDryRunProject(t, map[string]string{
+						"mk/.claude-plugin/marketplace.json": `{"name":"mk","owner":{"name":"o"},"plugins":[{"name":"pk","version":"1.0.0","source":{"source":"github","repo":"o/r","ref":"main"}}]}`,
+						"apm.yml":                            tc.manifest,
+					})
+					p.must("marketplace", "add", "./mk", "--name", "mk")
+					registry := filepath.Join(p.home, ".apm", "marketplaces.json")
+					text := readTestFile(t, registry)
+					end := strings.LastIndex(text, "]")
+					writeTestFile(t, registry, text[:end]+`,{"name":"mk2","url":"https://`+srv.Addr().String()+`/o/mk2.git","ref":"main"}`+text[end:])
+					if pins != "" {
+						p.inHome(".apm/cache/marketplace/version-pins.json", pins)
+					}
+					before := p.state()
+					cmd, stopped, out := p.runUntilReached(srv, childAsShipped, tc.args...)
+					if err := interrupt(cmd); err != nil {
+						t.Fatal(err)
+					}
+					endsSoon(t, name, stopped)
+					if code := cmd.ProcessState.ExitCode(); code != 130 {
+						t.Errorf("exit = %d, want 130\n%s", code, out.String())
+					}
+					p.sameState(name, before)
+					p.noTemporaryFiles(name)
+				})
 			}
-			endsSoon(t, "install", stopped)
-			if code := cmd.ProcessState.ExitCode(); code != 130 {
-				t.Errorf("exit = %d, want 130\n%s", code, out.String())
-			}
-			left, err := os.ReadDir(filepath.Join(p.home, ".apm", "cache", "marketplace"))
-			if err != nil || len(left) != 1 || left[0].Name() != "version-pins.json" {
-				t.Errorf("beside version-pins.json: %v, %v", left, err)
-			}
-			if _, err := os.Lstat(filepath.Join(p.dir, "apm_modules")); !os.IsNotExist(err) {
-				t.Errorf("apm_modules is there after the interrupt: %v", err)
-			}
-			p.noTemporaryFiles("install")
-		})
+		}
 	}
 }
 
