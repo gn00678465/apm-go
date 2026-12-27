@@ -206,7 +206,7 @@ Constraints future work must preserve:
 
   Every source type is pinned by its `sha`, which has to be a full 40-character commit and else ends `install` with exit 1, or by its `ref` when it has no `sha`; the ref of `install <plugin>@<name>#<ref>` wins over both. The ref is written to `apm.yml` and recorded in the lock as `resolved_ref`, with the commit as `resolved_commit`. Oracle 0.33.0 and v1.0.1 differ here: 0.33.0 does not read `sha`.
 
-  A repository with no host is on github.com. Deviation: a `gitlab` source with no host that is not the marketplace's own repository ends with exit 1 and says to write the host, where Oracle v1.0.1 installs the repository of that name from github.com (measured). `install <plugin>@<name>` writes a package of github.com as the short string it wrote before (`github.com/acme/demo#v1`), and one of another host, over SSH or `http://`, or with a directory of a URL as an object, as Oracle v1.0.1 does, so that nothing is lost:
+  A repository with no host is on github.com. Deviation: a `gitlab` source with no host that is not the marketplace's own repository ends with exit 1 and says to write the host, where Oracle v1.0.1 installs the repository of that name from github.com (measured). `install <plugin>@<name>` writes a package of github.com as the short string it wrote before (`github.com/acme/demo#v1`), and one of another host, over SSH or `http://`, with a directory of a URL, or with a directory that string cannot hold (`plugins/x.y`) as an object, as Oracle v1.0.1 does, so that nothing is lost (Deviation: v1.0.1 refuses a `github` source with such a directory, measured; apm-go installs it, because its own `pack` writes that source):
 
   ```yaml
   - git: https://git.example.com:8443/acme/demo

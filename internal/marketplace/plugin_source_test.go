@@ -71,6 +71,8 @@ func TestPluginSourceKeepsItsRemote(t *testing.T) {
 		{`{"source":"git-subdir","url":"ssh://git@git.example.com/acme/in","subdir":"sub"}`, remoteParts{"ssh", "git.example.com", 0, "acme/in", "sub", ""}},
 		{`{"source":"git-subdir","url":"git@git.example.com:acme/in","path":"sub"}`, remoteParts{"git", "git.example.com", 0, "acme/in", "sub", ""}},
 		{`{"source":"gitlab","url":"https://gitlab.com/acme/team/in","path":"sub"}`, remoteParts{"https", "gitlab.com", 0, "acme/team/in", "sub", ""}},
+		{`{"source":"github","repo":"acme/in","path":"plugins/x.y","ref":"v1.0.0"}`, remoteParts{"https", "github.com", 0, "acme/in", "plugins/x.y", "v1.0.0"}},
+		{`{"source":"git-subdir","url":"acme/in","path":"plugins/x.y"}`, remoteParts{"https", "github.com", 0, "acme/in", "plugins/x.y", ""}},
 		{`{"source":"git-subdir","repo":"https://github.com/acme/in","path":"sub"}`, remoteParts{}},
 		{`{"source":"git-subdir","url":"file:///srv/acme/in","path":"sub"}`, remoteParts{}},
 		{`{"source":"git-subdir","url":"https://github.com/acme/in","path":"../sub"}`, remoteParts{}},

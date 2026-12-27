@@ -184,8 +184,11 @@ func locatePlugin(plugin *MarketplacePlugin, src *MarketplaceSource, pluginRoot 
 		return "", ref, nil
 	}
 	canonical, err := resolvePluginSource(plugin, src.Owner, src.Repo, pluginRoot)
-	if err != nil || !isInMarketplaceSource(plugin, src) {
-		return canonical, nil, err
+	if err != nil {
+		return "", nil, err
+	}
+	if !isInMarketplaceSource(plugin, src) {
+		return canonical, referenceForUnwritableShorthand(plugin, canonical), nil
 	}
 	if shorthandNamesRepositoryOf(src, canonical) {
 		if _, relative := plugin.Source.(string); relative && isPropagatableRef(src.Ref) {
@@ -202,6 +205,24 @@ func locatePlugin(plugin *MarketplacePlugin, src *MarketplaceSource, pluginRoot 
 	}
 	ref, err = gitLabInMarketplaceDependencyReference(src, path, pin)
 	return "", ref, err
+}
+
+func referenceForUnwritableShorthand(plugin *MarketplacePlugin, shorthand string) *manifest.DependencyReference {
+	source, _ := plugin.Source.(map[string]any)
+	sourceType := coercePluginType(source)
+	if _, err := manifest.ParseDepString(shorthand); err == nil || sourceType == "gitlab" {
+		return nil
+	}
+	path, pin, err := extractInRepoPathAndRef(plugin, "")
+	if err != nil || path == "" {
+		return nil
+	}
+	ref, err := manifest.ParseDepString("https://" + defaultSourceHost + "/" + pluginLocator(source, sourceType))
+	if err != nil {
+		return nil
+	}
+	ref.VirtualPath, ref.VirtualType, ref.Reference = path, manifest.VirtualTypeOf(path), pin
+	return ref
 }
 
 func shorthandNamesRepositoryOf(src *MarketplaceSource, shorthand string) bool {
