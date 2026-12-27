@@ -120,7 +120,7 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	defer batch.Close()
 	result, err := b.Write(w, batch)
 	if err != nil {
-		return nil, errors.Join(err, batch.Undo())
+		return nil, AfterUndo(err, batch.Undo())
 	}
 	return result, errors.Join(batch.Finish()...)
 }
@@ -256,23 +256,21 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 	if err != nil {
 		return nil, errors.Join(err, outRW.Close())
 	}
-	s := &swap{rw: outRW, outRel: outRel, stage: stage}
-	files, err := b.build(w, outRW, stage)
-	if err == nil {
-		err = b.replace(s)
-	}
-	if err != nil {
-		err = s.abort(err)
-		outRW.Close()
-		return nil, err
-	}
+	s := &swap{Swap: outRW.NewSwap(stage), rw: outRW, outRel: outRel, stage: stage}
 	batch.Add(func() error {
 		defer outRW.Close()
-		return s.putBack()
+		return s.Undo()
 	}, func() error {
 		defer outRW.Close()
-		return outRW.DropOld(stage)
+		return s.Finish()
 	})
+	files, err := b.build(w, outRW, stage)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.replace(s); err != nil {
+		return nil, err
+	}
 	b.files = files
 	return b.result(), nil
 }

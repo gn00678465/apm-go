@@ -34,11 +34,15 @@ type Occupied struct {
 type OccupiedError struct {
 	Places []Occupied
 	DryRun bool
+	Kept   bool
 }
 
 func (e *OccupiedError) Error() string {
 	text := "pack wrote nothing, because it would replace content it did not write:"
-	if e.DryRun {
+	switch {
+	case e.Kept:
+		text = "pack stopped, because it would replace content it did not write:"
+	case e.DryRun:
 		text = "a pack that writes would stop here and write nothing, because it would replace content it did not write:"
 	}
 	for _, o := range e.Places {

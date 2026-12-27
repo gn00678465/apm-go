@@ -45,13 +45,12 @@ func TestReplacePutsTheOldOutputBackWhenTheNewOneCannotTakeItsPlace(t *testing.T
 			}
 
 			b := &Bundle{opts: ProduceOptions{Archive: archive, Force: true}, rel: "demo-1.0.0"}
-			s := &swap{rw: rw, stage: stage}
-			err = b.replace(s)
-			if err == nil {
+			s := &swap{Swap: rw.NewSwap(stage), rw: rw, stage: stage}
+			if err := b.replace(s); err == nil {
 				t.Fatal("replace found a new output in an empty staging directory")
 			}
-			if err := s.abort(err); err == nil {
-				t.Error("abort lost the error")
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
 			}
 			if after := outputTree(t, dir); !maps.Equal(after, before) {
 				t.Errorf("output = %v, want the old one %v", after, before)

@@ -25,9 +25,23 @@ func newEveryOutputBox(t *testing.T) packBox {
 
 func (b packBox) runWhile(step, place, file, content string, args ...string) childResult {
 	b.t.Helper()
-	res := mustRunChild(b.t, b.dir, b.home, []string{childIntrudeEnv + "=" + strings.Join([]string{step, place, file, content}, "|")}, args...)
-	if _, err := os.Stat(filepath.Join(b.home, childIntrudeEnv)); err != nil {
-		b.t.Fatalf("pack never came to %s %s: %v\n%s", step, place, err, res.text())
+	return b.runWhileAll([]intrusion{{step, place, file, content}}, args...)
+}
+
+type intrusion struct{ step, place, file, content string }
+
+func (b packBox) runWhileAll(all []intrusion, args ...string) childResult {
+	b.t.Helper()
+	var specs []string
+	for _, i := range all {
+		specs = append(specs, strings.Join([]string{i.step, i.place, i.file, i.content}, "|"))
+	}
+	res := mustRunChild(b.t, b.dir, b.home, []string{childIntrudeEnv + "=" + strings.Join(specs, "\x1f")}, args...)
+	done, err := os.ReadFile(filepath.Join(b.home, childIntrudeEnv))
+	for _, i := range all {
+		if err != nil || !strings.Contains(string(done), i.step+" "+i.place+"\n") {
+			b.t.Fatalf("pack never came to %s %s: %v\n%s", i.step, i.place, err, res.text())
+		}
 	}
 	return res
 }

@@ -447,10 +447,7 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		return err
 	}
 	if err := write(); err != nil {
-		if undoErr := batch.Undo(); undoErr != nil {
-			return fmt.Errorf("%w; %w", err, undoErr)
-		}
-		return err
+		return bundle.AfterUndo(err, batch.Undo())
 	}
 	for _, err := range batch.Finish() {
 		ux.Warn(cmd.ErrOrStderr(), "The new output is written, but the old output it replaced could not be deleted: %v.", err)

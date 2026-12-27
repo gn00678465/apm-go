@@ -1,6 +1,7 @@
 package rootfs
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,6 +31,7 @@ func (rw *RootWriter) MoveAside(rel, to string) (moved bool, err error) {
 }
 
 func (rw *RootWriter) PutBack(from, rel string) error {
+	replaceHook("put back", rw.Path(rel))
 	if err := rw.moveToFree(from, rel); err != nil {
 		return fmt.Errorf("the old output %s could not be put back and is in %s: %w", rw.Path(rel), rw.Path(from), err)
 	}
@@ -101,7 +103,7 @@ func (rw *RootWriter) CheckWritable(rel string) error {
 type Batch struct {
 	rw    *RootWriter
 	steps []batchStep
-	wrote map[string]bool
+	wrote map[string][]byte
 }
 
 type batchStep struct{ undo, finish func() error }
@@ -111,7 +113,7 @@ func OpenBatch(dir string) (*Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Batch{rw: rw, wrote: map[string]bool{}}, nil
+	return &Batch{rw: rw, wrote: map[string][]byte{}}, nil
 }
 
 func (b *Batch) Root() *RootWriter { return b.rw }
@@ -167,9 +169,6 @@ func (b *Batch) ReplaceFile(rel string, data []byte, check func(old []byte, exis
 		return err
 	}
 	rel = filepath.ToSlash(rel)
-	if b.wrote[rel] {
-		check = nil
-	}
 	if err := b.MakeDirs(parentOf(rel)); err != nil {
 		return err
 	}
@@ -177,57 +176,38 @@ func (b *Batch) ReplaceFile(rel string, data []byte, check func(old []byte, exis
 	if err != nil {
 		return err
 	}
-	name, err := tempName()
-	if err != nil {
-		return err
-	}
-	old := filepath.ToSlash(filepath.Join(parentOf(rel), name))
-	moved, err := rw.MoveAside(rel, old)
+	swap := &Swap{rw: rw}
+	b.Add(swap.Undo, swap.Finish)
+	old, err := swap.SetAside(rel)
 	if err == nil && check != nil {
-		var content []byte
-		exists := moved
-		if moved {
-			content, err = rw.ReadFile(old)
-			if errors.Is(err, fs.ErrNotExist) {
-				exists, err = false, nil
-			}
-		}
-		if err == nil {
-			err = check(content, exists)
-		}
+		err = b.checkOld(rel, old, check)
 	}
 	if err == nil {
-		err = rw.Place(tmp, rel)
-		if errors.Is(err, fs.ErrExist) && check == nil {
-			err = rw.Rename(tmp, rel)
-		}
-	}
-	putBack := func() error {
-		if !moved {
-			return nil
-		}
-		return rw.PutBack(old, rel)
+		err = swap.Place(filepath.ToSlash(tmp), rel, check == nil)
 	}
 	if err != nil {
-		_ = rw.root.Remove(filepath.FromSlash(tmp))
-		if failed := putBack(); failed != nil {
-			return fmt.Errorf("%w; %w", err, failed)
-		}
+		_ = rw.root.Remove(tmp)
 		return err
 	}
-	b.wrote[rel] = true
-	b.Add(func() error {
-		if err := rw.RemoveAll(rel); err != nil {
-			return err
-		}
-		return putBack()
-	}, func() error {
-		if !moved {
-			return nil
-		}
-		return rw.DropOld(old)
-	})
+	b.wrote[rel] = data
 	return nil
+}
+
+func (b *Batch) checkOld(rel, old string, check func(old []byte, exists bool) error) error {
+	if old == "" {
+		return check(nil, false)
+	}
+	content, err := b.rw.ReadFile(old)
+	if errors.Is(err, fs.ErrNotExist) {
+		return check(nil, false)
+	}
+	if err != nil {
+		return err
+	}
+	if wrote, twice := b.wrote[rel]; twice && bytes.Equal(content, wrote) {
+		return nil
+	}
+	return check(content, true)
 }
 
 func (rw *RootWriter) DropOld(rel string) error {

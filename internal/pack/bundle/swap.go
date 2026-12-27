@@ -10,10 +10,10 @@ import (
 )
 
 type swap struct {
+	*rootfs.Swap
 	rw     *rootfs.RootWriter
 	outRel string
 	stage  string
-	undo   []func() error
 }
 
 func (b *Bundle) replace(s *swap) error {
@@ -30,7 +30,7 @@ func (b *Bundle) replace(s *swap) error {
 }
 
 func (b *Bundle) takeOver(s *swap, rel string, judge judge) error {
-	old, err := s.setAside(rel)
+	old, err := s.SetAside(rel)
 	if err != nil || old == "" || b.opts.Force {
 		return err
 	}
@@ -49,52 +49,24 @@ func (b *Bundle) takeOver(s *swap, rel string, judge judge) error {
 }
 
 func (b *Bundle) place(s *swap, rel string) error {
-	err := s.rw.Place(s.stage+"/"+rel, rel)
+	err := s.Place(s.stage+"/"+rel, rel, b.opts.Force)
 	if errors.Is(err, fs.ErrExist) {
-		if !b.opts.Force {
-			return s.occupied(rel, ReasonAppeared, nil)
-		}
-		if _, err := s.setAside(rel); err != nil {
-			return err
-		}
-		err = s.rw.Place(s.stage+"/"+rel, rel)
+		return s.occupied(rel, ReasonAppeared, nil)
 	}
-	if err != nil {
-		return err
-	}
-	s.undo = append(s.undo, func() error { return s.rw.Rename(rel, s.stage+"/new") })
-	return nil
+	return err
 }
 
 func (s *swap) occupied(rel, reason string, entries []string) error {
 	return &OccupiedError{Places: []Occupied{{Path: filepath.Join(s.outRel, rel), Reason: reason, Entries: entries}}}
 }
 
-func (s *swap) setAside(rel string) (old string, err error) {
-	old = fmt.Sprintf("%s/old-%d", s.stage, len(s.undo))
-	moved, err := s.rw.MoveAside(rel, old)
-	if !moved {
-		return "", err
+func AfterUndo(cause, undo error) error {
+	if undo == nil {
+		return cause
 	}
-	s.undo = append(s.undo, func() error { return s.rw.PutBack(old, rel) })
-	return old, nil
-}
-
-func (s *swap) putBack() error {
-	var failed []error
-	for i := len(s.undo) - 1; i >= 0; i-- {
-		failed = append(failed, s.undo[i]())
+	var occupied *OccupiedError
+	if errors.As(cause, &occupied) {
+		occupied.Kept = true
 	}
-	s.undo = nil
-	if err := errors.Join(failed...); err != nil {
-		return err
-	}
-	return s.rw.RemoveAll(s.stage)
-}
-
-func (s *swap) abort(cause error) error {
-	if err := s.putBack(); err != nil {
-		return fmt.Errorf("%w; %w", cause, err)
-	}
-	return cause
+	return fmt.Errorf("%w\n%w", cause, undo)
 }

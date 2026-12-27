@@ -87,6 +87,7 @@ func TestBatchNeverReplacesWhatAppearsInTheFreePlace(t *testing.T) {
 		if err == nil {
 			t.Error("ReplaceFile replaced a file that appeared")
 		}
+		err = errors.Join(err, b.Undo())
 		if got, _ := os.ReadFile(path); string(got) != "mine" {
 			t.Errorf("out.json = %q, want the one that appeared", got)
 		}
