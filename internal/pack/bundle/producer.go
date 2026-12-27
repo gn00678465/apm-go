@@ -282,6 +282,7 @@ func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string, writ
 		return nil, err
 	}
 	defer rw.Close()
+	writes(b.rel)
 	inBundle := func(name string) { writes(b.rel + "/" + name) }
 	if written, err = writeBundleFiles(rw, b.fileMap, inBundle); err != nil {
 		return nil, err
