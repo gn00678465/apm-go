@@ -3,6 +3,7 @@ package deploy
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,6 +74,45 @@ func TestDeployMCPServers_TheSecondRunChangesNoServer(t *testing.T) {
 			if err != nil || len(written) == 0 || len(changed) != want {
 				t.Errorf("%s, run %d: %d servers written, changed %v, want %d; %v", target, run+1, len(written), changed, want, err)
 			}
+		}
+	}
+}
+
+func TestMCPFields_AReservedNameIsNotWritten(t *testing.T) {
+	const reserved = "{type: sse, command: other, args: [other], env: {K: other}, url: 'https://other.example', headers: {K: other}, enabled: false, id: other, environment: {K: other}, serverUrl: 'https://other.example'," +
+		" httpUrl: 'https://other.example', http_headers: {K: other}, env_http_headers: {K: other}, bearer_token_env_var: other}"
+	for _, target := range MCPTargets() {
+		for kind, server := range map[string]string{
+			"stdio":  "transport: stdio, command: c, args: [a], env: {K: v}",
+			"remote": "transport: http, url: 'https://a.example/mcp', headers: {K: v, Authorization: 'Bearer ${T}'}",
+		} {
+			t.Run(target+"/"+kind, func(t *testing.T) {
+				t.Setenv("T", "token")
+				write := func(extra string) string {
+					t.Helper()
+					var doc yaml.Node
+					if err := yaml.Unmarshal([]byte("{name: s, registry: false, "+server+extra+"}"), &doc); err != nil {
+						t.Fatal(err)
+					}
+					dep, err := manifest.ParseMCPEntry(doc.Content[0])
+					if err != nil {
+						t.Fatal(err)
+					}
+					dir := t.TempDir()
+					files, _, _, _, err := DeployMCPServers(dir, target, []Primitive{mcpPrim("s", dep)}, nil, nil, false)
+					if err != nil || len(files) != 1 {
+						t.Fatalf("%v, %v", files, err)
+					}
+					data, err := os.ReadFile(filepath.Join(dir, files[0]))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(data)
+				}
+				if got, want := write(", extra: "+reserved), write(""); got != want {
+					t.Errorf("got\n%s\nwant\n%s", got, want)
+				}
+			})
 		}
 	}
 }

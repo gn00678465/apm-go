@@ -124,14 +124,21 @@ func consideredNames(prims []Primitive, entries map[string]map[string]any) map[s
 
 func (p Primitive) mcpFieldNames(entry map[string]any) []string {
 	var names []string
-	if p.MCP != nil {
-		for _, f := range p.MCP.Fields {
-			if _, written := entry[f.Name]; written {
-				names = append(names, f.Name)
-			}
-		}
+	for _, f := range p.writtenMCPFields(entry) {
+		names = append(names, f.Name)
 	}
 	return append(names, p.MCPFields...)
+}
+
+func (p Primitive) writtenMCPFields(entry map[string]any) []manifest.MCPField {
+	if p.MCP == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(p.MCP.Fields), func(f manifest.MCPField) bool {
+		_, reserved := manifest.MCPFieldAlias(f.Name)
+		_, written := entry[f.Name]
+		return reserved || !written
+	})
 }
 
 // entryNames returns the server names that buildMCPEntries actually

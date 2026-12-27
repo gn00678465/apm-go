@@ -77,10 +77,8 @@ func keepPrimOrder(prims []Primitive, entries map[string]map[string]any, envKey 
 		for _, k := range headerKeys {
 			keepDeclaredOrder(entry, k, p.MCP.HeaderOrder)
 		}
-		for _, f := range p.MCP.Fields {
-			if _, written := entry[f.Name]; written {
-				entry[f.Name] = orderedNodeValue(f.Value)
-			}
+		for _, f := range p.writtenMCPFields(entry) {
+			entry[f.Name] = orderedNodeValue(f.Value)
 		}
 	}
 }
