@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 func bundleOf(t *testing.T, proj, name string, files map[string]string) string {
@@ -171,4 +174,69 @@ func TestInstallHooks_CopilotHookOfAStoppedBundleInstallIsPrinted(t *testing.T) 
 	defer allow()
 	wantIn(t, run(t, 1, "install", second), "agentStop: runs echo first (more.json)", "installed in part")
 	wantIn(t, hookFile(t, ".github/hooks/kit-more.json"), "echo first")
+}
+
+func namedBundle(t *testing.T, proj, name, version string, files map[string]string) string {
+	t.Helper()
+	dir := bundleOf(t, proj, name+"-"+version, files)
+	writeCompileFile(t, dir, "plugin.json", `{"name":"`+name+`","version":"1.0.0"}`)
+	return dir
+}
+
+func TestInstallHooks_ABundleLeavesTheCopilotFilesOfAnother(t *testing.T) {
+	proj := hookProject(t, "copilot")
+	hook := func(command string) string { return hookSourceText("Stop", "echo "+command) }
+	files := map[string]string{}
+	for _, b := range []struct{ name, stem string }{{"aaa", "test"}, {"bbb", "aaa-test"}, {"aaa-b", "x"}, {"aaa", "b-y"}, {"ccc", "test"}} {
+		bundle := namedBundle(t, proj, b.name, b.stem, map[string]string{"hooks/" + b.stem + ".json": hook(b.name)})
+		wantNotIn(t, run(t, 0, "install", bundle), "keeping", "aaa-b-x.json (", "bbb-aaa-test.json (")
+		if b.name == "aaa" {
+			delete(files, ".github/hooks/aaa-test.json")
+		}
+		files[".github/hooks/"+b.name+"-"+b.stem+".json"] = "echo " + b.name
+		for f, want := range files {
+			wantIn(t, hookFile(t, f), want)
+		}
+	}
+	if got := hookFile(t, ".github/hooks/aaa-test.json"); got != "<none>" {
+		t.Errorf("the hook the bundle no longer has stays: %s", got)
+	}
+	for _, args := range [][]string{{"install"}, {"update"}, {"install", "--frozen"}, {"audit"}} {
+		run(t, 0, args...)
+		for f, want := range files {
+			wantIn(t, hookFile(t, f), want)
+		}
+	}
+	wantIn(t, run(t, 0, "install", namedBundle(t, proj, "bbb", "v2", map[string]string{"hooks/z.json": hook("z")})), "stale hook file", ".github/hooks/bbb-aaa-test.json")
+}
+
+func TestInstallHooks_FileOfAnUnknownBundleStays(t *testing.T) {
+	const file = ".claude/hooks/more.json"
+	proj := hookProject(t, "claude")
+	old := hookSourceText("Stop", "echo old")
+	writeCompileFile(t, proj, file, old)
+	hash, err := lockfile.HashDeployedFile(filepath.Join(proj, filepath.FromSlash(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCompileFile(t, proj, "apm.lock.yaml", "lockfile_version: '1'\ndependencies: []\nlocal_deployed_files:\n- "+file+"\nlocal_deployed_file_hashes:\n  "+file+": "+hash+"\n")
+	other := namedBundle(t, proj, "bbb", "v1", map[string]string{"hooks/more.json": hookSourceText("Stop", "echo new")})
+	out := run(t, 0, "install", other)
+	wantIn(t, out, `keeping "`+file+`": an earlier bundle install left this hook file`, "delete the file")
+	if got := hookFile(t, file); got != old {
+		t.Errorf("%s = %s", file, got)
+	}
+	lock := hookFile(t, "apm.lock.yaml")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	wantNotIn(t, run(t, 0, "install", other), "keeping")
+	wantNotIn(t, hookFile(t, "apm.lock.yaml"), file)
+	writeCompileFile(t, proj, file, old)
+	writeCompileFile(t, proj, "apm.lock.yaml", lock)
+	same := namedBundle(t, proj, "aaa", "v1", map[string]string{"hooks/more.json": old})
+	wantIn(t, run(t, 0, "install", same), "stale hook file")
+	if _, err := os.Stat(file); err == nil {
+		t.Errorf("%s of this bundle stays", file)
+	}
 }

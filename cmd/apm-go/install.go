@@ -1193,7 +1193,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		}
 	} else {
 		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
-		cleaned = cleanRetiredFiles(lock, "hook", result.RetiredHookFiles(targets, lock.LocalDeployedFiles, lock.LocalBundleFiles)) || cleaned
+		cleaned = cleanRetiredFiles(lock, "hook", retiredHookFiles(result, targets, lock)) || cleaned
 		before := lock
 		lock, hooks = installBundleHooks(lock, result, targets)
 		if hooks.Err != nil {

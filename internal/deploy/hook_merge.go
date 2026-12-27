@@ -106,6 +106,11 @@ func reconcileHooks(store hookStore, req HookRequest) *HookOutcome {
 		m := &hookMerge{store: store, c: c, req: req, plan: plan, old: req.Recorded[c.path], out: out}
 		m.run()
 	}
+	for config, sources := range req.Recorded {
+		if _, shared := HookConfigTarget(config); !shared {
+			out.Recorded[config] = sources
+		}
+	}
 	return out
 }
 

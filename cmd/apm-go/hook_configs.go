@@ -52,6 +52,13 @@ func hookRecords(lock *lockfile.Lockfile) map[string]map[string]string {
 	return lock.HookConfigs
 }
 
+func sharedHookConfigs(lock *lockfile.Lockfile) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(lock.HookConfigs)), func(config string) bool {
+		_, shared := deploy.HookConfigTarget(config)
+		return !shared
+	})
+}
+
 func writtenHookFiles(lock *lockfile.Lockfile, projectSource string) map[string][]deploy.WrittenHookFile {
 	if lock == nil {
 		return nil

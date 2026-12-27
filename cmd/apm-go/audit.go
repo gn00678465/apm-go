@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"github.com/apm-go/apm/internal/deploy"
 	"io"
-	"maps"
 	"os"
-	"slices"
 	"sort"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -111,7 +109,7 @@ unimplemented subsystems.`,
 				return fmt.Errorf("audit failed: %d hook violation(s) (first: %s)", len(hooks), hooks[0].Config)
 			}
 
-			count := len(lock.HookConfigs)
+			count := len(sharedHookConfigs(lock))
 			for i := range lock.Dependencies {
 				count += len(lock.Dependencies[i].DeployedHashes)
 			}
@@ -176,9 +174,9 @@ func printAuditVerifiedFiles(w io.Writer, lock *lockfile.Lockfile) {
 			items = append(items, ux.Item{Level: 1, Text: p})
 		}
 	}
-	if len(lock.HookConfigs) > 0 {
+	if configs := sharedHookConfigs(lock); len(configs) > 0 {
 		items = append(items, ux.Item{Text: "(hooks)"})
-		for _, config := range slices.Sorted(maps.Keys(lock.HookConfigs)) {
+		for _, config := range configs {
 			items = append(items, ux.Item{Level: 1, Text: config})
 		}
 	}

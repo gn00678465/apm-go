@@ -64,6 +64,7 @@ func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, pro
 			return nil
 		}
 		if native {
+			result.CopilotHooks = append(result.CopilotHooks, f.Rel)
 			result.ChangedHooks = append(result.ChangedHooks, deploy.ChangedCopilotHooks(deploy.HookEntry{Config: f.Rel, File: path.Base(rel)}, f.Data, old)...)
 		}
 	}
@@ -71,24 +72,34 @@ func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, pro
 	return nil
 }
 
-func (r *IntegrateResult) RetiredHookFiles(targets, recorded []string, fromBundle map[string]bool) []string {
-	var files []string
+func (r *IntegrateResult) RetiredHookFiles(targets []string, lock *lockfile.Lockfile) (files, unknown []string) {
 	for _, target := range targets {
 		root := targetRoutingTable[target].RootDir
 		if root == "" {
 			continue
 		}
-		for _, f := range recorded {
+		for _, f := range lock.LocalDeployedFiles {
 			rel, below := strings.CutPrefix(f, root+"/")
 			_, installed := r.Hashes[f]
-			if _, shared := deploy.HookConfigTarget(f); !below || installed || slices.Contains(r.Kept, f) || shared && deploy.HasHookConfig(target) || !deploy.IsBundleHookFile(rel) {
+			if _, shared := deploy.HookConfigTarget(f); !below || installed || slices.Contains(files, f) || slices.Contains(r.Kept, f) || shared && deploy.HasHookConfig(target) || !deploy.IsBundleHookFile(rel) {
 				continue
 			}
-			own := r.hookFiles[rel] || strings.HasPrefix(path.Base(rel), r.Slug+"-")
-			if target != "copilot" || rel == "hooks.json" || fromBundle[f] && own {
+			hash, owners := lock.LocalDeployedHashes[f], lock.HookConfigs[f]
+			source, named := r.hookFiles[rel]
+			same := named && lockfile.DeployedBytesMatch(source, hash)
+			bundled := target != "copilot" || rel == "hooks.json" || lock.LocalBundleFiles[f]
+			switch {
+			case len(owners) > 0:
+				if owners[deploy.BundleHookSource+r.Slug] == hash {
+					files = append(files, f)
+				}
+			case bundled && same:
 				files = append(files, f)
+			case bundled || same:
+				unknown = append(unknown, f)
 			}
 		}
 	}
-	return files
+	slices.Sort(unknown)
+	return files, slices.Compact(unknown)
 }
