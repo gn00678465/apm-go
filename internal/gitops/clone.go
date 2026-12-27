@@ -84,16 +84,39 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 	return err == nil && head == pin.Head
 }
 
-func CleanCheckout(dir string) bool {
+func UnchangedClone(dir string, remotes []string) bool {
 	for _, path := range []string{dir, filepath.Join(dir, ".git")} {
 		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
 			return false
 		}
 	}
-	cmd := gitCommand("rev-list", "-n", "1", "--all", "--not", "--remotes", "--tags")
-	cmd.Dir = dir
-	notFetched, err := cmd.Output()
-	return err == nil && len(notFetched) == 0 && worktreeClean(dir)
+	read := func(args ...string) (string, bool) {
+		cmd := gitCommand(args...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err == nil
+	}
+	origin, ok := read("config", "--local", "--get-all", "remote.origin.url")
+	if !ok || !slices.Contains(remotes, origin) {
+		return false
+	}
+	fetched, err := os.ReadFile(filepath.Join(dir, ".git", "shallow"))
+	if err != nil && !os.IsNotExist(err) {
+		return false
+	}
+	added, ok := read(append([]string{"rev-list", "-n", "1", "--all", "--not", "--remotes=origin"}, strings.Fields(string(fetched))...)...)
+	if !ok || added != "" {
+		return false
+	}
+	changed, ok := read("status", "--porcelain", "--ignored", "--untracked-files=all")
+	if !ok || changed != "" {
+		return false
+	}
+	files, ok := read("ls-files", "-v")
+	return ok && !slices.ContainsFunc(strings.Split(files, "\n"), func(file string) bool {
+		return file != "" && !strings.HasPrefix(file, "H ")
+	})
 }
 
 func isVirtualRef(ref *manifest.DependencyReference) bool {
@@ -431,6 +454,10 @@ func installPathIn(modulesDir string, ref *manifest.DependencyReference) (string
 	}
 	safe := strings.ReplaceAll(key, "/", string(filepath.Separator))
 	return filepath.Join(modulesDir, safe), nil
+}
+
+func (r *RealPackageLoader) CloneURL(ref *manifest.DependencyReference) string {
+	return r.resolveCloneURL(ref)
 }
 
 func (r *RealPackageLoader) resolveCloneURL(ref *manifest.DependencyReference) string {

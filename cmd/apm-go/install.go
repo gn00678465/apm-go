@@ -808,23 +808,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				// locked ref before deciding whether to skip re-cloning, so
 				// a stale/tampered checkout is replaced rather than
 				// silently trusted.
-				// VirtualType is set because the loader takes only the
-				// virtual path's directory for a subdirectory reference and
-				// the whole repository for a reference with no type.
-				ref := &manifest.DependencyReference{
-					RepoURL:           dep.RepoURL,
-					Host:              dep.Host,
-					Port:              dep.Port,
-					ArtifactoryPrefix: dep.RegistryPrefix,
-					VirtualPath:       dep.VirtualPath,
-					VirtualType:       manifest.VirtualTypeOf(dep.VirtualPath),
-					Owner:             ownerFromRepoURL(dep.RepoURL),
-					Repo:              repoFromRepoURL(dep.RepoURL),
-					Source:            "git",
-					Alias:             dep.Alias,
-				}
+				ref := lockedGitRef(&dep)
 				if dep.IsInsecure {
-					ref.Scheme, ref.AllowInsecure, ref.HTTPApproved = "http", dep.AllowInsecure, approvedHTTP[dep.UniqueKey()]
+					ref.HTTPApproved = approvedHTTP[dep.UniqueKey()]
 				}
 				// Frozen mode already has the authoritative locked commit;
 				// prefer it over resolved_ref (which may name a mutable
@@ -3710,6 +3696,25 @@ func clonedSubdirCommit(regLoader *registry.Loader, key string) string {
 // lockedKind is the reference kind of a dependency the lock records, for a
 // resolution rebuilt from the lock: deploy.Run reads a registry package's
 // root skill whole.
+func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {
+	ref := &manifest.DependencyReference{
+		RepoURL:           d.RepoURL,
+		Host:              d.Host,
+		Port:              d.Port,
+		ArtifactoryPrefix: d.RegistryPrefix,
+		VirtualPath:       d.VirtualPath,
+		VirtualType:       manifest.VirtualTypeOf(d.VirtualPath),
+		Owner:             ownerFromRepoURL(d.RepoURL),
+		Repo:              repoFromRepoURL(d.RepoURL),
+		Source:            "git",
+		Alias:             d.Alias,
+	}
+	if d.IsInsecure {
+		ref.Scheme, ref.AllowInsecure = "http", d.AllowInsecure
+	}
+	return ref
+}
+
 func lockedKind(d *lockfile.LockedDep) resolver.ReferenceKind {
 	switch {
 	case d.Source == "registry":

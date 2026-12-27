@@ -182,8 +182,8 @@ func TestLeftSteps(t *testing.T) {
 		{"apm_modules/acme/b", "replaced", "4", filepath.Join("apm_modules", "acme")},
 		{"apm_modules/acme/after-a-gap", "replaced", "9", filepath.Join("apm_modules", "acme")},
 	}}
-	if kept[updateBackupPrefix+"1"] != 4 || len(kept) != 3 {
-		t.Errorf("entries that cannot be used = %v, want 4 of the first", kept)
+	if want := map[string]int{updateBackupPrefix + "1": 4, updateBackupPrefix + "2" + backupDone: 1, uninstallRefreshPrefix + "3": 0}; !maps.Equal(kept, want) {
+		t.Errorf("entries that stay = %v, want %v", kept, want)
 	}
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("leftSteps = %q, want %q", steps, want)

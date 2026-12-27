@@ -50,6 +50,7 @@ func dropScratch(dir string) error {
 			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
+			afterModuleStep()
 		}
 	}
 	for _, name := range []string{scratchDone, scratchMarker} {

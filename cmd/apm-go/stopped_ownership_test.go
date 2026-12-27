@@ -253,18 +253,18 @@ func TestReplacedModules_PackageInsideAnother(t *testing.T) {
 		}
 	}
 	for _, step := range r.steps {
-		if err := step.wrote(step.dir); err != nil {
-			t.Error(err)
+		if wrote, err := step.wrote(step.dir); !wrote || err != nil {
+			t.Error(wrote, err)
 		}
 	}
 	if err := r.steps[1].undo(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.steps[0].wrote(outer); err != nil {
-		t.Error(err)
+	if wrote, err := r.steps[0].wrote(outer); !wrote || err != nil {
+		t.Error(wrote, err)
 	}
 	writeTestFile(t, filepath.Join(outer, "NOTE"), "mine")
-	if err := r.steps[0].wrote(outer); err == nil {
-		t.Error("a file of the user is taken for what was written")
+	if wrote, err := r.steps[0].wrote(outer); wrote || err != nil {
+		t.Error("a file of the user is taken for what was written", err)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/ux"
 )
 
@@ -34,6 +35,8 @@ type replacedModules struct {
 	steps   []moduleStep
 }
 
+var afterModuleStep = func() {}
+
 const updateRecord = "the digest of the new directory is in written"
 
 type moduleStep struct {
@@ -42,6 +45,7 @@ type moduleStep struct {
 	replaced   bool
 	parents    []string
 	sources    []string
+	remotes    []string
 	noDigest   bool
 	setsAside  bool
 }
@@ -67,7 +71,9 @@ func (r *replacedModules) replace(dir string) error {
 	if err := r.record(moduleStep{dir: dir, replaced: true}); err != nil {
 		return err
 	}
-	return os.Rename(dir, r.steps[len(r.steps)-1].content())
+	err = os.Rename(dir, r.steps[len(r.steps)-1].content())
+	afterModuleStep()
+	return err
 }
 
 func (r *replacedModules) place(dir string, write func(into string) error) error {
@@ -81,6 +87,7 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 	if err := write(step.incoming()); err != nil {
 		return packagePathsError(err, step.incoming(), dir)
 	}
+	afterModuleStep()
 	digest, err := treeDigest(step.incoming())
 	if err != nil {
 		return err
@@ -94,12 +101,14 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 	} else {
 		err = gitops.RemoveTemp(dir)
 	}
+	afterModuleStep()
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(step.written(), []byte(digest+"\n"), 0o644); err != nil {
 		return err
 	}
+	afterModuleStep()
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
@@ -109,6 +118,7 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 	if err := renameNew(step.incoming(), dir); err != nil {
 		return err
 	}
+	afterModuleStep()
 	return r.noteChangedAround(dir)
 }
 
@@ -182,12 +192,14 @@ func (r *replacedModules) record(step moduleStep) error {
 	if err := os.Mkdir(step.entry, 0o755); err != nil {
 		return err
 	}
+	afterModuleStep()
 	step.lock = r.lock
 	text := filepath.ToSlash(rel) + "\n" + cmp.Or(r.lock, updateRecord) + "\n"
 	if err := os.WriteFile(filepath.Join(step.entry, step.kind()), []byte(text), 0o644); err != nil {
 		return err
 	}
 	r.steps = append(r.steps, step)
+	afterModuleStep()
 	return nil
 }
 
@@ -246,6 +258,7 @@ func (s moduleStep) undo() error {
 	if err := s.clearDir(); err != nil {
 		return err
 	}
+	afterModuleStep()
 	if s.replaced {
 		if err := os.MkdirAll(filepath.Dir(s.dir), 0o755); err != nil {
 			return err
@@ -253,36 +266,60 @@ func (s moduleStep) undo() error {
 		if err := os.Rename(s.content(), s.dir); err != nil {
 			return err
 		}
+		afterModuleStep()
 	}
 	removeEmpty(s.parents)
 	return s.dropEntry()
 }
 
 func (s moduleStep) clearDir() error {
-	if !s.setsAside {
-		return gitops.RemoveTemp(s.dir)
-	}
-	if err := os.MkdirAll(filepath.Dir(s.aside()), 0o755); err != nil {
+	to := s.incoming()
+	if s.setsAside {
+		var err error
+		if to, err = s.freeAside(); err != nil {
+			return err
+		}
+	} else if err := gitops.RemoveTemp(to); err != nil {
 		return err
 	}
-	return os.Rename(s.dir, s.aside())
+	if err := renameNew(s.dir, to); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
-func (s moduleStep) aside() string {
-	rel, _ := filepath.Rel("apm_modules", s.dir)
-	return filepath.Join(s.entry, "aside", rel)
+func (s moduleStep) freeAside() (string, error) {
+	rel, err := filepath.Rel("apm_modules", s.dir)
+	if err != nil {
+		return "", err
+	}
+	first := filepath.Join(asideOf(s.entry), rel)
+	aside := first
+	for n := 2; ; n++ {
+		if there, err := present(aside); err != nil {
+			return "", err
+		} else if !there {
+			return aside, os.MkdirAll(filepath.Dir(aside), 0o755)
+		}
+		aside = first + "-" + strconv.Itoa(n)
+	}
 }
+
+func asideOf(entry string) string { return filepath.Join(entry, "aside") }
 
 func (s moduleStep) dropEntry() error {
 	for _, path := range []string{s.content(), s.incoming(), s.incoming() + ".apmtmp", s.written(), filepath.Join(s.entry, s.kind())} {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
+		afterModuleStep()
 	}
-	if there, err := present(filepath.Join(s.entry, "aside")); there || err != nil {
+	if kept, err := holdsFile(asideOf(s.entry)); kept || err != nil {
 		return err
 	}
-	return os.RemoveAll(s.entry)
+	err := os.RemoveAll(s.entry)
+	afterModuleStep()
+	return err
 }
 
 func (r *replacedModules) dropStore() {
@@ -294,6 +331,7 @@ func (r *replacedModules) dropStore() {
 	} else {
 		_ = os.WriteFile(filepath.Join(r.store, scratchDone), nil, 0o644)
 	}
+	afterModuleStep()
 	if err := dropScratch(r.store); err != nil {
 		ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(r.store), err)
 	}
@@ -305,6 +343,11 @@ func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...s
 	if err != nil {
 		return err
 	}
+	defer func() {
+		for _, message := range left.kept {
+			ux.Warn(os.Stderr, "%s", message)
+		}
+	}()
 	for _, step := range left.undone {
 		if err := step.undo(); err != nil {
 			return restoreError(step, err)
@@ -312,8 +355,8 @@ func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...s
 		if step.replaced {
 			ux.Info(os.Stdout, "Restored %s, which a stopped %s had replaced", filepath.ToSlash(step.dir), step.command())
 		}
-		if step.setsAside {
-			left.kept = append(left.kept, asideMessage(step.entry))
+		if message := asideMessage(step.entry); step.setsAside && !slices.Contains(left.kept, message) {
+			left.kept = append(left.kept, message)
 		}
 	}
 	for _, step := range left.settled {
@@ -323,9 +366,6 @@ func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...s
 	}
 	for _, store := range left.stores {
 		(&replacedModules{store: store}).dropStore()
-	}
-	for _, message := range left.kept {
-		ux.Warn(os.Stderr, "%s", message)
 	}
 	return nil
 }
@@ -358,6 +398,7 @@ func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...st
 			paths[dir] = append(paths[dir], ref.LocalSourcePath)
 		}
 	}
+	remotes := declaredRemotes(m, lock)
 	for _, store := range stores {
 		if len(commands) > 0 && !slices.Contains(commands, stoppedCommand(filepath.Base(store))) {
 			continue
@@ -383,13 +424,10 @@ func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...st
 				}
 				continue
 			}
-			step.sources = sources
+			step.sources, step.remotes = sources, remotes[step.dir]
 			undoes, err := step.undoes(current, lock)
 			if undoes && err == nil {
 				err = step.check()
-			}
-			if undoes && err == nil {
-				step.setsAside, err = step.cannotTell(current)
 			}
 			if err != nil {
 				return leftModules{}, restoreError(step, err)
@@ -427,35 +465,12 @@ func (s moduleStep) undeclared(current string) (string, error) {
 	return fmt.Sprintf("%s was not removed: a stopped %s recorded that it made it, but neither apm.yml nor apm.lock.yaml declares it. Delete it if you do not need it, then delete %s.", dir, s.command(), entry), nil
 }
 
-func (s moduleStep) cannotTell(current string) (bool, error) {
-	if !s.noDigest {
-		return false, nil
-	}
-	there, err := present(current)
-	return there && !gitops.CleanCheckout(current), err
-}
-
-func (s moduleStep) wrote(current string) error {
-	if there, err := present(current); s.noDigest || !there {
+func (s *moduleStep) keepUnlessWritten(current string) error {
+	wrote, err := s.wrote(current)
+	if wrote || err != nil {
 		return err
 	}
-	digest, err := treeDigest(current)
-	if err != nil {
-		return err
-	}
-	written, err := os.ReadFile(s.written())
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if digest != "" && slices.Contains(strings.Split(strings.TrimSuffix(string(written), "\n"), "\n"), digest) {
-		return nil
-	}
-	for _, source := range s.sources {
-		if of, err := treeDigest(source); err == nil && digest != "" && of == digest {
-			return nil
-		}
-	}
-	if gitops.CleanCheckout(current) {
+	if s.setsAside = s.noDigest; s.setsAside {
 		return nil
 	}
 	dir := filepath.ToSlash(s.dir)
@@ -464,6 +479,77 @@ func (s moduleStep) wrote(current string) error {
 		reason += " What it held before is in " + filepath.ToSlash(s.content()) + "."
 	}
 	return errors.New(reason)
+}
+
+func (s moduleStep) wrote(current string) (bool, error) {
+	if holds, err := holdsFile(current); !holds || err != nil {
+		return err == nil, err
+	}
+	digest, err := treeDigest(current)
+	if err != nil {
+		return false, err
+	}
+	written, err := os.ReadFile(s.written())
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	lines := strings.SplitAfter(string(written), "\n")
+	recorded := lines[:len(lines)-1]
+	if digest != "" && slices.Contains(recorded, digest+"\n") {
+		return true, nil
+	}
+	for _, source := range s.sources {
+		if of, err := treeDigest(source); err == nil && digest != "" && of == digest {
+			return true, nil
+		}
+	}
+	return len(recorded) == 0 && gitops.UnchangedClone(current, s.remotes), nil
+}
+
+func holdsFile(root string) (holds bool, err error) {
+	err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if holds = !d.IsDir(); holds {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return holds, err
+}
+
+func declaredRemotes(m *manifest.Manifest, lock *lockfile.Lockfile) map[string][]string {
+	remotes := map[string][]string{}
+	loader, ok := newGitPackageLoader("apm_modules").(interface {
+		CloneURL(*manifest.DependencyReference) string
+	})
+	if !ok {
+		return remotes
+	}
+	add := func(ref *manifest.DependencyReference) {
+		kind := resolver.ClassifyReference(ref)
+		if (kind == resolver.KindGitLiteral || kind == resolver.KindGitSemver) && ref.VirtualPath == "" && !ref.IsParent {
+			dir := filepath.Join("apm_modules", filepath.FromSlash(deploy.DepRefDir(ref)))
+			remotes[dir] = append(remotes[dir], loader.CloneURL(ref))
+		}
+	}
+	for _, d := range allDirectDeps(m) {
+		ref := *d
+		normalizeLocalDep(&ref)
+		add(&ref)
+	}
+	if lock != nil {
+		for i := range lock.Dependencies {
+			if d := &lock.Dependencies[i]; d.Source != "registry" && d.Source != "local" {
+				add(lockedGitRef(d))
+			}
+		}
+	}
+	return remotes
 }
 
 func treeDigest(root string) (string, error) {
@@ -521,7 +607,7 @@ func (l leftModules) at(dir string) string {
 
 func leftSteps(store string) (steps []moduleStep, kept []string, err error) {
 	name := filepath.Base(store)
-	if !isBackup(name) || strings.HasSuffix(name, backupDone) || isFile(filepath.Join(store, scratchDone)) {
+	if !isBackup(name) {
 		return nil, nil, nil
 	}
 	entries, err := os.ReadDir(store)
@@ -535,30 +621,34 @@ func leftSteps(store string) (steps []moduleStep, kept []string, err error) {
 		}
 	}
 	slices.Sort(numbers)
+	done := strings.HasSuffix(name, backupDone) || isFile(filepath.Join(store, scratchDone))
 	for _, n := range numbers {
 		entry := filepath.Join(store, strconv.Itoa(n))
+		aside, err := holdsFile(asideOf(entry))
+		if err != nil {
+			return nil, nil, err
+		}
+		if aside {
+			kept = append(kept, asideMessage(entry))
+		}
+		if done {
+			continue
+		}
 		step, whole, err := readStep(entry, stoppedCommand(name))
 		if err != nil {
 			return nil, nil, err
 		}
-		aside, err := present(filepath.Join(entry, "aside"))
+		if whole {
+			steps = append(steps, step)
+			continue
+		}
+		inside, err := os.ReadDir(entry)
 		if err != nil {
 			return nil, nil, err
 		}
-		switch {
-		case whole:
-			steps = append(steps, step)
-		case aside:
-			kept = append(kept, asideMessage(entry))
-		default:
-			inside, err := os.ReadDir(entry)
-			if err != nil {
-				return nil, nil, err
-			}
-			if len(inside) > 0 {
-				slash := filepath.ToSlash(entry)
-				kept = append(kept, fmt.Sprintf("nothing was put back or removed for %s: nothing shows which package directory a stopped %s recorded there. If a package directory is missing below apm_modules, its content is in %s/content. Copy what you need, then delete %s.", slash, stoppedCommand(name), slash, slash))
-			}
+		if slices.ContainsFunc(inside, func(f fs.DirEntry) bool { return f.Name() != "aside" }) {
+			slash := filepath.ToSlash(entry)
+			kept = append(kept, fmt.Sprintf("nothing was put back or removed for %s: nothing shows which package directory a stopped %s recorded there. If a package directory is missing below apm_modules, its content is in %s/content. Copy what you need, then delete %s.", slash, stoppedCommand(name), slash, slash))
 		}
 	}
 	return steps, kept, nil
@@ -609,7 +699,7 @@ func isModulePath(rel string) bool {
 	return rel != "." && path.Clean(rel) == rel && filepath.ToSlash(rel) == rel && filepath.IsLocal(filepath.FromSlash(rel)) && !strings.ContainsFunc(rel, unicode.IsControl)
 }
 
-func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error) {
+func (s *moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error) {
 	if s.lock != "" {
 		return s.undoesUninstall(current)
 	}
@@ -625,7 +715,7 @@ func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error
 			return false, err
 		}
 	}
-	if err := s.wrote(current); err != nil {
+	if err := s.keepUnlessWritten(current); err != nil {
 		return false, err
 	}
 	if locked == nil || !s.replaced {
@@ -634,7 +724,7 @@ func (s moduleStep) undoes(current string, lock *lockfile.Lockfile) (bool, error
 	return backsUpLocked(s.content(), locked)
 }
 
-func (s moduleStep) undoesUninstall(current string) (bool, error) {
+func (s *moduleStep) undoesUninstall(current string) (bool, error) {
 	if there, err := present(s.content()); s.replaced && !there {
 		return false, err
 	}
@@ -645,7 +735,7 @@ func (s moduleStep) undoesUninstall(current string) (bool, error) {
 	if err != nil || lock != s.lock {
 		return false, err
 	}
-	return true, s.wrote(current)
+	return true, s.keepUnlessWritten(current)
 }
 
 var lockFingerprintText = regexp.MustCompile(`^(no apm\.lock\.yaml|apm\.lock\.yaml [0-9a-f]{64})$`)
