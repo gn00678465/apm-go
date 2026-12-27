@@ -161,6 +161,10 @@ func (m *hookMerge) run() {
 	if err != nil {
 		m.keepRecords()
 		m.out.Blocked[m.c.path] = err.Error()
+		if !slices.Contains(m.out.Written, m.c.path) {
+			m.out.Added = slices.DeleteFunc(m.out.Added, func(h HookEntry) bool { return h.Config == m.c.path })
+			delete(m.out.Removed, m.c.path)
+		}
 		m.out.Err = errors.Join(m.out.Err, fmt.Errorf("write hooks to %s: %w", m.c.path, err))
 	}
 }

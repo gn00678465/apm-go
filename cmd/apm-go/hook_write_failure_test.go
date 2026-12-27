@@ -53,7 +53,9 @@ func failHookWrite(t *testing.T, hold func() (release func()), command ...string
 	before := hookFile(t, codexHooks)
 	release := hold()
 	defer release()
-	wantIn(t, run(t, 1, command...), ".codex/")
+	out := run(t, 1, command...)
+	wantIn(t, out, ".codex/")
+	wantNotIn(t, out, "written to "+codexHooks, "Removed the hooks")
 	if got := hookFile(t, codexHooks); got != before {
 		t.Errorf("the failed %s left %s, want %s", strings.Join(command, " "), got, before)
 	}

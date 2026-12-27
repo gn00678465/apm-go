@@ -144,6 +144,9 @@ func testWriteFailurePlaces(t *testing.T, targets string) {
 			}
 
 			code, out := b.try(t, command)
+			if _, config := deploy.HookConfigTarget(f); config && runtime.GOOS != "windows" {
+				line = "\n  - " + path.Dir(f) + "/apm-hooks.json: "
+			}
 			if code != wantCode || strings.Contains(out, line) != changes {
 				t.Errorf("%s: exit %d, want %d and %s named: %v\n%s", command, code, wantCode, f, changes, out)
 			}
@@ -151,6 +154,11 @@ func testWriteFailurePlaces(t *testing.T, targets string) {
 				t.Errorf("%s says it succeeded:\n%s", command, out)
 			}
 			got := b.deployedTree(t)
+			for p, content := range boxes["v1"] {
+				if content != boxes["v2"][p] && got[p] == content && strings.Contains(out, " written to "+p+":") {
+					t.Errorf("%s says it wrote %s:\n%s", command, p, out)
+				}
+			}
 			for p, want := range boxes["v2"] {
 				held := p == f || runtime.GOOS != "windows" && isReplaced(f) && isReplaced(p) && filepath.Dir(p) == filepath.Dir(f)
 				if held {
@@ -313,6 +321,7 @@ func TestWriteFailure_InstallMCPAndBundle(t *testing.T) {
 		b := newStaleBox(t, map[string]string{
 			"proj/apm.yml":            "name: p\nversion: 1.0.0\ntargets: [codex, copilot]\n",
 			"proj/.codex/config.toml": "model = \"m\"\n",
+			"proj/.codex/agents/mine": "",
 			"b/plugin.json":           `{"name": "kit", "version": "1.0.0"}`,
 			"b/agents/rev.agent.md":   "---\nname: rev\ndescription: d\n---\nbody\n",
 			"b/.mcp.json":             `{"mcpServers": {"db": {"type": "stdio", "command": "run"}}}`,
