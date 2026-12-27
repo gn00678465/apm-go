@@ -92,7 +92,16 @@ func randomLockfile(rng *rand.Rand) *Lockfile {
 	}
 	slices.Sort(deployed)
 
+	hooks := map[string]map[string]string{}
+	for _, config := range []string{".agents/hooks.json", ".claude/settings.json", ".codex/hooks.json"}[:rng.IntN(4)] {
+		hooks[config] = map[string]string{}
+		for _, n := range rng.Perm(4)[:1+rng.IntN(4)] {
+			hooks[config][[]string{"_local", "_local/my proj", "org1/pkg", "local-bundle::kit"}[n]] = "sha256:" + randomHex(rng, 64)
+		}
+	}
+
 	return &Lockfile{
+		HookConfigs:       hooks,
 		LocalBundleFiles:  bundled,
 		LocalStagedFiles:  staged,
 		LocalStagedHashes: stagedHashes,
@@ -137,6 +146,49 @@ func TestWriteParseRoundTripSemanticEqualProperty(t *testing.T) {
 			if IsSemanticEqual(lf, &fewer) || IsSemanticEqual(lf, &rehashed) {
 				t.Fatalf("case %d: a change of the staged files is not a difference", i)
 			}
+		}
+
+		if !maps.EqualFunc(lf.HookConfigs, parsed.HookConfigs, maps.Equal[map[string]string]) {
+			t.Fatalf("case %d: hooks %v read back as %v", i, lf.HookConfigs, parsed.HookConfigs)
+		}
+		if bytes.Contains(data1, []byte("hook_configs")) != (len(lf.HookConfigs) > 0) {
+			t.Fatalf("case %d: hooks %v written as\n%s", i, lf.HookConfigs, data1)
+		}
+		for config := range lf.HookConfigs {
+			changed := *parsed
+			changed.HookConfigs = maps.Clone(parsed.HookConfigs)
+			delete(changed.HookConfigs, config)
+			if IsSemanticEqual(lf, &changed) {
+				t.Fatalf("case %d: the hooks of %s are gone and it is no difference", i, config)
+			}
+			changed.HookConfigs[config] = maps.Clone(parsed.HookConfigs[config])
+			for source := range changed.HookConfigs[config] {
+				changed.HookConfigs[config][source] = "sha256:" + randomHex(rng, 64)
+				break
+			}
+			if IsSemanticEqual(lf, &changed) {
+				t.Fatalf("case %d: another hash of a hook of %s is no difference", i, config)
+			}
+		}
+
+		unknown := bytes.Replace(data1, []byte("dependencies:"), []byte("x-other: kept\ndependencies:"), 1)
+		doc, err = yamlcore.SafeLoad(unknown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withUnknown, err := WriteLockfile(lf, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc, err = yamlcore.SafeLoad(withUnknown); err != nil {
+			t.Fatal(err)
+		}
+		again, err := ParseLockfile(doc)
+		if err != nil || !IsSemanticEqual(lf, again) {
+			t.Fatalf("case %d: not equal beside an unknown key: %v", i, err)
+		}
+		if got, _ := findMapScalar(doc.Content[0], "x-other"); got != "kept" {
+			t.Fatalf("case %d: the unknown key is gone:\n%s", i, withUnknown)
 		}
 
 		if !maps.Equal(lf.LocalBundleFiles, parsed.LocalBundleFiles) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -774,6 +775,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if _, exErr := archive.SafeExtract(bytes.NewReader(data), destDir, archive.Limits{
 					MaxBytes:   deps.maxArchiveBytes,
 					MaxEntries: deps.maxEntries,
+					KeepModes:  true,
 				}); exErr != nil {
 					return fmt.Errorf("frozen install: %w", exErr)
 				}
@@ -802,6 +804,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			if _, exErr := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
 				MaxBytes:   deps.maxArchiveBytes,
 				MaxEntries: deps.maxEntries,
+				KeepModes:  true,
 			}); exErr != nil {
 				return fmt.Errorf("frozen install: %w", exErr)
 			}
@@ -1228,33 +1231,52 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	written := len(result.Files) + len(result.Staged)
 	var unfinished error
 	cleaned := false
+	hooks := &deploy.HookOutcome{}
+	printHooks := func() {
+		printChangedHooks(cmp.Or(result.Slug, "the bundle"), slices.Concat(result.ChangedHooks, hooks.Added))
+	}
 	if result.Unfinished != nil {
 		unfinished = fmt.Errorf("deploy local bundle: %w", result.Unfinished)
 		if written == 0 {
 			return unfinished
 		}
 	} else {
-		cleaned = cleanRetiredInstructions(lock, targets)
+		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
+		cleaned = cleanRetiredFiles(lock, "hook", retiredHookFiles(result, targets, lock)) || cleaned
+		before := lock
+		lock, hooks = installBundleHooks(lock, result, targets)
+		if hooks.Err != nil {
+			unfinished = fmt.Errorf("deploy local bundle: %w", hooks.Err)
+		}
+		cleaned = cleaned || len(hooks.Written) > 0 || !lockfile.IsSemanticEqual(before, lock)
 		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta, ".", opts)) || cleaned
 	}
-	if written == 0 && !cleaned {
+	if written == 0 && len(result.Hooks) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))
 		return nil
 	}
 
 	if err := persistLocalBundleDeployment(result, lock, lockNode); err != nil {
+		printHooks()
 		return errors.Join(unfinished, err)
 	}
 	if unfinished != nil {
+		printHooks()
 		ux.Warn(os.Stderr, "the bundle is installed in part: %d %s recorded in apm.lock.yaml; fix the error below and run the same command again",
 			written, pluralWord(written, "file", "files"))
 		return unfinished
 	}
 
-	ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s%s", len(result.Files), bundleArg, skippedSuffix(result.Kept))
+	if written == 0 && len(result.Hooks) > 0 {
+		ux.Success(os.Stdout, "Installed the hooks of local bundle %s%s", bundleArg, skippedSuffix(result.Kept))
+	} else {
+		ux.Success(os.Stdout, "Installed %d file(s) from local bundle %s%s", len(result.Files), bundleArg, skippedSuffix(result.Kept))
+	}
 	if len(result.Files) > 0 {
 		ux.Tree(os.Stdout, deployedFilesTree(bundleArg+" (local bundle)", result.Files))
 	}
+	printHooks()
+	printRemovedHooks(hooks, "")
 	printStagedHint(result, targets)
 	return nil
 }
@@ -1265,7 +1287,7 @@ func persistLocalBundleDeployment(result *localbundle.IntegrateResult, lf *lockf
 	lf.LocalStagedFiles = mergedPaths(lf.LocalStagedFiles, result.Staged)
 	lf.LocalStagedHashes = mergedHashes(lf.LocalStagedHashes, result.StagedHashes)
 
-	if existingNode == nil && len(lf.LocalDeployedFiles)+len(lf.LocalStagedFiles) == 0 {
+	if existingNode == nil && len(lf.LocalDeployedFiles)+len(lf.LocalStagedFiles)+len(lf.HookConfigs) == 0 {
 		return nil
 	}
 	outBytes, err := lockfile.WriteLockfile(lf, existingNode)
@@ -1737,6 +1759,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 		Version: lockfile.DetermineVersion(toLockDeps(result.Deps), existingVersion),
 	}
 	if existingLock != nil {
+		newLock.HookConfigs = existingLock.HookConfigs
 		newLock.LocalStagedFiles = existingLock.LocalStagedFiles
 		newLock.LocalStagedHashes = existingLock.LocalStagedHashes
 	}
@@ -1984,6 +2007,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		prevLock = lockUnderCurrentKeys(existingLock, m)
 		orphans = orphanDeps(prevLock, newLock)
 	}
+	oldPrev, oldLock := prevLock, existingLock
 
 	// 6. Deploy primitives to targets
 	for _, d := range targetDiags {
@@ -2044,7 +2068,18 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			unfinished = fmt.Errorf("deploy: %w", deployResult.Unfinished)
 		}
 		// A path left to the user is content the Oracle integrated too.
-		apmPhase = len(result.Deps) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
+		hooks := &deploy.HookOutcome{}
+		if unfinished == nil {
+			hooks = reconcileHooks(m, prevLock, newLock, deployResult, targets, only, ".")
+			if hooks.Err != nil {
+				unfinished = fmt.Errorf("deploy: %w", hooks.Err)
+			}
+			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
+			if oldPrev != nil {
+				orphans = orphanDeps(oldPrev, newLock)
+			}
+		}
+		apmPhase = len(result.Deps) > 0 || len(deployResult.Hooks) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
 		if run != nil && apmPhase {
 			printTargets()
 			printSkillSubset()
@@ -2102,16 +2137,22 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			// Warn about resolved dependencies that deployed zero files to
 			// any target -- otherwise the summary reads as success even when
 			// a dependency's primitives went entirely undiscovered.
+			changed := changedHooks(deployResult, hooks)
+			for _, key := range slices.Sorted(maps.Keys(changed)) {
+				printChangedHooks(hookSourceLabel(cmp.Or(key, deployResult.HookSource), deployResult.HookSource), changed[key])
+			}
 			for _, dep := range result.Deps {
-				if _, ok := deployResult.PerDep[dep.Key]; !ok && !skipped[dep.Key] && len(deployResult.RejectedPaths[dep.Key]) == 0 && (only == nil || only[dep.Key]) {
+				if _, ok := deployResult.PerDep[dep.Key]; !ok && !deployResult.HasHooks(dep.Key) && !skipped[dep.Key] && len(deployResult.RejectedPaths[dep.Key]) == 0 && (only == nil || only[dep.Key]) {
 					ux.Warn(os.Stderr, "%s deployed 0 files to any target", dep.Key)
 				}
 			}
 		} else if apmPhase {
-			apmInstalled = run.printBlocks(result, deployResult, existingLock, newLock, beforeDeploy, skipped,
+			apmInstalled = run.printBlocks(result, deployResult, hooks, existingLock, newLock, beforeDeploy, skipped,
 				listedDeps(result, requestedKeys, scoped))
 			updateGitignoreForApmModules()
 		}
+
+		printRemovedHooks(hooks, deployResult.HookSource)
 
 		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
@@ -2171,7 +2212,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// hash recorded for it. A user-modified file, a file some OTHER
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
-		cleanup := cleanStaleDeployments(m, prevLock, existingLock, newLock, orphans, deployResult, targets, only, ".")
+		cleanup := cleanStaleDeployments(m, oldPrev, oldLock, newLock, orphans, deployResult, targets, only, ".")
 		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
@@ -2248,7 +2289,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// old entry of it is kept, also one that os.Stat cannot reach (a path
 	// through a dangling skill symlink): the lock is the only record a later
 	// run has to clean it.
-	mergeOldRecords(newLock, prevLock, existingLock, orphans, failedBuckets, refused, targets, ".")
+	mergeOldRecords(newLock, oldPrev, oldLock, orphans, failedBuckets, refused, targets, ".")
 
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	warnMissingBundleFiles(run, newLock)

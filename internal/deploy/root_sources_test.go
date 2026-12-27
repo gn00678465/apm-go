@@ -1,13 +1,14 @@
 package deploy
 
 import (
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
-
-	"github.com/apm-go/apm/internal/lockfile"
 )
 
 func namesOfType(prims []Primitive, pt PrimitiveType) []string {
@@ -200,45 +201,141 @@ func TestRun_CopilotHookFileNames(t *testing.T) {
 	}
 }
 
-// Hooks of one name from two packages are two copilot files and no conflict
-// (hook/l-two-or). On codex, which writes every hook to .codex/hooks.json,
-// they still conflict as before, with the same diagnostic.
-func TestRun_CopilotHooksOfOneNameDoNotConflict(t *testing.T) {
-	const shadowed = `hooks "h" from dependency:acme/z shadowed by dependency:acme/a (first-declared wins)`
-	for _, tt := range []struct {
-		targets  []string
-		wantDiag bool
-	}{
-		{[]string{"copilot"}, false},
-		{[]string{"copilot", "codex"}, true},
-		{[]string{"codex"}, true},
-	} {
+func TestRun_HooksOfOneNameDoNotConflict(t *testing.T) {
+	for _, targets := range [][]string{{"copilot"}, {"copilot", "codex"}, {"codex"}} {
 		dir := t.TempDir()
 		for _, p := range []string{"a", "z"} {
 			mkFile(t, filepath.Join(dir, "apm_modules", "acme", p), ".apm/hooks/h.json", `{"hooks":{"`+p+`":[]}}`)
 		}
 		m, resolved := depManifest("acme/a", "acme/z")
-		result, err := Run(tt.targets, dir, m, resolved, nil, "", nil)
+		result, err := Run(targets, dir, m, resolved, nil, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slices.Contains(tt.targets, "copilot") {
+		if slices.Contains(targets, "copilot") {
 			if got, want := deployedFiles(t, dir, ".github/hooks"), []string{"a-h.json", "z-h.json"}; !slices.Equal(got, want) {
-				t.Errorf("%v: .github/hooks = %v, want %v", tt.targets, got, want)
+				t.Errorf("%v: .github/hooks = %v, want %v", targets, got, want)
 			}
 			if got := readDeployed(t, dir, ".github/hooks/z-h.json"); got != "{\n  \"hooks\": {\n    \"z\": []\n  },\n  \"version\": 1\n}\n" {
-				t.Errorf("%v: z-h.json = %q", tt.targets, got)
+				t.Errorf("%v: z-h.json = %q", targets, got)
 			}
 		}
-		if got := slices.Contains(result.Diags, shadowed); got != tt.wantDiag {
-			t.Errorf("%v: diags %q, want the shadowed diagnostic: %v", tt.targets, result.Diags, tt.wantDiag)
-		}
-		if slices.Contains(tt.targets, "codex") {
-			if got := readDeployed(t, dir, ".codex/hooks.json"); got != `{"hooks":{"a":[]}}` {
-				t.Errorf("%v: .codex/hooks.json = %q, want a's", tt.targets, got)
-			}
+		if len(result.Diags) != 0 {
+			t.Errorf("%v: diags %q, want none", targets, result.Diags)
 		}
 	}
+}
+
+func TestRun_HookScriptsOfOnePackageName(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		dir := t.TempDir()
+		for _, owner := range []string{"o1", "o2"} {
+			script := "echo one\n"
+			if owner == "o2" && !same {
+				script = "echo two\n"
+			}
+			pkg := filepath.Join(dir, "apm_modules", owner, "tools")
+			mkFile(t, pkg, "hooks/"+owner+".json", `{"hooks":{"Stop":[{"type":"command","command":"bash ./run.sh `+owner+`"}]}}`)
+			mkFile(t, pkg, "hooks/run.sh", script)
+		}
+		m, resolved := depManifest("o1/tools", "o2/tools")
+		result, err := Run([]string{"claude"}, dir, m, resolved, nil, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readDeployed(t, dir, ".claude/hooks/tools/run.sh"); got != "echo one\n" {
+			t.Errorf("same %v: run.sh = %q", same, got)
+		}
+		var sources []string
+		for _, h := range result.Hooks {
+			sources = append(sources, h.DepKey)
+		}
+		want := []string{"o1/tools", "o2/tools"}
+		if !same {
+			want = want[:1]
+		}
+		if !slices.Equal(sources, want) {
+			t.Errorf("same %v: hooks of %v, want %v", same, sources, want)
+		}
+		if named := slices.ContainsFunc(result.CommandNotes, func(n CommandNote) bool {
+			return n.DepKey == "o2/tools" && strings.Contains(n.Text, "alias")
+		}); named == same {
+			t.Errorf("same %v: notes %+v", same, result.CommandNotes)
+		}
+	}
+}
+
+func linkedHookScripts(t *testing.T, link func(t *testing.T, link, target string)) {
+	t.Helper()
+	const hook = `{"hooks":{"Stop":[{"type":"command","command":"bash ${PLUGIN_ROOT}/lib/run.sh"}]}}`
+	for _, target := range []string{"claude", "codex", "copilot", "antigravity"} {
+		t.Run(target, func(t *testing.T) {
+			for _, tt := range []struct {
+				name             string
+				link, points     string
+				copied, deployed bool
+			}{
+				{"source outside the package", "apm_modules/o/kit/lib", "outside", false, true},
+				{"source elsewhere in the package", "apm_modules/o/kit/lib", "proj/apm_modules/o/kit/real", true, true},
+				{"companion outside the package", "apm_modules/o/kit/lib/more", "outside", true, true},
+				{"destination outside the target root", "DEST", "outside", false, false},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					base := t.TempDir()
+					dir := filepath.Join(base, "proj")
+					mkFile(t, base, "outside/run.sh", "echo outside\n")
+					mkFile(t, base, "outside/keep.txt", "keep\n")
+					mkFile(t, dir, "apm_modules/o/kit/hooks/h.json", hook)
+					mkFile(t, dir, "apm_modules/o/kit/real/run.sh", "echo real\n")
+					if !strings.HasSuffix(tt.link, "/lib") {
+						mkFile(t, dir, "apm_modules/o/kit/lib/run.sh", "echo real\n")
+					}
+					dest := map[string]string{"claude": ".claude/hooks", "codex": ".codex/hooks", "copilot": ".github/hooks/scripts", "antigravity": ".agents/plugins/kit/hooks"}[target]
+					link(t, filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(tt.link, "DEST", dest))), filepath.Join(base, filepath.FromSlash(tt.points)))
+					m, resolved := depManifest("o/kit")
+					result, err := Run([]string{target}, dir, m, resolved, nil, "", nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					scripts := map[string]string{}
+					for _, d := range result.PerDep {
+						for _, f := range d.Files {
+							if strings.HasSuffix(f, ".sh") || strings.HasSuffix(f, ".txt") {
+								data, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+								scripts[path.Base(f)] = string(data)
+							}
+						}
+					}
+					want := map[string]string{}
+					if tt.copied {
+						want["run.sh"] = "echo real\n"
+					}
+					if !maps.Equal(scripts, want) {
+						t.Errorf("deployed scripts %q, want %q", scripts, want)
+					}
+					if tt.deployed && !tt.copied && len(result.CommandNotes) == 0 {
+						t.Error("no warning about the script")
+					}
+					if !tt.deployed && !strings.Contains(strings.Join(result.Diags, "\n"), "to "+target+" failed: ") {
+						t.Errorf("diags %q, want the failed deploy", result.Diags)
+					}
+					if target == "claude" || target == "codex" {
+						if got := len(result.Hooks) == 1; got != tt.deployed {
+							t.Errorf("hook planned: %v, want %v", got, tt.deployed)
+						}
+					}
+					entries, err := os.ReadDir(filepath.Join(base, "outside"))
+					if data, _ := os.ReadFile(filepath.Join(base, "outside", "run.sh")); err != nil || len(entries) != 2 || string(data) != "echo outside\n" {
+						t.Errorf("outside changed: %v %q %v", entries, data, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestRun_HookScriptsThroughSymlinks(t *testing.T) {
+	linkedHookScripts(t, symlink)
 }
 
 // Two packages whose directories have one name write one copilot file:
@@ -261,35 +358,26 @@ func TestRun_CopilotHooksOfOnePackageName(t *testing.T) {
 	}
 }
 
-// The project's hook and a dependency's both write .codex/hooks.json; the
-// file holds the dependency's, so only the dependency records it (issue #126
-// comment 6267289737, item 2). The overwrite warning is main's.
-func TestRun_CodexHooksJSONRecordedWhereItStays(t *testing.T) {
+func TestRun_PlansTheHooksOfEveryPackage(t *testing.T) {
 	dir := t.TempDir()
-	mkFile(t, dir, ".apm/hooks/l.json", `{"hooks":{"l":[]}}`)
-	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "dep"), ".apm/hooks/a.json", `{"hooks":{"a":[]}}`)
+	mkFile(t, dir, ".apm/hooks/l.json", `{"hooks":{"Stop":[`+commandHook("echo l")+`]}}`)
+	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "dep"), ".apm/hooks/a.json", `{"hooks":{"Stop":[`+commandHook("echo a")+`]}}`)
 	m, resolved := depManifest("acme/dep")
 	result, err := Run([]string{"codex"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const path = ".codex/hooks.json"
-	if want := `hooks "a" overwrites .codex/hooks.json already written by "l" (single-file target)`; !slices.Contains(result.Diags, want) {
-		t.Errorf("diags = %q, want %q", result.Diags, want)
+	if len(result.Diags) != 0 || len(result.PerDep) != 0 {
+		t.Errorf("diags %q, deployed %v, want none", result.Diags, result.PerDep)
 	}
-	local := result.PerDep[""]
-	if !slices.Contains(local.Files, path) {
-		t.Errorf("local files = %v, want %s listed for the install block", local.Files, path)
+	var got []string
+	for _, h := range result.Hooks {
+		for _, command := range h.Commands() {
+			got = append(got, h.Config+" "+h.DepKey+" "+h.Event+" "+command.Text)
+		}
 	}
-	if files, hashes := local.Recorded(); slices.Contains(files, path) || hashes[path] != "" {
-		t.Errorf("local records %v %v, want no %s", files, hashes, path)
-	}
-	files, hashes := result.PerDep["acme/dep"].Recorded()
-	want, err := lockfile.HashDeployedFile(filepath.Join(dir, path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(files, path) || hashes[path] != want {
-		t.Errorf("dependency records %v %v, want %s with the hash on disk %s", files, hashes, path, want)
+	want := []string{".codex/hooks.json acme/dep Stop echo a", ".codex/hooks.json  Stop echo l"}
+	if !slices.Equal(got, want) {
+		t.Errorf("hooks = %q, want %q", got, want)
 	}
 }

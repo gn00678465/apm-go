@@ -13,7 +13,7 @@ func recordDeployed(newLock, prevLock *lockfile.Lockfile, deployed *deploy.Deplo
 	for i := range newLock.Dependencies {
 		dep := &newLock.Dependencies[i]
 		if dr, ok := deployed.PerDep[dep.UniqueKey()]; ok {
-			files, hashes := dr.Recorded()
+			files, hashes := dr.Files, dr.Hashes
 			dep.DeployedFiles = withSkillDirs(files)
 			dep.DeployedHashes = hashes
 		}
@@ -32,7 +32,7 @@ func recordDeployed(newLock, prevLock *lockfile.Lockfile, deployed *deploy.Deplo
 		newLock.Dependencies = kept
 	}
 	if dr, ok := deployed.PerDep[""]; ok {
-		files, hashes := dr.Recorded()
+		files, hashes := dr.Files, dr.Hashes
 		newLock.LocalDeployedFiles = withSkillDirs(files)
 		newLock.LocalDeployedHashes = hashes
 	}

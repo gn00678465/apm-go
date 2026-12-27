@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -29,7 +30,11 @@ import (
 // file, redeploys the remaining packages to other targets, and records no
 // owner for it (commands/uninstall/engine.py:1106-1419).
 type uninstallHandover struct {
-	trialDir string
+	hooks      []deploy.HookEntry
+	hookSource string
+	hookFiles  []deploy.HookEntry
+	hookBytes  map[string][]byte
+	trialDir   string
 	// owner maps each handed-over lock path to the bucket that deploys it in
 	// the trial: a lock key, or "" for the project's own content.
 	owner map[string]string
@@ -66,19 +71,24 @@ type uninstallHandover struct {
 	recorded   map[string]bool
 }
 
-func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool) (*uninstallHandover, error) {
+func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, removalKeys, refreshed map[string]bool, hookFiles []string) (*uninstallHandover, error) {
 	// With no lock no package recorded a path to hand over.
 	if lock == nil {
 		return nil, nil
 	}
 	removed, _ := collectUninstallDeployedProvenance(lock, removalKeys)
-	governed := append([]string(nil), removed...)
+	governed := slices.Concat(removed, hookFiles)
 	var refreshedPaths []string
 	refreshedOld := map[string][]string{}
 	for key := range refreshed {
 		if dep := lock.FindByKey(key); dep != nil {
 			refreshedOld[key] = dep.DeployedFiles
 			refreshedPaths = append(refreshedPaths, dep.DeployedFiles...)
+		}
+		for config, sources := range lock.HookConfigs {
+			if sources[key] != "" {
+				governed = append(governed, config)
+			}
 		}
 	}
 	governed = append(governed, refreshedPaths...)
@@ -148,11 +158,17 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		h.close()
 		return nil, err
 	}
-	h.notes = trial.CommandNotes
+	h.notes, h.hooks, h.hookSource, h.hookFiles = trial.CommandNotes, trial.Hooks, trial.HookSource, trial.ChangedHooks
+	h.hookBytes = map[string][]byte{}
+	for _, e := range h.hookFiles {
+		if data, err := os.ReadFile(filepath.FromSlash(e.Config)); err == nil {
+			h.hookBytes[e.Config] = data
+		}
+	}
 
 	deployedBy := map[string]string{}
 	for key, dr := range trial.PerDep {
-		files, _ := dr.Recorded()
+		files := dr.Files
 		for _, f := range withSkillDirs(files) {
 			deployedBy[f] = key
 		}
@@ -203,7 +219,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		active := refreshTargets(lock, m)
 		for key := range refreshed {
 			if dr, ok := trial.PerDep[key]; ok {
-				files, _ := dr.Recorded()
+				files := dr.Files
 				for _, f := range withSkillDirs(files) {
 					if deploy.TargetsGovernPath(active, deploy.DependencyBucket, f) {
 						handOver(f)
@@ -211,6 +227,10 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 				}
 			}
 		}
+		h.hooks = slices.DeleteFunc(h.hooks, func(e deploy.HookEntry) bool {
+			target, _ := deploy.HookConfigTarget(e.Config)
+			return refreshed[e.DepKey] && !slices.Contains(active, target)
+		})
 		for p, key := range h.owner {
 			if refreshed[key] || slices.Contains(refreshedPaths, p) || anyBelow(refreshedPaths, p) {
 				h.refreshing[p] = true
@@ -277,6 +297,9 @@ func refreshTargets(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
 	}
 	for _, p := range lock.LocalDeployedFiles {
 		note(deploy.LocalBucket, p)
+	}
+	for config := range lock.HookConfigs {
+		note(deploy.LocalBucket, config)
 	}
 	sort.Strings(targets)
 	return targets
@@ -673,6 +696,34 @@ func (h *uninstallHandover) printBlocks(lock *lockfile.Lockfile, root string) {
 				ux.WarnAt(os.Stdout, "  ", "%s", commandNoteText(n))
 			}
 		}
+	}
+}
+
+func (h *uninstallHandover) printHooks(out *deploy.HookOutcome) {
+	if h == nil {
+		return
+	}
+	changed := &deploy.DeployResult{}
+	seen := map[string]bool{}
+	for _, e := range h.hookFiles {
+		if !h.written[e.Config] || h.owner[e.Config] != e.DepKey || seen[e.Config] {
+			continue
+		}
+		seen[e.Config] = true
+		data, err := os.ReadFile(filepath.Join(h.trialDir, filepath.FromSlash(e.Config)))
+		switch old, there := h.hookBytes[e.Config]; {
+		case err != nil || there && string(old) == string(data):
+		case e.Target == "copilot":
+			changed.ChangedHooks = append(changed.ChangedHooks, deploy.ChangedCopilotHooks(e, data, old)...)
+		default:
+			changed.ChangedHooks = append(changed.ChangedHooks, slices.DeleteFunc(slices.Clone(h.hookFiles), func(o deploy.HookEntry) bool { return o.Config != e.Config })...)
+		}
+	}
+	written := *out
+	written.Added = slices.DeleteFunc(slices.Clone(out.Added), func(e deploy.HookEntry) bool { return !slices.Contains(out.Written, e.Config) })
+	entries := changedHooks(changed, &written)
+	for _, key := range h.order {
+		printChangedHooks(hookSourceLabel(cmp.Or(key, h.hookSource), h.hookSource), entries[key])
 	}
 }
 

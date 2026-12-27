@@ -43,15 +43,19 @@ func DeployedFileMatches(path, recorded string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("hash file %s: %w", path, err)
 	}
+	return DeployedBytesMatch(data, recorded), nil
+}
+
+func DeployedBytesMatch(data []byte, recorded string) bool {
 	algo, want, err := ParseHashEnvelope(recorded)
 	if err != nil || algo != "sha256" {
-		return false, nil
+		return false
 	}
 	for _, b := range [][]byte{CanonicalDeployedBytes(data), data} {
 		sum := sha256.Sum256(b)
 		if hex.EncodeToString(sum[:]) == want {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }

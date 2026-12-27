@@ -26,13 +26,6 @@ func antigravityRulePath(p Primitive) string {
 	return path.Join(antigravityBundleDir(p.DepKey), "rules", p.Name+".md")
 }
 
-// DeployPrimitive routes local primitives (p.DepKey == "") to the flat,
-// shared workspace paths as before. Dependency primitives (p.DepKey != "")
-// instead land under that dependency's plugin bundle directory,
-// .agents/plugins/<pkg>/... (antigravity_bundle.go), so each package's
-// hooks.json is isolated from every other package's -- the "documented
-// extension" this task adds ahead of the Python upstream, which has no
-// plugin bundle concept (task 07-11-antigravity-plugins-bundle).
 func (a *antigravityAdapter) skillRoot(p Primitive) string {
 	if p.DepKey == "" {
 		return sharedSkillRoot
@@ -58,11 +51,6 @@ func (a *antigravityAdapter) DeployPrimitive(p Primitive, projectDir string) ([]
 			return deployFileToPath(p, fmt.Sprintf(".agents/agents/%s/agent.md", p.Name), projectDir)
 		}
 		return deployFileToPath(p, path.Join(antigravityBundleDir(p.DepKey), "agents", p.Name, "agent.md"), projectDir)
-	case TypeHooks:
-		if p.DepKey == "" {
-			return deployFileToPath(p, ".agents/hooks.json", projectDir)
-		}
-		return deployFileToPath(p, path.Join(antigravityBundleDir(p.DepKey), "hooks.json"), projectDir)
 	default:
 		return nil, nil
 	}
