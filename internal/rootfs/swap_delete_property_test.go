@@ -291,16 +291,16 @@ func TestBuiltTakesANameInAnotherCaseOnlyWhenItIsTheSameFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range names {
+			for _, name := range []string{added, wrote} {
 				if err := rw.WriteFile(stage+"/"+name, []byte(name), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			ours, err := rw.ReadFile(stage + "/" + wrote)
+			there, err := rw.ReadFile(stage + "/" + added)
 			if err != nil {
 				t.Fatal(err)
 			}
-			same := string(ours) == added
+			same := string(there) == wrote
 			swap := rw.NewSwap(stage)
 			if err := swap.Built([]string{wrote}); err != nil {
 				t.Fatal(err)
