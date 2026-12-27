@@ -11,10 +11,10 @@ This skill holds a TLA+ model of that order for one deployed path that a package
 
 ## When to run it
 
-Run it when a change touches a function in "What the model covers". To see whether that code changed since the model was last confirmed:
+Run it when a change touches a function in "What the model covers". To see whether that code changed since the model was last confirmed (the commit that last changed the "Confirmed against the code on" line below):
 
 ```sh
-git log --oneline f07416d..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_bundle.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/install_frozen_deploy.go cmd/apm-go/deploy_record.go cmd/apm-go/mcp_stale.go cmd/apm-go/project_writes.go cmd/apm-go/uninstall.go cmd/apm-go/uninstall_writes.go cmd/apm-go/update.go internal/deploy/deploy.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/deploy/mcp_add.go internal/deploy/write_error.go cmd/apm-go/write_failures.go cmd/apm-go/mcp_lock.go internal/localbundle/integrate.go internal/localbundle/place.go internal/lockfile/deployments.go internal/lockfile/parse.go internal/lockfile/write.go internal/rootfs/rootwriter.go
+git log --oneline "$(git log -1 --format=%H -G'^Confirmed against the code on' -- .apm/skills/verify-deploy-ownership/SKILL.md)"..HEAD -- cmd/apm-go/install.go cmd/apm-go/install_bundle.go cmd/apm-go/install_report.go cmd/apm-go/install_stale_cleanup.go cmd/apm-go/install_summary.go cmd/apm-go/install_frozen_deploy.go cmd/apm-go/deploy_record.go cmd/apm-go/mcp_stale.go cmd/apm-go/project_writes.go cmd/apm-go/uninstall.go cmd/apm-go/uninstall_writes.go cmd/apm-go/update.go internal/deploy/deploy.go internal/deploy/unmanaged.go internal/deploy/uninstall.go internal/deploy/line_endings.go internal/deploy/codex_agent.go internal/deploy/mcp_add.go internal/deploy/write_error.go cmd/apm-go/write_failures.go cmd/apm-go/mcp_lock.go internal/localbundle/integrate.go internal/localbundle/place.go internal/lockfile/deployments.go internal/lockfile/parse.go internal/lockfile/write.go internal/rootfs/rootwriter.go
 ```
 
 ## The command
@@ -55,7 +55,7 @@ The model has two classes of stop, and the output names the class of each line:
 
 ## Known findings
 
-These are the limits of apm-go at `f07416d`. Both need two things: the lock was not written, and something changed before the command was run again. Without the second, the same command finishes the work. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
+These are the limits of apm-go on the date the model was last confirmed (see "What the model covers"). Both need two things: the lock was not written, and something changed before the command was run again. Without the second, the same command finishes the work. When one is fixed, the check fails: update the model, change `KNOWN` to `HOLDS` in `CHECKS`, and remove the entry here.
 
 1. **`UserFileKept`, after an uninstall that did not write the lock.** `uninstall` has removed the file, and the lock still records its path. **Before the user runs `uninstall` again, they put a file of their own at that path.** The next `install` writes over it and says nothing. The error line of a failed lock write says to retry the same `uninstall` command, which takes the path out of the lock and leaves the user's file.
 2. **`NothingAbandoned`, after an install that did not write the lock.** `install <pkg>` has written the file, and no lock records it. **Before the next `install`, the package changed, or the write was cut off, or the file is one an install never adopts: a converted one (`.codex/agents/*.toml`, a command) or a copilot hook.** The next `install` ends with exit 0 and `1 file skipped -- local files exist, not managed by APM`. `install --force` takes the file over. A copied file of a package that did not change is adopted, and nothing is left behind. `install <bundle>` is the same: the same bundle adopts its file, and another version of it keeps the file with a warning until `--force`.
@@ -77,11 +77,11 @@ Do not remove a property, a starting state, a step or a kind of stop to make a l
 1. Change the operator of the model that the table below names. A step of the model is one write of the code: split a step when the code now does two.
 2. Run the command until every line is `ok`.
 3. For a new rule, add a variant to the operator (`Broken = "..."`) that leaves the rule out, and a `CAUGHT` line in `CHECKS` that shows a property breaks without it.
-4. Update "What the model covers", and move the sync commit.
+4. Update "What the model covers", and change the date there.
 
 ## What the model covers
 
-Confirmed against the code at commit `f07416d`. Move this commit, here and in "When to run it", only after you compared each row with the code at the new commit and the command passed there.
+Confirmed against the code on 2026-12-27. Change this date only after you compared each row with the current code and the command passed there, and commit it after that code: the command in "When to run it" counts from the commit that last changed this line.
 
 | Model | Code |
 |---|---|

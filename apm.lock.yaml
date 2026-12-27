@@ -1126,7 +1126,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:312b8e519888ebbf89aa4acddaa9ae62a5d3242b5769d46d43d0a01a1b1bc59f
+  content_hash: sha256:2d7c3eeeefe4b1c449b252a62361084b194afb7dac98da098facfb4a135c2d0e
 - kind: project-relative
   target: claude
   value: .claude/skills/verify-deploy-ownership/model/BundleConformance.tla
@@ -2026,7 +2026,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:312b8e519888ebbf89aa4acddaa9ae62a5d3242b5769d46d43d0a01a1b1bc59f
+  content_hash: sha256:2d7c3eeeefe4b1c449b252a62361084b194afb7dac98da098facfb4a135c2d0e
 - kind: project-relative
   target: codex
   value: .agents/skills/verify-deploy-ownership/model/BundleConformance.tla
@@ -2167,7 +2167,7 @@ local_deployed_file_hashes:
   .agents/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
   .agents/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .agents/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
-  .agents/skills/verify-deploy-ownership/SKILL.md: sha256:312b8e519888ebbf89aa4acddaa9ae62a5d3242b5769d46d43d0a01a1b1bc59f
+  .agents/skills/verify-deploy-ownership/SKILL.md: sha256:2d7c3eeeefe4b1c449b252a62361084b194afb7dac98da098facfb4a135c2d0e
   .agents/skills/verify-deploy-ownership/model/BundleConformance.tla: sha256:700eeb26d681fc2802c37e4e8a5cc98c5d641d54cab5b0b386be41fed56b714f
   .agents/skills/verify-deploy-ownership/model/Conformance.tla: sha256:0328a95b5a4f7e2544516567c88ded7cf40f7165afd0f38837fbf122c8db0783
   .agents/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:6a8d9d9d34ec28c0ed20c0a15ef2f1f22a80e395f6f53f2312059936f9ad40ae
@@ -2189,7 +2189,7 @@ local_deployed_file_hashes:
   .claude/skills/verify-apm-go/features/update.md: sha256:218f157cb905916f689546df2d7e78e13e32f9467df9caf0ae5445d4fd9645fc
   .claude/skills/verify-apm-go/features/utilities.md: sha256:2de63841233a90af6f31e7438125b791547f58cce93837271494943d7525e30b
   .claude/skills/verify-apm-go/scripts/verify.sh: sha256:2cfde1ba46792e2d895062e953b20e90dac3d9c03f51bb7a519f48a0f1b43663
-  .claude/skills/verify-deploy-ownership/SKILL.md: sha256:312b8e519888ebbf89aa4acddaa9ae62a5d3242b5769d46d43d0a01a1b1bc59f
+  .claude/skills/verify-deploy-ownership/SKILL.md: sha256:2d7c3eeeefe4b1c449b252a62361084b194afb7dac98da098facfb4a135c2d0e
   .claude/skills/verify-deploy-ownership/model/BundleConformance.tla: sha256:700eeb26d681fc2802c37e4e8a5cc98c5d641d54cab5b0b386be41fed56b714f
   .claude/skills/verify-deploy-ownership/model/Conformance.tla: sha256:0328a95b5a4f7e2544516567c88ded7cf40f7165afd0f38837fbf122c8db0783
   .claude/skills/verify-deploy-ownership/model/DeployOwnership.tla: sha256:6a8d9d9d34ec28c0ed20c0a15ef2f1f22a80e395f6f53f2312059936f9ad40ae
