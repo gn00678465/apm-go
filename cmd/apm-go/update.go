@@ -215,16 +215,15 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 			return err
 		}
 		for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
-			if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
+			if err := marketplaces.admitLocal(dep); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 
 	if dryRun {
-		return runUpdateDryRun(m, existingLock, deps, resolverCfg, marketplaceProvenance, func() (string, error) {
+		return runUpdateDryRun(m, existingLock, deps, marketplaces, marketplaceProvenance, func() (string, error) {
 			err := resolveDirect()
 			return pkg, err
 		})
@@ -284,6 +283,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
@@ -297,7 +297,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return err
 	}
 
-	mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
+	marketplaces.addProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 
 	// AC-B2-5/C2: `update` has no --skill flag and no per-call requested
 	// package concept, but it must still respect every dependency's
@@ -312,7 +312,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return fmt.Errorf("update: %w", err)
 	}
 	applyOfferedSkills(effectiveSubsets, offered, m, result.Deps, skillRequest{})
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m), "apm_modules")
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}

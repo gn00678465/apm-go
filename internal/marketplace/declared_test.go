@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -97,6 +98,46 @@ func TestParseDeclarationsRefusesUnusableSources(t *testing.T) {
 	}
 }
 
+func TestLocalDeclarationNeedsAPathThatDoesNotDependOnTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	disk := filepath.ToSlash(t.TempDir())
+	parse := func(source string) (*Declarations, error) {
+		return ParseDeclarations(declarationNode(t, "marketplaces:\n  - name: shop\n    source: '"+source+"'\n"), nil)
+	}
+	accepted := map[string]string{
+		"~/catalog":        filepath.Join(home, "catalog"),
+		"file://~/catalog": filepath.Join(home, "catalog"),
+		disk:               filepath.FromSlash(disk),
+		"file://" + disk:   filepath.FromSlash(disk),
+	}
+	refused := []string{"./a", "../a", ".github/a", "~a/b", "file://./a", "file://../a", "file://a", "file://a/b", "file://.", "file://", "file://~a/b"}
+	if runtime.GOOS == "windows" {
+		accepted["file:///"+disk] = filepath.FromSlash(disk)
+		accepted[`~\catalog`] = filepath.Join(home, "catalog")
+		refused = append(refused, `.\a`, `file://.\a`, "file://C:a")
+	} else {
+		refused = append(refused, "C:/a", "file://C:/a", `~\catalog`)
+	}
+	for source, want := range accepted {
+		d, err := parse(source)
+		if err != nil {
+			t.Errorf("%s: %v", source, err)
+			continue
+		}
+		if got := LocalFilesystemPath(d.find("shop").source.URL); got != want {
+			t.Errorf("%s names %s, want %s", source, got, want)
+		}
+	}
+	for _, source := range refused {
+		want := "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: local source '" + source + "' must be an absolute path or start with '~/'"
+		if _, err := parse(source); err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want %s", source, err, want)
+		}
+	}
+}
+
 func TestParseDeclarationsAcceptsEverySourceForm(t *testing.T) {
 	if d, err := ParseDeclarations(nil, nil); d != nil || err != nil {
 		t.Fatalf("no marketplaces key: %v, %v", d, err)
@@ -182,6 +223,22 @@ func TestResolvePluginTakesTheDeclaredCatalogOverTheRegisteredOne(t *testing.T) 
 	want := "Using marketplace 'shop' from apm.yml (" + filepath.FromSlash(declaredDir) + "); the registered 'Shop' (" + filepath.Join("~", "catalog") + ") is not used in this project."
 	if len(*said) != 1 || (*said)[0] != want {
 		t.Errorf("said %q, want once %q", *said, want)
+	}
+}
+
+func TestIsLocalAsksTheDeclarationBeforeTheRegistration(t *testing.T) {
+	t.Setenv("APM_CONFIG_DIR", t.TempDir())
+	dir := localCatalog(t, t.TempDir(), "demo")
+	for _, name := range []string{"both", "here"} {
+		if err := AddSource(MarketplaceSource{Name: name, URL: filepath.FromSlash(dir)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := declare(t, "marketplaces:\n  - name: both\n    source: acme/catalog\n  - name: shop\n    source: "+dir+"\n")
+	for name, want := range map[string]bool{"both": false, "Shop": true, "HERE": true, "none": false} {
+		if got := d.IsLocal(name); got != want {
+			t.Errorf("IsLocal(%s) = %v, want %v", name, got, want)
+		}
 	}
 }
 

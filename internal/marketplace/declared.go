@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -105,11 +106,17 @@ func parseDeclaration(item *yaml.Node) (*declaration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("source '%s' is not valid: %w", shownSource(written), manifest.WithoutCredentials(err, written))
 	}
-	if source.Kind() == KindLocal && strings.HasPrefix(written, ".") {
+	if source.Kind() == KindLocal && !isFixedLocalPath(written) {
 		return nil, fmt.Errorf("local source '%s' must be an absolute path or start with '~/'", manifest.ASCIIText(written))
 	}
 	source.Name = name
 	return &declaration{name: name, written: written, source: source}, nil
+}
+
+func isFixedLocalPath(written string) bool {
+	path := LocalFilesystemPath(written)
+	return filepath.IsAbs(path) || strings.HasPrefix(path, "/") || path == "~" || strings.HasPrefix(path, "~/") ||
+		runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`)
 }
 
 func IsAlias(name string) bool { return aliasRe.MatchString(name) }
@@ -178,6 +185,14 @@ func (d *Declarations) find(name string) *declaration {
 	return d.entries[strings.ToLower(name)]
 }
 
+func (d *Declarations) IsLocal(name string) bool {
+	if entry := d.find(name); entry != nil {
+		return entry.source.Kind() == KindLocal
+	}
+	registered, err := registeredSource(name)
+	return err == nil && registered != nil && registered.Kind() == KindLocal
+}
+
 func (d *Declarations) RequireDeclared(name string) error {
 	if d == nil || d.find(name) != nil {
 		return nil
@@ -215,7 +230,7 @@ func (d *Declarations) NoteOriginChange(name, lockedOrigin string) {
 }
 
 func (d *Declarations) FrozenOriginError(name, plugin, lockedOrigin string) error {
-	return declarationErrorf("marketplace '%s' in apm.yml now points at %s, but apm.lock.yaml recorded '%s' from %s. Nothing was changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.",
+	return declarationErrorf("marketplace '%s' in apm.yml now points at %s, but apm.lock.yaml recorded '%s' from %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.",
 		name, d.originConflict(name, lockedOrigin), plugin, shownSource(lockedOrigin))
 }
 

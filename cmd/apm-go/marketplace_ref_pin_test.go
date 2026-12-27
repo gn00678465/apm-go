@@ -118,11 +118,21 @@ func TestChangedRefWarnsUntilItIsInstalled(t *testing.T) {
 	p.publishRef(t, "v2.0.0")
 
 	wantRefWarning(t, "v1.0.0", "v2.0.0", "update", "--dry-run")
-	wantNoRefWarning(t, "install", "--frozen")
+	if out := wantRun(t, 1, "install", "--frozen"); strings.Contains(out, refChanged) || !strings.Contains(out, "the catalog now selects acme/demo#v2.0.0") {
+		t.Errorf("apm-go install --frozen does not refuse the changed ref with its own line alone:\n%s", out)
+	}
 	wantRecorded(t, map[string]string{"demo": "v1.0.0"})
+	recordFile := filepath.Join(os.Getenv("APM_CONFIG_DIR"), "cache", "marketplace", "version-pins.json")
+	oldRecord := readFileT(t, recordFile)
 
 	wantRefWarning(t, "v1.0.0", "v2.0.0", "update")
 	wantRecorded(t, map[string]string{"demo": "v2.0.0"})
+	if err := os.WriteFile(recordFile, []byte(oldRecord), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantNoRefWarning(t, "install", "--frozen")
+	wantRecorded(t, map[string]string{"demo": "v1.0.0"})
+	wantRefWarning(t, "v1.0.0", "v2.0.0", "update")
 	wantNoRefWarning(t, "update")
 	wantDemoText(t, "right v2")
 }

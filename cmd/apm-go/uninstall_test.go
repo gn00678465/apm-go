@@ -882,9 +882,9 @@ func TestReachableFromRemainingRoots_MultiLevelChain(t *testing.T) {
 		},
 	}
 
-	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, lock, dir)
+	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, lock, dir).parent
 	for _, want := range []string{"acme/root", "acme/mid", "acme/leaf"} {
-		if !reachable[want] {
+		if _, ok := reachable[want]; !ok {
 			t.Errorf("expected %s to be reachable, got %v", want, reachable)
 		}
 	}
@@ -894,8 +894,8 @@ func TestReachableFromRemainingRoots_MultiLevelChain(t *testing.T) {
 // open (returns just the roots themselves, no panic) when there is no
 // lockfile to cross-reference against.
 func TestReachableFromRemainingRoots_NilLockfile(t *testing.T) {
-	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, nil, ".")
-	if len(reachable) != 1 || !reachable["acme/root"] {
+	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, nil, ".").parent
+	if _, ok := reachable["acme/root"]; !ok || len(reachable) != 1 {
 		t.Errorf("expected only the root itself, got %v", reachable)
 	}
 }
@@ -918,8 +918,8 @@ func TestReachableFromRemainingRoots_DepNotInLockfileIsSkipped(t *testing.T) {
 		Dependencies: []lockfile.LockedDep{{RepoURL: "acme/root", Source: "git"}},
 	}
 
-	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, lock, dir)
-	if reachable["acme/unlocked"] {
+	reachable := reachableFromRemainingRoots(map[string]bool{"acme/root": true}, lock, dir).parent
+	if _, ok := reachable["acme/unlocked"]; ok {
 		t.Error("expected acme/unlocked (not in lockfile) to not be marked reachable")
 	}
 	if len(reachable) != 1 {
@@ -953,15 +953,15 @@ func TestReachableFromRemainingRoots_LocalModulesKeyWalksTransitive(t *testing.T
 		},
 	}
 
-	reachable := reachableFromRemainingRoots(map[string]bool{localKey: true}, lock, dir)
+	reachable := reachableFromRemainingRoots(map[string]bool{localKey: true}, lock, dir).parent
 
-	if !reachable[localKey] || !reachable["acme/transitive-of-a"] {
+	if reachable["acme/transitive-of-a"] != localKey {
 		t.Errorf("expected the local root and its transitive dependency to be reachable, got %v", reachable)
 	}
 	if len(reachable) != 2 {
 		t.Errorf("expected exactly the local root and its transitive dependency to be reachable, got %v", reachable)
 	}
-	if reachable["local:./dep-pkg"] {
+	if _, ok := reachable["local:./dep-pkg"]; ok {
 		t.Errorf("expected the synthetic \"local:\" identity to never be probed, got %v", reachable)
 	}
 }

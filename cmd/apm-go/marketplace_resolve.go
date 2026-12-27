@@ -10,6 +10,9 @@ import (
 
 func mergeMarketplaceProvenance(dst map[string]*marketplace.Provenance, src map[string]*resolver.MarketplaceProvenance) {
 	for key, p := range src {
+		if dst[key] != nil {
+			continue
+		}
 		dst[key] = &marketplace.Provenance{
 			DiscoveredVia:         p.DiscoveredVia,
 			MarketplacePluginName: p.MarketplacePluginName,

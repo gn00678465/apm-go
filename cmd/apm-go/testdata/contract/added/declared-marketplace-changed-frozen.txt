@@ -2,7 +2,7 @@ basis: PRODUCT.md「Declared marketplaces」：宣告的來源和鎖檔記錄的
 -- exit --
 1
 -- stdout --
- x Failed to resolve marketplace dependency 'one' from marketplace 'shop': marketplace 'shop' in apm.yml now points at ~/mk, but apm.lock.yaml recorded 'one' from https://github.com/github/awesome-copilot. Nothing was changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.
+ x Failed to resolve marketplace dependency 'one' from marketplace 'shop': marketplace 'shop' in apm.yml now points at ~/mk, but apm.lock.yaml recorded 'one' from https://github.com/github/awesome-copilot. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to re-resolve it through the apm.yml marketplaces: map, then commit apm.lock.yaml.
 -- stderr --
 -- tree --
 home/mk/marketplace.json 1a35926892800c91

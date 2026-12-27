@@ -158,10 +158,11 @@ func resolveLocalPath(raw string) (string, error) {
 		normalized = strings.ReplaceAll(raw, `\`, "/")
 	}
 
-	switch {
-	case strings.HasPrefix(normalized, "file://"):
-		normalized = strings.TrimPrefix(normalized, "file://")
-	case normalized == "~" || strings.HasPrefix(normalized, "~/"):
+	normalized = strings.TrimPrefix(normalized, "file://")
+	if drive := strings.TrimPrefix(normalized, "/"); runtime.GOOS == "windows" && filepath.VolumeName(drive) != "" {
+		normalized = drive
+	}
+	if normalized == "~" || strings.HasPrefix(normalized, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("resolving home directory: %w", err)

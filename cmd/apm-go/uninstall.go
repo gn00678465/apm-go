@@ -132,19 +132,9 @@ type uninstallPlan struct {
 	mcpNames       map[string]bool
 	orphans        map[string]bool
 	allRemovalKeys map[string]bool
+	kept           []keptPackage
 }
 
-// prepareUninstallPlan resolves args against m/lock and computes everything
-// downstream of that resolution: the removal identity sets and transitive
-// orphans (un-041's remainingRootKeys is computed directly from the
-// already-parsed in-memory manifest, filtering out what's being removed,
-// rather than by physically splicing apm.yml first and re-reading it back --
-// both produce the identical key set). plan.orphans/allRemovalKeys are already
-// corrected for CRITICAL #1's diamond-dependency false positive here (via
-// reachableFromRemainingRoots), so --dry-run's preview and the real run's
-// deletions operate on the identical, corrected orphan set. applyUninstallPlan
-// re-applies the same reachability veto (idempotent) as a defence-in-depth
-// guard immediately before deletion.
 func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lockfile, dryRun bool) *uninstallPlan {
 	resolution := resolveUninstallTargets(args, m, lock, defaultMarketplaceRegistryResolver, dryRun)
 
@@ -180,7 +170,8 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	// 177-261,846-858). The lock entries of two such local packages share
 	// the key _local/<name>; each is told apart by its declared path, the
 	// Oracle's key for it (models/dependency/identity.py:212-215).
-	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
+	stays := requestsThatStay(m, removedIdentities, lock)
+	var kept []keptPackage
 	declaredDirs := map[string]string{}
 	refresh := map[string][]*manifest.DependencyReference{}
 	removalKeyByIdentity := map[string]string{}
@@ -194,8 +185,9 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		case !d.IsLocal:
 			dir = d.ModuleDir()
 		}
-		if d.Source == "marketplace" && remainingRootKeys[key] {
+		if stays.needs(key, d) {
 			removalKeyByIdentity[id] = id
+			kept = append(kept, stays.keep(key, d, lock))
 			continue
 		}
 		survivors := localSurvivorsAt(dir, m, removedIdentities, lock)
@@ -220,20 +212,15 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 	}
 
-	remainingRootKeys = uninstallRemainingRootKeys(m, removedIdentities, lock)
+	remainingRootKeys := uninstallRemainingRootKeys(m, removedIdentities, lock)
 	orphans := resolver.ActualOrphans(lock, removedModuleKeys, remainingRootKeys)
 
-	// CRITICAL #1 fix (applied here so --dry-run's preview matches the real
-	// run): resolver.ActualOrphans walks LockedDep.ResolvedBy, a single-parent
-	// field that can't represent a diamond dependency shared by two roots.
-	// Re-verify every orphan candidate against the ACTUAL dependency graph
-	// declared on disk by every surviving root (transitively) and veto any
-	// still reachable. applyUninstallPlan re-applies this (idempotent) as a
-	// defence-in-depth guard immediately before deletion.
-	reachable := reachableFromRemainingRoots(remainingRootKeys, lock, ".")
-	for k := range orphans {
-		if reachable[k] {
+	for _, k := range sortedStringSet(orphans) {
+		if _, ok := stays.parent[k]; ok {
 			delete(orphans, k)
+			if keeps := stays.keep(k, nil, lock); keeps.unsure != "" {
+				kept = append(kept, keeps)
+			}
 		}
 	}
 
@@ -258,6 +245,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		mcpNames:             mcpNames,
 		orphans:              orphans,
 		allRemovalKeys:       allRemovalKeys,
+		kept:                 kept,
 	}
 }
 
@@ -316,23 +304,8 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		oldMCP = append([]string(nil), lock.MCPServers...)
 	}
 
-	// CRITICAL #1 fix: resolver.ActualOrphans (via TransitiveOrphans) only
-	// walks LockedDep.ResolvedBy, which records a single parent per
-	// dependency -- it can't represent a diamond dependency shared by two
-	// root packages, so a transitive dep whose ResolvedBy happens to record
-	// the package being removed gets misclassified as an orphan even though
-	// another surviving root still depends on it. Re-verify every orphan
-	// candidate against the ACTUAL dependency graph declared on disk by
-	// every surviving root (transitively), and veto any candidate that's
-	// still reachable before anything is deleted.
 	remainingRootKeys := uninstallRemainingRootKeys(m, plan.removedIdentities, lock)
-	reachable := reachableFromRemainingRoots(remainingRootKeys, lock, ".")
 	orphans := plan.orphans
-	for k := range orphans {
-		if reachable[k] {
-			delete(orphans, k)
-		}
-	}
 
 	allRemovalKeys := make(map[string]bool, len(plan.removedModuleKeys)+len(orphans))
 	for k := range plan.removedModuleKeys {
@@ -450,50 +423,6 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		warnStaleAgentsMD()
 	})
 	return nil
-}
-
-// reachableFromRemainingRoots is CRITICAL #1's fix: computes every lockfile
-// dependency key still reachable from remainingRootKeys by walking the
-// ACTUAL dependency graph declared on disk (each key's own apm_modules/<key>/
-// apm.yml, recursively), rather than trusting LockedDep.ResolvedBy -- which
-// only records a single parent and silently loses a diamond dependency's
-// other parent(s) whenever a later install/update overwrites it. Every key
-// in remainingRootKeys is trivially reachable (they're the roots themselves,
-// still directly declared in apm.yml); the BFS then follows each reachable
-// key's own prod dependencies.apm entries, but only ever descends into a
-// dependency that's actually present in the lockfile (an apm.yml entry with
-// no matching lockfile entry has no deployed state to protect and isn't
-// itself a valid BFS node). Used by applyUninstallPlan to veto any orphan
-// candidate resolver.ActualOrphans proposed removing that is, in fact, still
-// reachable this way.
-func reachableFromRemainingRoots(remainingRootKeys map[string]bool, lock *lockfile.Lockfile, projectDir string) map[string]bool {
-	reachable := make(map[string]bool, len(remainingRootKeys))
-	queue := make([]string, 0, len(remainingRootKeys))
-	for k := range remainingRootKeys {
-		reachable[k] = true
-		queue = append(queue, k)
-	}
-	if lock == nil {
-		return reachable
-	}
-	for len(queue) > 0 {
-		key := queue[0]
-		queue = queue[1:]
-		deps, _ := deploy.LoadDependencyDeps(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(lockModuleDir(lock, key))))
-		for _, depKey := range deps {
-			if row := lockedRowOfIdentity(lock, depKey); row != nil {
-				depKey = row.UniqueKey()
-			}
-			if lock.FindByKey(depKey) == nil {
-				continue
-			}
-			if !reachable[depKey] {
-				reachable[depKey] = true
-				queue = append(queue, depKey)
-			}
-		}
-	}
-	return reachable
 }
 
 // readUninstallManifest reads and parses apm.yml (un-100: missing apm.yml is
@@ -899,6 +828,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 	for _, t := range plan.mcpTargets {
 		ux.Info(os.Stdout, "  - %s from apm.yml", t.Name)
 	}
+	plan.printKept()
 	if len(plan.orphans) > 0 {
 		ux.Info(os.Stdout, "  Transitive dependencies that would be removed:")
 		for _, k := range sortedStringSet(plan.orphans) {
@@ -930,10 +860,11 @@ func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, left
 		} else if removedModuleDirs[removalKey] {
 			fromModules++
 			ux.Info(os.Stdout, "Removed %s from apm_modules/", key)
-		} else if !leftModuleDirs[removalKey] {
+		} else if !leftModuleDirs[removalKey] && !plan.keeps(t.IdentityKey) {
 			ux.Warn(os.Stdout, "Package %s not found in apm_modules/", key)
 		}
 	}
+	plan.printKept()
 	for _, k := range sortedStringSet(orphans) {
 		if removedModuleDirs[k] {
 			ux.Info(os.Stdout, "Removed transitive dependency %s from apm_modules/", manifest.SafeSource(k))

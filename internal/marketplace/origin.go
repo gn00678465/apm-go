@@ -49,7 +49,10 @@ func normalizeRepoURL(raw string) string {
 	authority, path, _ := strings.Cut(rest, "/")
 	host := strings.ToLower(authority[strings.LastIndexByte(authority, '@')+1:])
 	host = strings.TrimSuffix(host, ":"+originSchemes[scheme])
-	path = strings.TrimSuffix(strings.TrimRight(path, "/"), ".git")
+	path = strings.TrimRight(strings.TrimSpace(path), "/")
+	if repo := strings.TrimRight(strings.TrimSuffix(path, ".git"), "/"); repo != "" && !strings.HasSuffix(repo, ".git") {
+		path = repo
+	}
 	if foldedHosts[host] {
 		path = strings.ToLower(path)
 	}
