@@ -225,6 +225,32 @@ func TestInstallAgainGivesAnOldEntryThePluginsList(t *testing.T) {
 	wantLockedSkills(t, "acme/shop", "docx")
 }
 
+func TestShorterPluginListIsTakenWithTheSkillWildcard(t *testing.T) {
+	office := func(skills string) string { return listing("office", `"./"`, skills) }
+	sheets := listing("sheets", `"./"`, `["./skills/pdf"]`)
+	repo := skillRepo(t, office(`["./skills/docx","./skills/xlsx"]`), sheets)
+	wantRun(t, 0, "marketplace", "add", skillShop, "--name", "shop")
+	wantRun(t, 0, "install", "office@shop")
+	writeTestFile(t, filepath.Join(repo, ".claude-plugin", "marketplace.json"), skillCatalog(office(`["./skills/docx"]`), sheets))
+	gitCmd(t, repo, "commit", "-am", "list")
+	wantRun(t, 0, "marketplace", "update", "shop")
+	want := func(argv string, names ...string) {
+		t.Helper()
+		t.Log(argv + "\n" + wantRun(t, 0, strings.Fields(argv)...))
+		wantSkills(t, names...)
+		wantLockedSkills(t, "acme/shop", names...)
+		if got := readTestFile(t, "apm.yml"); !strings.HasSuffix(got, "      skills:\n        - "+strings.Join(names, "\n        - ")+"\n") {
+			t.Errorf("after %s, apm.yml is\n%s\nwant the skills %v", argv, got, names)
+		}
+	}
+	want("install office@shop", "docx", "xlsx")
+	want("update", "docx", "xlsx")
+	want("install office@shop --skill *", "docx")
+	want("install sheets@shop", "docx", "pdf")
+	want("install office@shop --skill *", "docx")
+	want("install office@shop sheets@shop --skill *", "docx", "pdf")
+}
+
 func TestUpdateFollowsTheListOfAMarketplaceEntry(t *testing.T) {
 	repo := skillRepo(t, listing("office", `"./"`, `["./skills/docx"]`))
 	writeTestFile(t, "apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude, codex]\n"+skillEntry)
