@@ -34,7 +34,7 @@ func (s *Swap) spare(rel, kind string, n int) (string, error) {
 	return filepath.ToSlash(filepath.Join(parentOf(rel), name)), err
 }
 
-func (s *Swap) SetAside(rel string) (old string, err error) {
+func (s *Swap) SetAside(rel string, replacedByRename bool) (old string, err error) {
 	old, err = s.spare(rel, "old", len(s.steps))
 	if err != nil {
 		return "", err
@@ -43,7 +43,23 @@ func (s *Swap) SetAside(rel string) (old string, err error) {
 		return "", err
 	}
 	s.steps = append(s.steps, swapStep{rel: rel, spare: old})
+	if err := s.rw.checkReplaceable(old, replacedByRename); err != nil {
+		return "", fmt.Errorf("the old output %s cannot be replaced: %w", s.rw.Path(rel), err)
+	}
 	return old, nil
+}
+
+func (rw *RootWriter) checkReplaceable(old string, replacedByRename bool) error {
+	info, err := rw.Lstat(old)
+	switch {
+	case err != nil:
+		return err
+	case info.IsDir():
+		return rw.checkRemovable(old)
+	case replacedByRename && renameKeeps(info):
+		return errors.New("it is read-only")
+	}
+	return nil
 }
 
 func (s *Swap) Place(from, rel string, force bool) error {
@@ -53,7 +69,7 @@ func (s *Swap) Place(from, rel string, force bool) error {
 	}
 	err = s.rw.Place(from, rel)
 	if force && errors.Is(err, fs.ErrExist) {
-		if _, err := s.SetAside(rel); err != nil {
+		if _, err := s.SetAside(rel, true); err != nil {
 			return err
 		}
 		err = s.rw.Place(from, rel)

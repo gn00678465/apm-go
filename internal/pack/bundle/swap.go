@@ -17,20 +17,20 @@ type swap struct {
 }
 
 func (b *Bundle) replace(s *swap) error {
-	if err := b.takeOver(s, b.rel, b.judgeDirectory); err != nil {
+	if err := b.takeOver(s, b.rel, false, b.judgeDirectory); err != nil {
 		return err
 	}
 	if !b.opts.Archive {
 		return b.place(s, b.rel)
 	}
-	if err := b.takeOver(s, b.archiveRel(), b.sameArchive); err != nil {
+	if err := b.takeOver(s, b.archiveRel(), true, b.sameArchive); err != nil {
 		return err
 	}
 	return b.place(s, b.archiveRel())
 }
 
-func (b *Bundle) takeOver(s *swap, rel string, judge judge) error {
-	old, err := s.SetAside(rel)
+func (b *Bundle) takeOver(s *swap, rel string, replacedByRename bool, judge judge) error {
+	old, err := s.SetAside(rel, replacedByRename)
 	if err != nil || old == "" || b.opts.Force {
 		return err
 	}

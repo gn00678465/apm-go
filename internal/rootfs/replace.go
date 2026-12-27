@@ -178,7 +178,7 @@ func (b *Batch) ReplaceFile(rel string, data []byte, check func(old []byte, exis
 	}
 	swap := &Swap{rw: rw}
 	b.Add(swap.Undo, swap.Finish)
-	old, err := swap.SetAside(rel)
+	old, err := swap.SetAside(rel, true)
 	if err == nil && check != nil {
 		err = b.checkOld(rel, old, check)
 	}

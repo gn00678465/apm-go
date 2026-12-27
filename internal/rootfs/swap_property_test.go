@@ -59,7 +59,7 @@ func (u *undoBox) replaceBoth() *Batch {
 	u.write("out/"+stage+"/bundle/sub/b", "new b")
 	swap := out.NewSwap(stage)
 	b.Add(swap.Undo, swap.Finish)
-	if _, err := swap.SetAside("bundle"); err != nil {
+	if _, err := swap.SetAside("bundle", false); err != nil {
 		u.t.Fatal(err)
 	}
 	if err := swap.Place(stage+"/bundle", "bundle", false); err != nil {
