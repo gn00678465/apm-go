@@ -27,7 +27,7 @@ func (e *writeFailures) Error() string {
 
 const (
 	othersInstalled         = "The other files are installed. Fix the cause, then run the same command again."
-	othersInstalledRegistry = "The other files are installed. Fix the cause, then run 'apm-go install%s'."
+	othersInstalledRegistry = "The other files are installed. Fix the cause, then run '%s'."
 	nothingWritten          = "'apm-go update' would install the other files and end with this error."
 )
 
