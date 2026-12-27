@@ -179,3 +179,65 @@ func TestHookEntries_ReservedEventIsNotInstalled(t *testing.T) {
 		t.Errorf("warnings %q", warnings)
 	}
 }
+
+func TestReconcileHooks_AnEarlierRecordWithTheHooksInAnotherOrder(t *testing.T) {
+	config := func(commands ...string) []byte {
+		items := make([]string, len(commands))
+		for i, command := range commands {
+			items[i] = commandHook("echo " + command)
+		}
+		return []byte(`{"hooks":{"Stop":[` + strings.Join(items, ",") + `]}}`)
+	}
+	install := func(disk memoryHooks, lock map[string]map[string]string, command string) map[string]map[string]string {
+		entries := []HookEntry{codexHook(t, "acme/one", "echo "+command), codexHook(t, "acme/two", "echo two")}
+		return reconcileHooks(disk, HookRequest{Entries: entries, Recorded: lock}).Recorded
+	}
+	ofThisProject := func() (memoryHooks, map[string]map[string]string) {
+		disk := memoryHooks{codexHooksPath: config("a")}
+		lock := install(disk, install(disk, nil, "a"), "b")
+		earlier := disk[codexSidecarPath]
+		lock = install(disk, lock, "a")
+		disk[codexHooksPath], disk[codexSidecarPath] = config("b", "a", "two"), earlier
+		return disk, lock
+	}
+	ofAnotherProject := func() (memoryHooks, map[string]map[string]string) {
+		other, disk := memoryHooks{codexHooksPath: config("a")}, memoryHooks{codexHooksPath: config("b")}
+		install(other, install(other, nil, "a"), "b")
+		lock := install(disk, nil, "a")
+		disk[codexSidecarPath] = other[codexSidecarPath]
+		return disk, lock
+	}
+	for name, start := range map[string]func() (memoryHooks, map[string]map[string]string){"an earlier one": ofThisProject, "another project's": ofAnotherProject} {
+		for _, installed := range []bool{false, true} {
+			disk, lock := start()
+			req := HookRequest{Recorded: lock, Keep: func(_, source string) bool { return source == "acme/two" }}
+			if installed {
+				req = HookRequest{Recorded: lock, Entries: []HookEntry{codexHook(t, "acme/one", "echo a"), codexHook(t, "acme/two", "echo two")}}
+			}
+			out := reconcileHooks(disk, req)
+			for _, command := range []string{"echo b", "echo a", "echo two"} {
+				count(t, disk, command, 1)
+			}
+			if text := strings.Join(out.Diags, "\n"); !installed && !strings.Contains(text, "cannot tell which hooks") {
+				t.Errorf("%s: diags %q", name, out.Diags)
+			}
+		}
+	}
+}
+
+func TestReconcileHooks_AnEarlierRecordAfterTheLockMovedOn(t *testing.T) {
+	disk := memoryHooks{}
+	b, c := codexHook(t, "acme/b", "echo b"), codexHook(t, "acme/c", "echo c")
+	lock := reconcileHooks(disk, HookRequest{Entries: []HookEntry{b, c}}).Recorded
+	installed, earlier := disk[codexHooksPath], disk[codexSidecarPath]
+	keepsB := func(_, source string) bool { return source == "acme/b" }
+	lock = reconcileHooks(disk, HookRequest{Recorded: lock, Keep: keepsB}).Recorded
+	count(t, disk, "echo c", 0)
+	disk[codexHooksPath], disk[codexSidecarPath] = installed, earlier
+	out := reconcileHooks(disk, HookRequest{Entries: []HookEntry{b}, Recorded: lock, Keep: removeAll})
+	count(t, disk, "echo b", 1)
+	count(t, disk, "echo c", 1)
+	if !strings.Contains(strings.Join(out.Diags, "\n"), "came from acme/c and left them there") {
+		t.Errorf("diags %q", out.Diags)
+	}
+}
