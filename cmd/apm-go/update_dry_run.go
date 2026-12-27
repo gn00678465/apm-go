@@ -31,9 +31,11 @@ const (
 	interruptGrace      = time.Second
 	removeRetries       = 40
 	removeRetryWait     = 50 * time.Millisecond
+
+	serviceOnlyPreview = "[dry-run] would reconcile MCP/LSP configuration; no files written"
 )
 
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
+func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error), serviceOnly bool) error {
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
@@ -45,7 +47,7 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 	ctx, cancel := context.WithCancel(context.Background())
 	restoreGit := gitops.UseContext(ctx)
 	run := &updateDryRun{
-		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force,
+		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force, serviceOnly: serviceOnly,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
@@ -135,6 +137,7 @@ type updateDryRun struct {
 	resolveDirect    func() (string, error)
 	pkg              string
 	force            bool
+	serviceOnly      bool
 	modulesDir, root string
 
 	clones, copied, reused map[string]bool
@@ -206,6 +209,10 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	}
 	planned := slices.Clone(plannedDeps(newLock, result, r.pkg))
 	chosen := resolveInstallTargets("", r.m.Target)
+	if r.serviceOnly && len(chosen.targets) == 0 {
+		ux.Info(os.Stdout, serviceOnlyPreview)
+		return nil
+	}
 	if (len(result.Deps) > 0 || len(r.m.MCPServers)+len(r.m.MCPDevServers) > 0) && len(chosen.targets) == 0 {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
 		for _, d := range chosen.diags {
@@ -215,6 +222,13 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return nil
 	}
 	outcome, err := r.trial(result, newLock, prevLock, subsets, chosen.targets)
+	if r.serviceOnly {
+		ux.Info(os.Stdout, serviceOnlyPreview)
+		if err != nil {
+			return err
+		}
+		return errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten))
+	}
 	if err != nil {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
 		return err

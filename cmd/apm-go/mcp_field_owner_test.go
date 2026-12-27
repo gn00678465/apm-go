@@ -233,6 +233,44 @@ func TestMCPFields_InstallMCPForOneTargetKeepsTheRecordOfTheOthers(t *testing.T)
 	}
 }
 
+func TestUpdateDryRun_OnlyMCPNamesTheFileItCannotWrite(t *testing.T) {
+	const line = " i [dry-run] would reconcile MCP/LSP configuration; no files written\n"
+	for _, target := range deploy.MCPTargets() {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			head, file := fmt.Sprintf(mcpHead, target), mcpUserFiles[target].path
+			two := oneMCP("dependencies", fmt.Sprintf(mcpStdioSrv, "")) + "    - {name: b, registry: false, transport: stdio, command: c}\n"
+			for name, after := range map[string]string{
+				"changed": oneMCP("dependencies", fmt.Sprintf(mcpStdioSrv, ", args: [changed]")),
+				"removed": oneMCP("dependencies", fmt.Sprintf(mcpStdioSrv, "")),
+			} {
+				b := newStaleBox(t, map[string]string{"proj/apm.yml": head + two})
+				b.run(t, "install")
+				release := holdUnwritable(t, b.path(file), true)
+				if out := b.run(t, "update", "--dry-run"); out != line {
+					t.Errorf("%s: nothing to write: %q, want %q", name, out, line)
+				}
+				b.write(t, map[string]string{"proj/apm.yml": head + after})
+				before := b.deployedTree(t)
+				code, out := b.try(t, "update", "--dry-run")
+				if code != 1 || !strings.Contains(out, line) || !strings.Contains(out, " "+file+": ") {
+					t.Errorf("%s: exit %d, want 1, the line and %s\n%s", name, code, file, out)
+				}
+				if !maps.Equal(b.deployedTree(t), before) {
+					t.Errorf("%s: update --dry-run changed the project", name)
+				}
+				if code, out := b.try(t, "update"); code != 1 || !strings.Contains(out, " "+file+": ") {
+					t.Errorf("%s: update: exit %d, want 1 and %s\n%s", name, code, file, out)
+				}
+				release()
+				if out := b.run(t, "update", "--dry-run"); out != line {
+					t.Errorf("%s: writable again: %q, want %q", name, out, line)
+				}
+			}
+		})
+	}
+}
+
 func TestWriteFailure_TargetThatCameBackLosesTheOldMCPFields(t *testing.T) {
 	kit := func(targets, entry string) map[string]string {
 		return map[string]string{"proj/apm.yml": fmt.Sprintf(mcpHead, targets) + oneMCP("dependencies", entry)}
