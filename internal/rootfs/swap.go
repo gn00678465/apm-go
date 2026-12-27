@@ -37,10 +37,10 @@ func (s *Swap) Built(names []string) error {
 	}
 	found, err := s.rw.contents(s.dir, true)
 	for name, e := range found {
-		wrote, ok := ours[name]
+		_, ok := ours[name]
 		if !ok {
-			wrote, ok = ours[strings.ToLower(name)]
-			ok = ok && s.rw.sameFile(s.dir+name, s.dir+wrote)
+			wrote, folded := ours[strings.ToLower(name)]
+			ok = folded && s.rw.sameFile(s.dir+name, s.dir+wrote)
 		}
 		if ok {
 			s.built[s.dir+name] = e
