@@ -12,6 +12,7 @@ import (
 )
 
 func TestUpdateDryRun_ExtraEntriesInAPackage(t *testing.T) {
+	t.Parallel()
 	const head = "name: proj\nversion: 1.0.0\ntargets: [claude]\n"
 	apm := func(entry string) string { return head + "dependencies:\n  apm:\n" + entry }
 	registry := func(t *testing.T, p *dryRunProject) string {

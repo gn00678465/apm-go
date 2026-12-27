@@ -103,6 +103,7 @@ func randomManifest(r *rand.Rand) string {
 }
 
 func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
+	t.Parallel()
 	const runs = 4000
 	r := rand.New(rand.NewSource(1))
 	fields := map[string]bool{"ref": true, "skills": true, "- a": true, "- b": true}
@@ -154,6 +155,7 @@ func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
 }
 
 func TestManifestToWrite_InBracesOnlyAnEntryWithItsOwnCommentWritesTheWholeFile(t *testing.T) {
+	t.Parallel()
 	const runs = 6000
 	r := rand.New(rand.NewSource(5))
 	pick := func(options ...string) string { return options[r.Intn(len(options))] }

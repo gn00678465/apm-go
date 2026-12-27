@@ -58,6 +58,7 @@ const (
 )
 
 func TestMCPFields_FieldTheToolDoesNotTakeStaysTheUsers(t *testing.T) {
+	t.Parallel()
 	for _, target := range deploy.MCPTargets() {
 		for kind, entry := range map[string]string{"stdio": mcpStdioSrv, "remote": mcpRemoteSrv} {
 			t.Run(target+"/"+kind, func(t *testing.T) {
@@ -108,6 +109,7 @@ func TestMCPFields_FieldTheToolDoesNotTakeStaysTheUsers(t *testing.T) {
 }
 
 func TestMCPFields_InstallMCPReplacesOnlyWhatTheToolTook(t *testing.T) {
+	t.Parallel()
 	for _, target := range deploy.MCPTargets() {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -128,6 +130,7 @@ func TestMCPFields_InstallMCPReplacesOnlyWhatTheToolTook(t *testing.T) {
 }
 
 func TestMCPFields_BundleLeavesTheUsersField(t *testing.T) {
+	t.Parallel()
 	for _, target := range deploy.MCPTargets() {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -173,6 +176,7 @@ func mcpFieldKit(entry string) map[string]string {
 }
 
 func TestWriteFailure_OldMCPFieldsGoOnTheRerun(t *testing.T) {
+	t.Parallel()
 	for change, entries := range mcpFieldChanges {
 		for i, held := range deploy.MCPTargets() {
 			if runtime.GOOS != "windows" && slices.Contains([]string{"claude", "opencode"}, held) {
@@ -203,6 +207,7 @@ func TestWriteFailure_OldMCPFieldsGoOnTheRerun(t *testing.T) {
 }
 
 func TestMCPFields_InstallMCPForOneTargetKeepsTheRecordOfTheOthers(t *testing.T) {
+	t.Parallel()
 	declared := ", timeout: 5, timeoutSeconds: 5, tool_timeout_sec: 5"
 	for _, target := range deploy.MCPTargets() {
 		t.Run(target, func(t *testing.T) {
@@ -234,6 +239,7 @@ func TestMCPFields_InstallMCPForOneTargetKeepsTheRecordOfTheOthers(t *testing.T)
 }
 
 func TestUpdateDryRun_OnlyMCPNamesTheFileItCannotWrite(t *testing.T) {
+	t.Parallel()
 	const line = " i [dry-run] would reconcile MCP/LSP configuration; no files written\n"
 	for _, target := range deploy.MCPTargets() {
 		t.Run(target, func(t *testing.T) {
@@ -272,6 +278,7 @@ func TestUpdateDryRun_OnlyMCPNamesTheFileItCannotWrite(t *testing.T) {
 }
 
 func TestMCPFields_AValueLeftEmptyIsNotDeclared(t *testing.T) {
+	t.Parallel()
 	for _, empty := range []string{"", " null", " ~"} {
 		for kind, entry := range map[string]string{"stdio": "transport: stdio\n      command: c\n", "remote": "transport: http\n      url: https://a.example/mcp\n"} {
 			t.Run(kind+empty, func(t *testing.T) {
@@ -296,6 +303,7 @@ func TestMCPFields_AValueLeftEmptyIsNotDeclared(t *testing.T) {
 }
 
 func TestWriteFailure_TargetThatCameBackLosesTheOldMCPFields(t *testing.T) {
+	t.Parallel()
 	kit := func(targets, entry string) map[string]string {
 		return map[string]string{"proj/apm.yml": fmt.Sprintf(mcpHead, targets) + oneMCP("dependencies", entry)}
 	}

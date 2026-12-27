@@ -28,6 +28,7 @@ func refuseWrites(t *testing.T, file string) (allow func()) {
 }
 
 func TestBundleInstall_FailureInTheMiddleIsRecorded(t *testing.T) {
+	t.Parallel()
 	const skill = ".claude/skills/sk/SKILL.md"
 	version := func(n string) map[string]string {
 		return map[string]string{

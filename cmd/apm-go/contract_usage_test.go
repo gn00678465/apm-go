@@ -132,6 +132,7 @@ func (u usageCase) verdict(r contractResult, known *knownIssue, got string) stri
 }
 
 func TestContractUsageErrors(t *testing.T) {
+	t.Parallel()
 	cases := usageCases()
 	known := readKnownUsage(t)
 	for name := range known {
@@ -168,6 +169,7 @@ func TestContractUsageErrors(t *testing.T) {
 }
 
 func TestContractFlagUsageErrors(t *testing.T) {
+	t.Parallel()
 	project := file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n")
 	market := file("p/apm.yml", "name: p\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: o\n  packages: []\n")
 	instruction := steps(project, file("p/.apm/instructions/a.instructions.md", "a\n"))
@@ -312,6 +314,7 @@ func TestContractFlagUsageErrors(t *testing.T) {
 }
 
 func TestUsageErrorNamesTheSameThingWithHelp(t *testing.T) {
+	t.Parallel()
 	reason := func(words []string) string {
 		b := newContractBox(t)
 		r := b.pipe(contractRun{argv: words})
@@ -346,6 +349,7 @@ func TestUsageErrorNamesTheSameThingWithHelp(t *testing.T) {
 }
 
 func TestContractFrozenByCIIsNoUsageError(t *testing.T) {
+	t.Parallel()
 	for _, argv := range [][]string{{"install", "./x", "--dev"}, {"install", "./x", "--skill", "s"}, {"update", "x"}} {
 		b := newContractBox(t)
 		b.write("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\n")

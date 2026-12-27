@@ -11,6 +11,7 @@ import (
 const stagedMissingLine = " ! Skipping " + bundleStagedRule + ": apm.lock.yaml records it for an installed bundle, but it is missing; install the bundle again to have it in AGENTS.md\n"
 
 func TestBundleStaged_CloneWithNothingElseToCompile(t *testing.T) {
+	t.Parallel()
 	for _, targets := range []string{"codex", "opencode", "claude, codex"} {
 		t.Run(targets, func(t *testing.T) {
 			t.Parallel()
@@ -59,6 +60,7 @@ func TestBundleStaged_OtherFilesAreNoContentToCompile(t *testing.T) {
 }
 
 func TestBundleStaged_ModuleDirectoryLinkedOutside(t *testing.T) {
+	t.Parallel()
 	const secret = "outside/.apm/instructions/ts.instructions.md"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", map[string]string{secret: "SECRET\n"})
 	b.run(t, "install", bundleArg)
@@ -97,6 +99,7 @@ func TestBundleStaged_ModuleDirectoryLinkedOutside(t *testing.T) {
 }
 
 func TestBundleStaged_LinkedApmModulesWorks(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
 	b.run(t, "install", bundleArg)
 	if err := os.Rename(b.path("apm_modules"), filepath.Join(b.root, "store")); err != nil {
@@ -115,6 +118,7 @@ func TestBundleStaged_LinkedApmModulesWorks(t *testing.T) {
 }
 
 func TestBundleStaged_DirectoryOfAPackage(t *testing.T) {
+	t.Parallel()
 	const (
 		project = "name: p\nversion: 1.0.0\ntargets: [codex]\n"
 		agent   = ".codex/agents/a.toml"
@@ -166,6 +170,7 @@ func TestBundleStaged_DirectoryOfAPackage(t *testing.T) {
 }
 
 func TestBundleStaged_AnotherCaseIsAnotherDirectory(t *testing.T) {
+	t.Parallel()
 	if foldsCase(t) {
 		t.Skip("the file system takes the two names for one")
 	}
@@ -177,6 +182,7 @@ func TestBundleStaged_AnotherCaseIsAnotherDirectory(t *testing.T) {
 }
 
 func TestBundleStaged_PackageAddedLater(t *testing.T) {
+	t.Parallel()
 	const project = "name: p\nversion: 1.0.0\ntargets: [codex]\n"
 	b := newBundleBox(t, project, map[string]string{"dep/apm.yml": "name: dep\nversion: 1.0.0\n", "dep/.apm/agents/d.agent.md": summaryAgentFile("d", "d")})
 	b.run(t, "install", bundleArg)

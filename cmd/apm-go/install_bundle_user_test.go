@@ -16,6 +16,7 @@ func keptLine(f string) string {
 }
 
 func TestBundleUser_FilesStayThroughEveryCommand(t *testing.T) {
+	t.Parallel()
 	mine := map[string]string{
 		".claude/agents/rev.md": "MINE\n", ".claude/commands/do.md": "MINE\n",
 		".claude/rules/ts.md": "MINE\n",
@@ -62,6 +63,7 @@ func TestBundleUser_FilesStayThroughEveryCommand(t *testing.T) {
 }
 
 func TestBundleUser_EveryFileKept(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{"proj/.claude/rules/ts.md": "MINE\n", "proj/.claude/agents/rev.md": "MINE\n"}
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", files)
 	next := b.repack(t, "next", map[string]string{
@@ -78,6 +80,7 @@ func TestBundleUser_EveryFileKept(t *testing.T) {
 }
 
 func TestBundleUser_EditedBundleFileKeepsItsRecord(t *testing.T) {
+	t.Parallel()
 	const agent, rule = ".claude/agents/rev.md", ".claude/rules/ts.md"
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
@@ -110,6 +113,7 @@ func TestBundleUser_EditedBundleFileKeepsItsRecord(t *testing.T) {
 }
 
 func TestBundleUser_ProjectAndPackageKeepTheirFiles(t *testing.T) {
+	t.Parallel()
 	const rule = ".claude/rules/ts.md"
 	for _, src := range []string{"proj", "dep"} {
 		t.Run(src, func(t *testing.T) {
@@ -135,6 +139,7 @@ func TestBundleUser_ProjectAndPackageKeepTheirFiles(t *testing.T) {
 const otherSkill = "---\nname: sk\ndescription: d\n---\nOTHER\n"
 
 func TestBundleUser_SkillFileIsWrittenOver(t *testing.T) {
+	t.Parallel()
 	const dir = ".claude/skills/sk/"
 	for _, src := range []string{"proj", "dep"} {
 		for _, records := range []string{"the bundle alone", "both", "the bundle's files are taken over"} {
@@ -201,6 +206,7 @@ func TestBundleUser_SkillDirectoryTheLockDoesNotRecord(t *testing.T) {
 }
 
 func TestBundleUser_BundleWritesItsSkillFiles(t *testing.T) {
+	t.Parallel()
 	const file, note = ".claude/skills/sk/SKILL.md", ".claude/skills/sk/note.md"
 	theirs := ownerBundleFiles[file]
 	owned := func(src string) func(*testing.T, staleBox) {
@@ -286,6 +292,7 @@ func TestBundleUser_BundleWritesItsSkillFiles(t *testing.T) {
 }
 
 func TestBundleUser_FileOrDirectoryInTheWayOfTheOtherSkill(t *testing.T) {
+	t.Parallel()
 	const dir = ".claude/skills/sk"
 	tests := []struct{ name, there, ships string }{
 		{"a file at a directory", dir + "/extra", "extra/deep/x.md"},
@@ -316,6 +323,7 @@ func TestBundleUser_FileOrDirectoryInTheWayOfTheOtherSkill(t *testing.T) {
 }
 
 func TestBundleUser_SameFileOfTheProjectOrPackage(t *testing.T) {
+	t.Parallel()
 	const rule = ".claude/rules/ts.md"
 	for _, src := range []string{"proj", "dep"} {
 		t.Run(src, func(t *testing.T) {
@@ -348,6 +356,7 @@ func TestBundleUser_SameFileOfTheProjectOrPackage(t *testing.T) {
 }
 
 func TestBundleUser_SkillWithRecordsOfTheProjectOrAPackage(t *testing.T) {
+	t.Parallel()
 	skill := func(text string) string { return "---\nname: sk\ndescription: d\n---\n" + text + "\n" }
 	for _, roots := range [][2]string{{"claude", ".claude/skills/sk/"}, {"codex, copilot", ".agents/skills/sk/"}} {
 		for _, src := range []string{"proj", "dep"} {
@@ -453,6 +462,7 @@ func (b staleBox) recorded(t *testing.T) []string {
 }
 
 func TestBundleUser_StagedHashIsNoRecordOfADeployedFile(t *testing.T) {
+	t.Parallel()
 	const agent = ".claude/agents/rev.md"
 	hash := lockfile.HashBytes([]byte("MINE\n"))
 	for name, lock := range map[string]string{
@@ -473,6 +483,7 @@ func TestBundleUser_StagedHashIsNoRecordOfADeployedFile(t *testing.T) {
 }
 
 func TestBundleUser_StagedFileOfTheUser(t *testing.T) {
+	t.Parallel()
 	hash := lockfile.HashBytes([]byte("MINE\n"))
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", map[string]string{
 		"proj/" + bundleStagedRule: "MINE\n",

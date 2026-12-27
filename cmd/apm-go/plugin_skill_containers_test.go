@@ -41,6 +41,7 @@ func deployedSkillNames(b staleBox, t *testing.T, root string) []string {
 }
 
 func TestPluginSkillContainers(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		declared any
@@ -81,6 +82,7 @@ func TestPluginSkillContainers(t *testing.T) {
 }
 
 func TestPluginSkillContainers_Select(t *testing.T) {
+	t.Parallel()
 	b := pluginBox(t, map[string]any{"skills": []string{"./my/", "./empty"}}, "my/one", "my/two", "empty/a/deep")
 	b.run(t, "install", "../kit", "--skill", "two")
 	for _, root := range []string{".claude", ".agents"} {
@@ -98,6 +100,7 @@ func TestPluginSkillContainers_Select(t *testing.T) {
 }
 
 func TestPluginSkills_Counted(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		manifest map[string]any

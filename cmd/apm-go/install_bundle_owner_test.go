@@ -107,6 +107,7 @@ func (b staleBox) checkRecorded(t *testing.T, step string, want []string) {
 }
 
 func TestBundleOwner_LockRow(t *testing.T) {
+	t.Parallel()
 	b := newOwnerBox(t, nil)
 	b.run(t, "install", bundleArg)
 	want := `- kind: project-relative
@@ -125,6 +126,7 @@ func TestBundleOwner_LockRow(t *testing.T) {
 }
 
 func TestBundleOwner_CommandsKeepTheBundle(t *testing.T) {
+	t.Parallel()
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
 	b.run(t, "install", bundleArg)
@@ -149,6 +151,7 @@ func TestBundleOwner_CommandsKeepTheBundle(t *testing.T) {
 }
 
 func TestBundleOwner_Clone(t *testing.T) {
+	t.Parallel()
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
 	b.run(t, "install", bundleArg)
@@ -192,6 +195,7 @@ func TestBundleOwner_Clone(t *testing.T) {
 }
 
 func TestBundleOwner_CloneOfABundleAlone(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
 	b.run(t, "install", bundleArg)
 	lock := b.read(t, "apm.lock.yaml")
@@ -210,6 +214,7 @@ func TestBundleOwner_CloneOfABundleAlone(t *testing.T) {
 }
 
 func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
+	t.Parallel()
 	const agent = ".claude/agents/rev.md"
 	for _, how := range []string{"the file deleted", "a file in the place of its directory"} {
 		t.Run(how, func(t *testing.T) {
@@ -251,6 +256,7 @@ func TestBundleOwner_NewVersionWithoutAFile(t *testing.T) {
 }
 
 func TestBundleOwner_MissingRecordGoesWhenEveryFileIsKept(t *testing.T) {
+	t.Parallel()
 	const rule, agent = ".claude/rules/ts.md", ".claude/agents/rev.md"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
 	b.run(t, "install", b.repack(t, "first", map[string]string{"agents/rev.agent.md": ownerBundleFiles[agent], "instructions/ts.instructions.md": bundleRuleSource}))
@@ -267,6 +273,7 @@ func TestBundleOwner_MissingRecordGoesWhenEveryFileIsKept(t *testing.T) {
 }
 
 func TestBundleOwner_SharedSkillKeepsItsTargetInTheLock(t *testing.T) {
+	t.Parallel()
 	const skill = ".agents/skills/sk/SKILL.md"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\n", nil)
 	b.run(t, "install", bundleArg, "--target", "copilot")
@@ -282,6 +289,7 @@ func TestBundleOwner_SharedSkillKeepsItsTargetInTheLock(t *testing.T) {
 }
 
 func TestBundleOwner_MissingFileOfAnotherTargetStaysRecorded(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\n", nil)
 	b.run(t, "install", bundleArg, "--target", "claude,copilot,codex")
 	recorded := slices.Collect(maps.Keys(b.lock(t).LocalBundleFiles))
@@ -299,6 +307,7 @@ func TestBundleOwner_MissingFileOfAnotherTargetStaysRecorded(t *testing.T) {
 }
 
 func TestBundleOwner_ProjectOrPackageTakesTheName(t *testing.T) {
+	t.Parallel()
 	const (
 		rule  = "RULE OF THE OTHER\n"
 		skill = "---\nname: sk\ndescription: d\n---\nSK OF THE OTHER\n"
@@ -367,6 +376,7 @@ func TestBundleOwner_ProjectOrPackageTakesTheName(t *testing.T) {
 }
 
 func TestBundleOwner_LockOfAnEarlierVersion(t *testing.T) {
+	t.Parallel()
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
 	b.run(t, "install", bundleArg)
@@ -380,6 +390,7 @@ func TestBundleOwner_LockOfAnEarlierVersion(t *testing.T) {
 }
 
 func TestBundleOwner_MCPConfigIsNoBundleFile(t *testing.T) {
+	t.Parallel()
 	b := newOwnerBox(t, map[string]string{"pub/.mcp.json": `{"mcpServers": {"srv": {"type": "stdio", "command": "echo"}}}`})
 	b.run(t, "install")
 	b.run(t, "install", bundleArg)
@@ -399,6 +410,7 @@ func TestBundleOwner_MCPConfigIsNoBundleFile(t *testing.T) {
 }
 
 func TestBundleOwner_EditedFile(t *testing.T) {
+	t.Parallel()
 	const rule = ".claude/rules/ts.md"
 	b := newOwnerBox(t, nil)
 	b.run(t, "install")
@@ -418,6 +430,7 @@ func TestBundleOwner_EditedFile(t *testing.T) {
 }
 
 func TestBundleOwner_UpdateDryRunAgreesWithUpdate(t *testing.T) {
+	t.Parallel()
 	const upToDate = " i Already up to date\n"
 	for _, tc := range []struct{ name, manifest string }{
 		{"claude", ownerManifest},

@@ -77,6 +77,7 @@ func (b staleBox) files(t *testing.T) []string {
 }
 
 func TestBundleInstall_TargetOrder(t *testing.T) {
+	t.Parallel()
 	claude := []string{".claude/rules/ts.md", ".claude/skills/sk/SKILL.md"}
 	copilot := []string{".agents/skills/sk/SKILL.md", ".github/instructions/ts.instructions.md"}
 	tests := []struct {
@@ -113,6 +114,7 @@ func TestBundleInstall_TargetOrder(t *testing.T) {
 }
 
 func TestBundleInstall_BrokenManifestOrLockWritesNothing(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, line string
 		files      map[string]string
@@ -134,6 +136,7 @@ func TestBundleInstall_BrokenManifestOrLockWritesNothing(t *testing.T) {
 }
 
 func TestBundleInstall_PackedWithoutLockIsVerified(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
 	if out := b.run(t, "install", bundleArg); strings.Contains(out, "skipping integrity check") {
 		t.Errorf("a new bundle is not verified:\n%s", out)
@@ -146,6 +149,7 @@ func TestBundleInstall_PackedWithoutLockIsVerified(t *testing.T) {
 }
 
 func TestBundleInstall_OldBundleWithoutLock(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", nil)
 	if err := os.Remove(filepath.Join(b.root, "pub", "build", "pub-1.0.0", "apm.lock.yaml")); err != nil {
 		t.Fatal(err)
@@ -159,6 +163,7 @@ func TestBundleInstall_OldBundleWithoutLock(t *testing.T) {
 }
 
 func TestBundleInstall_CleansRetiredInstructionFiles(t *testing.T) {
+	t.Parallel()
 	const sameHash = "sha256:6cfcba5bd01dfbd02ab8bd9cc8c3d5cf5ce8ff2f0a5c4ee3a4a8fbb8e2ccaa11"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{
 		"proj/.claude/instructions/old.instructions.md":    "OLD\n",
@@ -204,6 +209,7 @@ func TestBundleInstall_CleansRetiredInstructionFiles(t *testing.T) {
 }
 
 func TestBundleInstall_UserRuleNeedsForce(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{"proj/.claude/rules/ts.md": "MINE\n"})
 	read := func() string {
 		data, err := os.ReadFile(b.path(".claude/rules/ts.md"))
@@ -226,6 +232,7 @@ func TestBundleInstall_UserRuleNeedsForce(t *testing.T) {
 }
 
 func TestBundleInstall_StagedInstructionsReachAgentsMD(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\ndependencies:\n  apm:\n    - ../dep\n", map[string]string{
 		"dep/apm.yml": "name: dep\nversion: 1.0.0\n", "dep/.apm/agents/d.agent.md": summaryAgentFile("d", "d"),
 	})
@@ -269,6 +276,7 @@ func TestBundleInstall_StagedInstructionsReachAgentsMD(t *testing.T) {
 }
 
 func TestBundleInstall_OnlyStagedInstructions(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
 	only := b.repack(t, "only", map[string]string{"instructions/ts.instructions.md": bundleRuleSource})
 	want := " + Installed 0 file(s) from local bundle " + only + "\n ! 1 instruction for codex is not in AGENTS.md yet; run 'apm-go compile' to write AGENTS.md\n"
@@ -278,6 +286,7 @@ func TestBundleInstall_OnlyStagedInstructions(t *testing.T) {
 }
 
 func TestBundleInstall_OnlyMCPServersWritesNoLock(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{
 		"only/.mcp.json": `{"mcpServers": {"srv": {"type": "stdio", "command": "echo"}}}`,
 	})
@@ -288,6 +297,7 @@ func TestBundleInstall_OnlyMCPServersWritesNoLock(t *testing.T) {
 }
 
 func TestBundleInstall_StagedPathLeavesDeployedFiles(t *testing.T) {
+	t.Parallel()
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [codex]\n", nil)
 	b.run(t, "install", bundleArg)
 	sum := b.lock(t).LocalStagedHashes[bundleStagedRule]
@@ -316,6 +326,7 @@ func TestBundleInstall_StagedPathLeavesDeployedFiles(t *testing.T) {
 }
 
 func TestBundleInstall_CRLFScriptIsVerified(t *testing.T) {
+	t.Parallel()
 	const script = "echo one\r\necho two\r\n"
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude]\n", map[string]string{"pub/.apm/skills/sk/run.sh": script})
 	b.run(t, "install", bundleArg)

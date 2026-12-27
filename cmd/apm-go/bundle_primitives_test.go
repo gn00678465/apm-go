@@ -33,6 +33,7 @@ func (b staleBox) primitivesBelow(t *testing.T, roots ...string) map[string]stri
 }
 
 func TestBundlePrimitives_SameFilesAsANormalInstall(t *testing.T) {
+	t.Parallel()
 	const rev, plain = "---\nname: rev\ndescription: d\ntools: [Read]\n---\nreview\n", "---\nname: plain\ndescription: p\n---\nplain\n"
 	command := "---\nargument-hint: <topic>\narguments:\n- topic\ndescription: q\n---\n\nAbout $topic"
 	dropped := func(target string) string {
@@ -100,6 +101,7 @@ func TestBundlePrimitives_SameFilesAsANormalInstall(t *testing.T) {
 }
 
 func TestBundlePrimitives_FilesOfAnEarlierInstallGo(t *testing.T) {
+	t.Parallel()
 	const command = "---\ndescription: q\n---\nDO\n"
 	source := bundlePrimitiveSources["agents/rev.agent.md"]
 	old := map[string]map[string]string{
@@ -163,6 +165,7 @@ func TestBundlePrimitives_FilesOfAnEarlierInstallGo(t *testing.T) {
 }
 
 func TestBundlePrimitives_EditedFileOfAnEarlierInstallStays(t *testing.T) {
+	t.Parallel()
 	const oldAgent, agent = ".claude/agents/rev.agent.md", ".claude/agents/rev.md"
 	source := bundlePrimitiveSources["agents/rev.agent.md"]
 	hash := lockfile.HashBytes([]byte(source))

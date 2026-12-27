@@ -19,6 +19,7 @@ var bomSources = map[string]string{
 }
 
 func TestBOM_FrontmatterIsRead(t *testing.T) {
+	t.Parallel()
 	const (
 		rev, bare = bom + "---\nname: reviewer\ndescription: d\ntools: [Read]\n---\nREVIEW\n", bom + "BARE\n"
 		ask       = "---\ndescription: q\n---\n\nASK"
@@ -86,6 +87,7 @@ func TestBOM_FrontmatterIsRead(t *testing.T) {
 }
 
 func TestBOM_SkillNameAndGlobalInstall(t *testing.T) {
+	t.Parallel()
 	b := newStaleBox(t, map[string]string{
 		"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm: [../kit]\n",
 		"kit/SKILL.md": bom + "---\nname: named\ndescription: d\n---\nROOT\n",

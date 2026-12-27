@@ -49,6 +49,7 @@ func heldMCPConfigs() []string {
 }
 
 func TestWriteFailure_TheRerunSaysItWroteTheServer(t *testing.T) {
+	t.Parallel()
 	nothingWasDone := []string{"already configured", "up to date", "No changes"}
 	cases := map[string]struct {
 		command     string
@@ -90,6 +91,7 @@ func TestWriteFailure_TheRerunSaysItWroteTheServer(t *testing.T) {
 }
 
 func TestWriteFailure_TheRerunOfInstallMCPSaysItWroteTheServer(t *testing.T) {
+	t.Parallel()
 	for _, held := range heldMCPConfigs() {
 		t.Run(held, func(t *testing.T) {
 			t.Parallel()
@@ -112,6 +114,7 @@ func TestWriteFailure_TheRerunOfInstallMCPSaysItWroteTheServer(t *testing.T) {
 }
 
 func TestInstall_SaysItPutBackAServerTheUserChanged(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"install", "update"} {
 		for name, change := range map[string]func(content string) string{
 			"edited":  func(content string) string { return strings.ReplaceAll(content, "one", "mine") },

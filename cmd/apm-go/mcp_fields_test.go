@@ -19,6 +19,7 @@ func oneMCP(section, entry string) string {
 }
 
 func TestMCPFields_WrongTypeIsRefusedBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	const stdio = "{name: srv, registry: false, transport: stdio, command: c, "
 	const remote = "{name: srv, registry: false, transport: http, url: 'https://a.example/mcp', "
 	cases := map[string]string{
@@ -107,6 +108,7 @@ func mcpFieldLine(target, server, kind, fields string) string {
 }
 
 func TestMCPFields_EachTargetGetsWhatItsToolReads(t *testing.T) {
+	t.Parallel()
 	const alias = "serverUrl (declare it as url)"
 	want := map[string]struct {
 		local, web map[string]any
@@ -212,6 +214,7 @@ func TestMCPFields_EachTargetGetsWhatItsToolReads(t *testing.T) {
 }
 
 func TestMCPFields_FieldTheUserAddedStays(t *testing.T) {
+	t.Parallel()
 	head := fmt.Sprintf(mcpHead, "claude") + oneMCP("dependencies", "{name: s, registry: false, transport: stdio, command: c}")
 	b := newStaleBox(t, map[string]string{"proj/apm.yml": head})
 	b.run(t, "install")
@@ -223,6 +226,7 @@ func TestMCPFields_FieldTheUserAddedStays(t *testing.T) {
 }
 
 func TestMCPFields_TypeOfAFieldIsAChange(t *testing.T) {
+	t.Parallel()
 	entry := func(v string) string {
 		return fmt.Sprintf(mcpHead, "claude") + oneMCP("dependencies", "{name: s, registry: false, type: stdio, command: c, timeout: "+v+"}")
 	}

@@ -80,6 +80,7 @@ func mcpKeptLine(target, name string) string {
 }
 
 func TestMCPUserServer_KeptWithoutForce(t *testing.T) {
+	t.Parallel()
 	for target, f := range mcpUserFiles {
 		for _, from := range []string{"project", "dependency"} {
 			t.Run(target+"/"+from, func(t *testing.T) {
@@ -131,6 +132,7 @@ func TestMCPUserServer_KeptWithoutForce(t *testing.T) {
 }
 
 func TestMCPUserServer_ForceAndSameContent(t *testing.T) {
+	t.Parallel()
 	for target, f := range mcpUserFiles {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -167,6 +169,7 @@ func TestMCPUserServer_ForceAndSameContent(t *testing.T) {
 }
 
 func TestMCPUserServer_InstallMCP(t *testing.T) {
+	t.Parallel()
 	for target, f := range mcpUserFiles {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -198,6 +201,7 @@ func TestMCPUserServer_InstallMCP(t *testing.T) {
 }
 
 func TestMCPUserServer_UnreadableConfigIsNeverWritten(t *testing.T) {
+	t.Parallel()
 	for target, f := range mcpUserFiles {
 		broken := map[string]string{"list": `{"` + f.top + `": ["x"]}`, "null": `{"` + f.top + `": null}`, "null document": "null", "no JSON": "{bad"}
 		if target == "codex" {
@@ -246,6 +250,7 @@ func TestMCPUserServer_KeptOnOneTargetOnly(t *testing.T) {
 }
 
 func TestMCPUserServer_ServerTheTargetRefuses(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"codex", "antigravity"} {
 		b := newStaleBox(t, map[string]string{
 			"proj/apm.yml":                      "name: p\nversion: 1.0.0\ntargets: [" + target + "]\ndependencies:\n  mcp:\n    - {name: db, registry: false, transport: sse, url: 'https://a.example/sse'}\n",
@@ -262,6 +267,7 @@ func TestMCPUserServer_ServerTheTargetRefuses(t *testing.T) {
 }
 
 func TestMCPUserServer_RecordSurvivesAFileThatCannotBeRead(t *testing.T) {
+	t.Parallel()
 	b := newStaleBox(t, map[string]string{"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [claude]\n" + mcpDeclare("db")})
 	b.run(t, "install")
 	good := b.read(t, ".mcp.json")

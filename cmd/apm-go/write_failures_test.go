@@ -97,6 +97,7 @@ func isReplaced(f string) bool {
 }
 
 func TestWriteFailure_EveryPlace(t *testing.T) {
+	t.Parallel()
 	for _, target := range deploy.MCPTargets() {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -198,6 +199,7 @@ func testWriteFailurePlaces(t *testing.T, targets string) {
 }
 
 func TestWriteFailure_FirstInstallAndFrozen(t *testing.T) {
+	t.Parallel()
 	const skill = ".claude/skills/s"
 	for _, args := range [][]string{{"install"}, {"install", "../kit"}, {"install", "--frozen"}, {"update"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -293,6 +295,7 @@ func TestWriteFailure_UninstallKeepsTheServerInTheLock(t *testing.T) {
 }
 
 func TestWriteFailure_InstallMCPAndBundle(t *testing.T) {
+	t.Parallel()
 	head := map[string]string{"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [codex, copilot]\n" + mcpDeclare("old")}
 	t.Run("install --mcp", func(t *testing.T) {
 		t.Parallel()
@@ -343,6 +346,7 @@ func TestWriteFailure_InstallMCPAndBundle(t *testing.T) {
 }
 
 func TestWriteFailure_ConfigLinkedOutOfTheProjectIsAWarning(t *testing.T) {
+	t.Parallel()
 	for target, file := range map[string]string{"claude": ".mcp.json", "codex": ".codex/config.toml", "opencode": "opencode.json"} {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()

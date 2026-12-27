@@ -78,6 +78,8 @@ Tests use `t.TempDir()` for filesystem isolation. A git repository a test create
 
 **The machine's git configuration is pinned the same way.** `gitops.ValidateURLRewriteSafety` reads the effective git configuration before every network git subprocess, so an `insteadOf` rule on the workstation would decide whether a test passes. The `TestMain` of `cmd/apm-go`, `internal/gitops`, `internal/globalskill`, `internal/marketplace`, `internal/marketplace/authoring`, and `internal/marketplace/build` installs `gitops.EmptyGitConfigProbe` through `gitops.SetConfigProbeForTest`; a test of the check installs its own probe. A new package whose tests reach a network git call site needs the same line.
 
+**Race builds of `cmd/apm-go` run 16 tests at once.** A program built with `-race` sleeps one second before it exits, and these tests start thousands of child processes, so `main_race_test.go` raises the number unless `-parallel` is given. A test that starts apm-go only in child processes and works in its own temporary directory calls `t.Parallel()`; a test that changes the working directory, the environment, a standard stream or a package variable does not.
+
 Schema sync tests (`internal/marketplace/build/`, `internal/pack/bundle/`) depend on conformance spec files under `spec/conformance/` — runtime inputs tracked in git, not generated.
 
 `tools/parity` compares apm-go with a release of the Oracle, case by case. CI does not run it: run it by hand when a comparison helps a decision (ARCHITECTURE.md §5). A difference it reports is information, not a failure of the change.

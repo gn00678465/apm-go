@@ -8,6 +8,7 @@ import (
 )
 
 func TestBundleInstall_PrintsNoSecretOfAURL(t *testing.T) {
+	t.Parallel()
 	const secretURL = "https://u:" + urlSecret + "@127.0.0.1:1/x?token=" + urlSecret
 	servers := map[string]any{
 		secretURL:   map[string]any{"type": "stdio", "command": "c"},

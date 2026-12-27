@@ -9,6 +9,7 @@ import (
 )
 
 func TestMCPUserServers_InstallUninstall_Property(t *testing.T) {
+	t.Parallel()
 	const seed = 20261226
 	names := []string{"db", "io.example/demo", "own", "x y"}
 	for i, target := range slices.Sorted(maps.Keys(mcpUserFiles)) {
