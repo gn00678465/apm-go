@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/apm-go/apm/internal/archive"
@@ -94,12 +93,12 @@ func collectArchiveEntries(bundleRW *rootfs.RootWriter, base string) ([]archiveE
 // write_tar_archive, anything else -> write_zip_archive (only reachable
 // with "zip" here, since the CLI's own Choice flag already restricts the
 // value).
-func writeArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel, format string) error {
+func writeArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel, like, format string) error {
 	switch format {
 	case "tar.gz":
-		return writeTarGzArchive(bundleRW, outRW, base, archiveRel)
+		return writeTarGzArchive(bundleRW, outRW, base, archiveRel, like)
 	case "zip":
-		return writeZipArchive(bundleRW, outRW, base, archiveRel)
+		return writeZipArchive(bundleRW, outRW, base, archiveRel, like)
 	default:
 		return fmt.Errorf("archive: unknown archive_format %q; must be 'zip' or 'tar.gz'", format)
 	}
@@ -113,17 +112,13 @@ func writeArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel, format s
 // zip.FileInfoHeader (mirrors Python zipfile.ZipFile.write's default
 // behavior of copying the source file's os.stat() mode when no explicit
 // ZipInfo is given).
-func writeZipArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel string) error {
+func writeZipArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel, like string) error {
 	entries, err := collectArchiveEntries(bundleRW, base)
 	if err != nil {
 		return err
 	}
 
-	// Atomic through outRW's handle: os.Create on a path string both leaves
-	// the boundary and truncates in place, so a hard link planted at the
-	// archive name would have its other name destroyed before a byte of the
-	// archive was written.
-	f, err := outRW.CreateAtomic(archiveRel)
+	f, err := outRW.CreateAtomic(archiveRel, like)
 	if err != nil {
 		return err
 	}
@@ -159,17 +154,13 @@ func writeZipArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel string
 // "w:gz" tarball, same entry set/naming/skip rules as writeZipArchive, each
 // entry's permission bits preserved via tar.FileInfoHeader (mirrors
 // tarfile.add's default mode-preservation behavior).
-func writeTarGzArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel string) error {
+func writeTarGzArchive(bundleRW, outRW *rootfs.RootWriter, base, archiveRel, like string) error {
 	entries, err := collectArchiveEntries(bundleRW, base)
 	if err != nil {
 		return err
 	}
 
-	// Atomic through outRW's handle: os.Create on a path string both leaves
-	// the boundary and truncates in place, so a hard link planted at the
-	// archive name would have its other name destroyed before a byte of the
-	// archive was written.
-	f, err := outRW.CreateAtomic(archiveRel)
+	f, err := outRW.CreateAtomic(archiveRel, like)
 	if err != nil {
 		return err
 	}
@@ -216,24 +207,9 @@ func copyEntryContent(w io.Writer, bundleRW *rootfs.RootWriter, rel string) erro
 	return nil
 }
 
-// archiveRelName is projectedArchivePath's boundary-relative form: the same
-// "<bundleName><suffix>" leaf, without the OutputDir prefix, for callers that
-// address the file through a handle instead of a path string.
 func archiveRelName(bundleName, format string) string {
 	if format == "tar.gz" {
 		return bundleName + ".tar.gz"
 	}
 	return bundleName + ".zip"
-}
-
-// projectedArchivePath mirrors projected_archive_path (utils/archive.py):
-// outputDir / f"{bundleName}{suffix}" where suffix is ".zip" or ".tar.gz" --
-// confirming -o/--output is the DIRECTORY the archive is placed into, not
-// the archive file's own path.
-func projectedArchivePath(outputDir, bundleName, format string) string {
-	suffix := ".zip"
-	if format == "tar.gz" {
-		suffix = ".tar.gz"
-	}
-	return filepath.Join(outputDir, bundleName+suffix)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
 	"github.com/spf13/cobra"
 )
@@ -299,22 +301,21 @@ type lockEntry struct {
 	insecure          bool
 }
 
-// readScopeLock reads <dir>/apm.lock.yaml, or nothing when there is none or it
-// cannot be read; the Oracle goes on without it. LockFile.read stores the
-// dependencies in a dict by unique key (deps/lockfile.py:791), so a later
-// entry with the same key replaces an earlier one in its place.
-func readScopeLock(dir string) []lockEntry {
+func readScopeLock(dir string) ([]lockEntry, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "apm.lock.yaml"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	doc, err := yamlcore.SafeLoad(data)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	lock, err := lockfile.ParseLockfile(doc)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var nodes []*yamllib.Node
 	if root := docRoot(doc); root != nil && root.Kind == yamllib.MappingNode {
@@ -343,7 +344,13 @@ func readScopeLock(dir string) []lockEntry {
 		at[key] = len(entries)
 		entries = append(entries, e)
 	}
-	return entries
+	return entries, nil
+}
+
+func warnUnreadableLock(w io.Writer, dir string, err error) {
+	if err != nil {
+		ux.Warn(w, "%s cannot be read, so the result is incomplete: %s", filepath.Join(dir, "apm.lock.yaml"), onOneLine(err.Error()))
+	}
 }
 
 func scalarValue(m *yamllib.Node, key string) string {

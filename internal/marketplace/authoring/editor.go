@@ -194,41 +194,10 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 	if err := packageEditValidate(out, prefix); err != nil {
 		return false, fmt.Errorf("edit produced an invalid config, aborting without writing: %w", err)
 	}
-	if err := atomicWriteFile(path, out); err != nil {
+	if err := WriteFileKeepingModeAndOwner(path, out); err != nil {
 		return false, err
 	}
 	return fallbackUsed, nil
-}
-
-// atomicWriteFile writes data to path via a temp file in the same
-// directory, fsync'd and renamed over the destination (mkt-045's "atomic
-// write(temp+fsync+rename)").
-func atomicWriteFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file for %s: %w", path, err)
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("write temp file for %s: %w", path, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("fsync temp file for %s: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("close temp file for %s: %w", path, err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("commit write to %s: %w", path, err)
-	}
-	return nil
 }
 
 // ── rendering a PackageEntry as a *yaml.Node ────────────────────────────

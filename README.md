@@ -149,6 +149,7 @@ These commands and flags exist only in apm-go. Their defaults keep the standard 
 | `install` | `--max-archive-bytes`, `--max-entries` | Fail-closed limits on uncompressed archive size (default 100 MiB) and entry count (default 10000) |
 | `install` | `--no-provenance` | Omit `apm_version` from `apm.lock.yaml` for reproducible lockfiles |
 | `install --mcp` | `--force` | Overwrite a conflicting existing MCP entry non-interactively |
+| `pack` | `--force` | Replace a bundle, an archive or a `marketplace.json` that holds content `pack` did not write; without it, `pack` stops and lists that content |
 | `init` | `--force` | Overwrite an existing `apm.yml` without prompting |
 | `audit` | `--content` | Scan every deployed file for hidden Unicode characters |
 | `deps list` | `--skills` | After each table, list every package's skill names (names only; no package is filtered out) |

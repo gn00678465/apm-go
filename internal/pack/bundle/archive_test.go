@@ -53,7 +53,7 @@ func TestWriteZipArchive_EntriesPrefixedWithBundleName(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -95,7 +95,7 @@ func TestWriteZipArchive_SkipsSymlinks(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -123,7 +123,7 @@ func TestWriteZipArchive_PreservesPermissionBits(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestWriteTarGzArchive_EntriesAndSymlinkExclusion(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.tar.gz")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeTarGzArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeTarGzArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeTarGzArchive: %v", err)
 	}
 
@@ -202,19 +202,10 @@ func TestWriteTarGzArchive_EntriesAndSymlinkExclusion(t *testing.T) {
 	}
 }
 
-// TestProjectedArchivePath mirrors projected_archive_path (utils/archive.py):
-// outputDir joined with "<bundleName><suffix>", suffix depending on format.
-func TestProjectedArchivePath(t *testing.T) {
-	tests := []struct {
-		format string
-		want   string
-	}{
-		{"zip", filepath.Join("out", "demo-1.0.0.zip")},
-		{"tar.gz", filepath.Join("out", "demo-1.0.0.tar.gz")},
-	}
-	for _, tt := range tests {
-		if got := projectedArchivePath("out", "demo-1.0.0", tt.format); got != tt.want {
-			t.Errorf("projectedArchivePath(%q) = %q, want %q", tt.format, got, tt.want)
+func TestArchiveRelName(t *testing.T) {
+	for format, want := range map[string]string{"zip": "demo-1.0.0.zip", "tar.gz": "demo-1.0.0.tar.gz"} {
+		if got := archiveRelName("demo-1.0.0", format); got != want {
+			t.Errorf("archiveRelName(%q) = %q, want %q", format, got, want)
 		}
 	}
 }
@@ -247,7 +238,7 @@ func TestWriteArchive_DoesNotWriteThroughAHardLink(t *testing.T) {
 	}
 
 	bundleRW, outRW := archiveHandles(t, outDir, "demo-1.0.0")
-	if err := writeZipArchive(bundleRW, outRW, "demo-1.0.0", "demo-1.0.0.zip"); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, "demo-1.0.0", "demo-1.0.0.zip", ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
