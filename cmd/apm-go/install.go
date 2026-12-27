@@ -678,7 +678,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return fmt.Errorf("read apm.lock.yaml: %w", lockErr)
 	}
 	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
-	if !frozen {
+	if !frozen && !hasAnyDeps {
 		if err := recoverStopped(m, existingLock); err != nil {
 			return err
 		}
@@ -952,6 +952,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
 			printHeldLines(heldLines)
 			return withoutPrefixOfMarketplaces("resolve", err)
+		}
+		if err := recoverStopped(m, existingLock); err != nil {
+			return err
 		}
 		err := checkInsecureDirect(allDirectDeps(m), deps.allowInsecure, m.DefaultHost)
 		for _, dep := range allDirectDeps(m) {
