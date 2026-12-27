@@ -79,7 +79,7 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 		return err
 	}
 	if err := write(step.incoming()); err != nil {
-		return err
+		return packagePathsError(err, step.incoming(), dir)
 	}
 	digest, err := treeDigest(step.incoming())
 	if err != nil {

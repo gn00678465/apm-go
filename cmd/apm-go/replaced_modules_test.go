@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -57,6 +59,20 @@ func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReplacedModules_FailureNamesThePackageDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join("apm_modules", "acme", "tools")
+	var cause error
+	err := (&replacedModules{}).place(dir, func(into string) error {
+		cause = fmt.Errorf("Cloning into '%s'... %s %q", into, filepath.ToSlash(into)+"/x", into)
+		return cause
+	})
+	want := fmt.Sprintf("Cloning into '%s'... %s %q", dir, filepath.ToSlash(dir)+"/x", dir)
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Errorf("error = %v, want %s", err, want)
 	}
 }
 

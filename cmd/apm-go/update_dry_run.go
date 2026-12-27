@@ -605,6 +605,20 @@ func copyCheckout(src, dst string) error {
 	})
 }
 
+var pathSpellings = []func(string) string{
+	func(p string) string { return p },
+	filepath.ToSlash,
+	func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
+}
+
+func packagePathsError(err error, incoming, dir string) error {
+	text := err.Error()
+	for _, spell := range pathSpellings {
+		text = strings.ReplaceAll(text, spell(incoming), spell(dir))
+	}
+	return &projectPathError{text: text, err: err}
+}
+
 func projectPathsError(err error, scratch string) error {
 	project, absErr := filepath.Abs(".")
 	if absErr != nil {
@@ -612,11 +626,7 @@ func projectPathsError(err error, scratch string) error {
 	}
 	text := err.Error()
 	replace := func(scratch, project string) {
-		for _, spell := range []func(string) string{
-			func(p string) string { return p },
-			filepath.ToSlash,
-			func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
-		} {
+		for _, spell := range pathSpellings {
 			for _, dir := range []string{filepath.Join(scratch, "project"), scratch} {
 				text = strings.ReplaceAll(text, "'"+spell(dir), "'"+spell(project))
 				text = strings.ReplaceAll(text, spell(dir+string(filepath.Separator)), "")
