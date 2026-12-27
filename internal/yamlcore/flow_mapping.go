@@ -89,13 +89,14 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 	if old.start > pair.colon+1 && old.start < below {
 		old.start--
 	}
+	rest := span{below, belowKeptLines(src, below, value)}
 	switch {
 	case old.end == 0:
-		return replace(src, span{below, below}, string(body)), true
+		return replace(src, rest, string(body)), true
 	case old.start < below:
-		return replace(replace(src, span{below, below}, string(body)), old, ""), true
+		return replace(replace(src, rest, string(body)), old, ""), true
 	}
-	return replace(replace(src, old, ""), span{below, below}, string(body)), true
+	return replace(replace(src, old, ""), rest, string(body)), true
 }
 
 func isEmpty(n *yaml.Node) bool {

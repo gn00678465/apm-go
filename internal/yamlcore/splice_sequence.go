@@ -105,7 +105,7 @@ func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	text := strings.TrimRight(string(rendered), "\n")
+	text := strings.TrimSuffix(string(rendered), "\n")
 	lines := strings.Split(text, "\n")
 	var above string
 	if item.HeadComment != "" {
@@ -150,19 +150,7 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 		return nil, false, nil
 	}
 	insertAt := items[len(items)-1].end
-
-	var buf bytes.Buffer
-	buf.Write(src[:insertAt])
-	if insertAt == len(src) && insertAt > 0 && src[insertAt-1] != '\n' {
-		if usesCRLF(src) {
-			buf.WriteString("\r\n")
-		} else {
-			buf.WriteByte('\n')
-		}
-	}
-	buf.Write(fragment)
-	buf.Write(src[insertAt:])
-	return buf.Bytes(), true, nil
+	return insertBelow(src, insertAt, seq, newNode, fragment), true, nil
 }
 
 func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte, bool, error) {
@@ -179,6 +167,7 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 		return nil, false, nil
 	}
 	start, end := lineStart(src, items[idx].value.start), items[idx].end
+	rest := belowKeptLines(src, end, newNode)
 	inside := l.comments(start, end)
 	eachComment(newNode, func(comment *string) {
 		*comment = keepLines(*comment, &inside)
@@ -192,6 +181,6 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 	var buf bytes.Buffer
 	buf.Write(src[:start])
 	buf.Write(fragment)
-	buf.Write(src[end:])
+	buf.Write(src[rest:])
 	return buf.Bytes(), true, nil
 }

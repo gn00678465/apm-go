@@ -33,23 +33,27 @@ func RemoveMappingKey(src []byte, doc *yaml.Node, path []string) (out []byte, ok
 		}
 		cur, left = cur.Content[idx+1], left.Content[idx+1]
 	}
-	if out, ok = removePair(src, frames); !ok || !holds(out, want) {
+	cuts, ok := pairCuts(src, frames)
+	if !ok {
 		return nil, false, nil
+	}
+	if out = cut(src, cuts); !holds(out, want) {
+		last := &cuts[len(cuts)-1]
+		last.end = afterBlankLines(src, last.end)
+		if out = cut(src, cuts); !holds(out, want) {
+			return nil, false, nil
+		}
 	}
 	return out, true, nil
 }
 
-func removePair(src []byte, frames []pathFrame) ([]byte, bool) {
+func pairCuts(src []byte, frames []pathFrame) ([]span, bool) {
 	level := len(frames) - 1
 	f := frames[level]
 	l := &layout{src: src}
 	mapping := l.untagged(f.mapping)
 	if isFlow(mapping) {
-		cuts, ok := l.flowCuts(mapping, f.keyIdx/2)
-		if !ok {
-			return nil, false
-		}
-		return cut(src, cuts), true
+		return l.flowCuts(mapping, f.keyIdx/2)
 	}
 	pairs, ok := l.pairs(mapping, mapping.Column-1)
 	if !ok {
@@ -64,5 +68,5 @@ func removePair(src []byte, frames []pathFrame) ([]byte, bool) {
 	if end < start {
 		return nil, false
 	}
-	return slices.Concat(src[:start], src[end:]), true
+	return []span{{start, end}}, true
 }

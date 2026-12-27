@@ -1,6 +1,7 @@
 package authoring
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,8 @@ func TestRemovePackage_CommentsGoWithTheirEntry(t *testing.T) {
 		{"a comment between its fields", "  packages:\n    - name: b\n      source: ./b\n    - name: a\n      source: ./a\n    # inner\n      description: only-a\n", "a", "  packages:\n    - name: b\n      source: ./b\n"},
 		{"a comment after its first field", "  packages:\n    - name: a\n    # inner\n      source: ./a\n    - name: b\n      source: ./b\n", "a", "  packages:\n    - name: b\n      source: ./b\n"},
 		{"a deep comment after a blank line", "  packages:\n    - name: a\n      source: ./a\n\n      # list note\n\n    - name: b\n      source: ./b\n", "a", "  packages:\n\n      # list note\n\n    - name: b\n      source: ./b\n"},
+		{"a deep comment after a text that keeps its blank lines", "  packages:\n    - name: a\n      source: ./a\n      description: |+\n        hi\n\n      # KEEP\n\n    - name: b\n      source: ./b\n", "a", "  packages:\n\n      # KEEP\n\n    - name: b\n      source: ./b\n"},
+		{"the same text in the last entry", "  packages:\n    - name: b\n      source: ./b\n    - name: a\n      source: ./a\n      description: >+\n        hi\n\n      # KEEP\n", "a", "  packages:\n    - name: b\n      source: ./b\n\n      # KEEP\n"},
 		{"braces on two lines", "  packages:\n    - {name: a,\n    source: ./a}\n    - name: b\n      source: ./b\n", "a", "  packages:\n    - name: b\n      source: ./b\n"},
 		{"a text on two lines", "  packages:\n    - name: a\n      source: ./a\n      description: |-\n        first\n    # inner\n      version: 1.0.0\n    - name: b\n      source: ./b\n", "a", "  packages:\n    - name: b\n      source: ./b\n"},
 		{"a comma on its own line", "  packages: [\n    {name: a, source: ./a} # a\n    ,\n    # KEEP B\n\n    # b\n    {name: b, source: ./b}\n  ]\n", "a", "  packages: [\n    # KEEP B\n\n    # b\n    {name: b, source: ./b}\n  ]\n"},
@@ -37,6 +40,60 @@ func TestRemovePackage_CommentsGoWithTheirEntry(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(dir, "apm.yml"))
 			if err != nil || string(got) != want {
 				t.Errorf("%s, CRLF %v: %v\ngot\n%s\nwant\n%s", c.name, crlf, err, got, want)
+			}
+		}
+	}
+}
+
+func TestPackageEdits_ANoteBelowATextThatKeepsItsBlankLinesStays(t *testing.T) {
+	const entry = "  - name: a\n    source: ./pkgs/a\n    description: |+\n      hi\n"
+	const note = "\n    # KEEP\n"
+	const other = "\n  - name: b\n    source: ./pkgs/b\n"
+	for _, file := range []struct{ name, head string }{
+		{"apm.yml", "name: demo\nversion: 1.0.0\nmarketplace:\n  owner:\n    name: acme\n  packages:\n"},
+		{"marketplace.yml", "name: demo\ndescription: d\nversion: 1.0.0\nowner:\n  name: acme\npackages:\n"},
+	} {
+		for _, edit := range []struct {
+			name, src, want string
+			run             func(dir string) error
+		}{
+			{"remove", entry + note + other, note + other, func(dir string) error { _, err := RemovePackage(dir, "a"); return err }},
+			{"set", entry + note + other, "  - name: a\n    source: ./pkgs/a\n    description: |+\n      hi\n\n    tags: [x]\n" + note + other, func(dir string) error {
+				_, err := SetPackage(dir, "a", SetOptions{Tags: []string{"x"}}, nil)
+				return err
+			}},
+			{"add", entry + note, entry + "\n  - name: c\n    source: ./pkgs/c\n" + note, func(dir string) error {
+				_, _, err := AddPackage(dir, "./pkgs/c", AddOptions{}, nil)
+				return err
+			}},
+		} {
+			for _, crlf := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, CRLF %v", file.name, edit.name, crlf), func(t *testing.T) {
+					text := func(packages string) string {
+						if file.name == "apm.yml" {
+							packages = strings.ReplaceAll("\n"+packages, "\n  ", "\n    ")[1:]
+						}
+						if crlf {
+							return strings.ReplaceAll(file.head+packages, "\n", "\r\n")
+						}
+						return file.head + packages
+					}
+					dir := t.TempDir()
+					writeFile(t, dir, file.name, text(edit.src))
+					if err := os.MkdirAll(filepath.Join(dir, "pkgs", "c"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := edit.run(dir); err != nil {
+						t.Fatal(err)
+					}
+					got, err := os.ReadFile(filepath.Join(dir, file.name))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if string(got) != text(edit.want) {
+						t.Errorf("got\n%s\nwant\n%s", got, text(edit.want))
+					}
+				})
 			}
 		}
 	}

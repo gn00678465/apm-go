@@ -125,9 +125,6 @@ func blockScalarEnd(src []byte, at, indent int) int {
 		text := src[line:lineEnd(src, line)]
 		in := len(text) - len(bytes.TrimLeft(text, " "))
 		if len(bytes.TrimSpace(text)) == 0 {
-			if strings.Contains(header, "+") {
-				end = line + len(text)
-			}
 			continue
 		}
 		if width == 0 {

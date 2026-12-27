@@ -2,6 +2,7 @@ package yamlcore
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -188,7 +189,7 @@ func replaceValueSpan(src []byte, frames []pathFrame, valNode *yaml.Node, dump d
 	var buf bytes.Buffer
 	buf.Write(src[:start])
 	buf.Write(fragment)
-	buf.Write(src[end:])
+	buf.Write(src[belowKeptLines(src, end, valNode):])
 	return buf.Bytes(), true, nil
 }
 
@@ -245,18 +246,38 @@ func insertMissingPath(src []byte, root *yaml.Node, frames []pathFrame, cur *yam
 	}
 	fragment = matchLineEndings(src, fragment)
 
-	var buf bytes.Buffer
-	buf.Write(src[:insertAt])
-	if insertAt > 0 && lineStart(src, insertAt) < insertAt {
-		if usesCRLF(src) {
-			buf.WriteString("\r\n")
-		} else {
-			buf.WriteByte('\n')
-		}
+	previous := root
+	if idx > 0 {
+		previous = cur.Content[idx-1]
 	}
-	buf.Write(fragment)
-	buf.Write(src[insertAt:])
-	return buf.Bytes(), true, nil
+	return insertBelow(src, insertAt, previous, valNode, fragment), true, nil
+}
+
+func insertBelow(src []byte, at int, previous, added *yaml.Node, fragment []byte) []byte {
+	newLine := matchLineEndings(src, []byte("\n"))
+	at = belowKeptLines(src, at, previous)
+	rest := belowKeptLines(src, at, added)
+	if keepsBlankLines(previous) && !keepsBlankLines(added) && bytes.HasPrefix(bytes.TrimLeft(src[rest:], " \t"), []byte("#")) {
+		fragment = append(fragment, newLine...)
+	}
+	if lineStart(src, at) < at {
+		fragment = append(newLine, fragment...)
+	}
+	return slices.Concat(src[:at], fragment, src[rest:])
+}
+
+func keepsBlankLines(n *yaml.Node) bool {
+	for len(n.Content) > 0 {
+		n = n.Content[len(n.Content)-1]
+	}
+	return n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 && strings.HasSuffix(n.Value, "\n\n")
+}
+
+func belowKeptLines(src []byte, at int, n *yaml.Node) int {
+	if keepsBlankLines(n) {
+		return afterBlankLines(src, at)
+	}
+	return at
 }
 
 // usesCRLF reports whether src's line endings are CRLF ("\r\n"), so a
@@ -314,7 +335,7 @@ func renderKeyValue(keyNode *yaml.Node, valNode *yaml.Node, indent int, dump dum
 	if err != nil {
 		return nil, err
 	}
-	text := strings.TrimRight(string(rendered), "\n")
+	text := strings.TrimSuffix(string(rendered), "\n")
 	lines := strings.Split(text, "\n")
 	comment := keyNode.LineComment
 	if comment == "" && len(lines) > 1 && valNode.Style&yaml.FlowStyle == 0 {

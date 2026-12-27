@@ -40,6 +40,12 @@ func TestSpliceSequenceElement_RemovedElementTakesItsOwnComments(t *testing.T) {
 		{"the only element before the end marker", "---\napm:\n  - one\n...\n# after\n", 0, "---\napm: []\n...\n# after\n"},
 		{"line breaks of YAML 1.1", "a: 'x\u2028y' # n\u0085b: 1\napm:\n  - one # \u2029\n  - two\n", 1, "a: 'x\u2028y' # n\u0085b: 1\napm:\n  - one # \u2029\n"},
 		{"a text that keeps its blank lines, then the element", "apm:\n  - git: |+\n      one\n\n  # about two\n  - two\n \t\n\nmcp: 1\n", 1, "apm:\n  - git: |+\n      one\n\nmcp: 1\n"},
+		{"a text that keeps its blank lines, then a note of the list", "apm:\n  - git: |+\n      one\n\n      \n   # a note\n\n  - two\n", 0, "apm:\n\n      \n   # a note\n\n  - two\n"},
+		{"the same text in the element itself", "apm:\n  - >+ # in one\n    one\n\n      # text\n\n   # a note\n\n  - two\n", 0, "apm:\n\n   # a note\n\n  - two\n"},
+		{"the same text deep in the last field", "apm:\n  - two\n  - git: one\n    refs:\n      - a\n      - k: |+\n          b\n\n        # a note\nmcp: 1\n", 1, "apm:\n  - two\n\n        # a note\nmcp: 1\n"},
+		{"the same text in a field that is not the last", "apm:\n  - two\n  - git: |+\n      one\n\n    # in one\n    ref: x\n    # in one too\n\n    # a note\n", 1, "apm:\n  - two\n\n    # a note\n"},
+		{"the same text in the only element", "apm:\n  - |+\n    one\n\n   # a note\n\nmcp: 1\n", 0, "apm: []\n\n   # a note\n\nmcp: 1\n"},
+		{"the same text in two elements", "apm:\n  - |+\n    one\n\n  - |+\n    two\n\n   # a note\n\n  - three\n", 1, "apm:\n  - |+\n    one\n\n   # a note\n\n  - three\n"},
 		{"flow, first", "apm: [one, two, three] # why\n", 0, "apm: [two, three] # why\n"},
 		{"flow, middle", "apm:   [ one,  two , three ]   # why\n", 1, "apm:   [ one, three ]   # why\n"},
 		{"flow, last", "apm: [one, two, 'th]r,ee'] # why\n", 2, "apm: [one, two] # why\n"},
@@ -72,6 +78,50 @@ func TestSpliceSequenceElement_RemovedElementTakesItsOwnComments(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPatchMappingPath_ATextThatKeepsItsBlankLinesStaysAsItIs(t *testing.T) {
+	const list = "a:\n  - |+\n    x\n\n"
+	for _, tc := range []struct{ name, src, want string }{
+		{"a new key below it", list + "# about z\nz: 1\n", list + "b: 1\n\n# about z\nz: 1\n"},
+		{"it is written again", "a: 1\n\n\n# about b\nb: 1\n", list + "# about b\nb: 1\n"},
+		{"it fills an empty key", "a: # why\n\n\n# about b\nb: 1\n", "a: # why\n  - |+\n    x\n\n# about b\nb: 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := SafeLoad([]byte(tc.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := SafeLoad([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, root := []string{"a"}, before.Content[0]
+			if strings.HasPrefix(tc.src, list) {
+				path = []string{"b"}
+				one := func(value string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value} }
+				root.Content = slices.Insert(root.Content, 2, one("b"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "1"})
+			} else {
+				root.Content[1] = cloneNode(doc.Content[0].Content[1])
+			}
+			out, ok, err := PatchMappingPath([]byte(tc.src), before, path)
+			if err != nil || !ok || string(out) != tc.want {
+				t.Errorf("ok %v, %v, got\n%s\nwant\n%s", ok, err, out, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoveMappingKey_TheTextAboveDoesNotGrow(t *testing.T) {
+	src := "a:\n  - |+\n    x\nb: 1\n\n# about c\nc: 1\n"
+	doc, err := SafeLoad([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, ok, err := RemoveMappingKey([]byte(src), doc, []string{"b"})
+	if want := "a:\n  - |+\n    x\n# about c\nc: 1\n"; err != nil || !ok || string(out) != want {
+		t.Errorf("ok %v, %v, got\n%s\nwant\n%s", ok, err, out, want)
 	}
 }
 
@@ -159,9 +209,12 @@ func (w *listWriter) blockElement(i int) {
 		mapStart = w.pick(start, w.in+"- !!map"+w.tail(i)+"\n"+inside()+deep, start+"!!map"+w.tail(i)+"\n"+deep)
 	}
 	field := func(text string) string { return deep + text + "\n" }
-	switch w.r.Intn(4) {
+	switch w.r.Intn(5) {
 	case 0:
 		w.add(i, "%s%s%s\n", start, w.value(i), w.tail(i))
+	case 4:
+		w.below = w.in
+		w.add(i, "%s%s%s\n%s  p%d\n\n%s  # text\n", start, w.pick("|+", ">+", "|-"), w.pick("", " "+w.comment(i)), deep, i, deep)
 	case 1:
 		w.add(i, "%s%s%s\n", start, w.flowMap(i, deep, w.in+" "), w.tail(i))
 	default:
@@ -176,7 +229,7 @@ func (w *listWriter) blockElement(i int) {
 				text += field(key + "v1" + w.tail(i))
 			case 1:
 				w.below = w.in
-				text += field(fmt.Sprintf("%s%s%s\n%s  # text\n\n%s  - text", key, w.pick("|", ">", "|-", ">-", "|2"), w.pick("", " "+w.comment(i)), deep, deep))
+				text += field(fmt.Sprintf("%s%s%s\n%s  # text\n\n%s  - text", key, w.pick("|", ">", "|-", ">-", "|2", "|+", ">+", "|2+"), w.pick("", " "+w.comment(i)), deep, deep))
 			case 2:
 				text += field(key + w.quotedLines(deep))
 			case 3:
@@ -289,7 +342,10 @@ func (w *listWriter) text(drop []int) string {
 
 func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing.T) {
 	r := rand.New(rand.NewSource(85))
-	refused, rebuilt, stopped := 0, 0, 0
+	refused, rebuilt, stopped, blank, kept := 0, 0, 0, 0, 0
+	lines := func(text string) string {
+		return strings.Join(slices.DeleteFunc(strings.Split(text, "\n"), func(line string) bool { return strings.TrimSpace(line) == "" }), "\n")
+	}
 	for run := range 20000 {
 		w := &listWriter{r: r}
 		n := 2 + r.Intn(3)
@@ -349,8 +405,16 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			}
 		}
 		out, ok, err := RemoveSequenceElements([]byte(src), doc, []string{"apm"}, drop)
-		if ok && !holds([]byte(want), expected) {
-			rebuilt++
+		if err == nil && !holds([]byte(want), expected) {
+			if !ok {
+				kept++
+				continue
+			}
+			if lines(string(out)) == lines(want) {
+				blank++
+			} else {
+				rebuilt++
+			}
 			for _, part := range w.parts {
 				for _, note := range noteText.FindAllString(part.text, -1) {
 					if strings.Contains(string(out), note) == slices.Contains(drop, part.owner) {
@@ -370,8 +434,50 @@ func TestRemoveSequenceElements_RandomListsLoseOnlyWhatTheElementOwns(t *testing
 			t.Fatalf("run %d, drop %v: another list\n%s\ngot\n%s", run, drop, src, out)
 		}
 	}
-	if rebuilt > 100 || stopped > 100 {
-		t.Errorf("%d lists were written again, %d could not be", rebuilt, stopped)
+	if rebuilt > 100 || stopped > 100 || kept > 10 {
+		t.Errorf("%d lists were written again, %d could not be, %d were left as they were", rebuilt, stopped, kept)
+	}
+	if blank < 100 {
+		t.Errorf("only %d lists lost the blank lines that another text would have taken", blank)
+	}
+}
+
+func TestSpliceSequenceElement_ANoteBelowATextThatKeepsItsBlankLinesStays(t *testing.T) {
+	const above = "apm:\n  - git: one\n    note: |+\n      text\n"
+	const note = "\n \n     # a note\n"
+	for _, tc := range []struct {
+		name, src, want string
+		op              SeqOp
+	}{
+		{"add", above + note + "mcp: 1\n", above + "\n \n  - new\n\n     # a note\nmcp: 1\n", SeqAdd},
+		{"add, with nothing below", above + "\n", above + "\n  - new\n", SeqAdd},
+		{"add, with the next key below", above + "\nmcp: 1\n", above + "\n  - new\nmcp: 1\n", SeqAdd},
+		{"add below another text", strings.Replace(above, "|+", "|-", 1) + note, strings.Replace(above, "|+", "|-", 1) + "  - new\n" + note, SeqAdd},
+		{"add a text that keeps its blank lines", "apm:\n  - |+\n    one\n\n \n   # a note\n", "apm:\n  - |+\n    one\n\n \n  - |+\n      two\n\n   # a note\n", SeqAdd},
+		{"add such a text below another one", "apm:\n  - one\n\n\n# end\n", "apm:\n  - one\n  - |+\n      two\n\n# end\n", SeqAdd},
+		{"set such a text", "apm:\n  - one\n\n\n  - two\n", "apm:\n  - |+\n      two\n\n  - two\n", SeqSet},
+		{"set", above + note + "  - two\n", "apm:\n  - new\n" + note + "  - two\n", SeqSet},
+	} {
+		for _, crlf := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, CRLF %v", tc.name, crlf), func(t *testing.T) {
+				src, want := tc.src, tc.want
+				if crlf {
+					src, want = strings.ReplaceAll(src, "\n", "\r\n"), strings.ReplaceAll(want, "\n", "\r\n")
+				}
+				doc, err := SafeLoad([]byte(src))
+				if err != nil {
+					t.Fatal(err)
+				}
+				added := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "new"}
+				if strings.Contains(tc.name, "such a text") || strings.Contains(tc.name, "a text that keeps") {
+					added.Value, added.Style = "two\n\n", yaml.LiteralStyle
+				}
+				out, ok, err := SpliceSequenceElement([]byte(src), doc, []string{"apm"}, tc.op, 0, added)
+				if err != nil || !ok || string(out) != want {
+					t.Errorf("ok %v, %v, got\n%q\nwant\n%q", ok, err, out, want)
+				}
+			})
+		}
 	}
 }
 

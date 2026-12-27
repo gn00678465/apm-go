@@ -60,6 +60,9 @@ func TestRemoveFromManifest_CommentsGoWithTheirEntry(t *testing.T) {
 		{"first server", deps + dev, server("a"), []string{"    # about a\n    - a # srv a\n"}, ""},
 		{"last server", deps + dev, server("b"), []string{"    # about b\n    - b # srv b\n"}, ""},
 		{"every server", deps + dev, server("a", "b"), []string{"    # about a\n    - a # srv a\n    # about b\n    - b # srv b\n"}, "mcp"},
+		{"a server that ends in a text with its blank lines", "dependencies:\n  mcp:\n    - name: a\n      command: |+\n        a\n\n      # KEEP\n\n    - b\n", server("a"), []string{"    - name: a\n      command: |+\n        a\n"}, ""},
+		{"the last package, with such a text in a list of its own", "dependencies:\n  apm:\n    - acme/one\n    - git: acme/two\n      skills:\n        - >+\n          a\n\n\n        # KEEP\n  mcp: []\n", packages("acme/two"), []string{"    - git: acme/two\n      skills:\n        - >+\n          a\n"}, ""},
+		{"a package with such a text before another field", "dependencies:\n  apm:\n    - git: acme/one\n      skills:\n        - |+\n          a\n\n      # in one\n      ref: x\n\n      # KEEP\n    - acme/two\n", packages("acme/one"), []string{"    - git: acme/one\n      skills:\n        - |+\n          a\n\n      # in one\n      ref: x\n"}, ""},
 		{"a package of a list in brackets", "dependencies:\n  apm: [\n    # about one\n    acme/one, # first\n    # about two\n    acme/two # second\n  ] # closed\n", packages("acme/one"), []string{"    # about one\n    acme/one, # first\n"}, ""},
 	} {
 		for _, crlf := range []bool{false, true} {

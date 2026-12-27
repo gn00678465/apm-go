@@ -39,6 +39,9 @@ func randomManifest(r *rand.Rand) string {
 			}
 			if r.Intn(2) == 0 {
 				fmt.Fprintf(&b, "%salias:  x%s\n", in, trail())
+			} else if r.Intn(3) == 0 {
+				fmt.Fprintf(&b, "%salias: %s%s\n%s  x\n\n", in, pick("|+", ">+", "|-"), trail(), in)
+				note(in)
 			}
 			if r.Intn(2) == 0 {
 				fmt.Fprintf(&b, "%sskills:%s\n", in, trail())
@@ -131,7 +134,7 @@ func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
 				}
 				continue
 			}
-			if text == "" || text[0] == ']' || text == "# of a skill" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
+			if text == "" || text[0] == ']' || text == "# of a skill" || text == "x" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
 				continue
 			}
 			at := -1
