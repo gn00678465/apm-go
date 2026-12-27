@@ -158,8 +158,10 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	if err != nil && ref.SchemeUnknown {
 		overSSH := *ref
 		overSSH.Scheme = "ssh"
-		if m, sshErr := r.fetch(&overSSH, installDir, want); sshErr == nil {
-			return m, nil
+		m, sshErr := r.fetch(&overSSH, installDir, want)
+		var missing *MissingCommitError
+		if sshErr == nil || errors.As(sshErr, &missing) {
+			return m, sshErr
 		}
 	}
 	return m, err
