@@ -13,6 +13,7 @@ import (
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
@@ -94,8 +95,18 @@ func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) erro
 }
 
 func (r *marketplaceResolver) checkLocalSource(dep *manifest.DependencyReference) error {
+	if info, err := os.Stat(dep.LocalSourcePath); err != nil || !info.IsDir() {
+		return nil
+	}
 	m, err := packageManifest(dep.LocalSourcePath)
-	if err != nil || m == nil {
+	var link *archive.SymlinkError
+	if errors.As(err, &link) {
+		err = cmp.Or(gitops.CheckLocalLink(dep.LocalSourcePath, "apm.yml"), err)
+	}
+	if err != nil {
+		return fmt.Errorf("read apm.yml of local package %s: %w", manifest.SafeSource(dep.LocalDeclaredPath), err)
+	}
+	if m == nil {
 		return nil
 	}
 	if err := m.RefuseDependencyMarketplaces(); err != nil {
@@ -437,10 +448,15 @@ func packageManifest(dir string) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-	if errors.Is(err, os.ErrNotExist) {
+	file := filepath.Join(dir, filepath.FromSlash(rel))
+	info, err := os.Stat(file)
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() && !info.Mode().IsRegular() {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}

@@ -229,6 +229,86 @@ func TestRefusedLocalPackageLeavesApmModulesAsItWas(t *testing.T) {
 	}
 }
 
+func TestLocalPackageWithAManifestThatCannotBeReadIsNotCopied(t *testing.T) {
+	const manifest = "name: dep\nversion: 2.0.0\n"
+	broken := map[string]func(t *testing.T, file string){
+		"invalid YAML": func(t *testing.T, file string) { writeTestFile(t, file, manifest+"broken: [\n") },
+		"dependencies that are no mapping": func(t *testing.T, file string) {
+			writeTestFile(t, file, manifest+"dependencies: foo\n")
+		},
+		"a directory": func(t *testing.T, file string) {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(file, "x"), "x\n")
+		},
+		"an unreadable file": func(t *testing.T, file string) {
+			writeTestFile(t, file, manifest)
+			holdUnreadable(t, file)
+		},
+	}
+	for _, requested := range []string{"root", "marketplace entry", "dependency"} {
+		for name, breakManifest := range broken {
+			t.Run(requested+" with "+name, func(t *testing.T) {
+				declaringProject(t)
+				needsDemo(t, "shop")
+				dep := filepath.Join(t.TempDir(), "dep")
+				for rel, content := range agentPackage("dep", "") {
+					writeTestFile(t, filepath.Join(dep, filepath.FromSlash(rel)), content)
+				}
+				writeLocalCatalog(t, filepath.Dir(dep), `"./dep"`)
+				entry := map[string]string{"root": "    - " + filepath.ToSlash(dep) + "\n", "marketplace entry": demoObjectEntry, "dependency": "    - acme/par\n"}[requested]
+				writeDeclaring(t, declareShop(filepath.Dir(dep)), entry)
+				wantRun(t, 0, "install")
+
+				breakManifest(t, filepath.Join(dep, "apm.yml"))
+				refuse := func(prefix string, argv ...string) {
+					t.Helper()
+					if requested != "dependency" || argv[len(argv)-1] == dep {
+						prefix = ""
+					}
+					wantRefusal(t, prefix+"read apm.yml of local package ", argv...)
+				}
+				refuse("resolve: ", "install")
+				refuse("resolve: ", "install", dep)
+				refuse("update: ", "update")
+				refuse("update --dry-run: ", "update", "--dry-run")
+				if err := os.RemoveAll("apm_modules/_local"); err != nil {
+					t.Fatal(err)
+				}
+				for _, argv := range [][]string{{"install", "--frozen"}, {"install"}, {"install", dep}, {"update"}} {
+					refuse(map[bool]string{true: "", false: map[string]string{"install": "resolve: ", "update": "update: "}[argv[0]]}[argv[len(argv)-1] == "--frozen"], argv...)
+					mustNotExist(t, "apm_modules/_local")
+				}
+			})
+		}
+	}
+}
+
+func TestLocalPackageWithALinkedManifestOutsideItIsNotCopied(t *testing.T) {
+	for name, c := range map[string]struct{ target, want string }{
+		"outside":  {"../outside.yml", "', which escapes the package root '"},
+		"dangling": {"missing.yml", "' has a broken or unresolvable target: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeSymlinkAgentDep(t)
+			writeTestFile(t, "outside.yml", "name: dep\nversion: 1.0.0\n")
+			writeTestFile(t, "dep/SKILL.md", "---\nname: dep\ndescription: d\n---\n")
+			wantRun(t, 0, "install", "--target", "claude")
+			mustRemove(t, "dep/apm.yml")
+			if err := os.Symlink(filepath.FromSlash(c.target), "dep/apm.yml"); err != nil {
+				t.Fatal(err)
+			}
+			for _, argv := range [][]string{{"install", "--target", "claude"}, {"install", "./dep", "--target", "claude"}} {
+				wantRefusal(t, "read apm.yml of local package ./dep: Symlink '", argv...)
+				if out := wantRun(t, 1, argv...); !strings.Contains(out, c.want) {
+					t.Errorf("%v printed\n%s\nwant %q", argv, out, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestPackageThatWasRefusedInstallsOnceItsSourceIsRight(t *testing.T) {
 	declaringProject(t)
 	subdirGitRepo(t, "acme/mid", agentPackage("mid", "marketplaces: []\n"))
