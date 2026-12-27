@@ -271,6 +271,30 @@ func TestUpdateDryRun_OnlyMCPNamesTheFileItCannotWrite(t *testing.T) {
 	}
 }
 
+func TestMCPFields_AValueLeftEmptyIsNotDeclared(t *testing.T) {
+	for _, empty := range []string{"", " null", " ~"} {
+		for kind, entry := range map[string]string{"stdio": "transport: stdio\n      command: c\n", "remote": "transport: http\n      url: https://a.example/mcp\n"} {
+			t.Run(kind+empty, func(t *testing.T) {
+				t.Parallel()
+				head := "name: p\nversion: 1.0.0\ntargets: " + writeFailTargets + "\ndependencies:\n  mcp:\n    - name: srv\n      registry: false\n      " + entry
+				plain := newStaleBox(t, map[string]string{"proj/apm.yml": head})
+				want := plain.run(t, "install")
+				fields := ""
+				for _, name := range []string{"args", "env", "headers", "extra", "cwd", "timeout", "oauth", "tools", "note"} {
+					fields += "      " + name + ":" + empty + "\n"
+				}
+				b := newStaleBox(t, map[string]string{"proj/apm.yml": head + fields})
+				if got := b.run(t, "install"); got != want {
+					t.Errorf("output %q, want %q", got, want)
+				}
+				if got, want := b.mcpState(t), plain.mcpState(t); !reflect.DeepEqual(got, want) {
+					t.Errorf("got %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestWriteFailure_TargetThatCameBackLosesTheOldMCPFields(t *testing.T) {
 	kit := func(targets, entry string) map[string]string {
 		return map[string]string{"proj/apm.yml": fmt.Sprintf(mcpHead, targets) + oneMCP("dependencies", entry)}
