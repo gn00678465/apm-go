@@ -50,7 +50,15 @@ func runAsAPM() {
 		}
 		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
 		if at := os.Getenv(childIntrudeEnv); at != "" {
-			rootfs.SetReplaceHookForTest(intruder(strings.SplitN(at, "|", 4)))
+			var hooks []func(step, path string)
+			for one := range strings.SplitSeq(at, "\x1f") {
+				hooks = append(hooks, intruder(strings.SplitN(one, "|", 4)))
+			}
+			rootfs.SetReplaceHookForTest(func(step, path string) {
+				for _, hook := range hooks {
+					hook(step, path)
+				}
+			})
 		}
 	case childContract:
 		setUpContractChild()
@@ -68,14 +76,26 @@ func intruder(at []string) func(step, path string) {
 		if now != step || !strings.HasSuffix("/"+filepath.ToSlash(path), "/"+place) {
 			return
 		}
+		log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), childIntrudeEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			panic(err)
+		}
+		defer log.Close()
+		if _, err := log.WriteString(step + " " + place + "\n"); err != nil {
+			panic(err)
+		}
 		step = ""
+		data := []byte(content)
+		if from, ok := strings.CutPrefix(content, "@"); ok {
+			if data, err = os.ReadFile(from); err != nil {
+				panic(err)
+			}
+		}
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			panic(err)
 		}
-		for _, name := range []string{file, filepath.Join(os.Getenv("HOME"), childIntrudeEnv)} {
-			if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
-				panic(err)
-			}
+		if err := os.WriteFile(file, data, 0o644); err != nil {
+			panic(err)
 		}
 	}
 }

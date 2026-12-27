@@ -96,6 +96,7 @@ type Bundle struct {
 	files      []string
 	rel        string
 	absent     map[string]bool
+	archiveSum [sha256.Size]byte
 }
 
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {

@@ -23,7 +23,7 @@ func (b *Bundle) replace(s *swap) error {
 	if !b.opts.Archive {
 		return b.place(s, b.rel)
 	}
-	if err := b.takeOver(s, b.archiveRel(), b.judgeArchive); err != nil {
+	if err := b.takeOver(s, b.archiveRel(), b.sameArchive); err != nil {
 		return err
 	}
 	return b.place(s, b.archiveRel())

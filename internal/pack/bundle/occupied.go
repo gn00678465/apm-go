@@ -1,12 +1,8 @@
 package bundle
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -245,18 +241,18 @@ func (b *Bundle) judgeArchive(rw *rootfs.RootWriter, rel string, info os.FileInf
 	if !info.Mode().IsRegular() {
 		return "it is not a file pack wrote", nil, nil
 	}
-	f, err := rw.FS().Open(rel)
+	data, err := rw.ReadFile(rel)
 	if err != nil {
 		return "it cannot be read: " + err.Error(), nil, nil
 	}
-	defer f.Close()
+	b.archiveSum = sha256.Sum256(data)
 
 	found := content{files: map[string][]string{}}
 	read := readZipEntries
 	if effectiveArchiveFormat(b.opts.ArchiveFormat) == "tar.gz" {
 		read = readTarGzEntries
 	}
-	err = read(f, info.Size(), func(name string, r io.Reader) error {
+	err = read(data, func(name string, r io.Reader) error {
 		inner, inRoot := strings.CutPrefix(name, b.rel+"/")
 		if !inRoot {
 			found.foreign = append(found.foreign, name)
@@ -285,52 +281,13 @@ func (b *Bundle) judgeArchive(rw *rootfs.RootWriter, rel string, info os.FileInf
 	return "", nil, nil
 }
 
-func readZipEntries(f fs.File, size int64, each func(name string, r io.Reader) error) error {
-	at, ok := f.(io.ReaderAt)
-	if !ok {
-		return errors.ErrUnsupported
-	}
-	zr, err := zip.NewReader(at, size)
+func (b *Bundle) sameArchive(rw *rootfs.RootWriter, rel string, _ os.FileInfo) (string, []string, error) {
+	data, err := rw.ReadFile(rel)
 	if err != nil {
-		return err
+		return "it cannot be read: " + err.Error(), nil, nil
 	}
-	for _, e := range zr.File {
-		if e.FileInfo().IsDir() {
-			continue
-		}
-		r, err := e.Open()
-		if err != nil {
-			return err
-		}
-		err = each(e.Name, r)
-		r.Close()
-		if err != nil {
-			return err
-		}
+	if sha256.Sum256(data) != b.archiveSum {
+		return ReasonChanged, nil, nil
 	}
-	return nil
-}
-
-func readTarGzEntries(f fs.File, _ int64, each func(name string, r io.Reader) error) error {
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			_, err := io.Copy(io.Discard, gz)
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
-		}
-		if err := each(hdr.Name, tr); err != nil {
-			return err
-		}
-	}
+	return "", nil, nil
 }
