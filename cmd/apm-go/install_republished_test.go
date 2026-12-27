@@ -91,7 +91,7 @@ func registryManifest(url, name, deps string) string {
 	return "name: " + name + "\nversion: 1.0.0\ntargets: [claude]\nregistries:\n  r:\n    url: " + url + "\n    insecure: true\n  default: r\ndependencies:\n  apm:\n" + deps
 }
 
-func agentPackage(name, body string) map[string]string {
+func packageWithAgent(name, body string) map[string]string {
 	return map[string]string{
 		"apm.yml":                           "name: " + name + "\nversion: 1.0.0\n",
 		".apm/agents/" + name + ".agent.md": "---\nname: " + name + "\ndescription: d\n---\n" + body + "\n",
@@ -103,10 +103,10 @@ const libDep = "    - id: acme/lib\n      registry: r\n      version: 1.0.0\n"
 func republishedProject(t *testing.T, transitive bool) (p *dryRunProject, reg *packageRegistry, digest string) {
 	t.Helper()
 	reg = newPackageRegistry(t)
-	digest = reg.publish(t, "acme/lib", "1.0.0", agentPackage("lib", "original"))
+	digest = reg.publish(t, "acme/lib", "1.0.0", packageWithAgent("lib", "original"))
 	deps := libDep
 	if transitive {
-		top := agentPackage("top", "top")
+		top := packageWithAgent("top", "top")
 		top["apm.yml"] = registryManifest(reg.URL, "top", libDep)
 		reg.publish(t, "acme/top", "1.0.0", top)
 		deps = "    - id: acme/top\n      registry: r\n      version: 1.0.0\n"
@@ -143,7 +143,7 @@ func TestRegistryPackage_RepublishedVersionIsRefused(t *testing.T) {
 				t.Run(kind+"/"+state+"/"+strings.Join(args, " "), func(t *testing.T) {
 					t.Parallel()
 					p, reg, locked := republishedProject(t, kind == "transitive")
-					served := reg.publish(t, "acme/lib", "1.0.0", agentPackage("lib", "republished"))
+					served := reg.publish(t, "acme/lib", "1.0.0", packageWithAgent("lib", "republished"))
 					switch state {
 					case "fresh clone":
 						p.likeAFreshClone()
@@ -186,7 +186,7 @@ func TestRegistryPackage_RepublishedVersionIsTakenOnceTheHashIsDeleted(t *testin
 				t.Run(fmt.Sprintf("%s/%s/fresh=%v", kind, command, fresh), func(t *testing.T) {
 					t.Parallel()
 					p, reg, _ := republishedProject(t, kind == "transitive")
-					served := reg.publish(t, "acme/lib", "1.0.0", agentPackage("lib", "republished"))
+					served := reg.publish(t, "acme/lib", "1.0.0", packageWithAgent("lib", "republished"))
 					if fresh {
 						p.likeAFreshClone()
 					}
@@ -220,7 +220,7 @@ func TestRegistryPackage_ADeclaredVersionOrAnotherRegistryIsTaken(t *testing.T) 
 		t.Run("another version/"+command, func(t *testing.T) {
 			t.Parallel()
 			p, reg, _ := republishedProject(t, false)
-			served := reg.publish(t, "acme/lib", "1.1.0", agentPackage("lib", "next"))
+			served := reg.publish(t, "acme/lib", "1.1.0", packageWithAgent("lib", "next"))
 			p.write(map[string]string{"apm.yml": strings.Replace(p.file("apm.yml"), "      version: 1.0.0\n", "      version: 1.1.0\n", 1)})
 			if res := p.run(command); res.code != 0 {
 				t.Fatalf("exit = %d\n%s", res.code, res.text())
@@ -233,7 +233,7 @@ func TestRegistryPackage_ADeclaredVersionOrAnotherRegistryIsTaken(t *testing.T) 
 			t.Parallel()
 			p, _, digest := republishedProject(t, false)
 			mirror := newPackageRegistry(t)
-			if got := mirror.publish(t, "acme/lib", "1.0.0", agentPackage("lib", "original")); got != digest {
+			if got := mirror.publish(t, "acme/lib", "1.0.0", packageWithAgent("lib", "original")); got != digest {
 				t.Fatalf("the mirror serves %s, want %s", got, digest)
 			}
 			p.write(map[string]string{"apm.yml": registryManifest(mirror.URL, "p", libDep)})

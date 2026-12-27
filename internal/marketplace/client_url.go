@@ -19,12 +19,6 @@ const urlFetchTimeout = 30 * time.Second
 // tests can shrink it instead of allocating a real 10MB+ response body.
 var urlFetchMaxBytes int64 = 10 * 1024 * 1024
 
-// fetchURL retrieves a KindURL source's manifest with a plain HTTPS GET on
-// s.URL (already validated by ParseMarketplaceSource/Kind() to point
-// directly at a hosted marketplace.json), recording its SHA-256 digest as
-// provenance -- SourceURL/SourceDigest are only ever populated for kind=url
-// (mkt-002/mkt-031). ETag caching is out of scope for this step (design.md
-// "快取策略": deferred, non-goal).
 func fetchURL(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
 	if err != nil {
@@ -61,8 +55,11 @@ func fetchURL(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, 
 		return nil, fmt.Errorf("parse marketplace manifest: %w", err)
 	}
 
-	digest := sha256.Sum256(data)
-	manifest.SourceURL = s.URL
-	manifest.SourceDigest = "sha256:" + hex.EncodeToString(digest[:])
+	manifest.SourceDigest = catalogDigest(data)
 	return &manifest, nil
+}
+
+func catalogDigest(data []byte) string {
+	digest := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(digest[:])
 }

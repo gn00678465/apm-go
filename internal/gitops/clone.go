@@ -150,15 +150,27 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		}
 	}
 
+	want := cloneTarget{ref: resolvedRef}
+	if pin.Locked {
+		want.commit = pin.Commit
+	}
+	m, err := r.fetch(ref, installDir, want)
+	if err != nil && ref.SchemeUnknown {
+		overSSH := *ref
+		overSSH.Scheme = "ssh"
+		if m, sshErr := r.fetch(&overSSH, installDir, want); sshErr == nil {
+			return m, nil
+		}
+	}
+	return m, err
+}
+
+func (r *RealPackageLoader) fetch(ref *manifest.DependencyReference, installDir string, want cloneTarget) (*manifest.Manifest, error) {
 	cloneURL := r.resolveCloneURL(ref)
 	if err := validateCloneURL(cloneURL); err != nil {
 		return nil, err
 	}
 
-	want := cloneTarget{ref: resolvedRef}
-	if pin.Locked {
-		want.commit = pin.Commit
-	}
 	insecureHTTP := ref.IsInsecure() && ref.HTTPApproved
 	if ref.VirtualPath != "" && ref.VirtualType == "file" {
 		return r.cloneAndExtractFile(cloneURL, installDir, want, ref, insecureHTTP)
@@ -168,10 +180,21 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if err := r.cloneTo(cloneURL, installDir, want, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w%s", SafeURL(cloneURL), err, nestedRepositoryHint(ref))
 	}
 
 	return parseModuleManifest(installDir)
+}
+
+func nestedRepositoryHint(ref *manifest.DependencyReference) string {
+	parts := strings.Split(ref.RepoURL, "/")
+	if len(parts) < 3 || ref.ArtifactoryPrefix != "" || manifest.IsAzureDevOpsHost(ref.Host) {
+		return ""
+	}
+	repository := *ref
+	repository.RepoURL = strings.Join(parts[:2], "/")
+	return fmt.Sprintf("\nif %s is a directory of a repository and not a repository, name both in apm.yml, for example 'git: %s' with 'path: %s'",
+		ref.RepoURL, strings.TrimSuffix(SafeURL(repository.CloneURL("github.com")), ".git"), strings.Join(parts[2:], "/"))
 }
 
 // cloneAndExtractSubdir clones the full repo into a temp directory, then
@@ -420,32 +443,7 @@ func (r *RealPackageLoader) resolveCloneURL(ref *manifest.DependencyReference) s
 	if ref.Owner == "" && ref.Repo == "" && ref.RepoURL != "" {
 		return ref.RepoURL
 	}
-	repoPath := ref.RepoURL
-	if repoPath == "" {
-		repoPath = ref.Owner + "/" + ref.Repo
-	}
-	if ref.ArtifactoryPrefix != "" {
-		repoPath = ref.ArtifactoryPrefix + "/" + repoPath
-	}
-	host := ref.Host
-	if host == "" {
-		host = r.defaultHost()
-	}
-	// The Oracle's netloc (utils/github_host.py:437-532): a default port was
-	// already dropped when the reference was parsed. An SCP URL has no port.
-	netloc := host
-	if ref.Port > 0 {
-		netloc = fmt.Sprintf("%s:%d", host, ref.Port)
-	}
-	switch ref.Scheme {
-	case "https", "http":
-		return ref.Scheme + "://" + netloc + "/" + repoPath + ".git"
-	case "ssh":
-		return "ssh://git@" + netloc + "/" + repoPath + ".git"
-	case "git":
-		return "git@" + host + ":" + repoPath + ".git"
-	}
-	return "https://" + netloc + "/" + repoPath + ".git"
+	return ref.CloneURL(r.defaultHost())
 }
 
 func (r *RealPackageLoader) defaultHost() string {
@@ -748,6 +746,32 @@ func absentDirs(dir string) []string {
 	}
 }
 
+func CheckLocalLink(dir, name string) error {
+	root, err := archive.RealPath(dir)
+	if err != nil {
+		return err
+	}
+	_, err = resolveLocalLink(filepath.Join(root, name), root)
+	return err
+}
+
+func resolveLocalLink(srcPath, pkgRoot string) (string, error) {
+	resolved, err := realpathStrict(srcPath)
+	if err != nil {
+		// pathlib turns ELOOP into RuntimeError("Symlink loop from %r"),
+		// which the Oracle does not catch: it is the whole reason.
+		var pe *os.PathError
+		if errors.As(err, &pe) && errors.Is(pe.Err, syscall.ELOOP) {
+			return "", fmt.Errorf("Symlink loop from %s", manifest.PyRepr(pe.Path))
+		}
+		return "", fmt.Errorf("Symlink '%s' has a broken or unresolvable target: %s. Remove the dangling symlink or restore its target. Local install aborted.", srcPath, pyOSError(err))
+	}
+	if !archive.Within(pkgRoot, resolved) {
+		return "", fmt.Errorf("Symlink '%s' resolves to '%s', which escapes the package root '%s'. Only in-package symlinks are dereferenced. Remove the symlink or replace it with a real file copy. Local install aborted.", srcPath, resolved, pkgRoot)
+	}
+	return resolved, nil
+}
+
 // copyTreeDereferencing copies srcDir to dstDir the way Oracle 0.33.0 copies a
 // local package (install/phases/local_content.py:91-181): a symlink is resolved
 // and its target copied as a regular file or directory when it lies inside
@@ -773,18 +797,9 @@ func copyTreeDereferencing(srcDir, dstDir, pkgRoot string, visited []string) err
 			return errors.New(pyOSError(err))
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			resolved, err := realpathStrict(srcPath)
+			resolved, err := resolveLocalLink(srcPath, pkgRoot)
 			if err != nil {
-				// pathlib turns ELOOP into RuntimeError("Symlink loop from %r"),
-				// which the Oracle does not catch: it is the whole reason.
-				var pe *os.PathError
-				if errors.As(err, &pe) && errors.Is(pe.Err, syscall.ELOOP) {
-					return fmt.Errorf("Symlink loop from %s", manifest.PyRepr(pe.Path))
-				}
-				return fmt.Errorf("Symlink '%s' has a broken or unresolvable target: %s. Remove the dangling symlink or restore its target. Local install aborted.", srcPath, pyOSError(err))
-			}
-			if !archive.Within(pkgRoot, resolved) {
-				return fmt.Errorf("Symlink '%s' resolves to '%s', which escapes the package root '%s'. Only in-package symlinks are dereferenced. Remove the symlink or replace it with a real file copy. Local install aborted.", srcPath, resolved, pkgRoot)
+				return err
 			}
 			if info, err = os.Stat(resolved); err != nil {
 				return errors.New(pyOSError(err))

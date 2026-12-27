@@ -1,0 +1,24 @@
+basis: PRODUCT.md「Declared marketplaces」：宣告的來源和鎖檔記錄的不同時重新解析並印一行
+-- exit --
+0
+-- stdout --
+ > Installing dependencies from apm.yml...
+ i Marketplace 'shop' in apm.yml now names ~/mk; apm.lock.yaml recorded https://github.com/github/awesome-copilot. Re-resolving through apm.yml.
+ > Resolving {S}{/}home{/}mk{/}one...
+ i Targets: claude  (source: apm.yml)
+   + {S}{/}home{/}mk{/}one (local)
+  |-- 1 agents integrated -> .claude/agents/
+ i Added apm_modules/ to .gitignore
+ + Installed 1 APM dependency in {T}s.
+-- stderr --
+-- tree --
+home/mk/marketplace.json 1a35926892800c91
+home/mk/one/.apm/agents/a.agent.md 3c3cf5ca902cf06a
+home/mk/one/apm.yml c30a7c08e1ca47a5
+tmp/
+work/p/.claude/agents/a.md 3c3cf5ca902cf06a
+work/p/.gitignore 17ee12b053fc529e
+work/p/apm.lock.yaml 23416a252a65a361 (masked: sandbox)
+work/p/apm.yml b70242e709f4ece6
+work/p/apm_modules/_local/one/.apm/agents/a.agent.md 3c3cf5ca902cf06a
+work/p/apm_modules/_local/one/apm.yml c30a7c08e1ca47a5

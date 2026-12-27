@@ -671,9 +671,9 @@ func TestParseMarketplaceSource_ShorthandNestedGroups(t *testing.T) {
 	}{
 		{
 			"OWNER/GROUP/REPO with non-FQDN first segment has no embedded host",
-			"owner/repo/extra/segment", "",
-			KindGitHub, "github.com", "owner/repo/extra", "segment",
-			"https://github.com/owner/repo/extra/segment",
+			"owner/repo/extra/segment", "gitlab.com",
+			KindGitLab, "gitlab.com", "owner/repo/extra", "segment",
+			"https://gitlab.com/owner/repo/extra/segment",
 		},
 		{
 			"HOST/OWNER/GROUP/REPO uses the FQDN-shaped first segment as host",

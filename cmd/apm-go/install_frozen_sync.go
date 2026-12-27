@@ -32,6 +32,10 @@ func checkFrozenManifestSync(deps []*manifest.DependencyReference, lock *lockfil
 		if dep.IsLocal || dep.IsParent || dep.LocalSourcePath != "" {
 			continue
 		}
+		if dep.Source == "marketplace" {
+			reasons = append(reasons, "  - "+dep.MarketplacePluginName+"@"+dep.MarketplaceName+": no apm.lock.yaml entry matches this declaration")
+			continue
+		}
 		key := refUniqueKey(dep)
 		entry, ok := locked[key]
 		if !ok {

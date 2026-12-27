@@ -53,6 +53,7 @@ type Manifest struct {
 	ParsedDevDeps      []*DependencyReference
 	MCPServers         []*MCPDependency
 	MCPDevServers      []*MCPDependency
+	Marketplaces       *yaml.Node
 
 	node *yaml.Node
 }
@@ -183,6 +184,8 @@ func ParseManifestQuietly(doc *yaml.Node) (*Manifest, []Diagnostic, error) {
 			if err := validateMarketplaceBlock(val); err != nil {
 				return nil, nil, err
 			}
+		case "marketplaces":
+			m.Marketplaces = val
 		case "allowExecutables":
 			diags = append(diags, Diagnostic{
 				Level:   LevelWarning,

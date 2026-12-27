@@ -271,10 +271,7 @@ func TestFetchGit_TolerantOfRegistryKey(t *testing.T) {
 	}
 }
 
-// TestFetchGit_ProvenanceEmpty covers design.md's "SourceURL/SourceDigest
-// provenance is url-kind only" contract: a git-kind fetch must leave both
-// empty.
-func TestFetchGit_ProvenanceEmpty(t *testing.T) {
+func TestFetchGit_RecordsCatalogDigest(t *testing.T) {
 	// Arrange
 	remote := t.TempDir()
 	initGitRemote(t, remote, "main", map[string]string{
@@ -289,8 +286,8 @@ func TestFetchGit_ProvenanceEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchGit() returned error: %v", err)
 	}
-	if got.SourceURL != "" || got.SourceDigest != "" {
-		t.Errorf("fetchGit() SourceURL/SourceDigest = %q/%q, want both empty", got.SourceURL, got.SourceDigest)
+	if want := "sha256:512ed21622a47ef37ef70867fb6fbca5d5c546d5d7e241fe03194b376205ab68"; got.SourceDigest != want {
+		t.Errorf("fetchGit() SourceDigest = %q, want %q", got.SourceDigest, want)
 	}
 }
 

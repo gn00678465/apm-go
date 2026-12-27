@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,18 +136,20 @@ func RegistryPath() (string, error) {
 // original uses, not a bare top-level array (mkt-002: apm-go and the Python
 // CLI can share ~/.apm).
 func LoadRegistry() ([]MarketplaceSource, error) {
+	sources, err := readRegistry()
+	if errors.Is(err, os.ErrNotExist) {
+		return []MarketplaceSource{}, SaveRegistry(nil)
+	}
+	return sources, err
+}
+
+func readRegistry() ([]MarketplaceSource, error) {
 	p, err := RegistryPath()
 	if err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
-		if os.IsNotExist(err) {
-			if err := SaveRegistry(nil); err != nil {
-				return nil, err
-			}
-			return []MarketplaceSource{}, nil
-		}
 		return nil, fmt.Errorf("read marketplace registry: %w", err)
 	}
 	var doc registryDocument
@@ -210,12 +213,24 @@ func FindByName(name string) (*MarketplaceSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	return sourceNamed(sources, name), nil
+}
+
+func registeredSource(name string) (*MarketplaceSource, error) {
+	sources, err := readRegistry()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return sourceNamed(sources, name), err
+}
+
+func sourceNamed(sources []MarketplaceSource, name string) *MarketplaceSource {
 	for i := range sources {
 		if strings.EqualFold(sources[i].Name, name) {
-			return &sources[i], nil
+			return &sources[i]
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // AddSource registers a marketplace source. When an entry with the same
