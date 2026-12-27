@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,4 +73,19 @@ func TestUninstall_PrintsTheHooksItHandsOverWhenTheLockIsNotWritten(t *testing.T
 	if strings.Count(out, "runs echo new") != 2 {
 		t.Errorf("%s", out)
 	}
+}
+
+func TestWriteFailure_UninstallPrintsTheHooksItHandedOver(t *testing.T) {
+	proj := handedOverHooks(t, "claude, copilot", "echo new")
+	run(t, 0, "install", "--mcp", "s", "--", "run")
+	writeCompileFile(t, proj, "b/dep/.apm/hooks/h.json", `{"hooks":{"Stop":[{"type":"command","command":"echo same"},{"type":"command","command":"echo newer"}]}}`)
+	release := holdUnwritable(t, filepath.Join(proj, ".github", "mcp-config.json"), true)
+	out := run(t, 1, "uninstall", "./a/dep", "s")
+	wantIn(t, out, "Hooks of _local/dep written to .claude/settings.json:", "Hooks of _local/dep written to .github/hooks/dep-h.json:")
+	if strings.Count(out, "runs echo newer") != 2 || strings.Count(out, "write .github/mcp-config.json: ") != 1 {
+		t.Errorf("%s", out)
+	}
+	release()
+	run(t, 0, "uninstall", "./a/dep", "s")
+	wantNotIn(t, hookFile(t, ".github/mcp-config.json"), `"s"`)
 }

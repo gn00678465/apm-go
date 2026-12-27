@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -420,7 +421,9 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	}
 	if mcpFailed != nil {
 		refreshes.rollback()
-		return uninstallFilesError(errors.New(strings.ReplaceAll(mcpFailed.Error(), "\n", "; ")))
+		handover.printHooks(hooks)
+		reasons := slices.Compact(slices.Sorted(strings.SplitSeq(mcpFailed.Error(), "\n")))
+		return uninstallFilesError(errors.New(strings.Join(reasons, "; ")))
 	}
 
 	handover.record(lock)
