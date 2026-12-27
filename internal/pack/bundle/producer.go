@@ -3,6 +3,7 @@ package bundle
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -49,10 +50,6 @@ type ProduceOptions struct {
 	Force       bool
 	DryRun      bool
 
-	// HasLocalDep mirrors export_plugin_bundle's guard (plugin_exporter.py:
-	// 454-462): true when any DIRECT dependencies.apm entry IsLocal ->
-	// Produce rejects the whole bundle. Computed by the caller so this
-	// package need not import internal/manifest.
 	HasLocalDep bool
 
 	Deps []DepSource
@@ -69,11 +66,6 @@ type ProduceOptions struct {
 	Lockfile     *lockfile.Lockfile
 	LockfileNode *yaml.Node
 
-	// Format is the resolved selector's canonical BundleFormat.lock_value
-	// (bundle/formats.py:15-17, e.g. "claude-plugin"), embedded verbatim as
-	// the bundle lockfile's pack.format. Empty defaults to "claude-plugin"
-	// (embedPackLockfile) -- every caller of Produce today only ever
-	// builds the Claude-compatible bundle.
 	Format string
 
 	// Archive mirrors --archive (ticket 17 phase 2): when true, the built
@@ -96,7 +88,44 @@ type ProduceResult struct {
 	Files     []string // sorted output-relative file list
 }
 
+type Bundle struct {
+	opts       ProduceOptions
+	fileMap    *FileMap
+	hooks, mcp JSONValue
+	pluginJSON string
+	files      []string
+	rel        string
+	absent     map[string]bool
+	archiveSum [sha256.Size]byte
+}
+
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
+	b, err := Prepare(w, opts)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.Force {
+		occupied, err := b.Occupied()
+		if err != nil {
+			return nil, err
+		}
+		if len(occupied) > 0 {
+			return nil, &OccupiedError{Places: occupied}
+		}
+	}
+	batch, err := rootfs.OpenBatch(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer batch.Close()
+	result, err := b.Write(w, batch)
+	if err != nil {
+		return nil, AfterUndo(err, batch.Undo())
+	}
+	return result, errors.Join(batch.Finish()...)
+}
+
+func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 	if opts.HasLocalDep {
 		return nil, fmt.Errorf("cannot pack -- apm.yml contains a local path dependency. " +
 			"Local dependencies are for development only. Replace them with remote " +
@@ -112,21 +141,29 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 		if !isDir(dep.InstallPath) {
 			continue
 		}
-		depApmDir := filepath.Join(dep.InstallPath, ".apm")
-		components := CollectAPMComponents(depApmDir)
-		components = append(components, CollectRootPluginComponents(dep.InstallPath)...)
-		components = append(components, CollectBareSkill(dep.InstallPath, dep.VirtualPath, dep.RepoURL, components)...)
-		fileMap.MergeFileMap(components, dep.Name, opts.Force)
+		components, err := collectPackage(dep.InstallPath)
+		if err != nil {
+			return nil, err
+		}
+		skill, err := CollectBareSkill(dep.InstallPath, dep.VirtualPath, dep.RepoURL, components)
+		if err != nil {
+			return nil, err
+		}
+		fileMap.MergeFileMap(append(components, skill...), dep.Name, opts.Force)
 
-		depHooks, herr := DeepMerge(collectHooksFromAPM(depApmDir), collectHooksFromRoot(dep.InstallPath), false)
-		if herr != nil {
-			return nil, herr
+		depHooks, err := collectHooks(dep.InstallPath)
+		if err != nil {
+			return nil, err
 		}
 		if mergedHooks, err = DeepMerge(mergedHooks, depHooks, false); err != nil {
 			return nil, err
 		}
 
-		sanitizedDepMCP, dropped := SanitizeServers(ReadMCPServers(dep.InstallPath))
+		servers, err := ReadMCPServers(dep.InstallPath)
+		if err != nil {
+			return nil, err
+		}
+		sanitizedDepMCP, dropped := SanitizeServers(servers)
 		PrintSecretWarning(w, dropped)
 		if mergedMCP, err = DeepMerge(mergedMCP, sanitizedDepMCP, false); err != nil {
 			return nil, err
@@ -136,21 +173,26 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	// Root package's own components merge LAST -- file_map's collision
 	// rule (dep wins without --force) falls directly out of this ordering,
 	// not a separate branch (merge.go's MergeFileMap doc comment).
-	ownApmDir := filepath.Join(opts.ProjectRoot, ".apm")
-	ownComponents := CollectAPMComponents(ownApmDir)
-	ownComponents = append(ownComponents, CollectRootPluginComponents(opts.ProjectRoot)...)
+	ownComponents, err := collectPackage(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
 	fileMap.MergeFileMap(ownComponents, opts.PkgName, opts.Force)
 
-	rootHooks, herr := DeepMerge(collectHooksFromAPM(ownApmDir), collectHooksFromRoot(opts.ProjectRoot), false)
-	if herr != nil {
-		return nil, herr
+	rootHooks, err := collectHooks(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
 	}
 	// Root package wins hooks/mcp unconditionally (overwrite=true) -- the
 	// OPPOSITE direction from file_map.
 	if mergedHooks, err = DeepMerge(mergedHooks, rootHooks, true); err != nil {
 		return nil, err
 	}
-	rootMCP, rootDropped := SanitizeServers(ReadMCPServers(opts.ProjectRoot))
+	rootServers, err := ReadMCPServers(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
+	rootMCP, rootDropped := SanitizeServers(rootServers)
 	PrintSecretWarning(w, rootDropped)
 	if mergedMCP, err = DeepMerge(mergedMCP, rootMCP, true); err != nil {
 		return nil, err
@@ -170,144 +212,126 @@ func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
 	}
 	outputFiles = append(outputFiles, "plugin.json")
 
-	safeName := sanitizeBundleName(opts.PkgName)
-	safeVersion := sanitizeBundleName(opts.PkgVersion)
-	bundleRel := safeName + "-" + safeVersion
-	// Validation only -- the resolved path it returns is deliberately
-	// dropped. What gets reported and written is the literal
-	// <OutputDir>/<bundleRel>, which is where the directory handle below
-	// actually puts the bundle; those two forms diverge when bundleRel is an
-	// existing in-project symlink, and a dry-run that names a different
-	// directory from the real run would be worse than useless.
+	bundleRel := sanitizeBundleName(opts.PkgName) + "-" + sanitizeBundleName(opts.PkgVersion)
 	if _, err := build.EnsureWithinRoot(opts.OutputDir, bundleRel); err != nil {
 		return nil, err
 	}
-
-	if opts.DryRun {
-		// Mirrors export_plugin_bundle's dry-run branch (plugin_exporter.py:
-		// ~988): when --archive is set, report the archive's PROJECTED path
-		// without writing anything at all -- not the directory that would
-		// have been built.
-		bundlePath := filepath.Join(opts.OutputDir, bundleRel)
-		if opts.Archive {
-			bundlePath = projectedArchivePath(opts.OutputDir, bundleRel, effectiveArchiveFormat(opts.ArchiveFormat))
-		}
-		return &ProduceResult{BundleDir: bundlePath, Files: outputFiles}, nil
-	}
-
-	scanBundleSources(w, fileMap, opts.Force)
-
-	// Every write below goes through a directory handle taken once, instead
-	// of through the resolved path string absBundleDir. EnsureWithinRoot
-	// above still validates, but a string cannot stop an ancestor being
-	// swapped for a junction between the check and the write (external audit
-	// 2026-08-13, reproduced locally).
-	//
-	// The boundary is reached FROM the project root through a handle rather
-	// than opened on the OutputDir string. pack defaults OutputDir to
-	// <root>/build and only runs -o through EnsureWithinRoot, so opening a
-	// handle on that name directly would follow a junction planted at build/
-	// and put the whole "confined" boundary outside the project -- every write
-	// after it would then be confined to somewhere it should never have
-	// reached (external audit 2026-09-08). Sub goes through the project root's
-	// own handle, which refuses a component that leaves it.
-	projRW, err := rootfs.OpenRootWriter(opts.ProjectRoot)
+	pluginJSON, err := findPluginJSON(opts.ProjectRoot)
 	if err != nil {
 		return nil, err
 	}
-	defer projRW.Close()
-	outRel, err := projRW.Rel(opts.OutputDir)
+	return &Bundle{opts: opts, fileMap: fileMap, hooks: mergedHooks, mcp: mergedMCP, pluginJSON: pluginJSON, files: outputFiles, rel: bundleRel}, nil
+}
+
+func (b *Bundle) archiveRel() string {
+	return archiveRelName(b.rel, effectiveArchiveFormat(b.opts.ArchiveFormat))
+}
+
+func (b *Bundle) result() *ProduceResult {
+	rel := b.rel
+	if b.opts.Archive {
+		rel = b.archiveRel()
+	}
+	return &ProduceResult{BundleDir: filepath.Join(b.opts.OutputDir, rel), Files: b.files}
+}
+
+func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error) {
+	if b.opts.DryRun {
+		return b.result(), nil
+	}
+	scanBundleSources(w, b.fileMap, b.opts.Force)
+
+	outRel, err := batch.Root().Rel(b.opts.OutputDir)
 	if err != nil {
 		return nil, err
 	}
-	outRW, err := projRW.Sub(outRel)
+	if err := batch.MakeDirs(outRel); err != nil {
+		return nil, err
+	}
+	outRW, err := batch.Root().Sub(outRel)
 	if err != nil {
 		return nil, err
 	}
-	defer outRW.Close()
-
-	if err := outRW.RemoveAll(bundleRel); err != nil {
-		return nil, fmt.Errorf("clear existing bundle directory: %w", err)
+	stage, err := outRW.MkdirTemp()
+	if err != nil {
+		return nil, errors.Join(err, outRW.Close())
 	}
-	bundleRW, err := outRW.Sub(bundleRel)
+	s := &swap{Swap: outRW.NewSwap(stage), rw: outRW, outRel: outRel, stage: stage}
+	batch.Add(func() error {
+		defer outRW.Close()
+		return s.Undo()
+	}, func() error {
+		defer outRW.Close()
+		return s.Finish()
+	})
+	var staged []string
+	files, err := b.build(w, outRW, stage, func(name string) { staged = append(staged, name) })
+	if err := errors.Join(err, s.Built(staged)); err != nil {
+		return nil, err
+	}
+	if err := b.replace(s); err != nil {
+		return nil, err
+	}
+	b.files = files
+	return b.result(), nil
+}
+
+func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string, writes func(name string)) (written []string, err error) {
+	rw, err := outRW.Sub(stage + "/" + b.rel)
 	if err != nil {
 		return nil, err
 	}
-	defer bundleRW.Close()
-
-	// The reported directory is the one actually written through, not
-	// EnsureWithinRoot's resolved form. The two differ when bundleRel is an
-	// existing in-project symlink: RemoveAll deletes the link and Sub creates
-	// a real directory in its place, so the resolved path names somewhere
-	// nothing was written (external audit 2026-08-13 -- introduced by this
-	// commit's own predecessor, not pre-existing).
-	bundleDir := bundleRW.Dir()
-
-	if err := writeBundleFiles(bundleRW, bundleDir, fileMap); err != nil {
+	defer rw.Close()
+	writes(b.rel)
+	inBundle := func(name string) { writes(b.rel + "/" + name) }
+	if written, err = writeBundleFiles(rw, b.fileMap, inBundle); err != nil {
 		return nil, err
 	}
-
-	// hooks.json/.mcp.json use sort_keys=True (plugin_exporter.py:616,622)
-	// -- unlike plugin.json's sort_keys=False -- and neither gets a
-	// trailing newline (only write_plugin_manifest's standalone top-level
-	// plugin.json does).
-	if !mergedHooks.IsEmptyObject() {
-		if err := bundleRW.WriteFile("hooks.json", MarshalIndent(mergedHooks.SortedClone()), 0o644); err != nil {
+	generated, err := b.generated(w)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range generated {
+		inBundle(f.rel)
+		if err := rw.WriteFile(f.rel, f.data, 0o644); err != nil {
 			return nil, err
 		}
+		written = append(written, f.rel)
 	}
-	if !mergedMCP.IsEmptyObject() {
-		wrapped := ObjectValue(JSONField{Key: "mcpServers", Val: mergedMCP})
-		if err := bundleRW.WriteFile(".mcp.json", MarshalIndent(wrapped.SortedClone()), 0o644); err != nil {
-			return nil, err
-		}
-	}
-
-	pluginJSON, err := findOrSynthesizePluginJSON(w, opts.ProjectRoot, opts.ApmYMLNode, opts.SuppressMissingPluginJSONInfo)
-	if err != nil {
-		return nil, err
-	}
-	pluginJSON = stripSchemaInvalidKeys(w, pluginJSON)
-	if err := bundleRW.WriteFile("plugin.json", MarshalIndent(pluginJSON), 0o644); err != nil {
-		return nil, err
-	}
-
-	lock := opts.Lockfile
+	lock := b.opts.Lockfile
 	if lock == nil {
 		lock = &lockfile.Lockfile{Version: "1"}
 	}
-	if err := embedPackLockfile(bundleRW, lock, opts.LockfileNode, opts.Target, opts.Format); err != nil {
+	inBundle(lockName)
+	if err := embedPackLockfile(rw, lock, b.opts.LockfileNode, b.opts.Target, b.opts.Format); err != nil {
 		return nil, err
 	}
-
-	bundlePath := bundleDir
-	if opts.Archive {
-		// Mirrors export_plugin_bundle's real-run sequence
-		// (plugin_exporter.py: ~1050-1061): the directory bundle is always
-		// built and lockfile-embedded FIRST (above), THEN archived, THEN
-		// the intermediate directory is deleted, and the ARCHIVE path (not
-		// the directory) is reported as the bundle path.
-		archiveFormat := effectiveArchiveFormat(opts.ArchiveFormat)
-		archivePath := projectedArchivePath(opts.OutputDir, bundleRel, archiveFormat)
-		// Both sides go through handles: the bundle is read through bundleRW,
-		// the archive written through outRW. os.Create on the archive path
-		// truncates in place, so a hard link planted at that name loses its
-		// other name's contents without any race at all.
-		if err := writeArchive(bundleRW, outRW, bundleRel, archiveRelName(bundleRel, archiveFormat), archiveFormat); err != nil {
-			return nil, err
-		}
-		// Release the bundle handle before removing what it points at: Windows
-		// refuses to remove a directory that still has an open handle on it.
-		if err := bundleRW.Close(); err != nil {
-			return nil, fmt.Errorf("close bundle directory handle: %w", err)
-		}
-		if err := outRW.RemoveAll(bundleRel); err != nil {
-			return nil, fmt.Errorf("remove intermediate bundle directory: %w", err)
-		}
-		bundlePath = archivePath
+	if !b.opts.Archive {
+		return written, nil
 	}
+	writes(b.archiveRel())
+	return written, writeArchive(rw, outRW, b.rel, stage+"/"+b.archiveRel(), b.archiveRel(), effectiveArchiveFormat(b.opts.ArchiveFormat))
+}
 
-	return &ProduceResult{BundleDir: bundlePath, Files: outputFiles}, nil
+type generatedFile struct {
+	rel  string
+	data []byte
+}
+
+func (b *Bundle) generated(w io.Writer) ([]generatedFile, error) {
+	var files []generatedFile
+	if !b.hooks.IsEmptyObject() {
+		files = append(files, generatedFile{"hooks.json", MarshalIndent(b.hooks.SortedClone())})
+	}
+	if !b.mcp.IsEmptyObject() {
+		wrapped := ObjectValue(JSONField{Key: "mcpServers", Val: b.mcp})
+		files = append(files, generatedFile{".mcp.json", MarshalIndent(wrapped.SortedClone())})
+	}
+	pluginJSON, err := findOrSynthesizePluginJSON(w, b.pluginJSON, b.opts.ApmYMLNode, b.opts.SuppressMissingPluginJSONInfo)
+	if err != nil {
+		return nil, err
+	}
+	return append(files, generatedFile{"plugin.json", MarshalIndent(stripSchemaInvalidKeys(w, pluginJSON))}), nil
 }
 
 // effectiveArchiveFormat applies Oracle's own Click default ("zip") when
@@ -338,74 +362,70 @@ func PrintSecretWarning(w io.Writer, dropped []string) {
 		".mcp.json to keep secrets out of the manifest.", strings.Join(dropped, ", "))
 }
 
-// collectHooksFromAPM returns merged hooks from apmDir/hooks/*.json,
-// mirroring _collect_hooks_from_apm (plugin_exporter.py:237-251).
-func collectHooksFromAPM(apmDir string) JSONValue {
-	hooks := JSONValue{Kind: KindObject}
-	entries, err := os.ReadDir(filepath.Join(apmDir, "hooks"))
+func collectPackage(root string) ([]Component, error) {
+	fromAPM, err := CollectAPMComponents(filepath.Join(root, ".apm"))
 	if err != nil {
-		return hooks
+		return nil, err
 	}
-	for _, e := range entries {
-		data, ok := readRegularFile(filepath.Join(apmDir, "hooks", e.Name()))
-		if !ok || !strings.HasSuffix(e.Name(), ".json") {
+	fromRoot, err := CollectRootPluginComponents(root)
+	return append(fromAPM, fromRoot...), err
+}
+
+func collectHooks(root string) (JSONValue, error) {
+	fromAPM, err := mergeHooks(filepath.Join(root, ".apm", "hooks"))
+	if err != nil {
+		return fromAPM, err
+	}
+	fromRoot, err := mergeHooks(filepath.Join(root, "hooks"), filepath.Join(root, "hooks.json"))
+	if err != nil {
+		return fromRoot, err
+	}
+	return DeepMerge(fromAPM, fromRoot, false)
+}
+
+func mergeHooks(dir string, files ...string) (JSONValue, error) {
+	hooks := JSONValue{Kind: KindObject}
+	ok, err := readableDir(dir)
+	if err != nil {
+		return hooks, err
+	}
+	if ok {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return hooks, fmt.Errorf("read %s: %w", dir, err)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".json") {
+				files = append(files, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	for _, file := range files {
+		data, err := readRegularFile(file)
+		if err != nil {
+			return hooks, err
+		}
+		v, err := DecodeJSONValue(data)
+		if err != nil || v.Kind != KindObject {
 			continue
 		}
-		v, perr := DecodeJSONValue(data)
-		if perr != nil || v.Kind != KindObject {
-			continue
-		}
-		if merged, merr := DeepMerge(hooks, v, false); merr == nil {
+		if merged, err := DeepMerge(hooks, v, false); err == nil {
 			hooks = merged
 		}
 	}
-	return hooks
+	return hooks, nil
 }
 
-// collectHooksFromRoot returns hooks from packageRoot/hooks.json and/or
-// packageRoot/hooks/*.json, mirroring _collect_hooks_from_root
-// (plugin_exporter.py:254-277).
-func collectHooksFromRoot(packageRoot string) JSONValue {
-	hooks := JSONValue{Kind: KindObject}
-	if data, ok := readRegularFile(filepath.Join(packageRoot, "hooks.json")); ok {
-		if v, perr := DecodeJSONValue(data); perr == nil && v.Kind == KindObject {
-			if merged, merr := DeepMerge(hooks, v, false); merr == nil {
-				hooks = merged
-			}
-		}
-	}
-	entries, err := os.ReadDir(filepath.Join(packageRoot, "hooks"))
-	if err == nil {
-		for _, e := range entries {
-			data, ok := readRegularFile(filepath.Join(packageRoot, "hooks", e.Name()))
-			if !ok || !strings.HasSuffix(e.Name(), ".json") {
-				continue
-			}
-			v, perr := DecodeJSONValue(data)
-			if perr != nil || v.Kind != KindObject {
-				continue
-			}
-			if merged, merr := DeepMerge(hooks, v, false); merr == nil {
-				hooks = merged
-			}
-		}
-	}
-	return hooks
-}
-
-// readRegularFile reads path's contents, but only when it is a regular
-// file that is not a symlink -- mirroring the "is_file() and not
-// is_symlink()" guard every Python collector in this file applies.
-func readRegularFile(path string) ([]byte, bool) {
+func readRegularFile(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, false
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, denied(err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return data, true
+	return data, nil
 }
 
 // scanBundleSources runs the warn-only hidden-Unicode scan over every
@@ -440,40 +460,39 @@ func scanBundleSources(w io.Writer, fileMap *FileMap, force bool) {
 	}
 }
 
-// writeBundleFiles copies every file_map entry's source into bundleDir at
-// its output-relative path, skipping symlinked sources and any path that
-// would escape bundleDir (defense in depth -- CollectXxx already produces
-// only valid relative paths, and MergeFileMap's validOutputRel already
-// rejected traversal/absolute paths, but the write loop re-checks
-// containment per file, mirroring plugin_exporter.py:600-611).
-// bundleDir is passed alongside rw only so EnsureWithinRoot can keep making
-// the SKIP decision it always made: an entry whose key escapes the bundle is
-// dropped silently, which is a different outcome from a write that fails. rw
-// then performs the write, so the containment that decides where bytes land
-// is the handle's, not the string's.
-func writeBundleFiles(rw *rootfs.RootWriter, bundleDir string, fileMap *FileMap) error {
-	for _, key := range fileMap.Keys() {
-		src, _ := fileMap.Source(key)
-		info, err := os.Lstat(src)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			continue
+func (fm *FileMap) read(key string) ([]byte, os.FileMode, error) {
+	src, _ := fm.Source(key)
+	info, err := os.Lstat(src)
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("it is no longer a regular file")
+	}
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(src)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %s: %w", src, err)
+	}
+	return data, info.Mode(), nil
+}
+
+func writeBundleFiles(rw *rootfs.RootWriter, fileMap *FileMap, writes func(name string)) ([]string, error) {
+	keys := fileMap.Keys()
+	sort.Strings(keys)
+	for _, key := range keys {
+		if _, err := build.EnsureWithinRoot(rw.Dir(), key); err != nil {
+			return nil, err
 		}
-		if _, err := build.EnsureWithinRoot(bundleDir, key); err != nil {
-			continue
-		}
-		data, err := os.ReadFile(src)
+		data, mode, err := fileMap.read(key)
 		if err != nil {
-			return fmt.Errorf("read %s: %w", src, err)
+			return nil, err
 		}
-		mode := os.FileMode(0o644)
-		if fi, err := os.Stat(src); err == nil {
-			mode = fi.Mode()
-		}
+		writes(key)
 		if err := rw.WriteFile(key, data, mode); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return keys, nil
 }
 
 // PluginJSONCandidates mirrors find_plugin_json's search order
@@ -490,24 +509,31 @@ var PluginJSONCandidates = []string{
 	filepath.Join(".cursor-plugin", "plugin.json"),
 }
 
-// findOrSynthesizePluginJSON locates an existing plugin.json or synthesizes
-// one from apmYMLNode, mirroring _find_or_synthesize_plugin_json
-// (plugin_exporter.py:336-352) -> find_or_synthesize_plugin_json
-// (core/plugin_manifest.py:286-330). A found-but-unparsable plugin.json
-// warns and falls back to synthesis rather than erroring.
-func findOrSynthesizePluginJSON(w io.Writer, projectRoot string, apmYMLNode *yaml.Node, suppressMissingInfo bool) (JSONValue, error) {
+func findPluginJSON(projectRoot string) (string, error) {
 	for _, rel := range PluginJSONCandidates {
 		p := filepath.Join(projectRoot, rel)
-		data, err := os.ReadFile(p)
+		info, err := os.Stat(p)
+		if err == nil && !info.IsDir() {
+			return p, nil
+		}
+		if denied(err) != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+func findOrSynthesizePluginJSON(w io.Writer, found string, apmYMLNode *yaml.Node, suppressMissingInfo bool) (JSONValue, error) {
+	if found != "" {
+		data, err := os.ReadFile(found)
 		if err != nil {
-			continue
+			return JSONValue{}, fmt.Errorf("read %s: %w", found, err)
 		}
-		v, perr := DecodeJSONValue(data)
-		if perr != nil {
-			ux.Warn(w, "Found plugin.json at %s but could not parse it: %v. Falling back to synthesis from apm.yml.", p, perr)
-			break
+		v, err := DecodeJSONValue(data)
+		if err == nil {
+			return v, nil
 		}
-		return v, nil
+		ux.Warn(w, "Found plugin.json at %s but could not parse it: %v. Falling back to synthesis from apm.yml.", found, err)
 	}
 	if !suppressMissingInfo {
 		ux.Info(w, "No plugin.json found; synthesising from apm.yml.")
@@ -577,15 +603,12 @@ func sanitizeBundleName(name string) string {
 func embedPackLockfile(rw *rootfs.RootWriter, lf *lockfile.Lockfile, original *yaml.Node, target, format string) error {
 	bundleFiles := map[string]string{}
 	walkErr := fs.WalkDir(rw.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return nil
+		if err != nil || !d.Type().IsRegular() || p == lockName {
+			return err
 		}
-		if p == "apm.lock.yaml" {
-			return nil
-		}
-		data, rerr := rw.ReadFile(p)
-		if rerr != nil {
-			return nil
+		data, err := rw.ReadFile(p)
+		if err != nil {
+			return err
 		}
 		sum := sha256.Sum256(data)
 		bundleFiles[p] = hex.EncodeToString(sum[:])

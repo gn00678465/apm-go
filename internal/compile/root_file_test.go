@@ -45,7 +45,7 @@ func TestRun_ReplacesOnlyAGeneratedAgentsMD(t *testing.T) {
 			dir := projectWithInstruction(t)
 			mkFile(t, dir, "AGENTS.md", tt.before)
 
-			result, err := Run(dir, &manifest.Manifest{})
+			result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +75,7 @@ func TestRun_KeepsWhatIsNoRegularFile(t *testing.T) {
 		dir := projectWithInstruction(t)
 		mkFile(t, dir, "AGENTS.md/note.txt", "mine\n")
 
-		result, err := Run(dir, &manifest.Manifest{})
+		result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestRun_KeepsWhatIsNoRegularFile(t *testing.T) {
 				t.Skipf("no symlink here: %v", err)
 			}
 
-			result, err := Run(dir, &manifest.Manifest{})
+			result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestAgentsMDOutOfDate(t *testing.T) {
 	if !AgentsMDOutOfDate(dir, m) {
 		t.Error("v0.3.0 output: false")
 	}
-	if _, err := Run(dir, m); err != nil {
+	if _, err := Run(dir, m, lockOf(dir)); err != nil {
 		t.Fatal(err)
 	}
 	if AgentsMDOutOfDate(dir, m) {
@@ -149,7 +149,7 @@ func TestAgentsMDOutOfDate_WhatCompileRefuses(t *testing.T) {
 		t.Skipf("no symlink here: %v", err)
 	}
 	m := &manifest.Manifest{ParsedDeps: []*manifest.DependencyReference{{RepoURL: "acme/dep"}}}
-	if _, err := Run(dir, m); err == nil {
+	if _, err := Run(dir, m, lockOf(dir)); err == nil {
 		t.Fatal("compile takes a link that leaves the package; this test needs one it refuses")
 	}
 

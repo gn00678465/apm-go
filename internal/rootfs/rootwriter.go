@@ -127,12 +127,32 @@ func (rw *RootWriter) MkdirAll(rel string) error {
 	return nil
 }
 
-// RemoveAll deletes rel and everything under it, inside the boundary.
-func (rw *RootWriter) RemoveAll(rel string) error {
-	if err := rw.root.RemoveAll(filepath.FromSlash(rel)); err != nil {
-		return fmt.Errorf("remove %s: %w", rw.Path(rel), err)
+func (rw *RootWriter) Rename(from, to string) error {
+	if err := rw.root.Rename(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+		return fmt.Errorf("replace %s: %w", rw.Path(to), err)
 	}
 	return nil
+}
+
+func (rw *RootWriter) MkdirTemp() (string, error) {
+	for attempt := 0; attempt < 1000; attempt++ {
+		name, err := tempName()
+		if err != nil {
+			return "", err
+		}
+		err = rw.root.Mkdir(name, 0o755)
+		if err == nil {
+			return name, nil
+		}
+		if !os.IsExist(err) {
+			return "", fmt.Errorf("create a temporary directory in %s: %w", rw.dir, err)
+		}
+	}
+	return "", fmt.Errorf("could not find an unused temp name in %s", rw.dir)
+}
+
+func (rw *RootWriter) Lstat(rel string) (os.FileInfo, error) {
+	return rw.root.Lstat(filepath.FromSlash(rel))
 }
 
 // Stat reports on rel inside the boundary.
@@ -169,172 +189,113 @@ func (rw *RootWriter) WriteFile(rel string, data []byte, mode os.FileMode) error
 	return nil
 }
 
-// WriteFileAtomic writes data to rel through a temp file in the same
-// directory plus a rename, creating rel's parents first.
-//
-// Two properties, both load-bearing:
-//
-//   - The rename replaces a directory entry instead of truncating an inode,
-//     so a hard link planted at rel keeps its own contents. Lstat cannot tell
-//     a hard link from an ordinary file, so no amount of path checking
-//     substitutes for this.
-//   - A NEW file's mode is the one passed to open(2), which the kernel
-//     narrows by the process umask -- the behaviour os.WriteFile(path, data,
-//     0o644) always had. os.CreateTemp cannot be used for this: it hardcodes
-//     0600 and ignores umask, so reproducing the mode afterwards takes an
-//     explicit chmod, and that chmod is what silently widened permissions
-//     past the caller's umask (external audit, 2026-08-13). An EXISTING file
-//     keeps the mode it already has, which is also what os.WriteFile did --
-//     it applies its mode argument only on create.
 func (rw *RootWriter) WriteFileAtomic(rel string, data []byte) error {
-	if err := rw.MkdirAll(parentOf(rel)); err != nil {
-		return err
-	}
-	clean := filepath.FromSlash(rel)
-
-	mode := os.FileMode(0o644)
-	existing, replacing := os.FileMode(0), false
-	if info, err := rw.root.Stat(clean); err == nil {
-		existing, replacing = info.Mode(), true
-		mode = existing.Perm()
-	}
-
-	tmpRel, f, err := rw.createTemp(parentOf(rel), mode)
-	if err != nil {
-		return fmt.Errorf("create temp file for %s: %w", rw.Path(rel), err)
-	}
-	// No-op once the rename below succeeds.
-	defer func() { _ = rw.root.Remove(tmpRel) }()
-
-	if replacing {
-		// Restore the FULL mode, not just the permission bits: os.WriteFile,
-		// which this replaced, never touched an existing file's mode at all,
-		// so setuid/setgid/sticky survived an overwrite. Passing only Perm()
-		// to open(2) silently drops them (external audit, 2026-08-13).
-		//
-		// Chmod on the open file rather than on the path: os.Root.Chmod is
-		// documented as racy on Unix, and fchmod on a descriptor we already
-		// hold has nothing to race against. It runs only when replacing --
-		// on a NEW file it would undo the umask the open just applied.
-		if err := f.Chmod(existing & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
-			f.Close()
-			return fmt.Errorf("preserve mode of %s: %w", rw.Path(rel), err)
-		}
-	}
-
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp file for %s: %w", rw.Path(rel), err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close temp file for %s: %w", rw.Path(rel), err)
-	}
-	if err := rw.root.Rename(tmpRel, clean); err != nil {
-		return fmt.Errorf("write %s: %w", rw.Path(rel), err)
-	}
-	return nil
+	tmp, err := rw.writeTemp(rel, data)
+	return rw.renameTemp(tmp, rel, err)
 }
 
-// WriteFileAtomicMode is WriteFileAtomic with mode FORCED on every write,
-// including when replacing an existing file.
-//
-// WriteFileAtomic deliberately preserves what is already there, matching what
-// os.WriteFile did. A caller whose file may embed a resolved secret needs the
-// opposite: a config left at 0644 by a prior tool, or by a git checkout, must
-// be tightened to 0600 on rewrite rather than kept. Enforcing that on the open
-// descriptor rather than the path keeps it un-raceable, and doing it before
-// the rename means the mode is already correct at the moment the file becomes
-// visible under its final name.
 func (rw *RootWriter) WriteFileAtomicMode(rel string, data []byte, mode os.FileMode) error {
-	if err := rw.MkdirAll(parentOf(rel)); err != nil {
+	tmp, err := rw.writeTempMode(rel, data, mode)
+	return rw.renameTemp(tmp, rel, err)
+}
+
+func (rw *RootWriter) renameTemp(tmp, rel string, err error) error {
+	if err != nil {
 		return err
 	}
-	clean := filepath.FromSlash(rel)
-
-	tmpRel, f, err := rw.createTemp(parentOf(rel), mode)
-	if err != nil {
-		return fmt.Errorf("create temp file for %s: %w", rw.Path(rel), err)
-	}
-	defer func() { _ = rw.root.Remove(tmpRel) }()
-
-	// Forced, not umask-narrowed: the caller is asserting a ceiling, and a
-	// permissive umask must not be able to widen a secret-bearing file.
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		return fmt.Errorf("set mode of %s: %w", rw.Path(rel), err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp file for %s: %w", rw.Path(rel), err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close temp file for %s: %w", rw.Path(rel), err)
-	}
-	if err := rw.root.Rename(tmpRel, clean); err != nil {
+	if err := rw.root.Rename(tmp, filepath.FromSlash(rel)); err != nil {
+		_ = rw.root.Remove(tmp)
 		return fmt.Errorf("write %s: %w", rw.Path(rel), err)
 	}
 	return nil
 }
 
-// CreateAtomic opens rel for STREAMING writes with the same rename-on-commit
-// shape WriteFileAtomic gives a whole buffer. It exists for outputs whose size
-// is not known in advance and should not be held in memory -- a plugin bundle
-// archive, for one -- where os.Create through a path string would both leave
-// the boundary and truncate whatever inode the name currently points at.
-//
-// The caller must Commit to publish the file. Close aborts an uncommitted
-// write and removes the temp file, so `defer f.Close()` after a Commit is the
-// correct pattern: Commit marks the file done and Close then does nothing.
-//
-// Unlike WriteFileAtomic this preserves only an existing file's PERMISSION
-// bits, not setuid/setgid/sticky. The callers are fresh build outputs, and
-// carrying those bits onto a streamed archive has no established meaning.
-func (rw *RootWriter) CreateAtomic(rel string) (*AtomicFile, error) {
+const (
+	newFileMode = os.FileMode(0o644)
+	privateMode = os.FileMode(0o600)
+)
+
+func (rw *RootWriter) writeTemp(rel string, data []byte) (string, error) {
+	f, err := rw.CreateAtomic(rel, rel)
+	if err != nil {
+		return "", err
+	}
+	return f.fill(data)
+}
+
+func (rw *RootWriter) writeTempMode(rel string, data []byte, mode os.FileMode) (string, error) {
+	f, err := rw.createAtomic(rel, &mode)
+	if err != nil {
+		return "", err
+	}
+	return f.fill(data)
+}
+
+func (rw *RootWriter) CreateAtomic(rel, like string) (*AtomicFile, error) {
+	info, err := rw.root.Stat(filepath.FromSlash(like))
+	if err != nil {
+		return rw.createAtomic(rel, nil)
+	}
+	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+	return rw.createAtomic(rel, &mode)
+}
+
+func (rw *RootWriter) createAtomic(rel string, final *os.FileMode) (*AtomicFile, error) {
 	if err := rw.MkdirAll(parentOf(rel)); err != nil {
 		return nil, err
 	}
-	clean := filepath.FromSlash(rel)
-
-	mode := os.FileMode(0o644)
-	if info, err := rw.root.Stat(clean); err == nil {
-		mode = info.Mode().Perm()
+	mode := newFileMode
+	if final != nil {
+		mode = privateMode
 	}
 	tmpRel, f, err := rw.createTemp(parentOf(rel), mode)
 	if err != nil {
 		return nil, fmt.Errorf("create temp file for %s: %w", rw.Path(rel), err)
 	}
-	return &AtomicFile{rw: rw, f: f, tmpRel: tmpRel, dest: clean, rel: rel}, nil
+	return &AtomicFile{rw: rw, f: f, tmpRel: tmpRel, rel: rel, mode: final}, nil
 }
 
-// AtomicFile is an in-progress CreateAtomic write. Nothing is visible at the
-// destination until Commit.
 type AtomicFile struct {
 	rw     *RootWriter
 	f      *os.File
 	tmpRel string
-	dest   string
 	rel    string
+	mode   *os.FileMode
 	done   bool
 }
 
-// Write streams to the temp file.
+func (a *AtomicFile) fill(data []byte) (string, error) {
+	if _, err := a.f.Write(data); err != nil {
+		a.Close()
+		return "", fmt.Errorf("write temp file for %s: %w", a.rw.Path(a.rel), err)
+	}
+	return a.tmpRel, a.settle()
+}
+
+func (a *AtomicFile) settle() error {
+	a.done = true
+	var err error
+	if a.mode != nil {
+		if err = a.f.Chmod(*a.mode); err != nil {
+			err = fmt.Errorf("set mode of %s: %w", a.rw.Path(a.rel), err)
+		}
+	}
+	if closeErr := a.f.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("close temp file for %s: %w", a.rw.Path(a.rel), closeErr)
+	}
+	if err != nil {
+		_ = a.rw.root.Remove(a.tmpRel)
+	}
+	return err
+}
+
 func (a *AtomicFile) Write(p []byte) (int, error) { return a.f.Write(p) }
 
-// Commit closes the temp file and renames it over the destination.
 func (a *AtomicFile) Commit() error {
 	if a.done {
 		return nil
 	}
-	a.done = true
-	if err := a.f.Close(); err != nil {
-		_ = a.rw.root.Remove(a.tmpRel)
-		return fmt.Errorf("close temp file for %s: %w", a.rw.Path(a.rel), err)
-	}
-	if err := a.rw.root.Rename(a.tmpRel, a.dest); err != nil {
-		_ = a.rw.root.Remove(a.tmpRel)
-		return fmt.Errorf("write %s: %w", a.rw.Path(a.rel), err)
-	}
-	return nil
+	return a.rw.renameTemp(a.tmpRel, a.rel, a.settle())
 }
 
 // Close aborts an uncommitted write; after Commit it is a no-op.
@@ -354,11 +315,10 @@ func (a *AtomicFile) Close() error {
 // what lets umask apply.
 func (rw *RootWriter) createTemp(dir string, mode os.FileMode) (string, *os.File, error) {
 	for attempt := 0; attempt < 1000; attempt++ {
-		var buf [8]byte
-		if _, err := rand.Read(buf[:]); err != nil {
+		name, err := tempName()
+		if err != nil {
 			return "", nil, err
 		}
-		name := ".apm-" + hex.EncodeToString(buf[:]) + ".tmp"
 		rel := name
 		if dir != "" && dir != "." {
 			rel = filepath.Join(filepath.FromSlash(dir), name)
@@ -372,6 +332,14 @@ func (rw *RootWriter) createTemp(dir string, mode os.FileMode) (string, *os.File
 		}
 	}
 	return "", nil, fmt.Errorf("could not find an unused temp name in %s", rw.Path(dir))
+}
+
+func tempName() (string, error) {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return ".apm-" + hex.EncodeToString(buf[:]) + ".tmp", nil
 }
 
 // parentOf returns rel's directory in slash form, or "" when rel sits

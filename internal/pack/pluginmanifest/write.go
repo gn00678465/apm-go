@@ -1,7 +1,10 @@
 package pluginmanifest
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -29,92 +32,77 @@ const (
 	Written
 )
 
-// Write writes m as ecosystem's plugin.json under projectRoot and returns the
-// absolute path it reported with the decision it made, in the order of
-// write_plugin_manifest_with_outcome (core/plugin_manifest.py:401-483):
-//
-//   - unknown ecosystem -> warns, writes nothing, Skipped
-//   - existing file + no force -> warns "already exists; skipping ...",
-//     Skipped, also under dry-run (the file is left byte-for-byte untouched)
-//   - dry-run -> info "Would overwrite ... (--force)." for an existing file,
-//     "Would write plugin manifest to ..." otherwise, DryRun; nothing is
-//     created
-//   - existing file + force -> warns "Overwriting ... (--force).", writes
-//   - a .github/-rooted path (copilot) gets an extra info line, since
-//     GitHub Actions grants elevated trust to generated content there
-//   - on success -> "Generated plugin manifest: <path>", Written
-//
-// The existence check comes before the dry-run branch and is the same Stat
-// for both, so --dry-run previews the decision the real run makes.
-//
-// Containment is enforced via internal/marketplace/build.EnsureWithinRoot
-// (mirrors ensure_path_within), reused rather than reimplemented per
-// design.md's Surgical Changes note. m.ToJSONValue()/bundle.MarshalIndent
-// preserve field order and never HTML-escape (Python's json.dumps parity).
-func Write(w io.Writer, projectRoot, ecosystem string, m *bundle.PluginManifest, force, dryRun bool) (absPath string, outcome Outcome, err error) {
+func Blocked(batch *rootfs.Batch, targets []string) ([]string, error) {
+	var blocked []string
+	for _, ecosystem := range selected(targets) {
+		relPath := PluginEcosystemPaths[ecosystem]
+		if _, err := build.EnsureWithinRoot(batch.Root().Dir(), relPath); err != nil {
+			return nil, err
+		}
+		if err := batch.Root().CheckWritable(relPath); err != nil {
+			blocked = append(blocked, fmt.Sprintf("%s: %v", filepath.FromSlash(relPath), err))
+		}
+	}
+	return blocked, nil
+}
+
+func write(w io.Writer, batch *rootfs.Batch, ecosystem string, m *bundle.PluginManifest, force, dryRun bool) (absPath string, outcome Outcome, say []func(), err error) {
 	relPath, ok := PluginEcosystemPaths[ecosystem]
 	if !ok {
-		ux.Warn(w, "unknown plugin ecosystem %q; skipping plugin.json generation.", ecosystem)
-		return "", Skipped, nil
+		return "", Skipped, []func(){func() { ux.Warn(w, "unknown plugin ecosystem %q; skipping plugin.json generation.", ecosystem) }}, nil
 	}
-
-	if _, err := build.EnsureWithinRoot(projectRoot, relPath); err != nil {
-		return "", Skipped, err
+	rw := batch.Root()
+	if _, err := build.EnsureWithinRoot(rw.Dir(), relPath); err != nil {
+		return "", Skipped, nil, err
 	}
-	// Oracle reports project_root / rel_path with only the root resolved
-	// (commands/pack.py:363, core/plugin_manifest.py:432): a symlinked
-	// plugin.json or .claude-plugin is named as written, since that entry is
-	// what the RootWriter replaces.
-	resolvedRoot, err := build.EnsureWithinRoot(projectRoot, ".")
+	resolvedRoot, err := build.EnsureWithinRoot(rw.Dir(), ".")
 	if err != nil {
-		return "", Skipped, err
+		return "", Skipped, nil, err
 	}
 	absPath = filepath.Join(resolvedRoot, filepath.FromSlash(relPath))
-
-	// Every write below goes through the RootWriter, whose directory handle
-	// is taken once here. The path string absPath is used only for messages
-	// from this point on: a check that returns a string cannot stop an
-	// ancestor from being swapped for a junction before the write reaches it
-	// (external audit 2026-08-13, reproduced locally), and the second
-	// EnsureWithinRoot this code used to make after MkdirAll only narrowed
-	// that window rather than closing it.
-	rw, err := rootfs.OpenRootWriter(projectRoot)
-	if err != nil {
-		return "", Skipped, err
+	later := func(print func(io.Writer, string, ...any), format string) {
+		say = append(say, func() { print(w, format, absPath) })
 	}
-	defer rw.Close()
 
 	_, statErr := rw.Stat(relPath)
 	exists := statErr == nil
 	if exists && !force {
-		ux.Warn(w, "%s already exists; skipping plugin.json generation. Re-run with --force to overwrite it.", absPath)
-		return absPath, Skipped, nil
+		later(ux.Warn, "%s already exists; skipping plugin.json generation. Re-run with --force to overwrite it.")
+		return absPath, Skipped, say, nil
 	}
 
 	if dryRun {
 		if exists {
-			ux.Info(w, "Would overwrite plugin manifest at %s with generated manifest from apm.yml (--force).", absPath)
+			later(ux.Info, "Would overwrite plugin manifest at %s with generated manifest from apm.yml (--force).")
 		} else {
-			ux.Info(w, "Would write plugin manifest to %s", absPath)
+			later(ux.Info, "Would write plugin manifest to %s")
 		}
-		return absPath, DryRun, nil
+		return absPath, DryRun, say, nil
 	}
 
 	if exists {
-		ux.Warn(w, "Overwriting %s with generated manifest from apm.yml (--force).", absPath)
+		later(ux.Warn, "Overwriting %s with generated manifest from apm.yml (--force).")
+	}
+	if strings.HasPrefix(relPath, ".github/") {
+		later(ux.Info, "Writing generated plugin manifest under .github/: %s")
 	}
 
-	if strings.HasPrefix(filepath.ToSlash(relPath), ".github/") {
-		ux.Info(w, "Writing generated plugin manifest under .github/: %s", absPath)
+	var check func([]byte, bool) error
+	appeared := &bundle.OccupiedError{Places: []bundle.Occupied{{Path: filepath.FromSlash(relPath), Reason: bundle.ReasonAppeared}}}
+	if !force {
+		check = func(_ []byte, exists bool) error {
+			if exists {
+				return appeared
+			}
+			return nil
+		}
 	}
-
 	data := append(bundle.MarshalIndent(m.ToJSONValue()), '\n')
-	if err := rw.WriteFileAtomic(relPath, data); err != nil {
-		return "", Skipped, err
+	if err := batch.ReplaceFile(relPath, data, check); errors.Is(err, fs.ErrExist) {
+		return "", Skipped, nil, appeared
+	} else if err != nil {
+		return "", Skipped, nil, err
 	}
-
-	// Oracle core/plugin_manifest.py:483-484 emits this through
-	// _emit(..., "check"), so the stream glyph is "[+]".
-	ux.Check(w, "Generated plugin manifest: %s", absPath)
-	return absPath, Written, nil
+	later(ux.Check, "Generated plugin manifest: %s")
+	return absPath, Written, say, nil
 }

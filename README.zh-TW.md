@@ -149,6 +149,7 @@ dependencies:
 | `install` | `--max-archive-bytes`、`--max-entries` | 解壓縮大小（預設 100 MiB）與檔案數（預設 10000）上限，超過即失敗 |
 | `install` | `--no-provenance` | `apm.lock.yaml` 省略 `apm_version`，產生可重現的 lockfile |
 | `install --mcp` | `--force` | 不詢問直接覆寫衝突的既有 MCP 條目 |
+| `pack` | `--force` | 取代含有非 `pack` 產生內容的 bundle、壓縮檔或 `marketplace.json`；沒有這個旗標時，`pack` 會停止並列出那些內容 |
 | `init` | `--force` | 不詢問直接覆寫既有 `apm.yml` |
 | `audit` | `--content` | 掃描每個已部署檔案的隱藏 Unicode 字元 |
 | `deps list` | `--skills` | 在每張表格之後列出每個套件的 skill 名稱（只列名稱，不篩選套件） |

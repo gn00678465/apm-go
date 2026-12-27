@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,7 +42,7 @@ func TestCollectInstructions_LocalDependencySourcePaths(t *testing.T) {
 		},
 	}
 
-	got, _, err := CollectInstructions(dir, m)
+	got, _, err := CollectInstructions(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("CollectInstructions: %v", err)
 	}
@@ -119,7 +120,7 @@ func TestCollectInstructions_PriorityAndTransitiveOrder(t *testing.T) {
 		},
 	}
 
-	got, _, err := CollectInstructions(dir, m)
+	got, _, err := CollectInstructions(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("CollectInstructions: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestCollectInstructions_IgnoresWrongSuffixAndSymlink(t *testing.T) {
 	}
 
 	m := &manifest.Manifest{}
-	got, _, err := CollectInstructions(dir, m)
+	got, _, err := CollectInstructions(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("CollectInstructions: %v", err)
 	}
@@ -216,7 +217,7 @@ func TestCollectInstructions_IgnoresWrongSuffixAndSymlink(t *testing.T) {
 func TestHasCompilableContent(t *testing.T) {
 	t.Run("empty project has no content", func(t *testing.T) {
 		dir := t.TempDir()
-		if HasCompilableContent(dir) {
+		if HasCompilableContent(dir, lockOf(dir)) {
 			t.Error("expected false for empty project")
 		}
 	})
@@ -224,7 +225,7 @@ func TestHasCompilableContent(t *testing.T) {
 	t.Run("local instructions file is content", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, ".apm/instructions/a.instructions.md", "A\n")
-		if !HasCompilableContent(dir) {
+		if !HasCompilableContent(dir, lockOf(dir)) {
 			t.Error("expected true when a local instructions file exists")
 		}
 	})
@@ -234,7 +235,7 @@ func TestHasCompilableContent(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, "apm_modules"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if !HasCompilableContent(dir) {
+		if !HasCompilableContent(dir, lockOf(dir)) {
 			t.Error("expected true when apm_modules/ exists")
 		}
 	})
@@ -249,7 +250,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 	mkFile(t, dir, ".apm/instructions/a.instructions.md", "Body A.\n")
 	m := &manifest.Manifest{}
 
-	result, err := Run(dir, m)
+	result, err := Run(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -275,7 +276,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result2, err := Run(dir, m)
+	result2, err := Run(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
@@ -299,7 +300,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 
 	// Changing the input must change both content and Build ID.
 	mkFile(t, dir, ".apm/instructions/a.instructions.md", "Body A changed.\n")
-	result3, err := Run(dir, m)
+	result3, err := Run(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("third Run: %v", err)
 	}
@@ -318,27 +319,35 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestLoadLockfileDeps_MissingOrInvalid(t *testing.T) {
+func TestReadLockfile_MissingOrInvalid(t *testing.T) {
 	t.Run("missing lockfile yields nil", func(t *testing.T) {
 		dir := t.TempDir()
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err != nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and no error", lock.Dependencies, err)
 		}
 	})
 
-	t.Run("invalid YAML yields nil, not an error", func(t *testing.T) {
+	t.Run("invalid YAML yields nil and an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "not: [valid\n")
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
 		}
 	})
 
-	t.Run("missing lockfile_version yields nil", func(t *testing.T) {
+	t.Run("a lockfile that cannot be read yields nil and an error", func(t *testing.T) {
+		dir := t.TempDir()
+		mkFile(t, dir, "apm.lock.yaml/inside", "x")
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
+		}
+	})
+
+	t.Run("missing lockfile_version yields nil and an error", func(t *testing.T) {
 		dir := t.TempDir()
 		mkFile(t, dir, "apm.lock.yaml", "dependencies: []\n")
-		if got := loadLockfile(dir).Dependencies; got != nil {
-			t.Errorf("expected nil, got %v", got)
+		if lock, err := ReadLockfile(dir); lock.Dependencies != nil || err == nil {
+			t.Errorf("ReadLockfile = %v, %v, want no dependencies and an error", lock.Dependencies, err)
 		}
 	})
 }
@@ -372,7 +381,7 @@ func TestSortedTransitiveDeps_ExcludesDirectKeys(t *testing.T) {
 func TestRun_ProjectDirWithoutContent(t *testing.T) {
 	dir := t.TempDir()
 	m := &manifest.Manifest{}
-	result, err := Run(dir, m)
+	result, err := Run(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("Run on empty project: %v", err)
 	}
@@ -398,12 +407,12 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 
 	original := atomicWrite
-	atomicWrite = func(path, content string) error {
-		return errSimulatedAtomicWriteFailure
+	atomicWrite = func(path, content string, judged []byte) (*PrivateFile, error) {
+		return nil, errors.New("simulated atomic write failure")
 	}
 	defer func() { atomicWrite = original }()
 
-	wrote, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
+	wrote, _, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
 	if err == nil {
 		t.Fatal("expected an error from a simulated atomic-write failure")
 	}
@@ -435,7 +444,7 @@ func TestCollectInstructions_SkipsUnreadableFrontmatter(t *testing.T) {
 		},
 	}
 
-	got, skipped, err := CollectInstructions(dir, m)
+	got, skipped, err := CollectInstructions(dir, m, lockOf(dir))
 	if err != nil {
 		t.Fatalf("CollectInstructions: %v", err)
 	}
@@ -520,7 +529,7 @@ func TestCollectInstructions_SkipsWhatTheOracleSkips(t *testing.T) {
 			}
 			m := &manifest.Manifest{ParsedDeps: []*manifest.DependencyReference{{RepoURL: "acme/dep", Owner: "acme", Repo: "dep", Source: "git"}}}
 
-			got, skipped, err := CollectInstructions(dir, m)
+			got, skipped, err := CollectInstructions(dir, m, lockOf(dir))
 			if err != nil {
 				t.Fatalf("CollectInstructions: %v", err)
 			}
@@ -575,7 +584,7 @@ func bodiesInOrder(t *testing.T, rendered string, want, absent []string) {
 
 func renderLocal(t *testing.T, dir string) string {
 	t.Helper()
-	got, _, err := CollectInstructions(dir, &manifest.Manifest{})
+	got, _, err := CollectInstructions(dir, &manifest.Manifest{}, lockOf(dir))
 	if err != nil {
 		t.Fatalf("CollectInstructions: %v", err)
 	}
@@ -659,7 +668,7 @@ func TestCollectInstructions_LinkedAPMReadsItsFirstLevel(t *testing.T) {
 		mkFile(t, ext, "sub/deep.instructions.md", "Ext deep.\n")
 		dir := t.TempDir()
 		symlinkOrSkip(t, ext, filepath.Join(dir, ".apm/instructions"))
-		if !HasCompilableContent(dir) {
+		if !HasCompilableContent(dir, lockOf(dir)) {
 			t.Error("HasCompilableContent = false, want true")
 		}
 		bodiesInOrder(t, renderLocal(t, dir), []string{"Ext instr."}, []string{"Ext deep."})
@@ -670,7 +679,7 @@ func TestCollectInstructions_LinkedAPMReadsItsFirstLevel(t *testing.T) {
 		mkFile(t, ext, "instructions/sub/b.instructions.md", "Ext sub.\n")
 		dir := t.TempDir()
 		symlinkOrSkip(t, ext, filepath.Join(dir, ".apm"))
-		if !HasCompilableContent(dir) {
+		if !HasCompilableContent(dir, lockOf(dir)) {
 			t.Error("HasCompilableContent = false, want true")
 		}
 		bodiesInOrder(t, renderLocal(t, dir), []string{"Ext apm."}, []string{"Ext sub."})
@@ -683,12 +692,12 @@ func TestCollectInstructions_LinkedAPMReadsItsFirstLevel(t *testing.T) {
 func TestHasCompilableContent_AsTheOracle(t *testing.T) {
 	sub := t.TempDir()
 	mkFile(t, sub, ".apm/instructions/sub/a.instructions.md", "Sub only.\n")
-	if !HasCompilableContent(sub) {
+	if !HasCompilableContent(sub, lockOf(sub)) {
 		t.Error("instruction below .apm/instructions/sub: got false, want true")
 	}
 	root := t.TempDir()
 	mkFile(t, root, "root.instructions.md", "Root.\n")
-	if HasCompilableContent(root) {
+	if HasCompilableContent(root, lockOf(root)) {
 		t.Error("instruction at the root and no .apm: got true, want false")
 	}
 }
@@ -703,7 +712,7 @@ func TestCollectInstructions_LinkOfAnotherCaseIsNotAPM(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, ".apm")); err == nil {
 		t.Skip("file system ignores case")
 	}
-	if HasCompilableContent(dir) {
+	if HasCompilableContent(dir, lockOf(dir)) {
 		t.Error("HasCompilableContent = true, want false")
 	}
 	bodiesInOrder(t, renderLocal(t, dir), nil, []string{"Ext apm."})

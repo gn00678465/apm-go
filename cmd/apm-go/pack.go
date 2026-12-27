@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,14 +117,6 @@ Exit codes:
 			case bundleModeApm:
 				return withExitCode(2, fmt.Errorf("bundle format 'apm' is not yet supported by apm-go; use --format claude-plugin"))
 			}
-			// Ticket 17 phase 2: --archive-format's Choice validation runs
-			// BEFORE the "no effect without --archive" check -- verified
-			// live against the pinned Oracle (`--archive-format bogus
-			// --dry-run`, no --archive: reports the Choice error, never
-			// reaches the no-effect check). Only validated when the flag
-			// was actually given (cmd.Flags().Changed) -- an absent flag
-			// keeps archiveFormat as "" (bundle.Produce's own
-			// effectiveArchiveFormat applies the "zip" default).
 			archiveFormatExplicit := cmd.Flags().Changed("archive-format")
 			if archiveFormatExplicit {
 				if err := validateArchiveFormatChoice(archiveFormat); err != nil {
@@ -173,7 +167,7 @@ Exit codes:
 	cmd.Flags().BoolVar(&offline, "offline", false, "Marketplace: use cached refs, skip network.")
 	cmd.Flags().BoolVar(&includePrerelease, "include-prerelease", false, "Marketplace: include pre-release version tags.")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be packed without writing")
-	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path.")
+	cmd.Flags().BoolVar(&force, "force", false, "Allow overwriting on collision: last-writer-wins in plugin bundles; overwrites any existing plugin.json at the generated manifest path; replaces bundle and marketplace output that pack did not write.")
 	cmd.Flags().StringVarP(&marketplaceFilter, "marketplace", "m", "", "Comma-separated marketplace outputs to build (e.g. 'claude,codex'). Use 'all' for every configured output, 'none' to skip marketplace. Default: build all configured outputs.")
 	cmd.Flags().StringArrayVar(&pathOverrideArgs, "marketplace-path", nil, "Override output path for a format: FORMAT=PATH (repeatable). Example: --marketplace-path claude=dist/marketplace.json")
 	// DELIBERATE apm-go-only superset: the Oracle's
@@ -189,14 +183,6 @@ Exit codes:
 			"legacy APM bundle layout. The current no-flag default is 'claude-plugin'. "+
 			"apm-go currently implements only the Claude plugin bundle; agent-plugin and apm are accepted but refused.")
 	cmd.Flags().BoolVar(&claudePlugin, "claude-plugin", false, "Select the legacy Claude plugin bundle output (current no-flag default).")
-	// Ticket 17 phase 1: exact Oracle help text (commands/pack.py:206-211).
-	// The Cobra/pflag default is deliberately "" (the zero value), not
-	// "./build" -- pflag auto-appends its own `(default "X")` annotation to
-	// a flag's help line whenever the default is non-zero, which would
-	// double up with (and mismatch the format of) the literal
-	// "(default: ./build)" already baked into this string, breaking
-	// help_semantic's DefaultIfShown comparison. runBundleProducer applies
-	// the "./build" fallback itself when output == "".
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Bundle output directory (default: ./build).")
 	// Ticket 17 phase 2: exact Oracle help text (commands/pack.py:184-194).
 	// --archive itself needs no default annotation: Click never shows one
@@ -307,20 +293,10 @@ type packOptions struct {
 	// canonical BundleFormat.lock_value (bundleFormatLockValue, ticket
 	// 07) -- always "claude-plugin" today, since RunE refuses
 	// agent-plugin/apm before runPack is ever called.
-	bundleFormat string
-	// output is --output/-o's raw value ("" when not given, meaning
-	// runBundleProducer's own "./build" default applies -- ticket 17).
-	output string
-	// archive/archiveFormat mirror --archive/--archive-format (ticket 17
-	// phase 2); archiveFormat is "" when --archive-format was not given
-	// (bundle.Produce's effectiveArchiveFormat applies the "zip" default).
-	archive       bool
-	archiveFormat string
-	// showZipMigrationNotice mirrors show_zip_migration_notice
-	// (commands/pack.py:566-570), computed once in RunE (where
-	// cmd.Flags().Changed("archive-format") is available) and threaded
-	// through so runBundleProducer's rendering doesn't need cobra flag
-	// access itself.
+	bundleFormat           string
+	output                 string
+	archive                bool
+	archiveFormat          string
 	showZipMigrationNotice bool
 	// checkVersions/checkClean mirror --check-versions/--check-clean
 	// (ticket 17 phase 4): release gates run by runReleaseGates.
@@ -335,14 +311,6 @@ type packOptions struct {
 	claudeSourceStyle build.ClaudeSourceStyle
 }
 
-// runPack reads apm.yml once, routes to whichever of the three producers
-// DetectOutputs says should run (in Python's fixed Bundle -> Marketplace ->
-// PluginManifest order, so message sequencing matches the oracle), and
-// aborts immediately on the first producer error -- already-completed
-// producer output from earlier in the sequence is NOT rolled back
-// (findings §7.3: matching Python's own no-transaction semantics; adding
-// rollback would be over-engineering beyond the oracle).
-//
 // mErr (a manifest.ParseManifest failure, e.g. a missing required version:)
 // is deliberately NOT returned immediately: Python's own detect_outputs
 // (build_orchestrator.py:346-393) determines hasDeps/targets from a raw
@@ -420,24 +388,17 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		}
 	}
 
-	// Ticket 17 phase 4: build/write every producer FIRST (including their
-	// own inline messages -- a bundle's "No plugin.json found;
-	// synthesising..." notice, marketplace's collision/secret warnings,
-	// plugin-manifest's own completion line), matching the Oracle's own
-	// orchestrator.run() step; the --check-versions/--check-clean release
-	// gates run strictly AFTER that; each producer's own completion/dry-run
-	// TAIL line is deferred past the gates too (renderBundleResult/
-	// renderMarketplaceResult) -- verified live against the Oracle, in this
-	// exact order, including with plugin-manifest and a failing gate
-	// combined.
-	var bundleResult *bundle.ProduceResult
+	var prepared *bundle.Bundle
+	var occupied []bundle.Occupied
 	if doBundle {
-		bundleResult, err = runBundleProducer(cmd, m, apmYMLRoot, hasMarketplace, opts)
+		prepared, err = prepareBundle(cmd, m, apmYMLRoot, hasMarketplace, opts)
 		if err != nil {
 			return err
 		}
+		if occupied, err = prepared.Occupied(); err != nil {
+			return err
+		}
 	}
-	var mkt marketplaceResult
 	if doMarketplace {
 		if plan == nil {
 			plan, err = prepareMarketplace(opts)
@@ -445,18 +406,51 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 				return err
 			}
 		}
-		mkt, err = runMarketplaceProducer(cmd, plan, opts)
-		if err != nil {
+		if err := plan.composeOutputs(opts); err != nil {
 			return err
 		}
+		occupied = append(occupied, plan.occupied()...)
 	}
+	stopWarnings, err := stopForOccupied(cmd, occupied, opts)
+	if err != nil {
+		return err
+	}
+	batch, err := rootfs.OpenBatch(".")
+	if err != nil {
+		return err
+	}
+	defer batch.Close()
+	if !doPluginManifest {
+		targets = nil
+	}
+	blockedWarnings, err := stopForBlocked(cmd, batch, plan, targets, opts)
+	if err != nil {
+		return err
+	}
+	stopWarnings = append(stopWarnings, blockedWarnings...)
+
+	var bundleResult *bundle.ProduceResult
+	var mkt marketplaceResult
 	var manifests pluginmanifest.Manifests
-	if doPluginManifest {
-		w := packLogWriter(cmd, opts)
-		manifests, err = pluginmanifest.Produce(w, ".", apmYMLRoot, targets, opts.force, opts.dryRun)
-		if err != nil {
-			return err
+	write := func() error {
+		if doBundle {
+			if bundleResult, err = prepared.Write(packLogWriter(cmd, opts), batch); err != nil {
+				return err
+			}
 		}
+		if doMarketplace {
+			if mkt, err = runMarketplaceProducer(cmd, plan, batch, opts); err != nil {
+				return err
+			}
+		}
+		manifests, err = pluginmanifest.Produce(packLogWriter(cmd, opts), batch, apmYMLRoot, targets, opts.force, opts.dryRun)
+		return err
+	}
+	if err := write(); err != nil {
+		return bundle.AfterUndo(err, batch.Undo())
+	}
+	for _, err := range batch.Finish() {
+		ux.Warn(cmd.ErrOrStderr(), "The new output is written, but the old output it replaced could not be deleted: %v.", err)
 	}
 
 	gates, err := runReleaseGates(cmd, plan, opts)
@@ -517,7 +511,7 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		env := packJSONEnvelope{
 			OK:                 true,
 			DryRun:             opts.dryRun,
-			Warnings:           append([]string{}, warnings...),
+			Warnings:           append(append([]string{}, stopWarnings...), warnings...),
 			Errors:             []packJSONError{},
 			MetadataEnrichment: metadataEnrichmentJSON(metadata),
 			Marketplace:        packJSONMarketplace{Outputs: marketplaceOutputsJSON(mkt.renders)},
@@ -654,24 +648,7 @@ func resolvePackOutputDir(raw string) (string, error) {
 	return build.EnsureWithinRoot(".", raw)
 }
 
-// runBundleProducer builds the plugin-native bundle from apm.yml's
-// dependencies: block, mirroring BundleProducer.produce
-// (core/build_orchestrator.py:93-124) -> export_plugin_bundle. m is never
-// nil here (DetectOutputs' hasDeps can only be true when apm.yml parsed
-// successfully).
-//
-// Ticket 17 phase 4: this function used to also print the "Packed N
-// file(s) -> ..." tail (dry-run summary or the real 3-line success set)
-// immediately after producing. It no longer does: the Oracle's own
-// _render_bundle_result is called strictly AFTER the --check-versions/
-// --check-clean release gates run (pack.py:558-566), verified live --
-// `orchestrator.run()` (which performs the actual build, including this
-// function's own inline messages, e.g. "No plugin.json found;
-// synthesising...") completes BEFORE the gates, but the bundle's own
-// completion/summary lines print AFTER them. renderBundleResult (below)
-// is the deferred half, called from runPack once the gates have already
-// printed their own output.
-func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib.Node, hasMarketplaceBlock bool, opts packOptions) (*bundle.ProduceResult, error) {
+func prepareBundle(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib.Node, hasMarketplaceBlock bool, opts packOptions) (*bundle.Bundle, error) {
 	w := packLogWriter(cmd, opts)
 
 	hasLocalDep := false
@@ -682,7 +659,7 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		}
 	}
 
-	lf, lockNode, err := loadPackLockfile()
+	lf, lockNode, err := readUninstallLockfile()
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +676,7 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 		return nil, err
 	}
 
-	return bundle.Produce(w, bundle.ProduceOptions{
+	return bundle.Prepare(w, bundle.ProduceOptions{
 		ProjectRoot:                   ".",
 		OutputDir:                     outputDir,
 		PkgName:                       m.Name,
@@ -718,9 +695,44 @@ func runBundleProducer(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yam
 	})
 }
 
-// renderBundleResult prints runBundleProducer's deferred tail (see that
-// function's doc comment for why it's deferred at all): the dry-run
-// summary, or the real-run "Packed N file(s) -> ..." 3-line success set.
+func stopForOccupied(cmd *cobra.Command, occupied []bundle.Occupied, opts packOptions) ([]string, error) {
+	if len(occupied) == 0 || opts.force {
+		return nil, nil
+	}
+	return stopOrWarn(cmd, &bundle.OccupiedError{Places: occupied, DryRun: opts.dryRun}, opts)
+}
+
+func stopForBlocked(cmd *cobra.Command, batch *rootfs.Batch, plan *marketplacePlan, targets []string, opts packOptions) ([]string, error) {
+	var blocked []string
+	if plan != nil {
+		for _, o := range plan.outputs {
+			if err := batch.Root().CheckWritable(o.outputPath); err != nil {
+				blocked = append(blocked, fmt.Sprintf("%s: %v", filepath.FromSlash(o.outputPath), err))
+			}
+		}
+	}
+	manifests, err := pluginmanifest.Blocked(batch, targets)
+	if err != nil {
+		return nil, err
+	}
+	if blocked = append(blocked, manifests...); len(blocked) == 0 {
+		return nil, nil
+	}
+	reason := "pack wrote nothing, because it cannot write every output:"
+	if opts.dryRun {
+		reason = "a pack that writes would stop here and write nothing, because it cannot write every output:"
+	}
+	return stopOrWarn(cmd, errors.New(reason+"\n  "+strings.Join(blocked, "\n  ")), opts)
+}
+
+func stopOrWarn(cmd *cobra.Command, reason error, opts packOptions) ([]string, error) {
+	if !opts.dryRun {
+		return nil, reason
+	}
+	ux.Warn(cmd.ErrOrStderr(), "%s", reason)
+	return []string{reason.Error()}, nil
+}
+
 func renderBundleResult(w io.Writer, result *bundle.ProduceResult, opts packOptions) {
 	if opts.dryRun {
 		ux.Section(w, fmt.Sprintf("dry-run: Would pack %d file(s) -> %s", len(result.Files), result.BundleDir))
@@ -817,25 +829,6 @@ func displayPath(abs string) string {
 	return rel
 }
 
-// loadPackLockfile reads apm.lock.yaml, if present, mirroring install.go's
-// own read pattern. A missing lockfile is not an error (nil, nil, nil) --
-// BundleProducer treats it as "no embedded-lockfile step" (§3.6).
-func loadPackLockfile() (*lockfile.Lockfile, *yamllib.Node, error) {
-	data, err := os.ReadFile("apm.lock.yaml")
-	if err != nil {
-		return nil, nil, nil
-	}
-	node, err := yamlcore.SafeLoad(data)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse apm.lock.yaml: %w", err)
-	}
-	lf, err := lockfile.ParseLockfile(node)
-	if err != nil {
-		return nil, nil, fmt.Errorf("validate apm.lock.yaml: %w", err)
-	}
-	return lf, node, nil
-}
-
 // bundleDepSources builds BundleProducer's dependency collection list from
 // the lockfile, skipping every DIRECT devDependencies.apm entry (findings
 // §3.2 point 1: apm-go's lockfile has no is_dev flag, so this mirrors
@@ -869,10 +862,6 @@ func bundleDepSources(m *manifest.Manifest, lf *lockfile.Lockfile) []bundle.DepS
 	return deps
 }
 
-// marketplaceRender carries packOneOutput's already-computed (and, unless
-// dry-run, already-written) result to renderMarketplaceOutput -- the
-// deferred tail-print half, called from runPack after the release gates
-// (see runBundleProducer's doc comment for why this split exists at all).
 type marketplaceRender struct {
 	format     string
 	outputPath string
@@ -913,6 +902,7 @@ type marketplacePlan struct {
 	cliOverrides, configPaths map[string]string
 	resolved                  []build.ResolvedPackage
 	resolveWarnings           []string
+	outputs                   []composedOutput
 }
 
 // producedMetadata is the metadata the selected outputs are composed from:
@@ -999,14 +989,7 @@ func prepareMarketplace(opts packOptions) (*marketplacePlan, error) {
 // marketplaceResult is what the marketplace producer hands to the deferred
 // rendering and to the --json envelope.
 type marketplaceResult struct {
-	renders []marketplaceRender
-	// warnings is what the Oracle reports as the producer's warnings, in
-	// order (v0.33.0 core/build_orchestrator.py:295,
-	// marketplace/builder.py:316-320): the legacy-config deprecation, each
-	// output's mapper warnings, then the metadata warnings. It is the
-	// `pack --json` warnings list, so nothing else may enter it. The Oracle
-	// drops repeats; none can occur here, because the only mapper warning
-	// is for a duplicate package name and the config loader rejects those.
+	renders  []marketplaceRender
 	warnings []string
 	// heldLines is the producer's warning lines of a text-mode --check-clean
 	// run, which are printed only when the result is rendered.
@@ -1033,7 +1016,7 @@ const legacyMarketplaceDeprecation = "marketplace.yml is deprecated. Run 'apm-go
 // A text-mode --check-clean run is the exception and holds the lines for
 // renderMarketplaceResult, because there the Oracle may drop the whole
 // marketplace result, warnings included (pack.py:642-647, :663-668).
-func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, opts packOptions) (marketplaceResult, error) {
+func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, batch *rootfs.Batch, opts packOptions) (marketplaceResult, error) {
 	w := packLogWriter(cmd, opts)
 	var result marketplaceResult
 	hold := opts.checkClean && !opts.jsonOutput
@@ -1070,18 +1053,9 @@ func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, opts pack
 		ux.List(w, items)
 	}
 
-	// One directory handle for the whole run: every output is written
-	// through it, so an ancestor swapped for a junction mid-run cannot
-	// redirect a write the way a re-walked path string could.
-	rw, err := rootfs.OpenRootWriter(".")
-	if err != nil {
-		return marketplaceResult{}, err
-	}
-	defer rw.Close()
-
-	result.renders = make([]marketplaceRender, 0, len(plan.activeOutputs))
-	for _, format := range plan.activeOutputs {
-		r, err := packOneOutput(rw, format, plan, opts, warn, line)
+	result.renders = make([]marketplaceRender, 0, len(plan.outputs))
+	for _, output := range plan.outputs {
+		r, err := packOneOutput(batch, output, opts, warn, line)
 		if err != nil {
 			return marketplaceResult{}, err
 		}
@@ -1134,61 +1108,88 @@ func failStrictMetadata(cmd *cobra.Command, opts packOptions, metadata build.Met
 	return withSilentExitCode(5, failure)
 }
 
-// packOneOutput composes and (unless dry-run) writes a single output
-// profile's marketplace.json, returning what renderMarketplaceOutput needs
-// to print its deferred tail line.
-func packOneOutput(
-	rw *rootfs.RootWriter,
-	format string,
-	plan *marketplacePlan,
-	opts packOptions,
-	warn, line func(...string),
-) (marketplaceRender, error) {
-	cfg, resolved := plan.cfg, plan.resolved
-	outputPath, err := build.ResolveOutputPath(format, plan.configPaths, plan.cliOverrides)
-	if err != nil {
-		return marketplaceRender{}, err
-	}
-	// EnsureWithinRoot is kept as a validation gate even though rw now decides
-	// where the written bytes land: it is what fails closed on a drive-relative
-	// --marketplace-path override and what reports a link cycle, and it does so
-	// before anything is composed or written.
-	//
-	// Its resolved path is still used below, but only to READ the file being
-	// replaced (ComputeOutputDiff) and to name the output in messages -- never
-	// to write. That read carries a narrower form of the same exposure the
-	// write no longer has: a swapped ancestor could make the diff describe an
-	// outside file. Closing it means routing the read through rw as well, which
-	// this change does not do.
-	absPath, err := build.EnsureWithinRoot(".", outputPath)
-	if err != nil {
-		return marketplaceRender{}, err
-	}
+type composedOutput struct {
+	format      string
+	outputPath  string
+	absPath     string
+	count       int
+	doc         any
+	warnings    []string
+	diagnostics []string
+	existing    build.ExistingOutput
+}
 
-	doc, docWarnings, diagnostics, err := composeMarketplaceDocument(format, cfg, resolved, opts.claudeSourceStyle)
-	if err != nil {
-		return marketplaceRender{}, err
+func (p *marketplacePlan) composeOutputs(opts packOptions) error {
+	for _, format := range p.activeOutputs {
+		outputPath, err := build.ResolveOutputPath(format, p.configPaths, p.cliOverrides)
+		if err != nil {
+			return err
+		}
+		absPath, err := build.EnsureWithinRoot(".", outputPath)
+		if err != nil {
+			return err
+		}
+		doc, warnings, diagnostics, err := composeMarketplaceDocument(format, p.cfg, p.resolved, opts.claudeSourceStyle)
+		if err != nil {
+			return err
+		}
+		p.outputs = append(p.outputs, composedOutput{
+			format: format, outputPath: outputPath, absPath: absPath, count: len(p.resolved),
+			doc: doc, warnings: warnings, diagnostics: diagnostics,
+			existing: build.JudgeExistingOutput(absPath, doc),
+		})
 	}
-	line(diagnostics...)
-	warn(docWarnings...)
+	return nil
+}
 
-	// Classified against the file already on disk, before WriteOutput below
-	// replaces it -- the Oracle's own ordering (_load_existing_json then
-	// _compute_diff, builder.py:1237-1238). Computed unconditionally so a
-	// --dry-run --json run still reports what WOULD change.
+func (p *marketplacePlan) occupied() []bundle.Occupied {
+	var occupied []bundle.Occupied
+	for _, o := range p.outputs {
+		if o.existing.Reason != "" {
+			occupied = append(occupied, bundle.Occupied{Path: filepath.FromSlash(o.outputPath), Reason: o.existing.Reason, Entries: o.existing.Lost})
+		}
+	}
+	return occupied
+}
+
+func packOneOutput(batch *rootfs.Batch, o composedOutput, opts packOptions, warn, line func(...string)) (marketplaceRender, error) {
+	line(o.diagnostics...)
+	if len(o.existing.Removed) > 0 {
+		warn(fmt.Sprintf("%s: plugins that apm.yml no longer lists are removed: %s", filepath.FromSlash(o.outputPath), strings.Join(o.existing.Removed, ", ")))
+	}
+	warn(o.warnings...)
+
 	render := marketplaceRender{
-		format:     format,
-		outputPath: outputPath,
-		absPath:    absPath,
-		count:      len(resolved),
+		format:     o.format,
+		outputPath: o.outputPath,
+		absPath:    o.absPath,
+		count:      o.count,
 		dryRun:     opts.dryRun,
-		diff:       build.ComputeOutputDiff(absPath, doc),
+		diff:       build.ComputeOutputDiff(o.absPath, o.doc),
 	}
 	if opts.dryRun {
 		return render, nil
 	}
-
-	if err := build.WriteOutput(rw, outputPath, doc); err != nil {
+	occupied := func(reason string) error {
+		return &bundle.OccupiedError{Places: []bundle.Occupied{{Path: filepath.FromSlash(o.outputPath), Reason: reason}}}
+	}
+	var check func([]byte, bool) error
+	if !opts.force {
+		check = func(old []byte, exists bool) error {
+			switch {
+			case !exists || o.existing.Same(old, exists):
+				return nil
+			case o.existing.Same(nil, false):
+				return occupied(bundle.ReasonAppeared)
+			}
+			return occupied(bundle.ReasonChanged)
+		}
+	}
+	err := build.WriteOutput(batch, o.outputPath, o.doc, check)
+	if errors.Is(err, fs.ErrExist) {
+		return marketplaceRender{}, occupied(bundle.ReasonAppeared)
+	}
+	if err != nil {
 		return marketplaceRender{}, err
 	}
 	return render, nil
