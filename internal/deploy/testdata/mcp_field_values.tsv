@@ -1,0 +1,568 @@
+antigravity	remote	{"authProviderType": ""}	refuse
+antigravity	remote	{"authProviderType": "GOOGLE"}	refuse
+antigravity	remote	{"authProviderType": "GOOGLE_CREDENTIALS"}	refuse
+antigravity	remote	{"authProviderType": "Google_Credentials"}	refuse
+antigravity	remote	{"authProviderType": "a"}	refuse
+antigravity	remote	{"authProviderType": "api_key"}	refuse
+antigravity	remote	{"authProviderType": "default"}	refuse
+antigravity	remote	{"authProviderType": "dynamic_discovery"}	refuse
+antigravity	remote	{"authProviderType": "google"}	refuse
+antigravity	remote	{"authProviderType": "google_credentials"}	read
+antigravity	remote	{"authProviderType": "none"}	refuse
+antigravity	remote	{"authProviderType": "oauth"}	refuse
+antigravity	remote	{"authProviderType": "oauth2"}	refuse
+antigravity	remote	{"authProviderType": "service_account"}	refuse
+antigravity	remote	{"authProviderType": "service_account_impersonation"}	refuse
+antigravity	remote	{"disabled": 1}	refuse
+antigravity	remote	{"disabledTools": ["a", 1]}	refuse
+antigravity	remote	{"disabledTools": ["a"]}	read
+antigravity	remote	{"disabledTools": [1]}	refuse
+antigravity	remote	{"disabledTools": [["a"]]}	refuse
+antigravity	remote	{"disabledTools": []}	read
+antigravity	remote	{"disabledTools": [null]}	read
+antigravity	remote	{"disabledTools": [true]}	refuse
+antigravity	remote	{"disabledTools": [{}]}	refuse
+antigravity	remote	{"enabledTools": ["a", 1]}	refuse
+antigravity	remote	{"enabledTools": ["a"]}	read
+antigravity	remote	{"enabledTools": [1]}	refuse
+antigravity	remote	{"enabledTools": [["a"]]}	refuse
+antigravity	remote	{"enabledTools": []}	read
+antigravity	remote	{"enabledTools": [null]}	read
+antigravity	remote	{"enabledTools": [true]}	refuse
+antigravity	remote	{"enabledTools": [{}]}	refuse
+antigravity	remote	{"oauth": "a"}	refuse
+antigravity	remote	{"oauth": {"clientId": ""}}	read
+antigravity	remote	{"oauth": {"clientId": "a"}}	read
+antigravity	remote	{"oauth": {"clientId": 1}}	refuse
+antigravity	remote	{"oauth": {"clientId": ["x"]}}	refuse
+antigravity	remote	{"oauth": {"clientId": null}}	read
+antigravity	remote	{"oauth": {"clientSecret": ""}}	read
+antigravity	remote	{"oauth": {"clientSecret": "a"}}	read
+antigravity	remote	{"oauth": {"clientSecret": 1}}	refuse
+antigravity	remote	{"oauth": {"clientSecret": ["x"]}}	refuse
+antigravity	remote	{"oauth": {"clientSecret": null}}	read
+antigravity	remote	{"oauth": {"zz": "a"}}	read
+antigravity	remote	{"oauth": {"zz": 1}}	read
+antigravity	remote	{"oauth": {}}	read
+antigravity	remote	{"timeoutSeconds": -1}	read
+antigravity	remote	{"timeoutSeconds": -9223372036854775808}	read
+antigravity	remote	{"timeoutSeconds": -9223372036854775809}	refuse
+antigravity	remote	{"timeoutSeconds": 0.0}	refuse
+antigravity	remote	{"timeoutSeconds": 0}	read
+antigravity	remote	{"timeoutSeconds": 1.5}	refuse
+antigravity	remote	{"timeoutSeconds": 1.0e+30}	refuse
+antigravity	remote	{"timeoutSeconds": 2147483648}	read
+antigravity	remote	{"timeoutSeconds": 3000000000}	read
+antigravity	remote	{"timeoutSeconds": 5.0}	refuse
+antigravity	remote	{"timeoutSeconds": 5}	read
+antigravity	remote	{"timeoutSeconds": 9223372036854775807}	read
+antigravity	remote	{"timeoutSeconds": 9223372036854775808}	refuse
+antigravity	remote	{"tools": {"x": "a"}}	refuse
+antigravity	remote	{"tools": {"x": 1}}	refuse
+antigravity	remote	{"tools": {"x": ["a"]}}	refuse
+antigravity	remote	{"tools": {"x": null}}	read
+antigravity	remote	{"tools": {"x": true}}	refuse
+antigravity	remote	{"tools": {"x": {"eager": "a"}}}	refuse
+antigravity	remote	{"tools": {"x": {"eager": 1}}}	refuse
+antigravity	remote	{"tools": {"x": {"eager": [1]}}}	refuse
+antigravity	remote	{"tools": {"x": {"eager": null}}}	read
+antigravity	remote	{"tools": {"x": {"eager": true}}}	read
+antigravity	remote	{"tools": {"x": {"eager": {"q": 1}}}}	refuse
+antigravity	remote	{"tools": {"x": {"zz": 1}}}	read
+antigravity	remote	{"tools": {"x": {}}}	read
+antigravity	remote	{"tools": {}}	read
+antigravity	stdio	{"cwd": ""}	read
+antigravity	stdio	{"cwd": "a"}	read
+antigravity	stdio	{"disabled": 1}	refuse
+antigravity	stdio	{"disabledTools": ["a", 1]}	refuse
+antigravity	stdio	{"disabledTools": ["a"]}	read
+antigravity	stdio	{"disabledTools": [1]}	refuse
+antigravity	stdio	{"disabledTools": [["a"]]}	refuse
+antigravity	stdio	{"disabledTools": []}	read
+antigravity	stdio	{"disabledTools": [null]}	read
+antigravity	stdio	{"disabledTools": [true]}	refuse
+antigravity	stdio	{"disabledTools": [{}]}	refuse
+antigravity	stdio	{"enabledTools": ["a", 1]}	refuse
+antigravity	stdio	{"enabledTools": ["a"]}	read
+antigravity	stdio	{"enabledTools": [1]}	refuse
+antigravity	stdio	{"enabledTools": [["a"]]}	refuse
+antigravity	stdio	{"enabledTools": []}	read
+antigravity	stdio	{"enabledTools": [null]}	read
+antigravity	stdio	{"enabledTools": [true]}	refuse
+antigravity	stdio	{"enabledTools": [{}]}	refuse
+antigravity	stdio	{"timeoutSeconds": -1}	read
+antigravity	stdio	{"timeoutSeconds": -9223372036854775808}	read
+antigravity	stdio	{"timeoutSeconds": -9223372036854775809}	refuse
+antigravity	stdio	{"timeoutSeconds": 0.0}	refuse
+antigravity	stdio	{"timeoutSeconds": 0}	read
+antigravity	stdio	{"timeoutSeconds": 1.5}	refuse
+antigravity	stdio	{"timeoutSeconds": 1.0e+30}	refuse
+antigravity	stdio	{"timeoutSeconds": 2147483648}	read
+antigravity	stdio	{"timeoutSeconds": 3000000000}	read
+antigravity	stdio	{"timeoutSeconds": 5.0}	refuse
+antigravity	stdio	{"timeoutSeconds": 5}	read
+antigravity	stdio	{"timeoutSeconds": 9223372036854775807}	read
+antigravity	stdio	{"timeoutSeconds": 9223372036854775808}	refuse
+antigravity	stdio	{"tools": {"x": "a"}}	refuse
+antigravity	stdio	{"tools": {"x": 1}}	refuse
+antigravity	stdio	{"tools": {"x": ["a"]}}	refuse
+antigravity	stdio	{"tools": {"x": null}}	read
+antigravity	stdio	{"tools": {"x": true}}	refuse
+antigravity	stdio	{"tools": {"x": {"eager": "a"}}}	refuse
+antigravity	stdio	{"tools": {"x": {"eager": 1}}}	refuse
+antigravity	stdio	{"tools": {"x": {"eager": [1]}}}	refuse
+antigravity	stdio	{"tools": {"x": {"eager": null}}}	read
+antigravity	stdio	{"tools": {"x": {"eager": true}}}	read
+antigravity	stdio	{"tools": {"x": {"eager": {"q": 1}}}}	refuse
+antigravity	stdio	{"tools": {"x": {"zz": 1}}}	read
+antigravity	stdio	{"tools": {"x": {}}}	read
+antigravity	stdio	{"tools": {}}	read
+claude	remote	{"alwaysLoad": 1}	refuse
+claude	remote	{"headersHelper": ""}	read
+claude	remote	{"headersHelper": "a"}	read
+claude	remote	{"headersHelper": 1}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": " https://a.example"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": ""}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "${URL}"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "HTTPS://a.example/x"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "a"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "ftp://a.example"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "http://a.example/x"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://${HOST}/x"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": "https:///x"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://a b"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://a"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://a.example/%zz"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://a.example/x"}}	read
+claude	remote	{"oauth": {"authServerMetadataUrl": "https://a.example:99999/"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": "https:a"}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": 1}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": ["x"]}}	refuse
+claude	remote	{"oauth": {"authServerMetadataUrl": null}}	refuse
+claude	remote	{"oauth": {"callbackPort": "a"}}	refuse
+claude	remote	{"oauth": {"callbackPort": -1}}	refuse
+claude	remote	{"oauth": {"callbackPort": 0}}	refuse
+claude	remote	{"oauth": {"callbackPort": 1.5}}	refuse
+claude	remote	{"oauth": {"callbackPort": 5.0}}	read
+claude	remote	{"oauth": {"callbackPort": 65536}}	read
+claude	remote	{"oauth": {"callbackPort": 70000}}	read
+claude	remote	{"oauth": {"callbackPort": 8080}}	read
+claude	remote	{"oauth": {"callbackPort": 9007199254740991}}	read
+claude	remote	{"oauth": {"callbackPort": 9007199254740992}}	refuse
+claude	remote	{"oauth": {"callbackPort": null}}	refuse
+claude	remote	{"oauth": {"clientId": ""}}	read
+claude	remote	{"oauth": {"clientId": "a"}}	read
+claude	remote	{"oauth": {"clientId": 1}}	refuse
+claude	remote	{"oauth": {"clientId": ["x"]}}	refuse
+claude	remote	{"oauth": {"clientId": null}}	refuse
+claude	remote	{"oauth": {"scopes": " "}}	read
+claude	remote	{"oauth": {"scopes": ""}}	refuse
+claude	remote	{"oauth": {"scopes": "a"}}	read
+claude	remote	{"oauth": {"scopes": 1}}	refuse
+claude	remote	{"oauth": {"scopes": ["x"]}}	refuse
+claude	remote	{"oauth": {"scopes": null}}	refuse
+claude	remote	{"oauth": {"zz": "a"}}	read
+claude	remote	{"oauth": {"zz": 1}}	read
+claude	remote	{"oauth": {}}	read
+claude	remote	{"timeout": -1}	refuse
+claude	remote	{"timeout": 0.0}	refuse
+claude	remote	{"timeout": 0}	refuse
+claude	remote	{"timeout": 1.5}	refuse
+claude	remote	{"timeout": 1.0e+30}	refuse
+claude	remote	{"timeout": 3000000000}	read
+claude	remote	{"timeout": 5.0}	read
+claude	remote	{"timeout": 5}	read
+claude	remote	{"timeout": 9007199254740991}	read
+claude	remote	{"timeout": 9007199254740992}	refuse
+claude	stdio	{"alwaysLoad": 1}	refuse
+claude	stdio	{"timeout": -1}	refuse
+claude	stdio	{"timeout": 0.0}	refuse
+claude	stdio	{"timeout": 0}	refuse
+claude	stdio	{"timeout": 1.5}	refuse
+claude	stdio	{"timeout": 1.0e+30}	refuse
+claude	stdio	{"timeout": 3000000000}	read
+claude	stdio	{"timeout": 5.0}	read
+claude	stdio	{"timeout": 5}	read
+claude	stdio	{"timeout": 9007199254740991}	read
+claude	stdio	{"timeout": 9007199254740992}	refuse
+codex	remote	{"auth": ""}	refuse
+codex	remote	{"auth": "a"}	refuse
+codex	remote	{"auth": "chatgpt"}	read
+codex	remote	{"auth": "ema_auth"}	read
+codex	remote	{"auth": "none"}	refuse
+codex	remote	{"auth": "oauth"}	read
+codex	remote	{"default_tools_approval_mode": ""}	refuse
+codex	remote	{"default_tools_approval_mode": "a"}	refuse
+codex	remote	{"default_tools_approval_mode": "approve"}	read
+codex	remote	{"default_tools_approval_mode": "auto"}	read
+codex	remote	{"default_tools_approval_mode": "prompt"}	read
+codex	remote	{"default_tools_approval_mode": "writes"}	read
+codex	remote	{"disabled_tools": ["a", 1]}	refuse
+codex	remote	{"disabled_tools": ["a"]}	read
+codex	remote	{"disabled_tools": [1]}	refuse
+codex	remote	{"disabled_tools": [["a"]]}	refuse
+codex	remote	{"disabled_tools": []}	read
+codex	remote	{"disabled_tools": [null]}	refuse
+codex	remote	{"disabled_tools": [true]}	refuse
+codex	remote	{"disabled_tools": [{}]}	refuse
+codex	remote	{"enabled_tools": ["a", 1]}	refuse
+codex	remote	{"enabled_tools": ["a"]}	read
+codex	remote	{"enabled_tools": [1]}	refuse
+codex	remote	{"enabled_tools": [["a"]]}	refuse
+codex	remote	{"enabled_tools": []}	read
+codex	remote	{"enabled_tools": [null]}	refuse
+codex	remote	{"enabled_tools": [true]}	refuse
+codex	remote	{"enabled_tools": [{}]}	refuse
+codex	remote	{"environment_id": ""}	read
+codex	remote	{"environment_id": "a"}	read
+codex	remote	{"http_headers_helper": " "}	refuse
+codex	remote	{"http_headers_helper": ""}	refuse
+codex	remote	{"http_headers_helper": "a"}	read
+codex	remote	{"http_headers_helper": "h x"}	read
+codex	remote	{"oauth": {"callback_port": "a"}}	refuse
+codex	remote	{"oauth": {"callback_port": -1}}	refuse
+codex	remote	{"oauth": {"callback_port": 0}}	read
+codex	remote	{"oauth": {"callback_port": 1.5}}	refuse
+codex	remote	{"oauth": {"callback_port": 1}}	read
+codex	remote	{"oauth": {"callback_port": 65535}}	read
+codex	remote	{"oauth": {"callback_port": 65536}}	refuse
+codex	remote	{"oauth": {"callback_port": 70000}}	refuse
+codex	remote	{"oauth": {"callback_port": 80.0}}	refuse
+codex	remote	{"oauth": {"callback_port": 8080}}	read
+codex	remote	{"oauth": {"callback_port": [1]}}	refuse
+codex	remote	{"oauth": {"callback_port": true}}	refuse
+codex	remote	{"oauth": {"callback_port": {"q": 1}}}	refuse
+codex	remote	{"oauth": {"callback_url": ""}}	read
+codex	remote	{"oauth": {"callback_url": "a"}}	read
+codex	remote	{"oauth": {"callback_url": "http://127.0.0.1/x"}}	read
+codex	remote	{"oauth": {"callback_url": "zz"}}	read
+codex	remote	{"oauth": {"callback_url": 1}}	refuse
+codex	remote	{"oauth": {"callback_url": [1]}}	refuse
+codex	remote	{"oauth": {"callback_url": true}}	refuse
+codex	remote	{"oauth": {"callback_url": {"q": 1}}}	refuse
+codex	remote	{"oauth": {"client_id": ""}}	read
+codex	remote	{"oauth": {"client_id": "a", "client_secret": "a"}}	read
+codex	remote	{"oauth": {"client_id": "a"}}	read
+codex	remote	{"oauth": {"client_id": 1}}	refuse
+codex	remote	{"oauth": {"client_id": ["x"]}}	refuse
+codex	remote	{"oauth": {"client_id": [1]}}	refuse
+codex	remote	{"oauth": {"client_id": true}}	refuse
+codex	remote	{"oauth": {"client_id": {"q": 1}}}	refuse
+codex	remote	{"oauth": {"client_secret": ""}}	refuse
+codex	remote	{"oauth": {"client_secret": "a"}}	refuse
+codex	remote	{"oauth": {"client_secret": 1}}	refuse
+codex	remote	{"oauth": {"client_secret": [1]}}	refuse
+codex	remote	{"oauth": {"client_secret": true}}	refuse
+codex	remote	{"oauth": {"client_secret": {"q": 1}}}	refuse
+codex	remote	{"oauth": {"zz": "a"}}	read
+codex	remote	{"oauth": {"zz": 1}}	read
+codex	remote	{"oauth": {}}	read
+codex	remote	{"oauth_resource": " "}	read
+codex	remote	{"oauth_resource": ""}	read
+codex	remote	{"oauth_resource": "a"}	read
+codex	remote	{"omit_tools_from": ["a", 1]}	refuse
+codex	remote	{"omit_tools_from": ["a"]}	refuse
+codex	remote	{"omit_tools_from": ["code_mode"]}	read
+codex	remote	{"omit_tools_from": ["deferred"]}	read
+codex	remote	{"omit_tools_from": ["direct", "direct"]}	read
+codex	remote	{"omit_tools_from": ["direct"]}	read
+codex	remote	{"omit_tools_from": [1]}	refuse
+codex	remote	{"omit_tools_from": [["a"]]}	refuse
+codex	remote	{"omit_tools_from": []}	read
+codex	remote	{"omit_tools_from": [null]}	refuse
+codex	remote	{"omit_tools_from": [true]}	refuse
+codex	remote	{"omit_tools_from": [{}]}	refuse
+codex	remote	{"scopes": ["a", 1]}	refuse
+codex	remote	{"scopes": ["a"]}	read
+codex	remote	{"scopes": [1]}	refuse
+codex	remote	{"scopes": [["a"]]}	refuse
+codex	remote	{"scopes": []}	read
+codex	remote	{"scopes": [null]}	refuse
+codex	remote	{"scopes": [true]}	refuse
+codex	remote	{"scopes": [{}]}	refuse
+codex	remote	{"startup_readiness": ""}	refuse
+codex	remote	{"startup_readiness": "a"}	refuse
+codex	remote	{"startup_readiness": "catalog"}	read
+codex	remote	{"startup_readiness": "connection"}	read
+codex	remote	{"startup_timeout_ms": -1}	refuse
+codex	remote	{"startup_timeout_ms": 0.0}	refuse
+codex	remote	{"startup_timeout_ms": 0}	read
+codex	remote	{"startup_timeout_ms": 1.5}	refuse
+codex	remote	{"startup_timeout_ms": 1.0e+30}	refuse
+codex	remote	{"startup_timeout_ms": 3000000000}	read
+codex	remote	{"startup_timeout_ms": 5}	read
+codex	remote	{"startup_timeout_sec": -1}	refuse
+codex	remote	{"startup_timeout_sec": 0.0}	read
+codex	remote	{"startup_timeout_sec": 0}	read
+codex	remote	{"startup_timeout_sec": 1.5}	read
+codex	remote	{"startup_timeout_sec": 1.0e+30}	refuse
+codex	remote	{"startup_timeout_sec": 3000000000}	read
+codex	remote	{"startup_timeout_sec": 5}	read
+codex	remote	{"tool_input_schema_max_bytes": -1}	refuse
+codex	remote	{"tool_input_schema_max_bytes": 0.0}	refuse
+codex	remote	{"tool_input_schema_max_bytes": 0}	refuse
+codex	remote	{"tool_input_schema_max_bytes": 1.5}	refuse
+codex	remote	{"tool_input_schema_max_bytes": 1.0e+30}	refuse
+codex	remote	{"tool_input_schema_max_bytes": 3000000000}	read
+codex	remote	{"tool_input_schema_max_bytes": 5}	read
+codex	remote	{"tool_timeout_sec": -1}	refuse
+codex	remote	{"tool_timeout_sec": 0.0}	read
+codex	remote	{"tool_timeout_sec": 0}	read
+codex	remote	{"tool_timeout_sec": 1.5}	read
+codex	remote	{"tool_timeout_sec": 1.0e+30}	refuse
+codex	remote	{"tool_timeout_sec": 3000000000}	read
+codex	remote	{"tool_timeout_sec": 5}	read
+codex	remote	{"tools": {"x": "a"}}	refuse
+codex	remote	{"tools": {"x": 1}}	refuse
+codex	remote	{"tools": {"x": ["a"]}}	refuse
+codex	remote	{"tools": {"x": null}}	refuse
+codex	remote	{"tools": {"x": {"approval_mode": "approve"}}}	read
+codex	remote	{"tools": {"x": {"approval_mode": "auto"}}}	read
+codex	remote	{"tools": {"x": {"approval_mode": "prompt"}}}	read
+codex	remote	{"tools": {"x": {"approval_mode": "writes"}}}	read
+codex	remote	{"tools": {"x": {"approval_mode": "zz"}}}	refuse
+codex	remote	{"tools": {"x": {"approval_mode": 1}}}	refuse
+codex	remote	{"tools": {"x": {"enabled": true}}}	read
+codex	remote	{"tools": {"x": {"zz": 1}}}	read
+codex	remote	{"tools": {"x": {}}}	read
+codex	remote	{"tools": {}}	read
+codex	stdio	{"cwd": ""}	read
+codex	stdio	{"cwd": "a"}	read
+codex	stdio	{"default_tools_approval_mode": ""}	refuse
+codex	stdio	{"default_tools_approval_mode": "a"}	refuse
+codex	stdio	{"default_tools_approval_mode": "approve"}	read
+codex	stdio	{"default_tools_approval_mode": "auto"}	read
+codex	stdio	{"default_tools_approval_mode": "prompt"}	read
+codex	stdio	{"default_tools_approval_mode": "writes"}	read
+codex	stdio	{"disabled_tools": ["a", 1]}	refuse
+codex	stdio	{"disabled_tools": ["a"]}	read
+codex	stdio	{"disabled_tools": [1]}	refuse
+codex	stdio	{"disabled_tools": [["a"]]}	refuse
+codex	stdio	{"disabled_tools": []}	read
+codex	stdio	{"disabled_tools": [null]}	refuse
+codex	stdio	{"disabled_tools": [true]}	refuse
+codex	stdio	{"disabled_tools": [{}]}	refuse
+codex	stdio	{"enabled_tools": ["a", 1]}	refuse
+codex	stdio	{"enabled_tools": ["a"]}	read
+codex	stdio	{"enabled_tools": [1]}	refuse
+codex	stdio	{"enabled_tools": [["a"]]}	refuse
+codex	stdio	{"enabled_tools": []}	read
+codex	stdio	{"enabled_tools": [null]}	refuse
+codex	stdio	{"enabled_tools": [true]}	refuse
+codex	stdio	{"enabled_tools": [{}]}	refuse
+codex	stdio	{"env_vars": "A=b"}	refuse
+codex	stdio	{"env_vars": [""]}	read
+codex	stdio	{"env_vars": ["a", 1]}	refuse
+codex	stdio	{"env_vars": ["a"]}	read
+codex	stdio	{"env_vars": [1]}	refuse
+codex	stdio	{"env_vars": [["a"]]}	refuse
+codex	stdio	{"env_vars": []}	read
+codex	stdio	{"env_vars": [null]}	refuse
+codex	stdio	{"env_vars": [true]}	refuse
+codex	stdio	{"env_vars": [{"name": ""}]}	read
+codex	stdio	{"env_vars": [{"name": "A", "source": "local"}]}	read
+codex	stdio	{"env_vars": [{"name": "A", "source": "remote"}]}	read
+codex	stdio	{"env_vars": [{"name": "A", "source": "zz"}]}	refuse
+codex	stdio	{"env_vars": [{"name": "A", "source": 1}]}	refuse
+codex	stdio	{"env_vars": [{"name": "A", "zz": 1}]}	refuse
+codex	stdio	{"env_vars": [{"name": "A"}]}	read
+codex	stdio	{"env_vars": [{"name": 1}]}	refuse
+codex	stdio	{"env_vars": [{"source": "local"}]}	refuse
+codex	stdio	{"env_vars": [{}]}	refuse
+codex	stdio	{"environment_id": ""}	read
+codex	stdio	{"environment_id": "a"}	read
+codex	stdio	{"omit_tools_from": ["a", 1]}	refuse
+codex	stdio	{"omit_tools_from": ["a"]}	refuse
+codex	stdio	{"omit_tools_from": ["code_mode"]}	read
+codex	stdio	{"omit_tools_from": ["deferred"]}	read
+codex	stdio	{"omit_tools_from": ["direct", "deferred", "code_mode"]}	read
+codex	stdio	{"omit_tools_from": ["direct", "direct"]}	read
+codex	stdio	{"omit_tools_from": ["direct"]}	read
+codex	stdio	{"omit_tools_from": [1]}	refuse
+codex	stdio	{"omit_tools_from": [["a"]]}	refuse
+codex	stdio	{"omit_tools_from": []}	read
+codex	stdio	{"omit_tools_from": [null]}	refuse
+codex	stdio	{"omit_tools_from": [true]}	refuse
+codex	stdio	{"omit_tools_from": [{}]}	refuse
+codex	stdio	{"scopes": ["a", 1]}	refuse
+codex	stdio	{"scopes": ["a"]}	read
+codex	stdio	{"scopes": [1]}	refuse
+codex	stdio	{"scopes": [["a"]]}	refuse
+codex	stdio	{"scopes": []}	read
+codex	stdio	{"scopes": [null]}	refuse
+codex	stdio	{"scopes": [true]}	refuse
+codex	stdio	{"scopes": [{}]}	refuse
+codex	stdio	{"startup_readiness": ""}	refuse
+codex	stdio	{"startup_readiness": "a"}	refuse
+codex	stdio	{"startup_readiness": "catalog"}	read
+codex	stdio	{"startup_readiness": "connection"}	read
+codex	stdio	{"startup_timeout_ms": -1}	refuse
+codex	stdio	{"startup_timeout_ms": 0.0}	refuse
+codex	stdio	{"startup_timeout_ms": 0}	read
+codex	stdio	{"startup_timeout_ms": 1.5}	refuse
+codex	stdio	{"startup_timeout_ms": 1.0e+30}	refuse
+codex	stdio	{"startup_timeout_ms": 3000000000}	read
+codex	stdio	{"startup_timeout_ms": 5}	read
+codex	stdio	{"startup_timeout_ms": 9223372036854775807}	read
+codex	stdio	{"startup_timeout_ms": 9223372036854775808}	refuse
+codex	stdio	{"startup_timeout_sec": -0.0}	read
+codex	stdio	{"startup_timeout_sec": -0.5}	refuse
+codex	stdio	{"startup_timeout_sec": -1.0e-12}	refuse
+codex	stdio	{"startup_timeout_sec": -1}	refuse
+codex	stdio	{"startup_timeout_sec": 0.0}	read
+codex	stdio	{"startup_timeout_sec": 0}	read
+codex	stdio	{"startup_timeout_sec": 1.5}	read
+codex	stdio	{"startup_timeout_sec": 1.8446744073709552e+19}	refuse
+codex	stdio	{"startup_timeout_sec": 1.9e+19}	refuse
+codex	stdio	{"startup_timeout_sec": 10000000000000000000}	refuse
+codex	stdio	{"startup_timeout_sec": 1.0e+19}	read
+codex	stdio	{"startup_timeout_sec": 1.0e+30}	refuse
+codex	stdio	{"startup_timeout_sec": 3000000000}	read
+codex	stdio	{"startup_timeout_sec": 5}	read
+codex	stdio	{"startup_timeout_sec": 9223372036854775807}	read
+codex	stdio	{"tool_input_schema_max_bytes": -1}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 0.0}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 0}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 1.5}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 1.0e+30}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 3000000000}	read
+codex	stdio	{"tool_input_schema_max_bytes": 5.0}	refuse
+codex	stdio	{"tool_input_schema_max_bytes": 5}	read
+codex	stdio	{"tool_input_schema_max_bytes": 9223372036854775807}	read
+codex	stdio	{"tool_input_schema_max_bytes": 9223372036854775808}	refuse
+codex	stdio	{"tool_timeout_sec": -1}	refuse
+codex	stdio	{"tool_timeout_sec": 0.0}	read
+codex	stdio	{"tool_timeout_sec": 0}	read
+codex	stdio	{"tool_timeout_sec": 1.5}	read
+codex	stdio	{"tool_timeout_sec": 1.8446744073709552e+19}	refuse
+codex	stdio	{"tool_timeout_sec": 1.9e+19}	refuse
+codex	stdio	{"tool_timeout_sec": 1.0e+19}	read
+codex	stdio	{"tool_timeout_sec": 1.0e+30}	refuse
+codex	stdio	{"tool_timeout_sec": 3000000000}	read
+codex	stdio	{"tool_timeout_sec": 5}	read
+codex	stdio	{"tools": {"x": "a"}}	refuse
+codex	stdio	{"tools": {"x": 1}}	refuse
+codex	stdio	{"tools": {"x": ["a"]}}	refuse
+codex	stdio	{"tools": {"x": null}}	refuse
+codex	stdio	{"tools": {"x": true}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": "a"}}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": "approve"}}}	read
+codex	stdio	{"tools": {"x": {"approval_mode": "auto"}}}	read
+codex	stdio	{"tools": {"x": {"approval_mode": "prompt"}}}	read
+codex	stdio	{"tools": {"x": {"approval_mode": "writes"}}}	read
+codex	stdio	{"tools": {"x": {"approval_mode": "zz"}}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": 1}}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": [1]}}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": true}}}	refuse
+codex	stdio	{"tools": {"x": {"approval_mode": {"q": 1}}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": "a"}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": -1}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": 0}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": 1.5}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": 1}}}	read
+codex	stdio	{"tools": {"x": {"output_token_limit": 5.0}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": 5}}}	read
+codex	stdio	{"tools": {"x": {"output_token_limit": [1]}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": true}}}	refuse
+codex	stdio	{"tools": {"x": {"output_token_limit": {"q": 1}}}}	refuse
+codex	stdio	{"tools": {"x": {"zz": 1}}}	read
+codex	stdio	{"tools": {"x": {}}}	read
+codex	stdio	{"tools": {}}	read
+copilot	remote	{"oauthClientId": ""}	read
+copilot	remote	{"oauthClientId": "a"}	read
+copilot	remote	{"oauthClientId": 1}	refuse
+copilot	remote	{"oauthScopes": ["a", 1]}	read
+copilot	remote	{"oauthScopes": ["a"]}	read
+copilot	remote	{"oauthScopes": [1]}	read
+copilot	remote	{"oauthScopes": [["a"]]}	read
+copilot	remote	{"oauthScopes": []}	read
+copilot	remote	{"oauthScopes": [null]}	read
+copilot	remote	{"oauthScopes": [true]}	read
+copilot	remote	{"oauthScopes": [{}]}	read
+copilot	stdio	{"cwd": ""}	read
+copilot	stdio	{"cwd": "a"}	read
+copilot	stdio	{"timeout": -1}	refuse
+copilot	stdio	{"timeout": 0.0}	refuse
+copilot	stdio	{"timeout": 0}	refuse
+copilot	stdio	{"timeout": 1.5}	refuse
+copilot	stdio	{"timeout": 10000000000000000000000}	refuse
+copilot	stdio	{"timeout": 1000000000000000000000}	refuse
+copilot	stdio	{"timeout": 100000000000000000000}	refuse
+copilot	stdio	{"timeout": 18446744073709551616}	refuse
+copilot	stdio	{"timeout": 1.0e+30}	refuse
+copilot	stdio	{"timeout": 3000000000}	read
+copilot	stdio	{"timeout": 5.0}	read
+copilot	stdio	{"timeout": 5}	read
+copilot	stdio	{"timeout": 9007199254740991}	read
+copilot	stdio	{"timeout": 9007199254740992}	read
+copilot	stdio	{"timeout": 9223372036854775808}	read
+copilot	stdio	{"tools": ["*"]}	read
+copilot	stdio	{"tools": ["a", 1]}	refuse
+copilot	stdio	{"tools": ["a"]}	read
+copilot	stdio	{"tools": [1]}	refuse
+copilot	stdio	{"tools": [["a"]]}	refuse
+copilot	stdio	{"tools": []}	read
+copilot	stdio	{"tools": [null]}	refuse
+copilot	stdio	{"tools": [true]}	refuse
+copilot	stdio	{"tools": [{}]}	refuse
+opencode	remote	{"oauth": "false"}	refuse
+opencode	remote	{"oauth": "x"}	refuse
+opencode	remote	{"oauth": false}	read
+opencode	remote	{"oauth": true}	refuse
+opencode	remote	{"oauth": {"callbackPort": "a"}}	refuse
+opencode	remote	{"oauth": {"callbackPort": -1}}	refuse
+opencode	remote	{"oauth": {"callbackPort": 0}}	refuse
+opencode	remote	{"oauth": {"callbackPort": 1.5}}	refuse
+opencode	remote	{"oauth": {"callbackPort": 1}}	read
+opencode	remote	{"oauth": {"callbackPort": 65535}}	read
+opencode	remote	{"oauth": {"callbackPort": 65536}}	refuse
+opencode	remote	{"oauth": {"callbackPort": 70000}}	refuse
+opencode	remote	{"oauth": {"callbackPort": 80.0}}	read
+opencode	remote	{"oauth": {"callbackPort": 8080}}	read
+opencode	remote	{"oauth": {"callbackPort": null}}	refuse
+opencode	remote	{"oauth": {"clientId": ""}}	read
+opencode	remote	{"oauth": {"clientId": "a"}}	read
+opencode	remote	{"oauth": {"clientId": 1}}	refuse
+opencode	remote	{"oauth": {"clientId": ["x"]}}	refuse
+opencode	remote	{"oauth": {"clientId": null}}	refuse
+opencode	remote	{"oauth": {"clientSecret": ""}}	read
+opencode	remote	{"oauth": {"clientSecret": "a"}}	read
+opencode	remote	{"oauth": {"clientSecret": 1}}	refuse
+opencode	remote	{"oauth": {"clientSecret": ["x"]}}	refuse
+opencode	remote	{"oauth": {"clientSecret": null}}	refuse
+opencode	remote	{"oauth": {"redirectUri": ""}}	read
+opencode	remote	{"oauth": {"redirectUri": "a"}}	read
+opencode	remote	{"oauth": {"redirectUri": 1}}	refuse
+opencode	remote	{"oauth": {"redirectUri": ["x"]}}	refuse
+opencode	remote	{"oauth": {"redirectUri": null}}	refuse
+opencode	remote	{"oauth": {"scope": ""}}	read
+opencode	remote	{"oauth": {"scope": "a"}}	read
+opencode	remote	{"oauth": {"scope": 1}}	refuse
+opencode	remote	{"oauth": {"scope": ["x"]}}	refuse
+opencode	remote	{"oauth": {"scope": null}}	refuse
+opencode	remote	{"oauth": {"zz": "a"}}	read
+opencode	remote	{"oauth": {"zz": 1}}	read
+opencode	remote	{"oauth": {}}	read
+opencode	remote	{"timeout": -1}	refuse
+opencode	remote	{"timeout": 0.0}	refuse
+opencode	remote	{"timeout": 0}	refuse
+opencode	remote	{"timeout": 1.5}	refuse
+opencode	remote	{"timeout": 1.0e+30}	refuse
+opencode	remote	{"timeout": 3000000000}	read
+opencode	remote	{"timeout": 5.0}	read
+opencode	remote	{"timeout": 5}	read
+opencode	remote	{"timeout": 9007199254740991}	read
+opencode	remote	{"timeout": 9007199254740992}	refuse
+opencode	stdio	{"cwd": ""}	read
+opencode	stdio	{"cwd": "a"}	read
+opencode	stdio	{"timeout": -1}	refuse
+opencode	stdio	{"timeout": 0.0}	refuse
+opencode	stdio	{"timeout": 0}	refuse
+opencode	stdio	{"timeout": 1.5}	refuse
+opencode	stdio	{"timeout": 1.0e+30}	refuse
+opencode	stdio	{"timeout": 3000000000}	read
+opencode	stdio	{"timeout": 5.0}	read
+opencode	stdio	{"timeout": 5}	read
+opencode	stdio	{"timeout": 9007199254740991}	read
+opencode	stdio	{"timeout": 9007199254740992}	refuse

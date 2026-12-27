@@ -1,0 +1,80 @@
+package deploy
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/apm-go/apm/internal/manifest"
+	"go.yaml.in/yaml/v4"
+)
+
+func mcpServerWith(t *testing.T, kind, field string) *manifest.MCPDependency {
+	t.Helper()
+	text := "{name: s, registry: false, transport: stdio, command: c, extra: " + field + "}"
+	if kind == "remote" {
+		text = "{name: s, registry: false, transport: http, url: 'https://a.example/mcp', extra: " + field + "}"
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatalf("%s: %v", text, err)
+	}
+	dep, err := manifest.ParseMCPEntry(doc.Content[0])
+	if err != nil {
+		t.Fatalf("%s: %v", text, err)
+	}
+	return dep
+}
+
+func TestMCPFields_WrittenWhenTheToolReadsTheValue(t *testing.T) {
+	data, err := os.ReadFile("testdata/mcp_field_values.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for line := range strings.Lines(string(data)) {
+		row := strings.Split(strings.TrimSpace(line), "\t")
+		target, kind, field, verdict := row[0], row[1], row[2], row[3]
+		dep := mcpServerWith(t, kind, field)
+		if len(dep.Fields) != 1 {
+			t.Fatalf("%s: %d fields", field, len(dep.Fields))
+		}
+		adapter, _, _ := mcpWriterFor(target)
+		entries, diags := adapter.mcpEntries([]Primitive{mcpPrim("s", dep)})
+		_, written := entries["s"][dep.Fields[0].Name]
+		if want := verdict == "read"; written != want || (len(diags) == 0) != want {
+			t.Errorf("%s %s %s: written %v, want %v; %q", target, kind, field, written, want, diags)
+		}
+		rows++
+	}
+	if rows < 300 {
+		t.Errorf("%d rows", rows)
+	}
+}
+
+func TestMCPFields_RefusalNamesNoValue(t *testing.T) {
+	const secret = "s3cr3t"
+	for target, cases := range map[string]map[string]string{
+		"claude": {
+			"{timeout: 0}": "timeout (a whole number from 1 to 9007199254740991)",
+			"{oauth: {authServerMetadataUrl: 'http://s3cr3t.example'}}": "oauth (authServerMetadataUrl: an https:// URL)",
+			"{oauth: {clientId: [s3cr3t]}}":                             "oauth (clientId: a string, not a list)",
+		},
+		"codex": {
+			"{enabled_tools: [s3cr3t, 1]}":       "enabled_tools (item 2: a string, not a number)",
+			"{startup_readiness: s3cr3t}":        "startup_readiness (connection or catalog)",
+			"{oauth: {client_secret: s3cr3t}}":   "oauth (client_secret: needs a client_id)",
+			"{tool_timeout_sec: .inf}":           "tool_timeout_sec (a number of seconds from 0 to 18446744073709549568)",
+			"{oauth: {z: 99999999999999999999}}": "oauth (TOML has no whole number of this size)",
+		},
+		"opencode": {`{oauth: "false"}`: "oauth (a mapping, not a string)"},
+	} {
+		adapter, _, _ := mcpWriterFor(target)
+		for field, want := range cases {
+			_, diags := adapter.mcpEntries([]Primitive{mcpPrim("s", mcpServerWith(t, "remote", field))})
+			if len(diags) != 1 || !strings.HasSuffix(diags[0], ": "+want) || strings.Contains(diags[0], secret) {
+				t.Errorf("%s %s: %q, want it to end with %q", target, field, diags, want)
+			}
+		}
+	}
+}

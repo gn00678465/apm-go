@@ -3,6 +3,7 @@ package deploy
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -11,51 +12,61 @@ import (
 )
 
 type mcpFieldSet struct {
-	both, stdio, remote map[string]string
+	both, stdio, remote map[string]mcpCheck
 }
 
 var mcpFieldSets = map[string]mcpFieldSet{
 	"claude": {
-		both:   map[string]string{"timeout": "a number", "alwaysLoad": "a boolean"},
-		remote: map[string]string{"headersHelper": "a string", "oauth": "a mapping"},
+		both: map[string]mcpCheck{"timeout": wholeNumber(1, maxSafeInteger, true), "alwaysLoad": aBoolean},
+		remote: map[string]mcpCheck{"headersHelper": aString, "oauth": members(map[string]mcpCheck{
+			"clientId": aString, "scopes": stringThat("a string that is not empty", notEmpty),
+			"authServerMetadataUrl": stringThat("an https:// URL", isHTTPSURL), "callbackPort": wholeNumber(1, maxSafeInteger, true),
+		})},
 	},
 	"codex": {
-		both: map[string]string{
-			"environment_id": "a string", "startup_timeout_sec": "a number", "startup_timeout_ms": "a number",
-			"tool_timeout_sec": "a number", "required": "a boolean", "startup_readiness": "a string",
-			"supports_parallel_tool_calls": "a boolean", "tool_input_schema_max_bytes": "a number",
-			"omit_tools_from": "a list", "default_tools_approval_mode": "a string", "enabled_tools": "a list",
-			"disabled_tools": "a list", "scopes": "a list", "tools": "a mapping",
+		both: map[string]mcpCheck{
+			"environment_id": aString, "startup_timeout_sec": codexSeconds, "startup_timeout_ms": wholeNumber(0, math.MaxInt64, false),
+			"tool_timeout_sec": codexSeconds, "required": aBoolean, "startup_readiness": oneOf("connection", "catalog"),
+			"supports_parallel_tool_calls": aBoolean, "tool_input_schema_max_bytes": wholeNumber(1, math.MaxInt64, false),
+			"omit_tools_from": listOf(oneOf("code_mode", "deferred", "direct")), "default_tools_approval_mode": codexApproval,
+			"enabled_tools": listOf(aString), "disabled_tools": listOf(aString), "scopes": listOf(aString),
+			"tools": mappingOf(members(map[string]mcpCheck{"approval_mode": codexApproval, "output_token_limit": wholeNumber(1, math.MaxInt64, false)})),
 		},
-		stdio:  map[string]string{"cwd": "a string", "env_vars": "a list"},
-		remote: map[string]string{"auth": "a string", "http_headers_helper": "a string", "oauth": "a mapping", "oauth_resource": "a string"},
+		stdio: map[string]mcpCheck{"cwd": aString, "env_vars": listOf(codexEnvVar)},
+		remote: map[string]mcpCheck{
+			"auth": oneOf("oauth", "chatgpt", "ema_auth"), "http_headers_helper": stringThat("a string that is not blank", notBlank),
+			"oauth": codexOAuth, "oauth_resource": aString,
+		},
 	},
 	"copilot": {
-		both:   map[string]string{"timeout": "a number", "tools": "a list"},
-		stdio:  map[string]string{"cwd": "a string"},
-		remote: map[string]string{"oauthClientId": "a string", "oauthScopes": "a list"},
+		both:   map[string]mcpCheck{"timeout": wholeNumber(1, math.MaxUint64, true), "tools": listOf(aString)},
+		stdio:  map[string]mcpCheck{"cwd": aString},
+		remote: map[string]mcpCheck{"oauthClientId": aString, "oauthScopes": kindOf("a list")},
 	},
 	"antigravity": {
-		both: map[string]string{
-			"disabled": "a boolean", "enabledTools": "a list", "disabledTools": "a list",
-			"tools": "a mapping", "timeoutSeconds": "a number",
+		both: map[string]mcpCheck{
+			"disabled": aBoolean, "enabledTools": listOf(orNull(aString)), "disabledTools": listOf(orNull(aString)),
+			"tools":          mappingOf(orNull(members(map[string]mcpCheck{"eager": orNull(aBoolean)}))),
+			"timeoutSeconds": wholeNumber(math.MinInt64, math.MaxInt64, false),
 		},
-		stdio:  map[string]string{"cwd": "a string"},
-		remote: map[string]string{"oauth": "a mapping", "authProviderType": "a string"},
+		stdio: map[string]mcpCheck{"cwd": aString},
+		remote: map[string]mcpCheck{
+			"oauth":            members(map[string]mcpCheck{"clientId": orNull(aString), "clientSecret": orNull(aString)}),
+			"authProviderType": oneOf("google_credentials"),
+		},
 	},
 	"opencode": {
-		both:   map[string]string{"timeout": "a number"},
-		stdio:  map[string]string{"cwd": "a string"},
-		remote: map[string]string{"oauth": "a mapping"},
+		both:   map[string]mcpCheck{"timeout": wholeNumber(1, maxSafeInteger, true)},
+		stdio:  map[string]mcpCheck{"cwd": aString},
+		remote: map[string]mcpCheck{"oauth": opencodeOAuth},
 	},
 }
 
 func addMCPFields(target string, r *ResolvedMCPServer, entry map[string]any) (dropped []string) {
-	set, kind := mcpFieldSets[target], "remote"
-	own := set.remote
+	stdio, kind := r.Transport == "stdio", "remote"
 	unused := map[string]bool{"command": r.Command != "", "args": len(r.Args) > 0, "env": len(r.Env) > 0}
-	if r.Transport == "stdio" {
-		own, kind = set.stdio, "stdio"
+	if stdio {
+		kind = "stdio"
 		unused = map[string]bool{"url": r.URL != "", "headers": len(r.Headers) > 0}
 	}
 	for _, name := range slices.Sorted(maps.Keys(unused)) {
@@ -64,24 +75,9 @@ func addMCPFields(target string, r *ResolvedMCPServer, entry map[string]any) (dr
 		}
 	}
 	for _, f := range r.Fields {
-		want, known := own[f.Name]
-		if !known {
-			want, known = set.both[f.Name]
-		}
-		modeled, reserved := manifest.MCPFieldAlias(f.Name)
-		got := manifest.NodeKind(f.Value)
-		switch {
-		case reserved && modeled == f.Name:
-			dropped = append(dropped, fmt.Sprintf("extra.%s (declare it outside extra)", f.Name))
-		case reserved && modeled != "":
-			dropped = append(dropped, fmt.Sprintf("%s (declare it as %s)", f.Name, modeled))
-		case !known:
-			dropped = append(dropped, f.Name)
-		case want != got && !(target == "opencode" && f.Name == "oauth" && f.Value.Value == "false"):
-			dropped = append(dropped, fmt.Sprintf("%s (%s, not %s)", f.Name, want, got))
-		case target == "codex" && holdsNull(f.Value):
-			dropped = append(dropped, f.Name+" (TOML has no null)")
-		default:
+		if refusal := mcpFieldRefusal(target, stdio, f); refusal != "" {
+			dropped = append(dropped, refusal)
+		} else {
 			entry[f.Name] = jsonValue(f.Value)
 		}
 	}
@@ -92,13 +88,37 @@ func addMCPFields(target string, r *ResolvedMCPServer, entry map[string]any) (dr
 		r.Name, target, kind, mcpConfigPath(target), strings.Join(dropped, ", "))}
 }
 
+func mcpFieldRefusal(target string, stdio bool, f manifest.MCPField) string {
+	set := mcpFieldSets[target]
+	own := set.remote
+	if stdio {
+		own = set.stdio
+	}
+	check, known := own[f.Name]
+	if !known {
+		check, known = set.both[f.Name]
+	}
+	switch modeled, reserved := manifest.MCPFieldAlias(f.Name); {
+	case reserved && modeled == f.Name:
+		return fmt.Sprintf("extra.%s (declare it outside extra)", f.Name)
+	case modeled != "":
+		return fmt.Sprintf("%s (declare it as %s)", f.Name, modeled)
+	case !known:
+		return f.Name
+	}
+	problem := check(f.Value)
+	if problem == "" && target == "codex" {
+		problem = notTOML(f.Value)
+	}
+	if problem == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s)", f.Name, problem)
+}
+
 func mcpConfigPath(target string) string {
 	t, _ := mcpRemoveTargetFor(target)
 	return t.relPath
-}
-
-func holdsNull(n *yaml.Node) bool {
-	return n.Kind == yaml.ScalarNode && n.Tag == "!!null" || slices.ContainsFunc(n.Content, holdsNull)
 }
 
 func orderedNodeValue(n *yaml.Node) any {
