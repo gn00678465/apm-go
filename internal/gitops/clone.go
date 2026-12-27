@@ -149,6 +149,18 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		}
 	}
 
+	m, err := r.fetch(ref, installDir, resolvedRef)
+	if err != nil && ref.SchemeUnknown {
+		overSSH := *ref
+		overSSH.Scheme = "ssh"
+		if m, sshErr := r.fetch(&overSSH, installDir, resolvedRef); sshErr == nil {
+			return m, nil
+		}
+	}
+	return m, err
+}
+
+func (r *RealPackageLoader) fetch(ref *manifest.DependencyReference, installDir, resolvedRef string) (*manifest.Manifest, error) {
 	cloneURL := r.resolveCloneURL(ref)
 	if err := validateCloneURL(cloneURL); err != nil {
 		return nil, err
@@ -163,10 +175,21 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	}
 
 	if err := r.cloneRepo(cloneURL, installDir, resolvedRef, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w", SafeURL(cloneURL), err)
+		return nil, fmt.Errorf("clone %s: %w%s", SafeURL(cloneURL), err, nestedRepositoryHint(ref))
 	}
 
 	return parseModuleManifest(installDir)
+}
+
+func nestedRepositoryHint(ref *manifest.DependencyReference) string {
+	parts := strings.Split(ref.RepoURL, "/")
+	if len(parts) < 3 || ref.ArtifactoryPrefix != "" || manifest.IsAzureDevOpsHost(ref.Host) {
+		return ""
+	}
+	repository := *ref
+	repository.RepoURL = strings.Join(parts[:2], "/")
+	return fmt.Sprintf("\nif %s is a directory of a repository and not a repository, name both in apm.yml, for example 'git: %s' with 'path: %s'",
+		ref.RepoURL, strings.TrimSuffix(SafeURL(repository.CloneURL("github.com")), ".git"), strings.Join(parts[2:], "/"))
 }
 
 // cloneAndExtractSubdir clones the full repo into a temp directory, then
@@ -415,32 +438,7 @@ func (r *RealPackageLoader) resolveCloneURL(ref *manifest.DependencyReference) s
 	if ref.Owner == "" && ref.Repo == "" && ref.RepoURL != "" {
 		return ref.RepoURL
 	}
-	repoPath := ref.RepoURL
-	if repoPath == "" {
-		repoPath = ref.Owner + "/" + ref.Repo
-	}
-	if ref.ArtifactoryPrefix != "" {
-		repoPath = ref.ArtifactoryPrefix + "/" + repoPath
-	}
-	host := ref.Host
-	if host == "" {
-		host = r.defaultHost()
-	}
-	// The Oracle's netloc (utils/github_host.py:437-532): a default port was
-	// already dropped when the reference was parsed. An SCP URL has no port.
-	netloc := host
-	if ref.Port > 0 {
-		netloc = fmt.Sprintf("%s:%d", host, ref.Port)
-	}
-	switch ref.Scheme {
-	case "https", "http":
-		return ref.Scheme + "://" + netloc + "/" + repoPath + ".git"
-	case "ssh":
-		return "ssh://git@" + netloc + "/" + repoPath + ".git"
-	case "git":
-		return "git@" + host + ":" + repoPath + ".git"
-	}
-	return "https://" + netloc + "/" + repoPath + ".git"
+	return ref.CloneURL(r.defaultHost())
 }
 
 func (r *RealPackageLoader) defaultHost() string {

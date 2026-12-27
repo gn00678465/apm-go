@@ -122,10 +122,8 @@ func isFixedLocalPath(written string) bool {
 func IsAlias(name string) bool { return aliasRe.MatchString(name) }
 
 func parseDeclaredSource(written, ref string) (*MarketplaceSource, error) {
-	base, fragment := written, ""
-	if strings.HasPrefix(strings.ToLower(written), "https://") || isShorthand(written) {
-		base, fragment, _ = strings.Cut(written, "#")
-	} else if scpLikeSourceRe.MatchString(written) && strings.Contains(written, "#") {
+	base, fragment := SplitSourceRef(written)
+	if scpLikeSourceRe.MatchString(written) && strings.Contains(written, "#") {
 		return nil, errors.New("SSH URL fragments are not supported; use --ref REF instead.")
 	}
 	if fragment != "" && ref != "" {

@@ -165,7 +165,7 @@ func marketplaceAddCmd() *cobra.Command {
 				flagRef = branch
 			}
 
-			rawSource, fragmentRef := splitHTTPSSourceFragment(args[0])
+			rawSource, fragmentRef := marketplace.SplitSourceRef(args[0])
 			if fragmentRef != "" && refGiven {
 				return usageErrorf("SOURCE's '#%s' fragment cannot be combined with --ref/--branch", fragmentRef)
 			}
@@ -175,6 +175,9 @@ func marketplaceAddCmd() *cobra.Command {
 			}
 
 			src, err := marketplace.ParseMarketplaceSource(rawSource, host)
+			if page := (*marketplace.RepositoryPageError)(nil); errors.As(err, &page) {
+				return marketplaceAddPageError(page, effectiveRef, name)
+			}
 			if err != nil {
 				if _, plain := marketplace.ParseMarketplaceSource(rawSource, ""); plain == nil {
 					return withUsageError(err)
@@ -277,20 +280,25 @@ func marketplaceAddCmd() *cobra.Command {
 	return cmd
 }
 
-// splitHTTPSSourceFragment implements mkt-018's "#ref" fragment support: it
-// only applies to a raw SOURCE string using the full "https://" form
-// (design.md rule 4) -- a local path, an SCP-style remote, or an OWNER/REPO
-// shorthand never carries a "#ref" fragment. Returns raw unchanged (and an
-// empty ref) for every other shape.
-func splitHTTPSSourceFragment(raw string) (source, ref string) {
-	if !strings.HasPrefix(strings.ToLower(raw), "https://") {
-		return raw, ""
+func marketplaceAddPageError(page *marketplace.RepositoryPageError, ref, name string) error {
+	if ref == "" {
+		ref = page.Ref
 	}
-	idx := strings.Index(raw, "#")
-	if idx < 0 {
-		return raw, ""
+	args := []string{"marketplace", "add", page.Repository}
+	for _, flag := range [][2]string{{"--ref", ref}, {"--name", name}} {
+		if flag[1] != "" {
+			args = append(args, flag[0], flag[1])
+		}
 	}
-	return raw[:idx], raw[idx+1:]
+	command := pasteable(args)
+	if command == "" {
+		command = "apm-go marketplace add <repository> --ref <branch>"
+	}
+	hint := ""
+	if ref == page.Ref && strings.Contains(ref, "/") {
+		hint = "; when the end of that --ref is a directory of the branch, leave it out"
+	}
+	return fmt.Errorf("%s is a page of a repository, not a repository, so nothing was registered; add the repository with '%s'%s", page.Source, command, hint)
 }
 
 // needsUnpinnedGitRefWarning implements mkt-018's "Pin this git marketplace

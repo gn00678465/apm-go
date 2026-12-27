@@ -117,32 +117,6 @@ func unrelatedFixtureEntries() []marketplace.MarketplaceSource {
 
 // ── pure-function unit tests ────────────────────────────────────────────
 
-// TestSplitHTTPSSourceFragment covers mkt-018's "#ref" fragment support:
-// only a full "https://" SOURCE ever has its fragment split off.
-func TestSplitHTTPSSourceFragment(t *testing.T) {
-	tests := []struct {
-		name       string
-		raw        string
-		wantSource string
-		wantRef    string
-	}{
-		{"https with fragment", "https://github.com/owner/repo#v1.2.3", "https://github.com/owner/repo", "v1.2.3"},
-		{"https without fragment", "https://github.com/owner/repo", "https://github.com/owner/repo", ""},
-		{"case-insensitive https scheme", "HTTPS://github.com/owner/repo#main", "HTTPS://github.com/owner/repo", "main"},
-		{"shorthand with a literal # is left untouched", "owner/repo#branch", "owner/repo#branch", ""},
-		{"local path with a literal # is left untouched", "./local#weird", "./local#weird", ""},
-		{"scp remote with a literal # is left untouched", "git@github.com:owner/repo.git#x", "git@github.com:owner/repo.git#x", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotSource, gotRef := splitHTTPSSourceFragment(tt.raw)
-			if gotSource != tt.wantSource || gotRef != tt.wantRef {
-				t.Errorf("splitHTTPSSourceFragment(%q) = (%q, %q), want (%q, %q)", tt.raw, gotSource, gotRef, tt.wantSource, tt.wantRef)
-			}
-		})
-	}
-}
-
 // TestNeedsUnpinnedGitRefWarning covers mkt-018's "Pin this git marketplace
 // with a #ref" decision in isolation from any Fetch call.
 func TestNeedsUnpinnedGitRefWarning(t *testing.T) {

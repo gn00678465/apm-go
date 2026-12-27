@@ -158,6 +158,44 @@ func TestSelectionOfALocalMarketplaceIsFollowed(t *testing.T) {
 	}
 }
 
+func TestPortOfALocalMarketplaceIsFollowed(t *testing.T) {
+	for _, requested := range []string{"root", "dependency"} {
+		t.Run(requested, func(t *testing.T) {
+			root := remotesOn(t, "https://git.example.com/", "https://git.example.com:8443/", "https://github.com/")
+			remoteRepo(t, root+"/a", "acme/demo", "plain port")
+			remoteRepo(t, root+"/b", "acme/demo", "other port")
+			subdirGitRepo(t, filepath.Join(root, "c", "acme", "par.git"), map[string]string{
+				"apm.yml": "name: par\nversion: 1.0.0\ndependencies:\n  apm:\n" + demoObjectEntry,
+			})
+			catalog := localCatalogDir(t, "unused")
+			from := func(host string) {
+				writeLocalCatalog(t, catalog, `{"source":"url","url":"https://`+host+`/acme/demo"}`)
+			}
+			entry := demoObjectEntry
+			if requested == "dependency" {
+				entry = "    - acme/par\n"
+			}
+			from("git.example.com")
+			writeDeclaring(t, declareShop(catalog), entry)
+			wantSettled(t)
+			wantDemoText(t, "plain port v2")
+
+			from("git.example.com:8443")
+			out := wantRun(t, 1, "install", "--frozen")
+			if want := "the catalog now selects git.example.com:8443/acme/demo, but apm.lock.yaml pins git.example.com/acme/demo. "; !strings.Contains(out, want) {
+				t.Errorf("install --frozen printed\n%s\nwant\n%s", out, want)
+			}
+			wantDemoText(t, "plain port v2")
+			wantRun(t, 0, "install")
+			wantDemoText(t, "other port v2")
+			if row := readLock(t).FindByKey("acme/demo"); row == nil || row.Port != 8443 {
+				t.Errorf("lock row = %+v", row)
+			}
+			wantSettled(t)
+		})
+	}
+}
+
 func TestRefOfALocalMarketplaceIsFollowed(t *testing.T) {
 	declaringProject(t)
 	gitCmd(t, "acme/demo", "tag", "v1.0.0")

@@ -16,10 +16,6 @@ import (
 // --host override is given.
 const defaultSourceHost = "github.com"
 
-// defaultSourceRef is the branch/ref assumed for any git-backed source
-// (github/gitlab/git kinds) whose SOURCE string does not carry its own ref.
-// The `add` command's "#ref" fragment and --ref flag (mkt-018) layer on top
-// of this in a later step; that CLI-level parsing is out of scope here.
 const defaultSourceRef = "main"
 
 // defaultManifestPath is the manifest filename assumed when SOURCE does not
@@ -186,6 +182,9 @@ func resolveLocalPath(raw string) (string, error) {
 // segment(s) after "user@host:" are validated for traversal markers the
 // same way an https:// URL's path segments are (__init__.py:303-304).
 func parseSCPSource(raw, sshHost, hostOverride string) (*MarketplaceSource, error) {
+	if strings.Contains(raw, "#") {
+		return nil, fmt.Errorf("marketplace source %q is an SSH remote, which takes no '#ref'; use --ref", raw)
+	}
 	if err := validateSCPPathSegments(raw, "marketplace SSH path"); err != nil {
 		return nil, err
 	}
@@ -272,7 +271,8 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 		}
 	}
 
-	if urlNamesRemoteManifest(raw) {
+	page := repositoryPage(raw, u)
+	if urlNamesRemoteManifest(raw) && (page == nil || page.Ref == "" || classifySourceHost(urlHost) == KindGit) {
 		ignored, err := reconcileFullURLHost(hostOverride, urlHost)
 		if err != nil {
 			return nil, err
@@ -286,6 +286,9 @@ func parseHTTPSSource(raw, hostOverride string) (*MarketplaceSource, error) {
 
 	if len(pathSegments) == 0 {
 		return nil, fmt.Errorf("marketplace source URL %q is missing a repo path", raw)
+	}
+	if page != nil {
+		return nil, page
 	}
 	if kind := classifySourceHost(urlHost); (kind == KindGitHub || kind == KindGitLab) && len(pathSegments) < 2 {
 		return nil, fmt.Errorf("marketplace source URL %q is invalid: Expected 'OWNER/REPO' in the URL path", raw)
@@ -318,19 +321,16 @@ func reconcileFullURLHost(hostOverride, urlHost string) (ignored string, err err
 	return "the marketplace source is a full URL; --host has no effect", nil
 }
 
-// splitOwnerRepoFromURLPath extracts owner/repo from an https URL's path
-// (e.g. "/owner/repo" or "/owner/repo.git"), tolerating a trailing ".git"
-// suffix and additional path segments beyond owner/repo.
 func splitOwnerRepoFromURLPath(path string) (owner, repo string) {
 	trimmed := strings.Trim(path, "/")
 	if trimmed == "" {
 		return "", ""
 	}
-	parts := strings.SplitN(trimmed, "/", 3)
-	if len(parts) < 2 {
-		return parts[0], ""
+	last := strings.LastIndexByte(trimmed, '/')
+	if last < 0 {
+		return trimmed, ""
 	}
-	return parts[0], strings.TrimSuffix(parts[1], ".git")
+	return strings.Trim(trimmed[:last], "/"), strings.TrimSuffix(trimmed[last+1:], ".git")
 }
 
 // parseShorthandSource implements design.md rule 5: OWNER/REPO,
@@ -396,6 +396,9 @@ func parseShorthandSource(raw, hostOverride string) (*MarketplaceSource, error) 
 	}
 
 	owner := strings.Join(ownerSegments, "/")
+	if page := repositoryPage(raw, &url.URL{Host: effectiveHost, Path: owner + "/" + repo}); page != nil {
+		return nil, page
+	}
 	return &MarketplaceSource{
 		URL:   fmt.Sprintf("https://%s/%s/%s", effectiveHost, owner, repo),
 		Ref:   defaultSourceRef,

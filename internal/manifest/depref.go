@@ -54,26 +54,16 @@ type DependencyReference struct {
 	// HTTPApproved is set by install's HTTP policy on an http:// dependency
 	// it lets through; gitops adds http to the transports of that
 	// dependency's clone alone. Runtime-only, like LocalSourcePath.
-	HTTPApproved bool
-	Port         int
-	Scheme       string // "https", "http", "ssh", "git" (SCP)
-	Source       string // "git", "registry", "local", "marketplace", "" (inferred)
-	RegistryName string // registry name for source=="registry" (empty = use default)
+	HTTPApproved  bool
+	Port          int
+	Scheme        string // "https", "http", "ssh", "git" (SCP)
+	SchemeUnknown bool
+	Source        string // "git", "registry", "local", "marketplace", "" (inferred)
+	RegistryName  string // registry name for source=="registry" (empty = use default)
 
-	// SSHUser is the parsed userinfo for an ssh:// or SCP-form dependency
-	// whose git remote needs a non-default user (e.g. an EMU/self-hosted
-	// GHE SSH account) -- ticket 11 attempt 5, matching the Oracle's
-	// DependencyReference.ssh_user (reference.py's _parse_ssh_protocol_url/
-	// _parse_ssh_url both return one, validated by validate_ssh_user).
-	// "" means the implicit default "git", kept empty (not "git") so every
-	// existing caller/serialization this field's introduction doesn't
-	// change stays byte-identical. NOT wired into the actual git-clone URL
-	// builder (internal/gitops/clone.go hardcodes "git@") -- that is a
-	// materialize-time concern, out of this ticket's Structure-validation
-	// scope; the field exists so ParseDepString's accept/reject boundary
-	// (what this ticket's fixtures exercise) matches the Oracle instead of
-	// silently discarding information the Oracle's own parse() carries.
 	SSHUser string
+
+	OfferedSkills []string
 
 	// Marketplace* fields (mkt-033) are only ever set for Source=="marketplace"
 	// -- an apm.yml dependencies.apm dict entry of the form {name, marketplace,
@@ -693,7 +683,7 @@ func parseHTTPURL(s string) (*DependencyReference, error) {
 	// reference.py:1503-1559 removes an ADO `_git` marker, uses the
 	// host-specific repository width, injects the legacy Visual Studio org,
 	// and treats any remaining segments as a virtual package path.
-	if isAzureDevOpsHost(host) {
+	if IsAzureDevOpsHost(host) {
 		parts = removeGitMarker(parts)
 		baseLen := 3
 		if isVisualStudioLegacyHost(host) {
@@ -729,7 +719,7 @@ func parseHTTPURL(s string) (*DependencyReference, error) {
 		// are handled only by the ADO branch above.
 		d.RepoURL = strings.Join(presentationParts, "/")
 	}
-	if err := setRepositoryFields(d, d.RepoURL, isAzureDevOpsHost(host), true); err != nil {
+	if err := setRepositoryFields(d, d.RepoURL, IsAzureDevOpsHost(host), true); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -974,7 +964,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 			return nil, fmt.Errorf("dependency %q: invalid Git host %q: not a valid FQDN", s, host)
 		}
 		pathParts := append([]string(nil), parts[1:]...)
-		if isAzureDevOpsHost(host) {
+		if IsAzureDevOpsHost(host) {
 			pathParts = removeGitMarker(pathParts)
 			baseLen := 3
 			if isVisualStudioLegacyHost(host) {
@@ -1031,7 +1021,7 @@ func parseShorthand(s string) (*DependencyReference, error) {
 	repoParts = append([]string(nil), repoParts...)
 	repoParts[len(repoParts)-1] = strings.TrimSuffix(repoParts[len(repoParts)-1], ".git")
 	repoURL := strings.Join(repoParts, "/")
-	if err := validateRepositoryPath(repoURL, isAzureDevOpsHost(host), false); err != nil {
+	if err := validateRepositoryPath(repoURL, IsAzureDevOpsHost(host), false); err != nil {
 		// reference.py:1468-1472 lets the repository-path validation error
 		// escape directly; preserve the Oracle's exact diagnostic without a
 		// dependency-string wrapper.
@@ -1548,8 +1538,6 @@ func (d *DependencyReference) ValidateResolved() error {
 	return nil
 }
 
-// ToCanonical returns the canonical form of a dependency reference.
-// GROUNDWORK: no CLI caller in Phase 1; normalize stays byte-exact.
 func (d *DependencyReference) ToCanonical(defaultHost string) string {
 	if d.IsLocal {
 		return d.LocalPath
@@ -1566,6 +1554,9 @@ func (d *DependencyReference) ToCanonical(defaultHost string) string {
 	var sb strings.Builder
 	if d.Host != "" && !strings.EqualFold(d.Host, defaultHost) {
 		sb.WriteString(d.Host)
+		if d.Port > 0 {
+			sb.WriteString(":" + strconv.Itoa(d.Port))
+		}
 		sb.WriteByte('/')
 	}
 	sb.WriteString(d.Owner)
@@ -1580,6 +1571,37 @@ func (d *DependencyReference) ToCanonical(defaultHost string) string {
 		sb.WriteString(d.Reference)
 	}
 	return sb.String()
+}
+
+func (d *DependencyReference) CloneURL(defaultHost string) string {
+	path := d.RepoURL
+	if path == "" {
+		path = d.Owner + "/" + d.Repo
+	}
+	if d.ArtifactoryPrefix != "" {
+		path = d.ArtifactoryPrefix + "/" + path
+	}
+	host := d.Host
+	if host == "" {
+		host = defaultHost
+	}
+	user := d.SSHUser
+	if user == "" {
+		user = "git"
+	}
+	if d.Scheme == "git" {
+		return user + "@" + host + ":" + path + ".git"
+	}
+	if d.Port > 0 {
+		host += ":" + strconv.Itoa(d.Port)
+	}
+	switch d.Scheme {
+	case "http":
+		return "http://" + host + "/" + path + ".git"
+	case "ssh":
+		return "ssh://" + user + "@" + host + "/" + path + ".git"
+	}
+	return "https://" + host + "/" + path + ".git"
 }
 
 // IdentityKey returns the identity used to compare a dependency reference
@@ -1662,7 +1684,7 @@ func isVisualStudioLegacyHost(host string) bool {
 	return strings.HasSuffix(strings.ToLower(host), ".visualstudio.com")
 }
 
-func isAzureDevOpsHost(host string) bool {
+func IsAzureDevOpsHost(host string) bool {
 	lower := strings.ToLower(host)
 	return lower == "dev.azure.com" || isVisualStudioLegacyHost(lower)
 }

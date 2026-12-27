@@ -307,6 +307,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// fed to both buildLockfile and deployAndFinalize so update's lockfile
 	// and deploy filter never disagree.
 	effectiveSubsets := effectiveSkillSubsets(m, nil, nil)
+	offered, err := skillsOffered(result.Deps, marketplaceProvenance, "apm_modules")
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	applyOfferedSkills(effectiveSubsets, offered, m, result.Deps, skillRequest{})
 	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
@@ -327,7 +332,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget(false)
 	}
 
-	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
+	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
+	if err == nil {
+		marketplaces.recordInstalledRefs(newLock)
+	}
+	return err
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone

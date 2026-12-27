@@ -31,6 +31,7 @@ type marketplaceResolver struct {
 	frozen   bool
 	updates  func(dep *manifest.DependencyReference, row *lockfile.LockedDep) bool
 	say      func(func())
+	resolved []*marketplace.Resolution
 	locals   localSources
 	asked    map[string]bool
 	copies   map[string]*manifest.DependencyReference
@@ -231,10 +232,24 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, w := range res.Warnings {
-		r.say(func() { ux.Warn(os.Stderr, "%s", w) })
+	if !r.frozen {
+		for _, w := range res.Warnings {
+			r.say(func() { ux.Warn(os.Stderr, "%s", w) })
+		}
 	}
+	r.resolved = append(r.resolved, res)
 	return resolved, res.Provenance, nil
+}
+
+func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
+	var pins []*marketplace.RefPin
+	for _, res := range r.resolved {
+		rows := marketplaceRows(lock, res.Provenance.DiscoveredVia, res.Provenance.MarketplacePluginName)
+		if res.Pin != nil && slices.ContainsFunc(rows, func(row *lockfile.LockedDep) bool { return row.ResolvedRef == res.Pin.Ref }) {
+			pins = append(pins, res.Pin)
+		}
+	}
+	marketplace.RecordRefPins(pins)
 }
 
 func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.DependencyReference, *marketplace.Resolution, error) {
@@ -248,6 +263,7 @@ func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.De
 			return nil, nil, err
 		}
 	}
+	resolved.OfferedSkills = res.Skills
 	return resolved, res, nil
 }
 
@@ -283,7 +299,7 @@ func rowIsPackage(row *lockfile.LockedDep, selected *manifest.DependencyReferenc
 	if row.Source == "local" || selected.LocalSourcePath != "" {
 		return row.Source == "local" && selected.LocalSourcePath != "" && samePath(selected.LocalSourcePath, resolveLocalSourceAbs(row.LocalPath))
 	}
-	return lockedUniqueKey(row) == refUniqueKey(selected)
+	return lockedUniqueKey(row) == refUniqueKey(selected) && resolver.SameRemote(selected, row)
 }
 
 func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[string]*marketplace.Provenance) error {
@@ -303,7 +319,9 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 				return err
 			}
 			if r.frozen {
-				if row := lockedMarketplaceRow(r.lock, dep); !rowIsSelection(row, resolved, dep.MarketplaceVersionSpec) {
+				row := lockedMarketplaceRow(r.lock, dep)
+				resolved.SkillSubset = row.SkillSubset
+				if !rowIsSelection(row, resolved, dep.MarketplaceVersionSpec) {
 					return errFrozenSelection(dep, "", resolved, lockedLabel(row))
 				}
 			}
@@ -336,7 +354,7 @@ func errSharedPackage(first, second, resolved *manifest.DependencyReference) err
 }
 
 func errFrozenSelection(dep *manifest.DependencyReference, requiredBy string, selected *manifest.DependencyReference, pinned string) error {
-	now := cmp.Or(selected.LocalDeclaredPath, withRef(refUniqueKey(selected), selected.Reference))
+	now := cmp.Or(selected.LocalDeclaredPath, withRef(withPort(refUniqueKey(selected), selected.Host, selected.Port), selected.Reference))
 	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
 		manifest.SafeSource(now), pinned)})
 }
@@ -345,7 +363,14 @@ func lockedLabel(row *lockfile.LockedDep) string {
 	if row.Source == "local" {
 		return manifest.SafeSource(row.LocalPath)
 	}
-	return manifest.SafeSource(withRef(lockedUniqueKey(row), row.ResolvedRef))
+	return manifest.SafeSource(withRef(withPort(lockedUniqueKey(row), row.Host, row.Port), row.ResolvedRef))
+}
+
+func withPort(key, host string, port int) string {
+	if port == 0 {
+		return key
+	}
+	return fmt.Sprintf("%s:%d/%s", host, port, strings.TrimPrefix(key, strings.ToLower(host)+"/"))
 }
 
 func withRef(source, ref string) string {
@@ -395,7 +420,7 @@ func useLockedMarketplaceRefs(m *manifest.Manifest, lock *lockfile.Lockfile) {
 			switch row := lockedMarketplaceRow(lock, dep); {
 			case row == nil:
 			case row.Source == "local":
-				deps[i] = &manifest.DependencyReference{RepoURL: row.LocalPath, Source: "git"}
+				deps[i] = &manifest.DependencyReference{RepoURL: row.LocalPath, Source: "git", SkillSubset: row.SkillSubset}
 			default:
 				deps[i] = lockedMarketplaceRef(row)
 			}
@@ -431,6 +456,9 @@ func lockedMarketplaceRef(row *lockfile.LockedDep) *manifest.DependencyReference
 		Reference:         row.ResolvedRef,
 		Source:            "git",
 		Alias:             row.Alias,
+		SchemeUnknown:     !row.IsInsecure,
+		SkillSubset:       row.SkillSubset,
+		OfferedSkills:     row.SkillSubset,
 	}
 	if row.IsInsecure {
 		ref.Scheme, ref.AllowInsecure = "http", row.AllowInsecure
