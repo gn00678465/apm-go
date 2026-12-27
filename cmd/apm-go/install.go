@@ -2000,6 +2000,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// mcpFailure: the MCP registry refused or did not answer, so no MCP
 	// config was written and the install ends with exit 1 once the lock is.
 	var mcpFailure error
+	var mcpWritten map[string]bool
 	var unfinished error
 	var writeErrors []*deploy.WriteError
 	// apmPhase: a dependency or the project's own content was deployed.
@@ -2166,6 +2167,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 		printRemovedHooks(hooks, deployResult.HookSource)
 		writeErrors = deployResult.WriteErrors
+		mcpWritten = writtenMCP(deployResult)
 
 		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
@@ -2200,7 +2202,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				ensureClaudeDir(detectRoot, mcpTargets)
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
 				mcpConfigured = printMCPBlock(manifestMCPOrder(m, newLock.MCPServers, targetsByServer), mcpBlockDeclared(declaredMCP, deployResult.DependencyMCP),
-					newLock, existingLock, targetsByServer, targets, targetFlag != "", len(m.Target) > 0)
+					newLock, existingLock, targetsByServer, mcpWritten, slices.ContainsFunc(writeErrors, func(w *deploy.WriteError) bool { return deploy.IsMCPConfigPath(w.Path) }),
+					targets, targetFlag != "", len(m.Target) > 0)
 			} else {
 				mcpItems := make([]ux.Item, 0, len(newLock.MCPServers))
 				for _, server := range newLock.MCPServers {
@@ -2320,7 +2323,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	}
 
 	failure := cmp.Or(mcpFailure, unfinished)
-	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) {
+	unchanged := existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock)
+	if unchanged && len(mcpWritten) == 0 {
 		modules.commit()
 		if failure != nil {
 			return failure
@@ -2335,13 +2339,15 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	}
 
 	// 8. Write lockfile
-	outBytes, err := lockfile.WriteLockfile(newLock, existingNode)
-	if err != nil {
-		return fmt.Errorf("serialize lockfile: %w", err)
-	}
+	if !unchanged {
+		outBytes, err := lockfile.WriteLockfile(newLock, existingNode)
+		if err != nil {
+			return fmt.Errorf("serialize lockfile: %w", err)
+		}
 
-	if err := writeLockfileBytes(outBytes); err != nil {
-		return err
+		if err := writeLockfileBytes(outBytes); err != nil {
+			return err
+		}
 	}
 	modules.commit()
 	// update rewrites a lock from before issue #50 too; the directories that

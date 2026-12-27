@@ -110,22 +110,22 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	return added, nil
 }
 
-func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (files, written, diags []string, err error) {
+func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (files, written []string, changed map[string]bool, diags []string, err error) {
 	adapter, t, ok := mcpWriterFor(target)
 	if !ok || len(prims) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	prims = slices.Clone(prims)
 	plan, err := planMCP(root, adapter, t, prims, recorded, fields, force)
 	if err != nil {
-		return nil, nil, plan.diags, err
+		return nil, nil, nil, plan.diags, err
 	}
 	write := primsNamed(prims, plan.same, plan.write, plan.refused)
 	if len(write) == 0 {
-		return nil, nil, plan.diags, nil
+		return nil, nil, nil, plan.diags, nil
 	}
 	files, written, _, err = adapter.WriteMCP(write, root)
-	return files, written, plan.diags, err
+	return files, written, plan.write, plan.diags, err
 }
 
 func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fields []string) bool {

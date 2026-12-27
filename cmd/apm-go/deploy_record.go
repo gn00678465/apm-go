@@ -60,6 +60,16 @@ func recordDeployedMCP(newLock, prevLock *lockfile.Lockfile, m *manifest.Manifes
 	return targetsByServer
 }
 
+func writtenMCP(deployed *deploy.DeployResult) map[string]bool {
+	written := map[string]bool{}
+	for _, p := range deployed.MCPProvenance {
+		if p.Changed {
+			written[p.Server] = true
+		}
+	}
+	return written
+}
+
 type staleDeployments struct {
 	skillDiags []string
 	orphans    orphanCleanup

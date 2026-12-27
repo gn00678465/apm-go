@@ -36,10 +36,11 @@ type DeclaredMCP struct {
 // "server -> which targets got it" (R13) without re-deriving the target
 // from File's path shape.
 type MCPProv struct {
-	Server string
-	Source string // "local" or "dependency:<key>"
-	File   string
-	Target string
+	Server  string
+	Source  string // "local" or "dependency:<key>"
+	File    string
+	Target  string
+	Changed bool
 }
 
 type DeployResult struct {
@@ -860,7 +861,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			if managed != nil {
 				recorded, fields = managed.MCP[target], managed.MCPFields
 			}
-			files, written, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, fields, o.force)
+			files, written, changed, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, fields, o.force)
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
 			if writes, rest := SplitWriteErrors(err); rest == nil {
@@ -876,10 +877,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			for _, f := range files {
 				for _, name := range written {
 					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
-						Server: name,
-						Source: mcpSourceByName[name],
-						File:   f,
-						Target: target,
+						Server:  name,
+						Source:  mcpSourceByName[name],
+						File:    f,
+						Target:  target,
+						Changed: changed[name],
 					})
 				}
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))

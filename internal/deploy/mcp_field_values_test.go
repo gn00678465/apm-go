@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -49,6 +50,30 @@ func TestMCPFields_WrittenWhenTheToolReadsTheValue(t *testing.T) {
 	}
 	if rows < 300 {
 		t.Errorf("%d rows", rows)
+	}
+}
+
+func TestDeployMCPServers_TheSecondRunChangesNoServer(t *testing.T) {
+	data, err := os.ReadFile("testdata/mcp_field_values.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prims := map[string][]Primitive{}
+	for line := range strings.Lines(string(data)) {
+		row := strings.Split(strings.TrimSpace(line), "\t")
+		dep := mcpServerWith(t, row[1], row[2])
+		dep.Name = fmt.Sprintf("s%d", len(prims[row[0]]))
+		prims[row[0]] = append(prims[row[0]], mcpPrim("s", dep))
+	}
+	for target, servers := range prims {
+		dir := t.TempDir()
+		for run := range 2 {
+			_, written, changed, _, err := DeployMCPServers(dir, target, servers, nil, nil, false)
+			want := []int{len(written), 0}[run]
+			if err != nil || len(written) == 0 || len(changed) != want {
+				t.Errorf("%s, run %d: %d servers written, changed %v, want %d; %v", target, run+1, len(written), changed, want, err)
+			}
+		}
 	}
 }
 

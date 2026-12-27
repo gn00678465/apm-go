@@ -184,7 +184,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return err
 	}
-	deployed, skipped, dropped, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
+	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	ensureClaudeDir(deployRoot, targetSet)
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
-		map[string]map[string]bool{opts.Name: targetSet}, deployed, opts.TargetFlag != "", len(m.Target) > 0)
+		map[string]map[string]bool{opts.Name: targetSet}, map[string]bool{opts.Name: wrote}, failed != nil, deployed, opts.TargetFlag != "", len(m.Target) > 0)
 
 	lock.APMVersion = apmVersionFor(lock, lock.APMVersion, lockHasAPMVersion(lockNode), opts.NoProvenance)
 	lockBytes, err := lockfile.WriteLockfile(lock, lockNode)
@@ -794,7 +794,7 @@ func nodeToValue(n *yamllib.Node) any {
 	return nil
 }
 
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]manifest.MCPField, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]manifest.MCPField, force bool) (deployedTargets, skippedTargets, droppedTargets []string, wrote bool, writes []*deploy.WriteError, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -809,7 +809,7 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 			skippedTargets = append(skippedTargets, t)
 			continue
 		}
-		_, written, diags, werr := deploy.DeployMCPServers(deployRoot, t, prims, recorded[t], fields, force)
+		_, written, changed, diags, werr := deploy.DeployMCPServers(deployRoot, t, prims, recorded[t], fields, force)
 		for _, d := range diags {
 			ux.Warn(os.Stderr, "%s", d)
 		}
@@ -820,19 +820,20 @@ func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, 
 		}
 		failed, werr := deploy.SplitWriteErrors(werr)
 		if werr != nil {
-			return deployedTargets, skippedTargets, droppedTargets, writes, fmt.Errorf("deploy to %s: %w", t, werr)
+			return deployedTargets, skippedTargets, droppedTargets, wrote, writes, fmt.Errorf("deploy to %s: %w", t, werr)
 		}
 		if len(failed) > 0 {
 			writes = append(writes, failed...)
 			continue
 		}
+		wrote = wrote || changed[dep.Name]
 		if len(written) > 0 {
 			deployedTargets = append(deployedTargets, t)
 		} else {
 			droppedTargets = append(droppedTargets, t)
 		}
 	}
-	return deployedTargets, skippedTargets, droppedTargets, writes, nil
+	return deployedTargets, skippedTargets, droppedTargets, wrote, writes, nil
 }
 
 // ── small yaml.Node / map builders, shared by the functions above ──

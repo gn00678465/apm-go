@@ -328,14 +328,7 @@ var mcpAdapterLines = map[string]mcpAdapterLine{
 	"antigravity": {true, "Configured MCP server '%s' for antigravity"},               // adapters/client/gemini.py:310-313
 }
 
-// printMCPBlock prints the MCP section of an install the way the Oracle's
-// console does (integration/mcp_integrator_install.py:825, :950-1081, :1175)
-// and returns how many servers this run configured or updated. A server is
-// already configured when the old lock holds the same config for it and
-// lists it for every target. targetOrder is the order deploy.ResolveTargets
-// gave: the Oracle lists targets in the order --target or targets: names
-// them (mcp_integrator_install.py:635-835), not sorted.
-func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, newLock, existingLock *lockfile.Lockfile, targetsByServer map[string]map[string]bool, targetOrder []string, explicitTarget, declaredTarget bool) int {
+func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, newLock, existingLock *lockfile.Lockfile, targetsByServer map[string]map[string]bool, written map[string]bool, failed bool, targetOrder []string, explicitTarget, declaredTarget bool) int {
 
 	targetSet := map[string]bool{}
 	for _, set := range targetsByServer {
@@ -360,6 +353,9 @@ func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, 
 			if !containsString(existingLock.MCPTargetServers[t], server) {
 				return false, false
 			}
+		}
+		if written[server] {
+			return false, false
 		}
 		return true, true
 	}
@@ -419,7 +415,9 @@ func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, 
 		parts = append(parts, "updated "+countNoun(updatedCount, "server"))
 	}
 	if len(parts) == 0 {
-		ux.Success(os.Stdout, "All servers up to date")
+		if !failed {
+			ux.Success(os.Stdout, "All servers up to date")
+		}
 		return 0
 	}
 	summary := strings.Join(parts, ", ")
