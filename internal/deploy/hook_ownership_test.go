@@ -70,6 +70,23 @@ type hookWorld struct {
 	adopted  map[string]int
 	serial   int
 	history  []string
+
+	configs   []savedConfig
+	sidecars  [][]byte
+	locks     []map[string]map[string]string
+	seen      map[string]map[string]int
+	swapped   bool
+	older     bool
+	oldLock   bool
+	twice     bool
+	proven    map[string]map[string]bool
+	ownFile   bool
+	undecided bool
+}
+
+type savedConfig struct {
+	data []byte
+	user map[string]int
 }
 
 func (w *hookWorld) fail(format string, args ...any) {
@@ -124,7 +141,30 @@ func orEmptyFile(data []byte) []byte {
 
 func hookKey(h HookEntry) string { return h.Event + " " + canonicalJSON(h.entry) }
 
+func (w *hookWorld) state() string {
+	return compactJSON(w.counts()) + string(w.disk[codexSidecarPath])
+}
+
+func (w *hookWorld) save() {
+	w.configs = append(w.configs, savedConfig{slices.Clone(w.disk[codexHooksPath]), maps.Clone(w.user)})
+	w.sidecars = append(w.sidecars, slices.Clone(w.disk[codexSidecarPath]))
+	w.locks = append(w.locks, w.lock)
+	w.seen[w.state()] = maps.Clone(w.user)
+}
+
+func (w *hookWorld) lockAgrees() bool {
+	s, err := parseHookSidecar(w.disk[codexSidecarPath])
+	return err == nil && maps.Equal(s.hashes(), w.lock[codexHooksPath])
+}
+
 func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source string) bool, installed []string) {
+	if user, ok := w.seen[w.state()]; w.undecided || ok && !maps.Equal(user, w.user) {
+		w.undecided = true
+		return
+	}
+	defer w.save()
+	recorded, proven := w.lock[codexHooksPath], w.shareWhatIsLeft(entries)
+	ownFile := w.ownFile && w.disk[codexHooksPath] != nil && !(w.swapped && w.lockAgrees())
 	for _, h := range entries {
 		name += "; " + h.Source + " " + h.Event + " " + h.Commands()[0]
 	}
@@ -149,11 +189,14 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 		}
 	}
 	w.history = append(w.history, out.Diags...)
+	if ownFile && w.disk[codexHooksPath] == nil {
+		w.fail("%s: the file of the user is gone", name)
+	}
 	if out.Err != nil {
 		if !errors.Is(out.Err, errStopped) {
 			w.fail("%s: %v", name, out.Err)
 		}
-		w.stopped = true
+		w.stopped, w.twice, w.proven = true, w.twice || w.unsure, proven
 		return
 	}
 	if len(out.Blocked) > 0 {
@@ -187,7 +230,7 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 		if extra <= 0 {
 			continue
 		}
-		if allowed := w.adopted[key] + w.leftovers(key); extra > allowed || n > most[key]+before[key] {
+		if allowed := w.adopted[key] + w.leftovers(key, recorded, proven); extra > allowed || n > most[key]+before[key] {
 			w.fail("%s: %d of %s, want %d and at most %d left behind", name, n, key, most[key], allowed)
 		}
 		w.adopted[key] = max(0, w.adopted[key]-extra)
@@ -195,12 +238,69 @@ func (w *hookWorld) reconcile(name string, entries []HookEntry, keep func(source
 		w.exact = false
 	}
 	if len(entries) == len(w.entries(installed...)) {
-		w.edited, w.unsure = false, false
+		w.edited, w.unsure, w.swapped, w.older, w.oldLock, w.twice, w.proven = false, false, false, false, false, false, nil
 		clear(w.had)
 		clear(w.adopted)
 	}
 	w.remember(w.entries(installed...))
 	w.stopped = false
+}
+
+func (w *hookWorld) shareWhatIsLeft(entries []HookEntry) map[string]map[string]bool {
+	proven := map[string]map[string]bool{}
+	recorded := w.lock[codexHooksPath]
+	if s, err := parseHookSidecar(w.disk[codexSidecarPath]); err == nil {
+		listed := s.hashes()
+		stopped := slices.Contains(s.section, codexSection(w.disk[codexHooksPath]))
+		for event, hooks := range s.events {
+			for _, h := range hooks {
+				lock, behind := s.behind[h.source]
+				if len(recorded) == 0 || listed[h.source] == recorded[h.source] || stopped && behind && lock == recorded[h.source] {
+					proven[h.source] = orNew(proven[h.source])
+					proven[h.source][event+" "+canonicalJSON(h.entry)] = true
+				}
+			}
+		}
+		planned := HookHashes(entries)[codexHooksPath]
+		for _, h := range entries {
+			if listed[h.Source] != recorded[h.Source] && planned[h.Source] == recorded[h.Source] {
+				proven[h.Source] = orNew(proven[h.Source])
+				proven[h.Source][hookKey(h)] = true
+			}
+		}
+	}
+	for source, before := range w.proven {
+		maps.DeleteFunc(proven[source], func(key string, _ bool) bool { return !before[key] })
+	}
+	if w.older || w.swapped {
+		have := w.counts()
+		for _, keys := range proven {
+			for key := range keys {
+				have[key]--
+				if less := w.user[key] - max(0, have[key]); less > 0 {
+					w.user[key] -= less
+					w.adopted[key] += less
+				}
+			}
+		}
+	}
+	return proven
+}
+
+func codexSection(data []byte) string {
+	c, _ := hookConfigOf("codex")
+	edit, err := c.parse(data)
+	if err != nil {
+		return ""
+	}
+	return (&hookMerge{c: c, edit: edit}).section()
+}
+
+func orNew(keys map[string]bool) map[string]bool {
+	if keys == nil {
+		return map[string]bool{}
+	}
+	return keys
 }
 
 func (w *hookWorld) noteTaken(diags []string, entries []HookEntry) {
@@ -226,15 +326,18 @@ func (w *hookWorld) remember(entries []HookEntry) {
 	}
 }
 
-func (w *hookWorld) leftovers(key string) int {
+func (w *hookWorld) leftovers(key string, recorded map[string]string, proven map[string]map[string]bool) int {
 	if !w.unsure {
 		return 0
 	}
 	n := 0
 	for source, keys := range w.had {
-		if keys[key] && !slices.ContainsFunc(w.entries(source), func(h HookEntry) bool { return hookKey(h) == key }) {
+		if keys[key] && (recorded[source] == "" || (w.oldLock || w.swapped) && proven[source] != nil && !proven[source][key] || !slices.ContainsFunc(w.entries(source), func(h HookEntry) bool { return hookKey(h) == key })) {
 			n++
 		}
+	}
+	if w.twice {
+		return 2 * n
 	}
 	return n
 }
@@ -303,7 +406,94 @@ func (w *hookWorld) userChangesAPackagesHook() {
 func (w *hookWorld) userDeletesTheConfig() {
 	w.history = append(w.history, "user deletes the config")
 	delete(w.disk, codexHooksPath)
-	w.user, w.original, w.edited = map[string]int{}, "", true
+	w.user, w.original, w.edited, w.ownFile = map[string]int{}, "", true, false
+}
+
+func (w *hookWorld) swaps() {
+	recorded := len(w.lock[codexHooksPath]) > 0
+	switch pick := w.r.IntN(6); {
+	case pick == 0 && len(w.configs) > 0:
+		old := w.configs[w.r.IntN(len(w.configs))]
+		w.history = append(w.history, "the config is an earlier one: "+string(old.data))
+		w.disk[codexHooksPath] = slices.Clone(old.data)
+		if old.data == nil {
+			delete(w.disk, codexHooksPath)
+		}
+		w.user, w.edited, w.exact, w.unsure, w.ownFile = maps.Clone(old.user), true, false, true, false
+		w.older = true
+		for key, n := range w.counts() {
+			w.adopted[key] += n - w.user[key]
+		}
+	case pick == 1 && len(w.locks) > 0:
+		old := w.locks[w.r.IntN(len(w.locks))]
+		if len(old[codexHooksPath]) == 0 && (w.swapped || !strings.Contains(string(w.disk[codexSidecarPath]), hookWrittenKey)) {
+			return
+		}
+		w.history = append(w.history, fmt.Sprintf("the lock is an earlier one: %v", old))
+		w.lock, w.edited, w.exact, w.unsure, w.oldLock = old, true, false, true, true
+	case pick == 2 && recorded && len(w.sidecars) > 0:
+		w.swapSidecar("an earlier one", w.sidecars[w.r.IntN(len(w.sidecars))])
+	case pick == 3 && recorded:
+		w.swapSidecar("the one of another project", w.anotherProject())
+	case pick >= 4:
+		w.userChangesCreated()
+	}
+}
+
+func (w *hookWorld) swapSidecar(what string, data []byte) {
+	w.history = append(w.history, "the sidecar is "+what+": "+string(data))
+	if delete(w.disk, codexSidecarPath); data != nil {
+		w.disk[codexSidecarPath] = slices.Clone(data)
+	}
+	w.edited, w.exact, w.unsure, w.swapped = true, false, true, true
+}
+
+func (w *hookWorld) anotherProject() []byte {
+	disk := memoryHooks{}
+	if w.r.IntN(2) == 0 {
+		disk[codexHooksPath] = []byte(randomHookFile(w.r))
+	}
+	var lock map[string]map[string]string
+	for range 1 + w.r.IntN(2) {
+		var entries []HookEntry
+		for _, source := range []string{"acme/a", "acme/b", "acme/x"} {
+			for _, h := range w.version() {
+				h.Source, h.DepKey = source, source
+				entries = append(entries, h)
+			}
+		}
+		left := w.r.IntN(5)
+		out := reconcileHooks(stoppingHooks{disk, &left}, HookRequest{Entries: uniqueHookEntries(entries), Recorded: lock, Keep: removeAll})
+		if out.Err == nil {
+			lock = out.Recorded
+		}
+	}
+	return disk[codexSidecarPath]
+}
+
+func (w *hookWorld) userChangesCreated() {
+	data, ok := w.disk[codexSidecarPath]
+	if !ok {
+		return
+	}
+	doc, err := decodeOrderedJSON(data)
+	if err != nil {
+		w.fail("%v", err)
+	}
+	top := doc.(*orderedObject)
+	created, _ := top.vals[hookCreatedKey].([]any)
+	mark := []any{createdFile, createdContainer, createdEvent + "Stop", createdEvent + "Mine"}[w.r.IntN(4)]
+	if i := slices.Index(created, mark); i >= 0 {
+		created = slices.Delete(slices.Clone(created), i, i+1)
+	} else {
+		created = append(slices.Clone(created), mark)
+	}
+	w.history = append(w.history, fmt.Sprintf("user makes %s %v", hookCreatedKey, created))
+	top.set(hookCreatedKey, created)
+	w.exact = false
+	if w.disk[codexSidecarPath], err = encodeHookFile(top); err != nil {
+		w.fail("%v", err)
+	}
 }
 
 func (w *hookWorld) userTouchesTheSidecar() {
@@ -324,13 +514,16 @@ func (w *hookWorld) userTouchesTheSidecar() {
 	}
 	top := doc.(*orderedObject)
 	sources := slices.Sorted(maps.Keys(s.hashes()))
+	w.exact = false
 	switch pick := w.r.IntN(4); {
 	case pick == 0:
 		w.history = append(w.history, "user deletes the sidecar")
 		delete(w.disk, codexSidecarPath)
-		w.exact = false
 		return
 	case pick == 1:
+		if w.swapped || len(w.lock[codexHooksPath]) == 0 {
+			return
+		}
 		w.history = append(w.history, "user deletes "+hookWrittenKey)
 		top.remove(hookWrittenKey)
 	case len(sources) == 0:
@@ -363,7 +556,7 @@ func (w *hookWorld) step() {
 	names := []string{"acme/a", "acme/b", "acme/c"}
 	name := names[w.r.IntN(len(names))]
 	others := func(source string) bool { return source != name }
-	switch w.r.IntN(10) {
+	switch w.r.IntN(12) {
 	case 0, 1, 2:
 		w.packages[name] = w.version()
 		w.installAll()
@@ -398,6 +591,8 @@ func (w *hookWorld) step() {
 		}
 	case 9:
 		w.userTouchesTheSidecar()
+	default:
+		w.swaps()
 	}
 }
 
@@ -405,9 +600,12 @@ func (w *hookWorld) uninstallAll() {
 	clear(w.packages)
 	for range 20 {
 		w.reconcile("uninstall all", nil, func(string) bool { return false }, nil)
-		if len(w.lock) == 0 && !w.stopped {
+		if w.undecided || len(w.lock) == 0 && !w.stopped {
 			break
 		}
+	}
+	if w.undecided {
+		return
 	}
 	if len(w.lock) != 0 || w.disk[codexSidecarPath] != nil {
 		w.fail("something is left")
@@ -439,25 +637,28 @@ func TestReconcileHooks_AnyHistory(t *testing.T) {
 	for shard := range shards {
 		t.Run(strconv.Itoa(shard), func(t *testing.T) {
 			t.Parallel()
-			exact := 0
+			exact, undecided := 0, 0
 			for seed := first; seed < last; seed++ {
 				r := rand.New(rand.NewPCG(uint64(shard), uint64(seed)))
-				w := &hookWorld{t: t, r: r, disk: memoryHooks{}, packages: map[string][]HookEntry{}, had: map[string]map[string]bool{}, adopted: map[string]int{}, exact: true}
+				w := &hookWorld{t: t, r: r, disk: memoryHooks{}, packages: map[string][]HookEntry{}, had: map[string]map[string]bool{}, adopted: map[string]int{}, seen: map[string]map[string]int{}, exact: true}
 				w.history = append(w.history, fmt.Sprintf("shard %d seed %d", shard, seed))
 				if r.IntN(4) > 0 {
 					w.original = randomHookFile(r)
-					w.disk[codexHooksPath] = []byte(w.original)
+					w.disk[codexHooksPath], w.ownFile = []byte(w.original), true
 				}
 				w.user = w.counts()
+				w.save()
 				for range 1 + r.IntN(12) {
 					w.step()
 				}
 				w.uninstallAll()
-				if w.exact {
+				if w.undecided {
+					undecided++
+				} else if w.exact {
 					exact++
 				}
 			}
-			t.Logf("%d histories, %d of them compared byte for byte", n, exact)
+			t.Logf("%d histories, %d of them compared byte for byte, %d given up for a state no record can tell apart", n, exact, undecided)
 		})
 	}
 }

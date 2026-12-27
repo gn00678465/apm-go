@@ -27,6 +27,11 @@ const (
 	hookAdding         = "adding"
 	hookRemoving       = "removing"
 	hookEdited         = "edited"
+	hookLock           = "lock"
+	hookSection        = "hooks"
+	hookMissing        = "missing"
+	hookSum            = "sum"
+	hookNone           = "none"
 )
 
 const (
@@ -71,15 +76,13 @@ type hookSidecar struct {
 	open    bool
 
 	checked    bool
-	unfinished []unfinishedHook
-	written    map[string]string
+	whole      bool
+	vouched    bool
+	unfinished map[string]string
+	behind     map[string]string
+	absent     map[string]bool
+	section    []string
 	doubt      map[string]bool
-}
-
-type unfinishedHook struct {
-	adding        bool
-	id            string
-	before, after int
 }
 
 func (h ownedHook) id(event string) string {
@@ -120,7 +123,8 @@ type hookMerge struct {
 	claimed  map[string]map[int]string
 	lost     map[string]bool
 	missing  map[string]bool
-	before   map[string]int
+	before   string
+	emptied  bool
 	stripped []HookEntry
 }
 
@@ -357,12 +361,16 @@ func parseHookSidecar(data []byte) (hookSidecar, error) {
 			}
 		}
 	}
+	if s.checked {
+		s.whole = hasItsSum(doc)
+	}
 	return s, nil
 }
 
 func (s *hookSidecar) note(name string, items []any) {
 	if name == hookWrittenKey {
-		s.checked, s.written, s.doubt = true, map[string]string{}, map[string]bool{}
+		s.checked, s.unfinished, s.behind = true, map[string]string{}, map[string]string{}
+		s.doubt, s.absent = map[string]bool{}, map[string]bool{}
 	}
 	for _, item := range items {
 		text, ok := item.(string)
@@ -380,33 +388,52 @@ func (s *hookSidecar) noteWritten(text string) {
 	kind, rest, _ := strings.Cut(text, " ")
 	switch kind {
 	case hookAdding, hookRemoving:
-		u := unfinishedHook{adding: kind == hookAdding}
-		if _, err := fmt.Sscanf(rest, "%s %d %d", &u.id, &u.before, &u.after); err == nil {
-			s.unfinished = append(s.unfinished, u)
-		}
+		s.unfinished[rest] = kind
 	case hookEdited:
 		s.doubt[rest] = true
-	default:
-		s.written[rest] = kind
+	case hookMissing:
+		s.absent[rest] = true
+	case hookSection:
+		s.section = strings.Fields(rest)
+	case hookLock:
+		hash, source, _ := strings.Cut(rest, " ")
+		s.behind[source] = strings.TrimPrefix(hash, hookNone)
 	}
 }
 
-func (s hookSidecar) check() []string {
-	out := []string{}
-	hashes := s.hashes()
-	for _, source := range slices.Sorted(maps.Keys(hashes)) {
+func hasItsSum(doc *orderedObject) bool {
+	items, _ := doc.vals[hookWrittenKey].([]any)
+	if len(items) == 0 {
+		return false
+	}
+	rest := withoutKeys(doc)
+	rest.set(hookWrittenKey, items[:len(items)-1])
+	return items[len(items)-1] == hookSum+" "+hashText(canonicalJSON(rest))
+}
+
+func hashText(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func (s hookSidecar) check() []any {
+	out := []any{}
+	for _, source := range slices.Sorted(maps.Keys(s.hashes())) {
 		if s.doubt[source] {
 			out = append(out, hookEdited+" "+source)
-		} else {
-			out = append(out, hashes[source]+" "+source)
 		}
 	}
-	for _, u := range s.unfinished {
-		kind := hookRemoving
-		if u.adding {
-			kind = hookAdding
-		}
-		out = append(out, fmt.Sprintf("%s %s %d %d", kind, u.id, u.before, u.after))
+	for _, source := range slices.Sorted(maps.Keys(s.behind)) {
+		out = append(out, hookLock+" "+cmp.Or(s.behind[source], hookNone)+" "+source)
+	}
+	for _, source := range slices.Sorted(maps.Keys(s.absent)) {
+		out = append(out, hookMissing+" "+source)
+	}
+	if len(s.section) > 0 {
+		out = append(out, hookSection+" "+strings.Join(s.section, " "))
+	}
+	for _, id := range slices.Sorted(maps.Keys(s.unfinished)) {
+		out = append(out, s.unfinished[id]+" "+id)
 	}
 	return out
 }
@@ -430,7 +457,17 @@ func (s hookSidecar) encode() ([]byte, error) {
 	if len(s.created) > 0 {
 		doc.set(hookCreatedKey, s.created)
 	}
-	doc.set(hookWrittenKey, s.check())
+	written := s.check()
+	doc.set(hookWrittenKey, written)
+	data, err := encodeHookFile(doc)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := decodeOrderedJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	doc.set(hookWrittenKey, append(written, hookSum+" "+hashText(canonicalJSON(plain))))
 	return encodeHookFile(doc)
 }
 
@@ -452,8 +489,10 @@ func (s hookSidecar) hashes() map[string]string {
 }
 
 func hashHookEntries(events map[string][]string) string {
-	sum := sha256.Sum256([]byte(compactJSON(events)))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	for _, items := range events {
+		slices.Sort(items)
+	}
+	return hashText(compactJSON(events))
 }
 
 func HookHashes(entries []HookEntry) map[string]map[string]string {
@@ -497,7 +536,7 @@ func (m *hookMerge) prepare() (replaced string, err error) {
 	if m.edit, err = m.c.parse(original); err != nil {
 		return "", err
 	}
-	m.before = m.counts()
+	m.before = m.section()
 	if written != nil {
 		return "", m.takeAll(written.Source)
 	}
@@ -522,12 +561,13 @@ func (m *hookMerge) replace(written WrittenHookFile) error {
 	}
 	m.stripped = had
 	m.edit, err = m.c.parse(nil)
-	m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile}}
+	m.sidecar = hookSidecar{events: map[string][]ownedHook{}}
+	m.emptied = true
 	return err
 }
 
 func (m *hookMerge) takeAll(source string) error {
-	m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile, createdContainer}}
+	m.sidecar = hookSidecar{events: map[string][]ownedHook{}, created: []string{createdFile, createdContainer}, vouched: true}
 	if events := m.edit.find(m.c.container); events != nil {
 		for _, event := range events.parts {
 			m.sidecar.mark(createdEvent + event.name)
@@ -580,7 +620,7 @@ func (m *hookMerge) stripWritten() error {
 		m.stripped = append(m.stripped, h)
 	}
 	if len(m.edit.root.parts) == 0 {
-		m.sidecar.created = []string{createdFile}
+		m.emptied = true
 		return nil
 	}
 	m.out.Diags = append(m.out.Diags, fmt.Sprintf("%s was changed since an earlier apm-go wrote it, so what is left in it stays as yours; delete the hooks you no longer want.", m.c.path))
@@ -599,62 +639,68 @@ func (m *hookMerge) removeEmpty(container []string, name string) error {
 	return m.edit.remove(parent, i)
 }
 
-func (m *hookMerge) counts() map[string]int {
-	out := map[string]int{}
-	if events := m.edit.find(m.c.container); events != nil {
-		for _, event := range events.parts {
-			for _, item := range canonicalItems(m.edit, event.value) {
-				out[event.name+"\x00"+item]++
+func (m *hookMerge) section() string {
+	events := map[string][]string{}
+	if all := m.edit.find(m.c.container); all != nil {
+		for _, event := range all.parts {
+			if items := canonicalItems(m.edit, event.value); len(items) > 0 {
+				events[event.name] = items
 			}
 		}
 	}
-	return out
+	return hashHookEntries(events)
 }
 
 func (m *hookMerge) judge() {
-	edited := m.sidecar.doubt
-	m.sidecar.doubt, m.missing = map[string]bool{}, map[string]bool{}
-	listed := m.sidecar.hashes()
-	for source, hash := range listed {
-		recorded, inLock := m.old[source]
-		if edited[source] || recorded != hash && m.sidecar.written[source] != hash && (inLock || m.sidecar.checked) {
-			m.sidecar.doubt[source] = true
-		}
+	s := &m.sidecar
+	edited := s.doubt
+	s.doubt, m.missing = map[string]bool{}, map[string]bool{}
+	listed := s.hashes()
+	if s.vouched {
+		return
 	}
-	for source := range m.old {
-		if listed[source] == "" {
+	notWritten, written := false, false
+	if s.whole && len(s.section) > 0 {
+		notWritten, written = m.before == s.section[0], m.before == s.section[len(s.section)-1]
+	}
+	created, known := s.whole, written || notWritten
+	for source, recorded := range m.old {
+		if listed[source] == "" && (s.behind[source] != recorded || !written && !notWritten) {
 			m.missing[source] = true
+			known = known && s.absent[source]
 		}
 	}
-	m.settle()
-}
-
-func (m *hookMerge) settle() {
-	pending := map[string]unfinishedHook{}
-	for _, u := range m.sidecar.unfinished {
-		pending[u.id] = u
-	}
-	done, undone := false, false
-	each := func(do func(event string, h ownedHook, u unfinishedHook) (drop bool)) {
-		for event, hooks := range m.sidecar.events {
-			m.sidecar.events[event] = slices.DeleteFunc(hooks, func(h ownedHook) bool {
-				u, ok := pending[h.id(event)]
-				return ok && !m.sidecar.doubt[h.source] && do(event, h, u)
-			})
+	created = created && (known || len(m.missing) == 0)
+	changing := map[string]bool{}
+	for event, hooks := range s.events {
+		for _, h := range hooks {
+			changing[h.source] = changing[h.source] || s.unfinished[h.id(event)] != ""
 		}
 	}
-	each(func(event string, h ownedHook, u unfinishedHook) bool {
-		now := m.before[event+"\x00"+canonicalJSON(h.entry)]
-		done, undone = done || now != u.before, undone || now != u.after
-		return false
-	})
-	each(func(_ string, h ownedHook, u unfinishedHook) bool {
-		if done && undone {
-			m.sidecar.doubt[h.source] = true
-			return false
+	for source, hash := range listed {
+		recorded := m.old[source]
+		lock, behind := s.behind[source]
+		switch {
+		case edited[source]:
+			s.doubt[source] = true
+		case !changing[source] && (recorded == hash || len(m.old) == 0 && (s.whole || !s.checked)):
+		case behind && (recorded == lock || len(m.old) == 0) && known:
+		default:
+			s.doubt[source], created = true, false
 		}
-		return u.adding != done
-	})
+	}
+	if !created {
+		s.created, s.whole = nil, false
+	}
+	drop := hookAdding
+	if written {
+		drop = hookRemoving
+	}
+	for event, hooks := range s.events {
+		s.events[event] = slices.DeleteFunc(hooks, func(h ownedHook) bool {
+			return !s.doubt[h.source] && s.unfinished[h.id(event)] == drop
+		})
+	}
 }
 
 func (m *hookMerge) doubts(source string) bool { return m.sidecar.doubt[source] && !m.keeps(source) }
@@ -666,11 +712,9 @@ func (m *hookMerge) claim() error {
 	m.claimed, m.lost = map[string]map[int]string{}, map[string]bool{}
 	m.judge()
 	free := map[string][]string{}
-	for _, event := range m.events() {
-		free[event] = m.canonicalItems(event)
-		m.claimed[event] = map[int]string{}
-		for _, edited := range []bool{false, true} {
-			at, lost := claimHooks(free[event], slices.DeleteFunc(slices.Clone(m.sidecar.events[event]), func(h ownedHook) bool {
+	claimListed := func(edited bool) {
+		for event, items := range free {
+			at, lost := claimHooks(items, slices.DeleteFunc(slices.Clone(m.sidecar.events[event]), func(h ownedHook) bool {
 				return m.doubts(h.source) || m.sidecar.doubt[h.source] != edited
 			}))
 			maps.Copy(m.claimed[event], at)
@@ -679,6 +723,10 @@ func (m *hookMerge) claim() error {
 			}
 		}
 	}
+	for _, event := range m.events() {
+		free[event], m.claimed[event] = m.canonicalItems(event), map[int]string{}
+	}
+	claimListed(false)
 	planned, taken := HookHashes(m.plan)[m.c.path], map[string]bool{}
 	for _, h := range m.plan {
 		if !m.missing[h.Source] && !m.doubts(h.Source) || m.old[h.Source] == "" && !m.sidecar.has(h.Event, ownedHook{h.Source, h.entry}) {
@@ -689,12 +737,14 @@ func (m *hookMerge) claim() error {
 			m.claimed[h.Event][i] = h.Source
 			if own := (ownedHook{h.Source, h.entry}); !m.sidecar.has(h.Event, own) {
 				m.sidecar.add(h.Event, own)
-				if planned[h.Source] != m.old[h.Source] {
-					taken[h.Source] = true
-				}
+				m.sidecar.whole = false
+			}
+			if planned[h.Source] != m.old[h.Source] {
+				taken[h.Source] = true
 			}
 		}
 	}
+	claimListed(true)
 	for _, source := range slices.Sorted(maps.Keys(taken)) {
 		m.out.Diags = append(m.out.Diags, fmt.Sprintf("%s does not say which hooks in %s came from %s, so apm-go cannot tell which hooks are yours; it took the ones that are the same as the package's as the package's.",
 			m.c.sidecar(), m.c.path, source))
@@ -830,7 +880,7 @@ func claimHooks(items []string, owned []ownedHook) (at map[int]string, lost []ow
 
 func (m *hookMerge) merge() (hookSidecar, error) {
 	next := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created), doubt: map[string]bool{}}
-	if m.original == nil {
+	if m.original == nil || m.emptied {
 		next.created = []string{createdFile}
 	}
 	for source := range m.sidecar.doubt {
@@ -958,7 +1008,7 @@ func (m *hookMerge) records(next hookSidecar) map[string]string {
 		}
 	}
 	for source, hash := range m.old {
-		if m.keeps(source) {
+		if m.keeps(source) && (hashes[source] == "" || next.doubt[source]) {
 			hashes[source] = hash
 		}
 	}
@@ -966,17 +1016,24 @@ func (m *hookMerge) records(next hookSidecar) map[string]string {
 }
 
 func (m *hookMerge) write(next hookSidecar) error {
-	if hashes := m.records(next); len(hashes) > 0 {
+	hashes := m.records(next)
+	if len(hashes) > 0 {
 		m.out.Recorded[m.c.path], next.open = hashes, true
-	}
-	final, err := next.encode()
-	if err != nil {
-		return err
 	}
 	remove := len(m.edit.root.parts) == 0 && slices.Contains(next.created, createdFile)
 	changed := !bytes.Equal(m.edit.data, m.original)
 	if remove {
 		changed = m.original != nil
+	}
+	next.absent = m.absent(next)
+	if next.behind = m.behind(next); !maps.Equal(hashes, m.old) {
+		next.section = []string{m.section()}
+	} else if !changed && (next.open || !m.sidecar.present) && m.sidecar.says(next) {
+		return nil
+	}
+	final, err := next.encode()
+	if err != nil {
+		return err
 	}
 	if changed {
 		union, err := m.unfinished(next).encode()
@@ -1002,8 +1059,35 @@ func (m *hookMerge) write(next hookSidecar) error {
 	return m.store.remove(m.c.sidecar())
 }
 
+func (m *hookMerge) behind(s hookSidecar) map[string]string {
+	out, listed := map[string]string{}, s.hashes()
+	for source, hash := range listed {
+		if m.old[source] != hash && !s.doubt[source] {
+			out[source] = m.old[source]
+		}
+	}
+	for source, hash := range m.old {
+		if listed[source] == "" && !m.missing[source] && !m.sidecar.doubt[source] {
+			out[source] = hash
+		}
+	}
+	return out
+}
+
+func (m *hookMerge) absent(s hookSidecar) map[string]bool {
+	out, listed := maps.Clone(m.missing), s.hashes()
+	maps.DeleteFunc(out, func(source string, _ bool) bool { return listed[source] != "" })
+	return out
+}
+
+func (s hookSidecar) says(next hookSidecar) bool {
+	return s.whole && len(s.unfinished) == 0 && maps.Equal(s.hashes(), next.hashes()) && slices.Equal(s.created, next.created) &&
+		len(s.doubt) == 0 && !slices.Contains(slices.Collect(maps.Values(next.doubt)), true)
+}
+
 func (m *hookMerge) unfinished(next hookSidecar) hookSidecar {
-	union := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created), open: true, doubt: maps.Clone(m.sidecar.doubt)}
+	union := hookSidecar{events: map[string][]ownedHook{}, created: slices.Clone(m.sidecar.created), open: true, doubt: maps.Clone(m.sidecar.doubt),
+		unfinished: map[string]string{}, section: []string{cmp.Or(m.before, hookNone), m.section()}}
 	for _, mark := range next.created {
 		union.mark(mark)
 	}
@@ -1015,8 +1099,7 @@ func (m *hookMerge) unfinished(next hookSidecar) hookSidecar {
 			union.doubt[source] = true
 		}
 	}
-	after := m.counts()
-	add := func(from, other hookSidecar, adding, skipShared bool) {
+	add := func(from, other hookSidecar, kind string, skipShared bool) {
 		for _, event := range from.order {
 			for _, h := range from.events[event] {
 				shared := other.has(event, h)
@@ -1024,14 +1107,22 @@ func (m *hookMerge) unfinished(next hookSidecar) hookSidecar {
 					continue
 				}
 				union.add(event, h)
-				if item := event + "\x00" + canonicalJSON(h.entry); !shared {
-					union.unfinished = append(union.unfinished, unfinishedHook{adding, h.id(event), m.before[item], after[item]})
+				if !shared {
+					union.unfinished[h.id(event)] = kind
 				}
 			}
 		}
 	}
-	add(m.sidecar, next, false, false)
-	add(next, m.sidecar, true, true)
+	add(m.sidecar, next, hookRemoving, false)
+	add(next, m.sidecar, hookAdding, true)
+	union.behind, union.absent = m.behind(union), m.absent(union)
+	for event, hooks := range union.events {
+		for _, h := range hooks {
+			if union.unfinished[h.id(event)] != "" {
+				union.behind[h.source] = m.old[h.source]
+			}
+		}
+	}
 	return union
 }
 
