@@ -375,9 +375,11 @@ func TestStoppedUpdate_WhatCannotBeReadIsKept(t *testing.T) {
 			if got := p.file("apm.lock.yaml"); got != lock || p.head("acme/remote") != p.first["acme/remote"] {
 				t.Errorf("the install after it is not at the locked commits; lock:\n%s", got)
 			}
-			if _, err := os.Lstat(filepath.Join(p.dir, "apm_modules", "acme", "stopped")); !os.IsNotExist(err) {
-				t.Errorf("the package the stopped update made is still there: %v", err)
+			if p.file("apm_modules/acme/stopped/apm.yml") == "" || len(p.scratch()) != 1 {
+				t.Errorf("install removed a directory no file declares, or its record: %q", p.scratch())
 			}
+			p.remove(filepath.Join(p.dir, "apm_modules", "acme", "stopped"))
+			p.succeeds("install")
 			if left := p.scratch(); len(left) > 0 {
 				t.Errorf("install left %q", left)
 			}
@@ -389,7 +391,7 @@ func (p *restoreProject) addMadeEntry(dir string) {
 	p.t.Helper()
 	store := filepath.Base(p.scratch()[0])
 	p.write(map[string]string{
-		"apm_modules/" + store + "/90/created": dir + "\n",
+		"apm_modules/" + store + "/90/created": dir + "\n" + updateRecord + "\n",
 		"apm_modules/" + dir + "/apm.yml":      "name: stopped\nversion: 1.0.0\n",
 	})
 }

@@ -36,10 +36,12 @@ func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 			writeModules(t, tc.files)
 			var r replacedModules
 			for _, pkg := range []string{"acme/a", "other/b"} {
-				if err := r.replace(filepath.Join("apm_modules", filepath.FromSlash(pkg))); err != nil {
+				if err := r.place(filepath.Join("apm_modules", filepath.FromSlash(pkg)), func(into string) error {
+					writeTestFile(t, filepath.Join(into, "new.md"), "new\n")
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
-				writeModules(t, map[string]string{"apm_modules/" + pkg + "/new.md": "new\n"})
 			}
 			tc.finish(&r)
 			got := map[string]string{}
@@ -79,7 +81,7 @@ func TestReplacedModules_BackupThatCannotBePutBackStays(t *testing.T) {
 func TestModuleStep_UndoWithoutItsContentKeepsTheEntry(t *testing.T) {
 	chdirTemp(t)
 	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/0/replaced": "acme/a\n"})
-	steps, err := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))
+	steps, _, err := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,17 +143,19 @@ func TestHoldsLocked_WhatCannotBeJudged(t *testing.T) {
 
 func TestLeftSteps(t *testing.T) {
 	chdirTemp(t)
-	files := map[string]string{"1/replaced": "acme/a\n", "2/created": "other/x/b\n", "4/replaced": "acme/b\n", "5/replaced": "acme/unfinished", "6/created": "\n", "9/replaced": "acme/after-a-gap\n"}
+	files := map[string]string{"1/replaced": "acme/a\n", "2/created": "other/x/b\n", "4/replaced": "acme/b\n" + updateRecord + "\n", "5/replaced": "acme/unfinished", "6/created": "\n", "7/aside/x": "", "8/created": "acme/c\nmore\n", "9/replaced": "acme/after-a-gap\n"}
 	steps := map[string][][]string{}
+	kept := map[string]int{}
 	for _, name := range []string{updateBackupPrefix + "1", updateBackupPrefix + "2" + backupDone, uninstallRefreshPrefix + "3"} {
 		store := filepath.Join("apm_modules", name)
 		for path, text := range files {
 			writeTestFile(t, filepath.Join(store, filepath.FromSlash(path)), text)
 		}
-		left, err := leftSteps(store)
+		left, unread, err := leftSteps(store)
 		if err != nil {
 			t.Fatal(err)
 		}
+		kept[name] = len(unread)
 		for _, s := range left {
 			steps[name] = append(steps[name], append([]string{filepath.ToSlash(s.dir), s.kind(), filepath.Base(s.entry)}, s.parents...))
 		}
@@ -162,6 +166,9 @@ func TestLeftSteps(t *testing.T) {
 		{"apm_modules/acme/b", "replaced", "4", filepath.Join("apm_modules", "acme")},
 		{"apm_modules/acme/after-a-gap", "replaced", "9", filepath.Join("apm_modules", "acme")},
 	}}
+	if kept[updateBackupPrefix+"1"] != 4 || len(kept) != 3 {
+		t.Errorf("entries that cannot be used = %v, want 4 of the first", kept)
+	}
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("leftSteps = %q, want %q", steps, want)
 	}
@@ -239,7 +246,7 @@ func TestModuleStep_Undoes(t *testing.T) {
 				}
 			}
 			for replaced, want := range map[bool]bool{true: tc.replaced, false: tc.created} {
-				step := moduleStep{dir: filepath.Join("apm_modules", "acme", "a", "s"), entry: entry, replaced: replaced}
+				step := moduleStep{dir: filepath.Join("apm_modules", "acme", "a", "s"), entry: entry, replaced: replaced, noDigest: true}
 				if got, err := step.undoes(tc.current, lock); got != want || err != nil {
 					t.Errorf("undoes with replaced=%v = %v, %v, want %v", replaced, got, err, want)
 				}

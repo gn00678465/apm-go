@@ -18,6 +18,7 @@ import (
 const (
 	updateBackupPrefix     = ".apm-update-backup-"
 	backupDone             = ".done"
+	scratchDone            = ".apm-go-done"
 	uninstallBackupPrefix  = ".apm-uninstall-backup-"
 	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
 	scratchMarker          = ".apm-go-scratch"
@@ -51,8 +52,10 @@ func dropScratch(dir string) error {
 			}
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, scratchMarker)); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{scratchDone, scratchMarker} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	if err := os.Remove(dir); err != nil {
 		return errors.Join(err, markScratch(dir))
@@ -139,7 +142,7 @@ func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() == scratchMarker {
+		if entry.Name() == scratchMarker || backup && entry.Name() == scratchDone && entry.Type().IsRegular() {
 			continue
 		}
 		if !entry.IsDir() || !isScratchEntry(name, entry.Name()) {
@@ -150,13 +153,22 @@ func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool
 			return false, err
 		}
 		if !backup && len(inside) > 1 || slices.ContainsFunc(inside, func(f fs.DirEntry) bool {
-			record := f.Type().IsRegular() && (f.Name() == "replaced" || f.Name() == "created")
-			return backup && !record && f.Name() != "content" || !backup && !f.IsDir()
+			return backup && !isBackupFile(f) || !backup && !f.IsDir()
 		}) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func isBackupFile(f fs.DirEntry) bool {
+	switch f.Name() {
+	case "replaced", "created", "written":
+		return f.Type().IsRegular()
+	case "new", "new.apmtmp", "aside":
+		return f.IsDir()
+	}
+	return f.Name() == "content"
 }
 
 func holdsPackage(declared map[string]bool, name string) bool {

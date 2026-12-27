@@ -3514,16 +3514,9 @@ type remoteChangeLoader struct {
 	scope *updateScope
 	tags  *tagCommits
 	pin   func(dir string, pin gitops.Pin)
-
-	modules *replacedModules
 }
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if dir := deploy.DepRefDir(ref); dir != "" {
-		if err := l.modules.noteAbsent(filepath.Join("apm_modules", filepath.FromSlash(dir))); err != nil {
-			return nil, err
-		}
-	}
 	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
 		if l.changed(ref) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})

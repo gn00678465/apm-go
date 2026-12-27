@@ -232,10 +232,12 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		Next:            deps.loader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
-		Replace:         modules.replace,
+		Place:           modules.place,
 	}
-	if replacer, ok := deps.loader.(interface{ ReplaceWith(func(string) error) }); ok {
-		replacer.ReplaceWith(modules.replace)
+	if placer, ok := deps.loader.(interface {
+		PlaceWith(func(string, func(string) error) error)
+	}); ok {
+		placer.PlaceWith(modules.place)
 	}
 
 	// req-lk-010: force a from-scratch download for the update's scope, even
@@ -264,7 +266,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 
 	insecure := updateInsecureLoader(m, regLoader)
 	tags := newTagCommits(deps.tags)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags, modules: modules}
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}

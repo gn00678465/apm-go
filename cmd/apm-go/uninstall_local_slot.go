@@ -192,16 +192,7 @@ func (r *localRefreshes) activateOne(dir string) error {
 	if err := beforeProjectWrite("apm_modules/" + dir); err != nil {
 		return err
 	}
-	if err := r.modules.replace(dest); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
-	if err := beforeProjectWrite("new apm_modules/" + dir); err != nil {
-		return err
-	}
-	return os.Rename(r.staged[dir], dest)
+	return r.modules.place(dest, func(into string) error { return os.Rename(r.staged[dir], into) })
 }
 
 func (r *localRefreshes) rollback() {

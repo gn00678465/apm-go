@@ -194,13 +194,13 @@ func TestLoader_RefusesVirtualPathEscapingModulesDir(t *testing.T) {
 	}
 }
 
-func TestLoader_ReplaceSetsTheOldPackageAsideBeforeExtracting(t *testing.T) {
+func TestLoader_PlaceDecidesWhereThePackageIsExtracted(t *testing.T) {
 	fx := buildFixture(t)
 	srv := fixtureServer(t, fx, sha256Envelope(fx))
 	for _, refuse := range []error{nil, errors.New("in use")} {
 		l := newLoader(t, srv.URL)
 		dir := filepath.Join(l.ModulesDir, "acme", "sample")
-		old := filepath.Join(dir, "old.txt")
+		old, into := filepath.Join(dir, "old.txt"), filepath.Join(t.TempDir(), "new")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -208,17 +208,27 @@ func TestLoader_ReplaceSetsTheOldPackageAsideBeforeExtracting(t *testing.T) {
 			t.Fatal(err)
 		}
 		var asked []string
-		l.Replace = func(d string) error {
-			if _, err := os.Stat(old); err != nil {
-				t.Errorf("the old package is gone before it is set aside: %v", err)
-			}
+		l.Place = func(d string, write func(into string) error) error {
 			asked = append(asked, d)
-			return refuse
+			if refuse != nil {
+				return refuse
+			}
+			if err := write(into); err != nil {
+				return err
+			}
+			if _, err := os.Stat(old); err != nil {
+				t.Errorf("the old package is gone once the new one is extracted: %v", err)
+			}
+			if err := os.RemoveAll(d); err != nil {
+				return err
+			}
+			return os.Rename(into, d)
 		}
 		_, err := l.LoadPackage(regRef(), "1.0.0")
-		_, statErr := os.Stat(old)
-		if !errors.Is(err, refuse) || (statErr == nil) != (refuse != nil) || !slices.Equal(asked, []string{dir}) {
-			t.Errorf("setting aside gives %v: LoadPackage returned %v, asked for %q, old package there: %v", refuse, err, asked, statErr == nil)
+		_, oldErr := os.Stat(old)
+		_, newErr := os.Stat(filepath.Join(dir, "apm.yml"))
+		if !errors.Is(err, refuse) || (oldErr == nil) != (refuse != nil) || (newErr == nil) != (refuse == nil) || !slices.Equal(asked, []string{dir}) {
+			t.Errorf("placing gives %v: LoadPackage returned %v, asked for %q, old package there: %v, new one there: %v", refuse, err, asked, oldErr == nil, newErr == nil)
 		}
 	}
 }
