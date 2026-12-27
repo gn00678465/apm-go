@@ -3,7 +3,6 @@ basis: PRODUCT.md「Declared marketplaces」：相依套件宣告 marketplaces �
 1
 -- stdout --
  > Installing dependencies from apm.yml...
- > Resolving ./dep...
  x Dependency 'dep' declares 'marketplaces', which only the root project's apm.yml may declare: a package cannot add marketplaces. Declare the marketplace in your project's apm.yml under 'marketplaces:', or ask the package author to remove it.
 -- stderr --
 -- tree --
