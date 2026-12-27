@@ -32,12 +32,13 @@ type marketplaceResolver struct {
 	updates  func(dep *manifest.DependencyReference, row *lockfile.LockedDep) bool
 	say      func(func())
 	locals   localSources
+	asked    map[string]bool
 	copies   map[string]*manifest.DependencyReference
 	absent   []string
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
-	r := &marketplaceResolver{say: func(line func()) { line() }, locals: localSources{}, copies: map[string]*manifest.DependencyReference{}}
+	r := &marketplaceResolver{say: func(line func()) { line() }, locals: localSources{}, asked: map[string]bool{}, copies: map[string]*manifest.DependencyReference{}}
 	declared, err := marketplace.ParseDeclarations(m.Marketplaces, func(text string) {
 		r.say(func() { ux.Info(os.Stdout, "%s", text) })
 	})
@@ -63,6 +64,7 @@ func (r *marketplaceResolver) resolve(dep *manifest.DependencyReference, require
 	if err != nil {
 		return nil, nil, dependencyError(dep, requiredBy, err)
 	}
+	r.asked[strings.ToLower(marketplaceLabel(dep))] = true
 	normalizeLocalDep(resolved)
 	if requiredBy != "" {
 		err = r.copyOf(resolved)
@@ -166,6 +168,19 @@ func (r *marketplaceResolver) resolveDependency(dep *manifest.DependencyReferenc
 	}
 	return resolved, &resolver.MarketplaceProvenance{
 		DiscoveredVia: provenance.DiscoveredVia, MarketplacePluginName: provenance.MarketplacePluginName, SourceURL: provenance.SourceURL, SourceDigest: provenance.SourceDigest}, nil
+}
+
+func (r *marketplaceResolver) addProvenance(provenance map[string]*marketplace.Provenance, found map[string]*resolver.MarketplaceProvenance) {
+	mergeMarketplaceProvenance(provenance, found)
+	if r.lock == nil {
+		return
+	}
+	for i := range r.lock.Dependencies {
+		row := &r.lock.Dependencies[i]
+		if key := row.UniqueKey(); provenance[key] == nil && r.asked[strings.ToLower(row.MarketplacePluginName+"@"+row.DiscoveredVia)] {
+			provenance[key] = &marketplace.Provenance{}
+		}
+	}
 }
 
 func (r *marketplaceResolver) checkOrigins(name, plugin string) error {
@@ -431,10 +446,19 @@ func (r *marketplaceResolver) checkLockedDependency(dep *manifest.DependencyRefe
 		return dependencyError(dep, requiredBy, err)
 	}
 	pinned := "no such package"
-	if row := lockedMarketplaceRow(r.lock, dep); row != nil {
-		pinned = lockedLabel(row)
+	rows := marketplaceRows(r.lock, dep.MarketplaceName, dep.MarketplacePluginName)
+	if len(rows) > 0 {
+		var labels []string
+		for _, row := range rows {
+			labels = append(labels, lockedLabel(row))
+		}
+		pinned = strings.Join(labels, " and ")
+	} else {
+		for i := range r.lock.Dependencies {
+			rows = append(rows, &r.lock.Dependencies[i])
+		}
 	}
-	if !slices.ContainsFunc(r.lock.Dependencies, func(row lockfile.LockedDep) bool { return rowIsPackage(&row, selected) }) {
+	if !slices.ContainsFunc(rows, func(row *lockfile.LockedDep) bool { return rowIsPackage(row, selected) }) {
 		return errFrozenSelection(dep, requiredBy, selected, pinned)
 	}
 	return copyMissingLocal(loader, r, []*manifest.DependencyReference{selected})

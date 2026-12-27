@@ -1022,7 +1022,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				fetched.fetched[d.Key] = true
 			}
 		}
-		mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
+		marketplaces.addProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 	}
 
 	// 5. Build lockfile. effectiveSubsets (design.md §1.2c, codex C2) is

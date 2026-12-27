@@ -187,7 +187,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	if err := insecure.reportInsecure(result.Deps); err != nil {
 		return err
 	}
-	mergeMarketplaceProvenance(r.provenance, result.MarketplaceProvenance)
+	marketplaces.addProvenance(r.provenance, result.MarketplaceProvenance)
 	subsets := effectiveSkillSubsets(r.m, nil, nil)
 	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, marketplaces.localDeps(r.m), r.modulesDir)
 	if err != nil {

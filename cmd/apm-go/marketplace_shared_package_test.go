@@ -192,6 +192,75 @@ func TestInstallAfterRemovingOneOfTwoEntriesSettlesTheLock(t *testing.T) {
 	}
 }
 
+func TestPluginMovedToAPackageTheLockHasIsFollowed(t *testing.T) {
+	names := []string{"demo", "second"}
+	for _, requested := range []string{"root", "dependency"} {
+		for _, kinds := range [][2]string{{"git", "git"}, {"directory", "directory"}, {"git", "directory"}, {"directory", "git"}} {
+			t.Run(requested+" from "+kinds[0]+" to "+kinds[1], func(t *testing.T) {
+				declaringProject(t)
+				dir := localCatalogDir(t, "from a")
+				subdirGitRepo(t, "acme/second", agentPackage("second", ""))
+				for rel, content := range agentPackage("second", "") {
+					writeTestFile(t, filepath.Join(dir, "second", filepath.FromSlash(rel)), content)
+				}
+				needsDemo(t, "shop")
+				var sources, written, keys, shown []string
+				for i, kind := range kinds {
+					name := names[i]
+					if kind == "git" {
+						sources = append(sources, `{"source":"github","repo":"acme/`+name+`"}`)
+						written, keys, shown = append(written, "acme/"+name), append(keys, "acme/"+name), append(shown, "acme/"+name)
+						continue
+					}
+					path := filepath.Join(dir, name)
+					sources = append(sources, `"./`+name+`"`)
+					written, keys, shown = append(written, filepath.ToSlash(path)), append(keys, "_local/"+name), append(shown, path)
+				}
+				entry := map[string]string{"root": pluginEntry("demo@shop"), "dependency": "    - acme/par\n"}[requested]
+				writeLocalCatalog(t, dir, sources[0])
+				writeDeclaring(t, declareShop(dir), entry+"    - "+written[1]+"\n    - "+written[0]+"\n")
+				wantSettledInstall(t)
+				wantOneRow(t, keys[0], "demo@shop")
+
+				for _, now := range []int{1, 0} {
+					writeLocalCatalog(t, dir, sources[now])
+					out := wantRun(t, 1, "install", "--frozen")
+					if !strings.Contains(out, "the catalog now selects "+shown[now]+", but apm.lock.yaml pins ") ||
+						!strings.Contains(strings.ReplaceAll(out, filepath.ToSlash(dir), dir), "pins "+shown[1-now]) &&
+							!strings.Contains(out, "pins "+written[1-now]) {
+						t.Errorf("install --frozen printed\n%s\nwant it to name %s and %s", out, shown[now], shown[1-now])
+					}
+					wantRun(t, 0, map[int]string{1: "install", 0: "update"}[now])
+					wantRun(t, 0, "install", "--frozen")
+					wantOneRow(t, keys[now], "demo@shop")
+					wantOneRow(t, keys[1-now], "@")
+				}
+			})
+		}
+	}
+}
+
+func TestPluginWithNoRowOfItsOwnMayMoveToAPackageTheLockHas(t *testing.T) {
+	p := sharedPackageProject(t, "local")
+	dir := filepath.Dir(p.direct)
+	for rel, content := range agentPackage("second", "") {
+		writeTestFile(t, filepath.Join(dir, "second", filepath.FromSlash(rel)), content)
+	}
+	subdirGitRepo(t, "acme/par", agentPackage("par", "dependencies:\n  apm:\n"+pluginEntry("dup@shop")))
+	writeDeclaring(t, p.marketplaces, pluginEntry("demo@shop")+"    - acme/par\n    - "+dir+"/second\n")
+	wantSettled(t)
+	wantOneRow(t, p.row, "demo@shop")
+	at := func(target string) {
+		writeTestFile(t, filepath.Join(dir, "marketplace.json"), `{"name":"shop","owner":{"name":"o"},"plugins":[{"name":"demo","source":"./demo"},{"name":"dup","source":"./`+target+`"}]}`)
+	}
+
+	at("second")
+	wantRun(t, 0, "install", "--frozen")
+	at("third")
+	wantRefusal(t, "Failed to resolve marketplace dependency 'dup' from marketplace 'shop' (required by acme/par): declared source differs from apm.lock.yaml: the catalog now selects "+
+		filepath.Join(dir, "third")+", but apm.lock.yaml pins no such package. ", "install", "--frozen")
+}
+
 func TestPackageOfTwoDependenciesStaysUntilBothAreRemoved(t *testing.T) {
 	for _, kind := range []string{"git", "local"} {
 		for _, order := range [][2]string{{"acme/one", "acme/two"}, {"acme/two", "acme/one"}} {

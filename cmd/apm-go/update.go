@@ -297,7 +297,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return err
 	}
 
-	mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
+	marketplaces.addProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 
 	// AC-B2-5/C2: `update` has no --skill flag and no per-call requested
 	// package concept, but it must still respect every dependency's
