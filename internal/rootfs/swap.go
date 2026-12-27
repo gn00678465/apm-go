@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -28,21 +29,18 @@ func (rw *RootWriter) NewSwap(dir string) *Swap {
 }
 
 func (s *Swap) Built(names []string) error {
-	ours := map[string]string{}
+	ours, folded := map[string]bool{}, map[string][]string{}
 	for _, name := range names {
-		for p := path.Join("/", name); p != "/"; p = path.Dir(p) {
-			ours[p] = p
-			ours[strings.ToLower(p)] = p
+		for p := path.Join("/", name); p != "/" && !ours[p]; p = path.Dir(p) {
+			ours[p] = true
+			folded[strings.ToLower(p)] = append(folded[strings.ToLower(p)], p)
 		}
 	}
 	found, err := s.rw.contents(s.dir, true)
 	for name, e := range found {
-		_, ok := ours[name]
-		if !ok {
-			wrote, folded := ours[strings.ToLower(name)]
-			ok = folded && s.rw.sameFile(s.dir+name, s.dir+wrote)
-		}
-		if ok {
+		if ours[name] || slices.ContainsFunc(folded[strings.ToLower(name)], func(wrote string) bool {
+			return s.rw.sameFile(s.dir+name, s.dir+wrote)
+		}) {
 			s.built[s.dir+name] = e
 		}
 	}

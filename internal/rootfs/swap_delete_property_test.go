@@ -270,40 +270,56 @@ func TestUndoLeavesAFileInThePlaceOfADirectoryItMade(t *testing.T) {
 }
 
 func TestBuiltTakesANameInAnotherCaseOnlyWhenItIsTheSameFile(t *testing.T) {
-	dir := t.TempDir()
-	rw, err := OpenRootWriter(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rw.Close()
-	stage, err := rw.MkdirTemp()
-	if err != nil {
-		t.Fatal(err)
-	}
-	upper, lower := filepath.Join(dir, stage, "A.md"), filepath.Join(dir, stage, "a.md")
-	if err := os.WriteFile(upper, []byte("first"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lower, []byte("second"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	one, err := os.Stat(upper)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := os.Stat(lower)
-	if err != nil {
-		t.Fatal(err)
-	}
-	same := os.SameFile(one, other)
-	swap := rw.NewSwap(stage)
-	if err := swap.Built([]string{"a.md"}); err != nil {
-		t.Fatal(err)
-	}
-	err = swap.Undo()
-	_, statErr := os.Stat(upper)
-	if same != (err == nil) || same != os.IsNotExist(statErr) {
-		t.Errorf("same file %v: Undo = %v, and A.md: %v", same, err, statErr)
+	for _, names := range [][2]string{
+		{"A.md", "a.md"},
+		{"a.md", "A.md"},
+		{"\u0130.md", "i.md"},
+		{"i.md", "\u0130.md"},
+		{"Agents/x.md", "agents/x.md"},
+		{"agents/x.md", "Agents/x.md"},
+		{"\u0130/x.md", "i/x.md"},
+		{"i/x.md", "\u0130/x.md"},
+	} {
+		wrote, added := names[0], names[1]
+		t.Run(fmt.Sprintf("pack wrote %+q, another program %+q", wrote, added), func(t *testing.T) {
+			rw, err := OpenRootWriter(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rw.Close()
+			stage, err := rw.MkdirTemp()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				if err := rw.WriteFile(stage+"/"+name, []byte(name), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ours, err := rw.ReadFile(stage + "/" + wrote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			same := string(ours) == added
+			swap := rw.NewSwap(stage)
+			if err := swap.Built([]string{wrote}); err != nil {
+				t.Fatal(err)
+			}
+			err = swap.Undo()
+			if same {
+				if _, statErr := rw.Lstat(stage); err != nil || !os.IsNotExist(statErr) {
+					t.Errorf("one file under two names: Undo = %v, and the temporary directory: %v", err, statErr)
+				}
+				return
+			}
+			other := rw.Path(stage + "/" + added)
+			if got, readErr := os.ReadFile(other); string(got) != added || err == nil || !strings.Contains(err.Error(), other) {
+				t.Errorf("Undo = %v, want %s kept and named: %q, %v", err, other, got, readErr)
+			}
+			if _, err := rw.Lstat(stage + "/" + wrote); !os.IsNotExist(err) {
+				t.Errorf("the file pack wrote stayed: %v", err)
+			}
+		})
 	}
 }
 
