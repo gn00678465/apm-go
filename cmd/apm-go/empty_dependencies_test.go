@@ -319,6 +319,9 @@ func TestInstall_AListWithATagChangesOnlyTheEntry(t *testing.T) {
 		"server in place of another": {append(append([]string{}, mcp...), "--force"),
 			"!!map # section\n  mcp: !!seq # why\n    # about srv\n    - {name: srv, registry: false, transport: stdio, command: srv}\n    # about old\n    - " + old + "\n",
 			"!!map # section\n  mcp: !!seq # why\n    # about srv\n" + server("    ") + "    # about old\n    - " + old + "\n"},
+		"server into a list at the indentation of its key": {append(append([]string{}, mcp[:3]...), "--", "node", "a b", "123"),
+			"\n  mcp: # why\n  - name: old\n    registry: false\n    transport: stdio\n    command: \"old\" # quoted\n    args:   [ x ]\n\n  # note\n",
+			"\n  mcp: # why\n  - name: old\n    registry: false\n    transport: stdio\n    command: \"old\" # quoted\n    args:   [ x ]\n  - name: srv\n    registry: false\n    transport: stdio\n    command: node\n    args:\n    - a b\n    - '123'\n\n  # note\n"},
 		"server below a text that keeps its blank lines": {mcp,
 			"\n  mcp:\n    - name: old\n      registry: false\n      transport: stdio\n      command: |+\n        old\n\n    # note\n",
 			"\n  mcp:\n    - name: old\n      registry: false\n      transport: stdio\n      command: |+\n        old\n\n" + server("    ") + "\n    # note\n"},
@@ -340,7 +343,7 @@ func TestInstall_AListWithATagChangesOnlyTheEntry(t *testing.T) {
 					}
 					args := append([]string{}, tc.args...)
 					if section == "devDependencies" {
-						args = append(args, "--dev")
+						args = append([]string{args[0], "--dev"}, args[1:]...)
 					}
 					p := emptyDepsProject(t, "")
 					p.write(map[string]string{"apm.yml": before, "own/apm.yml": "name: own\nversion: 1.0.0\n"})

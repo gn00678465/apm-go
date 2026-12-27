@@ -18,6 +18,14 @@ const (
 )
 
 func SpliceSequenceElement(src []byte, doc *yaml.Node, path []string, op SeqOp, idx int, newNode *yaml.Node) (out []byte, ok bool, err error) {
+	return spliceSequenceElement(src, doc, path, op, idx, newNode, SafeDump)
+}
+
+func SpliceSequenceElementCompact(src []byte, doc *yaml.Node, path []string, op SeqOp, idx int, newNode *yaml.Node) (out []byte, ok bool, err error) {
+	return spliceSequenceElement(src, doc, path, op, idx, newNode, SafeDumpManifest)
+}
+
+func spliceSequenceElement(src []byte, doc *yaml.Node, path []string, op SeqOp, idx int, newNode *yaml.Node, dump dumpFunc) (out []byte, ok bool, err error) {
 	switch op {
 	case SeqRemove:
 		return takeElements(src, doc, path, []int{idx}, nil)
@@ -31,9 +39,9 @@ func SpliceSequenceElement(src []byte, doc *yaml.Node, path []string, op SeqOp, 
 
 	switch op {
 	case SeqAdd:
-		out, ok, err = spliceAdd(src, seq, newNode)
+		out, ok, err = spliceAdd(src, seq, newNode, dump)
 	case SeqSet:
-		out, ok, err = spliceSet(src, seq, idx, newNode)
+		out, ok, err = spliceSet(src, seq, idx, newNode, dump)
 	default:
 		return nil, false, fmt.Errorf("yamlcore: unknown SeqOp %d", op)
 	}
@@ -91,17 +99,10 @@ func dashIndent(seq *yaml.Node) int {
 	return seq.Column - 1
 }
 
-// renderSequenceItem renders item as a single block-sequence entry at the
-// given indent (spaces before the "-" marker): "<indent>- key: value\n
-// <indent+2>...\n" for a mapping item. It delegates the actual value
-// rendering to SafeDump (dumping item as if it were its own document) and
-// then prefixes the first rendered line with indent spaces + "- " and every
-// continuation line with indent+2 spaces, matching the alignment
-// hand-authored apm.yml packages[] entries use.
-func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
+func renderSequenceItem(item *yaml.Node, indent int, dump dumpFunc) ([]byte, error) {
 	bare := *item
 	bare.HeadComment = ""
-	rendered, err := SafeDump(&bare)
+	rendered, err := dump(&bare)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func renderSequenceItem(item *yaml.Node, indent int) ([]byte, error) {
 	return []byte(above + strings.Join(lines, "\n") + "\n"), nil
 }
 
-func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, error) {
+func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node, dump dumpFunc) ([]byte, bool, error) {
 	if len(seq.Content) == 0 {
 		// No existing element to derive the indent/dash style from.
 		return nil, false, nil
@@ -139,7 +140,7 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	l := &layout{src: src}
 	seq = l.untagged(seq)
 	indent := dashIndent(seq)
-	item, err := renderSequenceItem(newNode, indent)
+	item, err := renderSequenceItem(newNode, indent, dump)
 	if err != nil {
 		return nil, false, err
 	}
@@ -153,7 +154,7 @@ func spliceAdd(src []byte, seq *yaml.Node, newNode *yaml.Node) ([]byte, bool, er
 	return insertBelow(src, insertAt, seq, newNode, fragment), true, nil
 }
 
-func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte, bool, error) {
+func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node, dump dumpFunc) ([]byte, bool, error) {
 	if idx < 0 || idx >= len(seq.Content) {
 		return nil, false, fmt.Errorf("yamlcore: sequence index %d out of range (length %d)", idx, len(seq.Content))
 	}
@@ -172,7 +173,7 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node) ([]byte,
 	eachComment(newNode, func(comment *string) {
 		*comment = keepLines(*comment, &inside)
 	})
-	fragment, err := renderSequenceItem(newNode, dashIndent(seq))
+	fragment, err := renderSequenceItem(newNode, dashIndent(seq), dump)
 	if err != nil {
 		return nil, false, err
 	}

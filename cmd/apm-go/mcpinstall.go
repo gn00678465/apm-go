@@ -148,9 +148,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if status != "unchanged" {
 		// A list apm-go starts gets the Oracle's layout; a list the user
 		// already indented keeps theirs.
-		rebuild := yamlcore.RebuildSequence
+		splice, rebuild := yamlcore.SpliceSequenceElement, yamlcore.RebuildSequence
 		if compactList {
-			rebuild = yamlcore.RebuildSequenceCompact
+			splice, rebuild = yamlcore.SpliceSequenceElementCompact, yamlcore.RebuildSequenceCompact
 		}
 		before, err := yamlcore.SafeLoad(data)
 		if err != nil {
@@ -161,7 +161,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 			op = yamlcore.SeqAdd
 		}
 		list, _ := findOrCreateDepSeq(node.Content[0], opts.section(), "mcp")
-		manifestBytes, patched, err := yamlcore.SpliceSequenceElement(data, before, listPath, op, slices.Index(list.Content, entryNode), entryNode)
+		manifestBytes, patched, err := splice(data, before, listPath, op, slices.Index(list.Content, entryNode), entryNode)
 		if err == nil && !patched {
 			manifestBytes, patched, err = rebuild(data, node, listPath)
 		}
