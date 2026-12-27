@@ -3,6 +3,7 @@ package main
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -138,6 +139,118 @@ func TestPackThatCannotPutAnOutputBackKeepsBoth(t *testing.T) {
 			}
 			if got := b.holding(old); len(got) != 1 {
 				t.Errorf("the old content is in %v, want one place", got)
+			}
+		})
+	}
+}
+
+func (b packBox) namesWhatStaysInScratch(text string) {
+	b.t.Helper()
+	text = filepath.ToSlash(text)
+	for name, content := range b.tree() {
+		if !strings.Contains(name, "/.apm-") || content == "directory" {
+			continue
+		}
+		named := false
+		for p := strings.TrimPrefix(name, "/"); strings.Contains("/"+p, "/.apm-"); p = path.Dir(p) {
+			for line := range strings.Lines(text) {
+				_, after, found := strings.Cut(line, p)
+				named = named || found && !strings.HasPrefix(after, "/")
+			}
+		}
+		if !named {
+			b.t.Errorf("the output does not name %s\n%s", name, text)
+		}
+	}
+}
+
+func TestPackDeletesOnlyWhatItWroteWhenItPutsOutputsBack(t *testing.T) {
+	t.Parallel()
+	const zipRel, tarRel = bundleDirRel + ".zip", bundleDirRel + ".tar.gz"
+	dirArgs, zipArgs := []string{"pack"}, []string{"pack", "--archive"}
+	tarArgs := []string{"pack", "--archive", "--archive-format", "tar.gz"}
+	for name, tc := range map[string]struct {
+		args, old []string
+		intrusion
+	}{
+		"added after the comparison":            {dirArgs, nil, intrusion{"delete", "new-0", "@/late.txt", "mine"}},
+		"added below, after the comparison":     {dirArgs, nil, intrusion{"delete", "new-0/agents", "@/deep/late.txt", "mine"}},
+		"added with an old output":              {dirArgs, dirArgs, intrusion{"delete", "new-1", "@/late.txt", "mine"}},
+		"edited after the comparison":           {dirArgs, nil, intrusion{"delete", "new-0/agents/a.agent.md", "@", "mine"}},
+		"the zip edited after the comparison":   {zipArgs, zipArgs, intrusion{"delete", "new-1", "@", "mine"}},
+		"added beside the zip":                  {zipArgs, nil, intrusion{"delete", "demo-1.0.0", "@/late.txt", "mine"}},
+		"edited beside the tar.gz":              {tarArgs, nil, intrusion{"delete", "demo-1.0.0/agents/a.agent.md", "@", "mine"}},
+		"the zip edited where it was placed":    {zipArgs, zipArgs, intrusion{"place", copilotPlugin, zipRel, "mine"}},
+		"the tar.gz edited where it was placed": {tarArgs, tarArgs, intrusion{"place", copilotPlugin, tarRel, "mine"}},
+		"the old zip cannot be put back":        {zipArgs, zipArgs, intrusion{"put back", zipRel, zipRel, "mine"}},
+		"the old tar.gz cannot be put back":     {tarArgs, tarArgs, intrusion{"put back", tarRel, tarRel, "mine"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newEveryOutputBox(t)
+			if tc.old != nil {
+				b.succeeds(tc.old...)
+				b.remove(copilotPlugin)
+			}
+			b.write(".apm/agents/a.agent.md", "new text\n")
+			res := b.runWhileAll([]intrusion{tc.intrusion, {"place", copilotPlugin, copilotPlugin, "theirs"}}, tc.args...)
+			if res.code != 1 || strings.Contains(res.text(), "wrote nothing") || !strings.Contains(res.text(), "pack stopped") {
+				t.Errorf("exit %d, want 1 and no claim that nothing was written\n%s", res.code, res.text())
+			}
+			if got := b.holding("mine"); len(got) != 1 {
+				t.Errorf("the user's content is in %v, want one place\n%s", got, res.text())
+			}
+			b.namesWhatStaysInScratch(res.text())
+			for name, content := range b.tree() {
+				if strings.Contains(name, ".tmp/demo-1.0.0/") && content != "directory" && content != "file mine" {
+					t.Errorf("%s stayed", name)
+				}
+			}
+		})
+	}
+}
+
+func TestPackKeepsWhatIsAddedToTheOldOutputWhileItIsDeleted(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		old, args []string
+		intrusion
+	}{
+		"added to the directory":          {[]string{"pack"}, []string{"pack"}, intrusion{"delete", "old-0", "@/late.txt", "mine"}},
+		"added to the directory, --force": {[]string{"pack"}, []string{"pack", "--force"}, intrusion{"delete", "old-0", "@/late.txt", "mine"}},
+		"edited in the directory":         {[]string{"pack"}, []string{"pack"}, intrusion{"delete", "old-0/plugin.json", "@", "mine"}},
+		"the old zip edited, --force":     {[]string{"pack", "--archive"}, []string{"pack", "--archive", "--force"}, intrusion{"delete", "old-0", "@", "mine"}},
+		"added beside the zip":            {nil, []string{"pack", "--archive"}, intrusion{"delete", "demo-1.0.0", "@/late.txt", "mine"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBundlePackBox(t)
+			if tc.old != nil {
+				b.succeeds(tc.old...)
+			}
+			res := b.runWhileAll([]intrusion{tc.intrusion}, tc.args...)
+			if res.code != 0 || !strings.Contains(res.text(), "The new output is written") {
+				t.Errorf("exit %d, want 0 and a warning\n%s", res.code, res.text())
+			}
+			if got := b.holding("mine"); len(got) != 1 {
+				t.Errorf("the user's content is in %v, want one place\n%s", got, res.text())
+			}
+			b.namesWhatStaysInScratch(res.text())
+			left := 0
+			for name, content := range b.tree() {
+				if strings.Contains(name, "/.apm-") && content != "directory" {
+					left++
+				}
+			}
+			if left != 1 {
+				t.Errorf("%d files stayed in the temporary directory, want the user's alone\n%s", left, res.text())
+			}
+			want := bundleDirRel
+			if slices.Contains(tc.args, "--archive") {
+				want += ".zip"
+			}
+			if !b.exists(want) {
+				t.Errorf("%s is not there", want)
 			}
 		})
 	}

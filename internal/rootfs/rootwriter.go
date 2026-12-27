@@ -127,14 +127,6 @@ func (rw *RootWriter) MkdirAll(rel string) error {
 	return nil
 }
 
-// RemoveAll deletes rel and everything under it, inside the boundary.
-func (rw *RootWriter) RemoveAll(rel string) error {
-	if err := rw.root.RemoveAll(filepath.FromSlash(rel)); err != nil {
-		return fmt.Errorf("remove %s: %w", rw.Path(rel), err)
-	}
-	return nil
-}
-
 func (rw *RootWriter) Rename(from, to string) error {
 	if err := rw.root.Rename(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
 		return fmt.Errorf("replace %s: %w", rw.Path(to), err)

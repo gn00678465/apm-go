@@ -155,7 +155,9 @@ func (b *Batch) MakeDirs(rel string) error {
 	}
 	b.Add(func() error {
 		for i := len(made) - 1; i >= 0; i-- {
-			_ = b.rw.root.Remove(filepath.FromSlash(made[i]))
+			if info, err := b.rw.Lstat(made[i]); err == nil && info.IsDir() {
+				_ = b.rw.root.Remove(filepath.FromSlash(made[i]))
+			}
 		}
 		return nil
 	}, func() error { return nil })
@@ -176,17 +178,22 @@ func (b *Batch) ReplaceFile(rel string, data []byte, check func(old []byte, exis
 	if err != nil {
 		return err
 	}
-	swap := &Swap{rw: rw}
+	tmp = filepath.ToSlash(tmp)
+	swap := rw.NewSwap("")
 	b.Add(swap.Undo, swap.Finish)
+	written, err := rw.contents(tmp, true)
+	swap.built.add(tmp, written)
+	if err != nil {
+		return err
+	}
 	old, err := swap.SetAside(rel, true)
 	if err == nil && check != nil {
 		err = b.checkOld(rel, old, check)
 	}
 	if err == nil {
-		err = swap.Place(filepath.ToSlash(tmp), rel, check == nil)
+		err = swap.Place(tmp, rel, check == nil)
 	}
 	if err != nil {
-		_ = rw.root.Remove(tmp)
 		return err
 	}
 	b.wrote[rel] = data
@@ -208,11 +215,4 @@ func (b *Batch) checkOld(rel, old string, check func(old []byte, exists bool) er
 		return nil
 	}
 	return check(content, true)
-}
-
-func (rw *RootWriter) DropOld(rel string) error {
-	if err := rw.RemoveAll(rel); err != nil {
-		return fmt.Errorf("%w. Delete %s by hand", err, rw.Path(rel))
-	}
-	return nil
 }

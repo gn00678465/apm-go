@@ -264,8 +264,9 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 		defer outRW.Close()
 		return s.Finish()
 	})
-	files, err := b.build(w, outRW, stage)
-	if err != nil {
+	var staged []string
+	files, err := b.build(w, outRW, stage, func(name string) { staged = append(staged, name) })
+	if err := errors.Join(err, s.Built(staged)); err != nil {
 		return nil, err
 	}
 	if err := b.replace(s); err != nil {
@@ -275,13 +276,14 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 	return b.result(), nil
 }
 
-func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string) (written []string, err error) {
+func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string, writes func(name string)) (written []string, err error) {
 	rw, err := outRW.Sub(stage + "/" + b.rel)
 	if err != nil {
 		return nil, err
 	}
 	defer rw.Close()
-	if written, err = writeBundleFiles(rw, b.fileMap); err != nil {
+	inBundle := func(name string) { writes(b.rel + "/" + name) }
+	if written, err = writeBundleFiles(rw, b.fileMap, inBundle); err != nil {
 		return nil, err
 	}
 	generated, err := b.generated(w)
@@ -289,6 +291,7 @@ func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string) (wri
 		return nil, err
 	}
 	for _, f := range generated {
+		inBundle(f.rel)
 		if err := rw.WriteFile(f.rel, f.data, 0o644); err != nil {
 			return nil, err
 		}
@@ -298,12 +301,14 @@ func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string) (wri
 	if lock == nil {
 		lock = &lockfile.Lockfile{Version: "1"}
 	}
+	inBundle(lockName)
 	if err := embedPackLockfile(rw, lock, b.opts.LockfileNode, b.opts.Target, b.opts.Format); err != nil {
 		return nil, err
 	}
 	if !b.opts.Archive {
 		return written, nil
 	}
+	writes(b.archiveRel())
 	return written, writeArchive(rw, outRW, b.rel, stage+"/"+b.archiveRel(), b.archiveRel(), effectiveArchiveFormat(b.opts.ArchiveFormat))
 }
 
@@ -470,7 +475,7 @@ func (fm *FileMap) read(key string) ([]byte, os.FileMode, error) {
 	return data, info.Mode(), nil
 }
 
-func writeBundleFiles(rw *rootfs.RootWriter, fileMap *FileMap) ([]string, error) {
+func writeBundleFiles(rw *rootfs.RootWriter, fileMap *FileMap, writes func(name string)) ([]string, error) {
 	keys := fileMap.Keys()
 	sort.Strings(keys)
 	for _, key := range keys {
@@ -481,6 +486,7 @@ func writeBundleFiles(rw *rootfs.RootWriter, fileMap *FileMap) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
+		writes(key)
 		if err := rw.WriteFile(key, data, mode); err != nil {
 			return nil, err
 		}

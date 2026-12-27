@@ -1,30 +1,59 @@
 package rootfs
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
+	"os"
+	"path"
 	"path/filepath"
+	"strings"
 )
 
 type Swap struct {
 	rw    *RootWriter
 	dir   string
+	built contents
 	steps []swapStep
 }
 
 type swapStep struct {
-	rel, spare string
-	written    contents
+	rel, spare   string
+	old, written contents
 }
 
-type contents map[string]string
+func (rw *RootWriter) NewSwap(dir string) *Swap {
+	return &Swap{rw: rw, dir: dir, built: contents{}}
+}
 
-func (rw *RootWriter) NewSwap(dir string) *Swap { return &Swap{rw: rw, dir: dir} }
+func (s *Swap) Built(names []string) error {
+	ours := map[string]string{}
+	for _, name := range names {
+		for p := path.Join("/", name); p != "/"; p = path.Dir(p) {
+			ours[p] = p
+			ours[strings.ToLower(p)] = p
+		}
+	}
+	found, err := s.rw.contents(s.dir, true)
+	for name, e := range found {
+		wrote, ok := ours[name]
+		if !ok {
+			wrote, ok = ours[strings.ToLower(name)]
+			ok = ok && s.rw.sameFile(s.dir+name, s.dir+wrote)
+		}
+		if ok {
+			s.built[s.dir+name] = e
+		}
+	}
+	return err
+}
+
+func (rw *RootWriter) sameFile(a, b string) bool {
+	one, errOne := rw.Lstat(a)
+	other, errOther := rw.Lstat(b)
+	return errOne == nil && errOther == nil && os.SameFile(one, other)
+}
 
 func (s *Swap) spare(rel, kind string, n int) (string, error) {
 	if s.dir != "" {
@@ -46,6 +75,11 @@ func (s *Swap) SetAside(rel string, replacedByRename bool) (old string, err erro
 	if err := s.rw.checkReplaceable(old, replacedByRename); err != nil {
 		return "", fmt.Errorf("the old output %s cannot be replaced: %w", s.rw.Path(rel), err)
 	}
+	found, err := s.rw.contents(old, false)
+	if err != nil {
+		return "", fmt.Errorf("the old output %s cannot be replaced: %w", s.rw.Path(rel), err)
+	}
+	s.steps[len(s.steps)-1].old = found
 	return old, nil
 }
 
@@ -63,11 +97,14 @@ func (rw *RootWriter) checkReplaceable(old string, replacedByRename bool) error 
 }
 
 func (s *Swap) Place(from, rel string, force bool) error {
-	written, err := s.rw.contents(from)
-	if err != nil {
-		return err
+	written := s.built.below(from)
+	if len(written) == 0 {
+		var err error
+		if written, err = s.rw.contents(from, true); err != nil {
+			return err
+		}
 	}
-	err = s.rw.Place(from, rel)
+	err := s.rw.Place(from, rel)
 	if force && errors.Is(err, fs.ErrExist) {
 		if _, err := s.SetAside(rel, true); err != nil {
 			return err
@@ -83,11 +120,12 @@ func (s *Swap) Place(from, rel string, force bool) error {
 
 func (s *Swap) Undo() error {
 	var failed []error
-	kept := false
-	keep := func(format string, args ...any) {
-		kept = true
+	var kept []string
+	keep := func(spare, format string, args ...any) {
+		kept = append(kept, spare)
 		failed = append(failed, fmt.Errorf(format, args...))
 	}
+	doomed := maps.Clone(s.built)
 	hadOld, stuck := map[string]bool{}, map[string]bool{}
 	var away []swapStep
 	for i := len(s.steps) - 1; i >= 0; i-- {
@@ -96,7 +134,7 @@ func (s *Swap) Undo() error {
 			hadOld[step.rel] = true
 			if err := s.rw.PutBack(step.spare, step.rel); err != nil {
 				stuck[step.rel] = true
-				keep("%w", err)
+				keep(step.spare, "%w", err)
 			}
 			continue
 		}
@@ -109,79 +147,43 @@ func (s *Swap) Undo() error {
 			step.spare = spare
 			away = append(away, step)
 		case !errors.Is(err, fs.ErrNotExist):
-			keep("the new output %s could not be moved away and stays there: %w", s.rw.Path(step.rel), err)
+			failed = append(failed, fmt.Errorf("the new output %s could not be moved away and stays there: %w", s.rw.Path(step.rel), err))
 		}
 	}
 	for _, step := range away {
 		at, spare := s.rw.Path(step.rel), s.rw.Path(step.spare)
-		now, err := s.rw.contents(step.spare)
-		same := err == nil && maps.Equal(now, step.written)
+		now, err := s.rw.contents(step.spare, true)
+		same := err == nil && maps.EqualFunc(now, step.written, entry.equal)
 		switch {
 		case same && stuck[step.rel]:
-			keep("the new output %s is in %s", at, spare)
+			keep(step.spare, "the new output %s is in %s", at, spare)
 		case same:
-			if err := s.rw.DropOld(step.spare); err != nil {
-				keep("%w", err)
-			}
+			doomed.add(step.spare, now)
 		case hadOld[step.rel]:
-			keep("%s changed after pack wrote it, and the changed one is in %s", at, spare)
+			keep(step.spare, "%s changed after pack wrote it, and the changed one is in %s", at, spare)
 		default:
 			if err := s.rw.moveToFree(step.spare, step.rel); err != nil {
-				keep("%s changed after pack wrote it, and the changed one is in %s: %w", at, spare, err)
+				keep(step.spare, "%s changed after pack wrote it, and the changed one is in %s: %w", at, spare, err)
 			} else {
 				failed = append(failed, fmt.Errorf("%s changed after pack wrote it, and stays there", at))
 			}
 		}
 	}
-	if s.dir != "" && !kept {
-		failed = append(failed, s.rw.RemoveAll(s.dir))
-	}
 	s.steps = nil
-	return errors.Join(failed...)
+	return errors.Join(append(failed, s.discard(doomed, kept))...)
 }
 
 func (s *Swap) Finish() error {
-	if s.dir != "" {
-		return s.rw.DropOld(s.dir)
-	}
-	var failed []error
+	doomed := maps.Clone(s.built)
 	for _, step := range s.steps {
-		if step.written == nil {
-			failed = append(failed, s.rw.DropOld(step.spare))
-		}
+		doomed.add(step.spare, step.old)
 	}
-	return errors.Join(failed...)
+	return s.discard(doomed, nil)
 }
 
-func (rw *RootWriter) contents(rel string) (contents, error) {
-	info, err := rw.Lstat(rel)
-	if err != nil {
-		return nil, err
+func (s *Swap) discard(doomed contents, kept []string) error {
+	if s.dir != "" {
+		doomed[s.dir] = entry{kind: fs.ModeDir}
 	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return contents{"": info.Mode().Type().String()}, nil
-	}
-	found := contents{}
-	err = fs.WalkDir(rw.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := p[len(rel):]
-		if !d.Type().IsRegular() {
-			found[name] = d.Type().String()
-			return nil
-		}
-		f, err := rw.root.Open(filepath.FromSlash(p))
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		sum := sha256.New()
-		if _, err := io.Copy(sum, f); err != nil {
-			return err
-		}
-		found[name] = hex.EncodeToString(sum.Sum(nil))
-		return nil
-	})
-	return found, err
+	return s.rw.deleteListed(doomed, kept)
 }

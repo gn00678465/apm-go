@@ -91,6 +91,9 @@ func intruder(at []string) func(step, path string) {
 				panic(err)
 			}
 		}
+		if inside, ok := strings.CutPrefix(file, "@"); ok {
+			file = path + inside
+		}
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			panic(err)
 		}
