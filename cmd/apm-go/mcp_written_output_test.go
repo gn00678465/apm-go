@@ -2,6 +2,8 @@ package main
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -154,6 +156,36 @@ func TestInstall_SaysTheRecordOfAServerChanged(t *testing.T) {
 			}
 			_, out = b.try(t, "install")
 			wantOutput(t, "again", out, []string{mcpSameLines, "No changes"}, nil)
+		})
+	}
+}
+
+func TestWriteFailure_InstallMCPFromARegistryNamesTheCommandThatFinishesIt(t *testing.T) {
+	srv := mcpRegistryServer(t, map[string]mockMCPServer{"acme/server": {Name: "acme/server", Remotes: []map[string]any{{"type": "streamable-http", "url": "https://a.example/mcp"}}}})
+	for _, target := range []string{"", "codex"} {
+		t.Run("target "+target, func(t *testing.T) {
+			b := newStaleBox(t, map[string]string{
+				"proj/apm.yml":            "name: p\nversion: 1.0.0\ntargets: [codex, copilot]\n",
+				"proj/.codex/config.toml": "model = \"m\"\n",
+			})
+			args, finish := []string{"install", "--mcp", "acme/server", "--registry", srv.URL}, []string{"install"}
+			if target != "" {
+				args, finish = append(args, "--target", target), append(finish, "--target", target)
+			}
+			release := holdUnwritable(t, b.path(".codex/config.toml"), true)
+			code, out := b.try(t, args...)
+			if code != 1 {
+				t.Errorf("exit %d", code)
+			}
+			wantOutput(t, "failure", out, []string{"\n  - .codex/config.toml: ", "Fix the cause, then run 'apm-go " + strings.Join(finish, " ") + "'."}, []string{"same command"})
+			release()
+			if res := mustRunChild(t, filepath.Join(b.root, "proj"), filepath.Join(b.root, "home"), []string{"MCP_REGISTRY_ALLOW_HTTP=1"}, finish...); res.code != 0 {
+				t.Errorf("%v: exit %d\n%s%s", finish, res.code, res.stdout, res.stderr)
+			}
+			if b.mcpServers(t, "codex")["acme/server"] == nil {
+				data, _ := os.ReadFile(b.path(".codex/config.toml"))
+				t.Errorf("codex did not get the server:\n%s", data)
+			}
 		})
 	}
 }

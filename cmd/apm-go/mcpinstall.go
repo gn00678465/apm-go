@@ -192,7 +192,15 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		ux.Info(os.Stdout, "Skipped MCP config for %s  (active targets: %s)",
 			strings.Join(skipped, ", "), strings.Join(deployed, ", "))
 	}
-	failed := writeFailuresError(writes, othersInstalled)
+	after := othersInstalled
+	if opts.Registry != "" && !opts.Force {
+		target := ""
+		if opts.TargetFlag != "" {
+			target = " --target " + opts.TargetFlag
+		}
+		after = fmt.Sprintf(othersInstalledRegistry, target)
+	}
+	failed := writeFailuresError(writes, after)
 	if len(deployed) == 0 {
 		if failed != nil {
 			return failed

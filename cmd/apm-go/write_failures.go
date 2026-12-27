@@ -26,8 +26,9 @@ func (e *writeFailures) Error() string {
 }
 
 const (
-	othersInstalled = "The other files are installed. Fix the cause, then run the same command again."
-	nothingWritten  = "'apm-go update' would install the other files and end with this error."
+	othersInstalled         = "The other files are installed. Fix the cause, then run the same command again."
+	othersInstalledRegistry = "The other files are installed. Fix the cause, then run 'apm-go install%s'."
+	nothingWritten          = "'apm-go update' would install the other files and end with this error."
 )
 
 func writeFailuresError(files []*deploy.WriteError, after string) error {
