@@ -369,11 +369,13 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	}
 	if len(unremoved) > 0 {
 		refreshes.rollback()
+		handover.printHooks(&deploy.HookOutcome{})
 		return uninstallFilesError(fmt.Errorf("could not remove %s", strings.Join(unremoved, ", ")))
 	}
 	hooks, err := removeUninstallHooks(lock, allRemovalKeys, plan.refreshedKeys(lock), whole, handover)
 	if err != nil {
 		refreshes.rollback()
+		handover.printHooks(hooks)
 		return uninstallFilesError(err)
 	}
 	if verbose && len(removedFiles) > 0 {
@@ -416,16 +418,19 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	removals := plan.moduleRemovals(lock, allRemovalKeys)
 	if err := writeUninstallLockfile(lock, lockNode, allRemovalKeys); err != nil {
 		refreshes.rollback()
+		handover.printHooks(hooks)
 		return uninstallLockError(err)
 	}
 	refreshes.commit()
 	if err := writeProjectManifest(manifestBytes); err != nil {
+		handover.printHooks(hooks)
 		return plan.manifestError(err)
 	}
 	removedModuleDirs, leftModuleDirs := removeUninstallModuleDirs(removals)
 
 	printUninstallSummary(plan, orphans, removedModuleDirs, leftModuleDirs, cleaned, keptFiles, func() {
 		printRemovedHooks(hooks, "")
+		handover.printHooks(hooks)
 		handover.printBlocks(lock, removeRoot)
 		warnStaleAgentsMD()
 	})
