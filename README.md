@@ -100,6 +100,18 @@ apm-go compile               # compile installed instructions into AGENTS.md
 
 `apm-go init` walks you through project setup interactively — the session in the hero above is exactly what it looks like.
 
+A project can name the marketplaces its plugins come from, so nobody has to run `marketplace add` first:
+
+```yaml
+marketplaces:
+  - name: shop
+    source: acme-org/agent-marketplace   # OWNER/REPO, a git or marketplace.json URL, or an absolute local path
+dependencies:
+  apm:
+    - name: demo
+      marketplace: shop
+```
+
 <img src="./assets/readme/section-commands.svg" width="100%" alt="Commands — the full command surface">
 
 | Command | Description |

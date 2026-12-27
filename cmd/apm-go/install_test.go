@@ -1248,7 +1248,7 @@ func TestPersistPackagesToManifest_SkillWildcard_NewPackageWritesStringForm(t *t
 	// as "no entry for this identity" -- nil here simulates that outcome
 	// directly, since this test targets persistPackagesToManifest's own
 	// entry-writing logic.
-	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, packageTexts("acme/foo"), nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 
@@ -1280,7 +1280,7 @@ func TestPersistPackagesToManifest_SkillWildcard_ClearsExistingSubset(t *testing
 	}
 
 	// Same RESET-as-absent-entry simulation as the test above.
-	if _, err := persistPackagesToManifest(doc, []string{"acme/foo"}, nil, false); err != nil {
+	if _, err := persistPackagesToManifest(doc, packageTexts("acme/foo"), nil, false); err != nil {
 		t.Fatalf("persistPackagesToManifest: %v", err)
 	}
 
@@ -1791,7 +1791,7 @@ func TestInstall_SkillSubsetSameRepoUnion(t *testing.T) {
 // deploys zero skills while apm.yml records no narrowing at all.
 func TestValidateNewSkillNames_BlankNameRejected(t *testing.T) {
 	for _, blank := range []string{"", " ", "\t"} {
-		err := validateNewSkillNames(&resolver.ResolutionResult{}, map[string]bool{}, []string{blank})
+		err := validateNewSkillNames(&resolver.ResolutionResult{}, map[string]bool{}, []string{blank}, nil)
 		if err == nil {
 			t.Errorf("--skill %q: expected a non-empty-name error, got nil", blank)
 		}
@@ -2505,7 +2505,7 @@ func TestResolvedDepCanonicalKey_SelfHostedPreservesCase(t *testing.T) {
 	}
 	manifestSide := deploy.CanonicalDepKey(manifestRef)
 
-	resolvedSide := resolvedDepCanonicalKey(resolver.ResolvedDep{RepoURL: "git.internal/Acme/Repo"})
+	resolvedSide := resolver.ResolvedDep{RepoURL: "git.internal/Acme/Repo"}.Identity()
 
 	if resolvedSide != manifestSide {
 		t.Errorf("resolved-side key %q != manifest-side key %q", resolvedSide, manifestSide)

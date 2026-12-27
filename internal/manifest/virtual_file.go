@@ -52,7 +52,7 @@ func PackageModuleDir(repoURL, host, virtualPath, alias string) string {
 		return repoURL + "/" + virtualPath
 	}
 	n := 1
-	if len(parts) >= 3 && isAzureDevOpsHost(host) {
+	if len(parts) >= 3 && IsAzureDevOpsHost(host) {
 		n = 2
 	}
 	return strings.Join(parts[:n], "/") + "/" + VirtualPackageName(repoURL, virtualPath)

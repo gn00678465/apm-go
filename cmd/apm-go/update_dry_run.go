@@ -22,7 +22,7 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, pkg string, resolverCfg resolver.ResolverConfig) error {
+func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
 	scratch, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
 	if err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
@@ -35,14 +35,14 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 		}
 	}()
 	run := &updateDryRun{
-		m: m, existingLock: existingLock, pkg: pkg, force: deps.force,
+		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
 	if err := os.Mkdir(run.root, 0o755); err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
-	if err := run.preview(deps, resolverCfg); err != nil {
+	if err := run.preview(deps, marketplaces); err != nil {
 		return projectPathsError(err, scratch)
 	}
 	return nil
@@ -71,6 +71,8 @@ func useTempDir(dir string) (restore func()) {
 type updateDryRun struct {
 	m                *manifest.Manifest
 	existingLock     *lockfile.Lockfile
+	provenance       map[string]*marketplace.Provenance
+	resolveDirect    func() (string, error)
 	pkg              string
 	force            bool
 	modulesDir, root string
@@ -80,12 +82,15 @@ type updateDryRun struct {
 	left leftModules
 }
 
-func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverConfig) error {
+func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResolver) error {
 	oldLock := &lockfile.Lockfile{}
 	if r.existingLock != nil {
 		oldLock = r.existingLock
 	}
 	var err error
+	if r.pkg, err = r.resolveDirect(); err != nil {
+		return err
+	}
 	if r.left, err = leftByStopped(r.m, r.existingLock); err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
 	}
@@ -97,6 +102,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		Next:            gitLoader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
+		LockedHash:      lockedArchiveHash(r.existingLock),
 	}
 	copies := checkoutCopyLoader{next: regLoader, pins: map[string]gitops.Pin{}, run: r, cleared: directGitSemverUpdateScope(r.m, r.pkg)}
 	if pinner, ok := gitLoader.(interface{ PinCheckout(string, gitops.Pin) }); ok {
@@ -109,6 +115,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		loader.pin = copies.pinCheckout
 	}
 
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 	var result *resolver.ResolutionResult
 	if r.pkg == "" {
 		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)
@@ -116,15 +123,19 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 		result, err = resolver.PlanScopedUpdate(r.m, oldLock, tags, loader, resolverCfg, r.pkg, false)
 	}
 	if err != nil {
-		return fmt.Errorf("update --dry-run: %w", err)
+		return withoutPrefixOfMarketplaces("update --dry-run", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
 		return err
 	}
-	provenance := make(map[string]*marketplace.Provenance)
-	mergeMarketplaceProvenance(provenance, result.MarketplaceProvenance)
+	marketplaces.addProvenance(r.provenance, result.MarketplaceProvenance)
 	subsets := effectiveSkillSubsets(r.m, nil, nil)
-	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, provenance, localDirectDeps(r.m), r.modulesDir)
+	offered, err := skillsOffered(result.Deps, r.provenance, r.modulesDir)
+	if err != nil {
+		return fmt.Errorf("update --dry-run: %w", err)
+	}
+	applyOfferedSkills(subsets, offered, r.m, result.Deps, skillRequest{})
+	newLock, err := buildLockfile(result, r.existingLock, regLoader, subsets, nil, nil, false, r.provenance, marketplaces.localDeps(r.m), r.modulesDir)
 	if err != nil {
 		return err
 	}
@@ -163,6 +174,7 @@ func (r *updateDryRun) preview(deps *installDeps, resolverCfg resolver.ResolverC
 }
 
 type dryRunOutcome struct {
+	hookSource string
 	targets    []string
 	orphans    []lockfile.LockedDep
 	moduleDirs []string
@@ -189,6 +201,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		out.orphans = nil
 	}
 	var failed, refused map[string]bool
+	oldPrev, oldLock := prevLock, r.existingLock
 	if len(targets) > 0 {
 		r.copyDeployed()
 		var filter *deploy.SkillFilter
@@ -210,6 +223,15 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
 		failed, refused = deployed.FailedBuckets, rejectedSet(deployed.RejectedPaths)
+		hooks := reconcileHooks(r.m, prevLock, newLock, deployed, targets, only, r.root)
+		if hooks.Err != nil {
+			return nil, fmt.Errorf("deploy: %w", hooks.Err)
+		}
+		out.hookSource = deployed.HookSource
+		oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(r.existingLock, hooks.Blocked)
+		if r.existingLock != nil {
+			kept = orphanDeps(oldPrev, newLock)
+		}
 		recordDeployed(newLock, prevLock, deployed, only)
 		if deployed.MCPFailure != nil {
 			out.mcpFailure = deployed.MCPFailure
@@ -217,7 +239,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		} else if len(deployed.MCPProvenance) > 0 {
 			recordDeployedMCP(newLock, r.m, deployed)
 		}
-		cleanup := cleanStaleDeployments(r.m, prevLock, r.existingLock, newLock, kept, deployed, targets, only, r.root)
+		cleanup := cleanStaleDeployments(r.m, oldPrev, oldLock, newLock, kept, deployed, targets, only, r.root)
 		if only == nil {
 			kept = cleanup.orphans.kept
 		}
@@ -231,7 +253,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 			return nil, err
 		}
 	}
-	mergeOldRecords(newLock, prevLock, r.existingLock, kept, failed, refused, targets, r.root)
+	mergeOldRecords(newLock, oldPrev, oldLock, kept, failed, refused, targets, r.root)
 	newLock.PathTargets = pathTargets(newLock, r.existingLock, targets)
 	return out, nil
 }
@@ -257,7 +279,8 @@ func (r *updateDryRun) rows(prevLock, newLock *lockfile.Lockfile, planned []lock
 		}
 		return planRow{ux.SymbolUpdate, planName(dep) + " (local files changed)"}, differs
 	})
-	if changed(deploy.LocalBucket, prevLock.LocalDeployedFiles, prevLock.LocalDeployedHashes, newLock.LocalDeployedFiles, newLock.LocalDeployedHashes) {
+	if changed(deploy.LocalBucket, prevLock.LocalDeployedFiles, prevLock.LocalDeployedHashes, newLock.LocalDeployedFiles, newLock.LocalDeployedHashes) ||
+		hooksChanged(prevLock, newLock, outcome.hookSource) {
 		rows = append(rows, planRow{ux.SymbolUpdate, "<project root> (local files changed)"})
 	}
 	for i := range outcome.orphans {
@@ -400,7 +423,7 @@ func shortCommit(commit string) string {
 }
 
 func (r *updateDryRun) copyDeployed() {
-	paths := deploy.MCPConfigPaths()
+	paths := append(deploy.MCPConfigPaths(), deploy.HookFilePaths()...)
 	for f := range managedPaths(r.existingLock) {
 		if archive.ContainedKey(".", f) && !deploy.TakenOver(".", f) {
 			paths = append(paths, f)
@@ -524,8 +547,8 @@ func (l checkoutCopyLoader) pinCheckout(dir string, pin gitops.Pin) {
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && ref.VirtualPath == "" {
-		l.run.clones[dir] = true
+	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
+		l.run.clones[dir] = ref.VirtualPath == ""
 		if l.pin != nil && !slices.Contains(l.cleared, dir) {
 			if err := l.offerCheckout(dir, ref.Alias); err != nil {
 				return nil, err

@@ -198,6 +198,19 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 					}
 				}
 			}
+		case "hook_configs":
+			if val.Kind == yaml.MappingNode {
+				lf.HookConfigs = make(map[string]map[string]string)
+				for j := 0; j < len(val.Content)-1; j += 2 {
+					hashes, sources := make(map[string]string), val.Content[j+1]
+					for k := 0; sources.Kind == yaml.MappingNode && k < len(sources.Content)-1; k += 2 {
+						hashes[sources.Content[k].Value] = sources.Content[k+1].Value
+					}
+					if len(hashes) > 0 {
+						lf.HookConfigs[val.Content[j].Value] = hashes
+					}
+				}
+			}
 		case "mcp_target_servers":
 			if val.Kind == yaml.MappingNode {
 				lf.MCPTargetServers = make(map[string][]string)

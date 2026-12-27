@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -35,37 +36,82 @@ func copilotHookPath(p Primitive) string {
 	return ".github/hooks/" + copilotHookFile(p) + ".json"
 }
 
-func deployCopilotHook(p Primitive, projectDir string) ([]string, error) {
-	src, err := os.ReadFile(p.SrcPath)
+func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, changed []HookEntry, err error) {
+	src, err := p.hookSource()
 	if err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return nil, nil, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	data, err := copilotHookBytes(src)
-	if err != nil {
-		return nil, err
+	var data []byte
+	hook := rewriteHook("copilot", p, activeDeployMode.hookFiles, func(scripts *hookRewriter) (err error) {
+		data, err = copilotHookBytes(src, scripts)
+		return err
+	})
+	if _, known := hook.skipped.(*copilotHookError); hook.skipped != nil && !known {
+		return nil, nil, nil, &copilotHookError{hook.skipped}
+	} else if hook.skipped != nil {
+		return nil, nil, nil, hook.skipped
+	}
+	notes = hook.scripts.notes
+	if hook.err != nil {
+		return nil, notes, nil, hook.err
 	}
 	destPath := copilotHookPath(p)
 	if err := CheckDeployWrite(projectDir, destPath); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if placeFile(p, destPath) == placeSkip {
-		return nil, nil
+		return nil, nil, nil, nil
+	}
+	files, taken, err := placeHookFiles(p, hook.files, projectDir)
+	if err != nil {
+		return files, notes, nil, err
+	}
+	if taken != "" {
+		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil, nil
 	}
 	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
+	old, _ := os.ReadFile(absDest)
 	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, notes, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
 	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+		return files, notes, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
 	}
-	return []string{destPath}, nil
+	return append(files, destPath), notes, ChangedCopilotHooks(HookEntry{Config: destPath, DepKey: p.DepKey, Source: p.DepKey, File: hookFileName(p)}, data, old), nil
 }
 
-func copilotHookBytes(src []byte) ([]byte, error) {
+func ChangedCopilotHooks(as HookEntry, data, old []byte) []HookEntry {
+	before := map[string]bool{}
+	for _, h := range copilotHookEntries(as, old) {
+		before[h.Event+"\x00"+canonicalJSON(h.entry)] = true
+	}
+	return slices.DeleteFunc(copilotHookEntries(as, data), func(h HookEntry) bool { return before[h.Event+"\x00"+canonicalJSON(h.entry)] })
+}
+
+func copilotHookEntries(as HookEntry, data []byte) []HookEntry {
+	doc, err := copilotHookDocument(data)
+	if err != nil {
+		return nil
+	}
+	as.Target = "copilot"
+	var out []HookEntry
+	events := doc.vals["hooks"].(*orderedObject)
+	for _, name := range events.keys {
+		for _, entry := range events.vals[name].([]any) {
+			h := as
+			h.Event, h.entry = name, entry.(*orderedObject)
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func copilotHookBytes(src []byte, scripts *hookRewriter) ([]byte, error) {
 	doc, err := copilotHookDocument(src)
 	if err != nil {
 		return nil, &copilotHookError{err}
 	}
+	scripts.document(doc)
 	out, err := encodeOrderedJSON(doc)
 	if err != nil {
 		return nil, &copilotHookError{err}

@@ -1,12 +1,12 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/apm-go/apm/internal/lockfile"
 )
 
 // TestInstall_RootAgentZeroTarget: with no dependency and no target, a
@@ -60,52 +60,39 @@ local_deployed_file_hashes:
   .codex/hooks.json: sha256:73d2eaac0be652205fb95162a3a22feb55ff69a6a41396ef2eb7ae063c150cec
 `
 
-// TestInstall_CodexHooksJSONRecordedOnce: the lock records .codex/hooks.json
-// under the bucket whose content stays there, so audit and a frozen install
-// pass (issue #126 comment 6267289737, item 2), and a lock that recorded it
-// under both converges on the next install.
-func TestInstall_CodexHooksJSONRecordedOnce(t *testing.T) {
-	assertOnce := func(t *testing.T, proj string) {
+func TestInstall_CodexHooksOfTwoBucketsMerge(t *testing.T) {
+	assertBoth := func(t *testing.T, proj string) {
 		t.Helper()
 		lock := crlfLock(t, proj)
-		if len(lock.LocalDeployedFiles) != 0 || len(lock.LocalDeployedHashes) != 0 {
-			t.Errorf("local records %v %v, want nothing", lock.LocalDeployedFiles, lock.LocalDeployedHashes)
+		if len(lock.LocalDeployedFiles) != 0 || len(lock.Dependencies) != 1 || len(lock.Dependencies[0].DeployedFiles) != 0 {
+			t.Errorf("the lock still records the whole file: %v %+v", lock.LocalDeployedFiles, lock.Dependencies)
 		}
-		want, err := lockfile.HashDeployedFile(filepath.Join(proj, ".codex", "hooks.json"))
-		if err != nil {
-			t.Fatal(err)
+		if got := slices.Sorted(maps.Keys(lock.HookConfigs[codexHooks])); !slices.Equal(got, []string{"_local/dep", "_local/myproj"}) {
+			t.Errorf("hook_configs of %v, want both", got)
 		}
-		if len(lock.Dependencies) != 1 || lock.Dependencies[0].DeployedHashes[".codex/hooks.json"] != want {
-			t.Errorf("dependencies = %+v, want ./dep recording .codex/hooks.json as %s", lock.Dependencies, want)
+		text := hookFile(t, codexHooks)
+		if strings.Count(text, "./scripts/check.sh") != 1 || strings.Count(text, "echo local") != 1 {
+			t.Errorf("want each hook once:\n%s", text)
 		}
-		for _, args := range [][]string{{"audit"}, {"install", "--frozen"}} {
-			if stdout, stderr, code := runCompileCLI(t, args...); code != 0 {
-				t.Errorf("%v: exit %d\n%s%s", args, code, stdout, stderr)
-			}
-		}
+		run(t, 0, "audit")
+		run(t, 0, "install", "--frozen")
 	}
 	t.Run("new", func(t *testing.T) {
 		proj := codexHooksProject(t)
-		stdout, stderr, code := runCompileCLI(t, "install")
-		if code != 0 {
-			t.Fatalf("install: exit %d\n%s%s", code, stdout, stderr)
-		}
-		if want := ` ! hooks "a" overwrites .codex/hooks.json already written by "l" (single-file target)`; !strings.Contains(stderr+stdout, want) {
-			t.Errorf("install output lacks %q:\n%s%s", want, stdout, stderr)
-		}
-		assertOnce(t, proj)
+		wantNotIn(t, run(t, 0, "install"), "overwrites")
+		assertBoth(t, proj)
 	})
 	t.Run("lock of both buckets", func(t *testing.T) {
 		proj := codexHooksProject(t)
-		if _, _, code := runCompileCLI(t, "install"); code != 0 {
-			t.Fatal("first install failed")
+		run(t, 0, "install")
+		if err := os.RemoveAll(".codex"); err != nil {
+			t.Fatal(err)
 		}
+		writeCompileFile(t, proj, codexHooks, hookFile(t, "dep/.apm/hooks/a.json"))
 		writeCompileFile(t, proj, "apm.lock.yaml", mainCodexLock)
-		stdout, stderr, code := runCompileCLI(t, "install")
-		if code != 0 || strings.Contains(stdout+stderr, "keeping") || strings.Contains(stdout+stderr, "Cleaned") {
-			t.Errorf("install: exit %d, want 0 with no cleanup line\n%s%s", code, stdout, stderr)
-		}
-		assertOnce(t, proj)
+		run(t, 1, "audit")
+		wantNotIn(t, run(t, 0, "install"), "keeping", "Cleaned", "was changed")
+		assertBoth(t, proj)
 	})
 }
 

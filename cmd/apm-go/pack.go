@@ -601,6 +601,9 @@ func loadPackManifest() (m *manifest.Manifest, root *yamllib.Node, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("apm.yml: %w", err)
 	}
+	if err := checkMarketplaceDeclarations(m); err != nil {
+		return nil, nil, err
+	}
 	return m, doc.Content[0], nil
 }
 
@@ -812,6 +815,9 @@ func bundleDepSources(m *manifest.Manifest, lf *lockfile.Lockfile) []bundle.DepS
 	}
 	devKeys := make(map[string]bool, len(m.ParsedDevDeps))
 	for _, d := range m.ParsedDevDeps {
+		if row := lockedMarketplaceRow(lf, d); row != nil {
+			devKeys[row.RepoURL+"\x00"+row.VirtualPath] = true
+		}
 		devKeys[d.RepoURL+"\x00"+d.VirtualPath] = true
 	}
 

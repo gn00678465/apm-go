@@ -1,15 +1,13 @@
 package marketplace
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/apm-go/apm/internal/gitops"
 )
 
 // pinsFileName is the ref-pin cache's filename inside the apm cache
@@ -31,40 +29,68 @@ func pinsPath() (string, error) {
 	return filepath.Join(dir, "cache", "marketplace", pinsFileName), nil
 }
 
-// pinKey builds the flat-dict key for a (marketplace, plugin, version)
-// triple, mirroring version_pins.py's _pin_key (:53-64): "<mkt>/<plugin>"
-// lowercased, with "/<version>" appended (and the whole key re-lowercased)
-// only when version is non-empty -- an empty version omits the third segment
-// entirely rather than leaving a trailing "/".
-func pinKey(mktName, pluginName, version string) string {
-	key := mktName + "/" + pluginName
-	if version != "" {
-		key = key + "/" + version
-	}
-	return strings.ToLower(key)
+type RefPin struct {
+	key, Ref string
 }
 
-// loadRefPins reads the flat pin dict from disk. Fail-open (version_pins.py's
-// load_ref_pins, :72-106): a missing file, an unreadable file, JSON that
-// doesn't parse, or JSON that parses to something other than a flat
-// string-to-string object all degrade to an empty map, never an error.
-func loadRefPins() map[string]string {
+func newRefPin(src *MarketplaceSource, plugin, version, ref string) *RefPin {
+	if version != "" {
+		plugin += "/" + version
+	}
+	return &RefPin{catalogIdentity(src) + "#" + strings.ToLower(plugin), ref}
+}
+
+func catalogIdentity(src *MarketplaceSource) string {
+	switch src.Kind() {
+	case KindLocal:
+		dir := LocalFilesystemPath(src.URL)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		return "local:" + dir + ":" + src.Path
+	case KindURL:
+		return "url:" + originKey(src.URL)
+	}
+	return originKey(src.URL) + ":" + src.Path
+}
+
+func (p *RefPin) changeWarning(plugin, mktName string) string {
+	pins, _ := loadRefPins()
+	previous, recorded := pins[p.key]
+	if !recorded || previous == p.Ref {
+		return ""
+	}
+	return fmt.Sprintf("Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.", plugin, mktName, previous, p.Ref)
+}
+
+func RecordRefPins(installed []*RefPin) {
+	pins, err := loadRefPins()
+	if err != nil {
+		return
+	}
+	before := maps.Clone(pins)
+	for _, p := range installed {
+		pins[p.key] = p.Ref
+	}
+	if !maps.Equal(pins, before) {
+		saveRefPins(pins)
+	}
+}
+
+func loadRefPins() (map[string]string, error) {
 	p, err := pinsPath()
 	if err != nil {
-		return map[string]string{}
+		return nil, err
 	}
 	data, err := os.ReadFile(p)
-	if err != nil {
-		return map[string]string{}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	var pins map[string]string
-	if err := json.Unmarshal(data, &pins); err != nil {
-		return map[string]string{}
+	if err := json.Unmarshal(data, &pins); err != nil || pins == nil {
+		return map[string]string{}, nil
 	}
-	if pins == nil {
-		return map[string]string{}
-	}
-	return pins
+	return pins, nil
 }
 
 // saveRefPins atomically overwrites the pin file with pins: write a temp
@@ -102,39 +128,4 @@ func saveRefPins(pins map[string]string) {
 	if err := renameWithRetry(tmpPath, p); err != nil {
 		os.Remove(tmpPath)
 	}
-}
-
-var heldPins struct {
-	run  context.Context
-	refs map[string]string
-}
-
-func checkAndRecordRefPin(mktName, pluginName, version, ref string) string {
-	if run := gitops.CommandContext(); heldPins.refs == nil || heldPins.run != run {
-		heldPins.run, heldPins.refs = run, map[string]string{}
-	}
-	key := pinKey(mktName, pluginName, version)
-	previous, existed := heldPins.refs[key]
-	if !existed {
-		previous, existed = loadRefPins()[key]
-	}
-	heldPins.refs[key] = ref
-	gitops.AtFirstWrite(saveHeldPins)
-	if existed && previous != ref {
-		return fmt.Sprintf(
-			"Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.",
-			pluginName, mktName, previous, ref,
-		)
-	}
-	return ""
-}
-
-func saveHeldPins() {
-	if len(heldPins.refs) == 0 {
-		return
-	}
-	pins := loadRefPins()
-	maps.Copy(pins, heldPins.refs)
-	heldPins.refs = nil
-	saveRefPins(pins)
 }

@@ -51,10 +51,10 @@ type LockedDep struct {
 	// PLUGIN@MARKETPLACE[#REF]` (or the apm.yml dict form). Deliberately NOT
 	// consulted by UniqueKey() -- dependency identity stays RepoURL/
 	// VirtualPath only, matching the Python original's get_unique_key().
-	DiscoveredVia         string // registered marketplace name
+	DiscoveredVia         string
 	MarketplacePluginName string // plugin name within that marketplace (manifest casing preserved)
-	SourceURL             string // only set when the marketplace is kind=url
-	SourceDigest          string // only set when the marketplace is kind=url
+	SourceURL             string
+	SourceDigest          string
 
 	// PackageType classifies a dependency declared under devDependencies.apm
 	// (R9.4/AC45, design.md §11.3): apm-go's install --dev sets this to
@@ -117,6 +117,7 @@ type Lockfile struct {
 	// the transport.
 	MCPConfigs       map[string]*yaml.Node
 	MCPTargetServers map[string][]string
+	HookConfigs      map[string]map[string]string
 	// MCPConfigProvenance names, by server, the package whose apm.yml
 	// declares an MCP server a dependency brought (the Oracle's
 	// mcp_config_provenance, deps/lockfile.py:768).

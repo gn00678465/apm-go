@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -32,6 +34,7 @@ func collectDeployedFilePaths(lock *lockfile.Lockfile) []string {
 		add(lock.Dependencies[i].DeployedFiles)
 	}
 	add(lock.LocalDeployedFiles)
+	add(slices.Collect(maps.Keys(lock.HookConfigs)))
 	sort.Strings(paths)
 	return paths
 }

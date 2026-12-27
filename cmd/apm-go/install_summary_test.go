@@ -295,9 +295,6 @@ func TestInstallSummary_ScopedListsNamedPackage(t *testing.T) {
 	})
 }
 
-// A hook is integrated on every run, and so is a codex agent (m2-or/hooks;
-// install/services.py:534-537). The Oracle's per-hook lines describe the
-// hook file it rewrites; apm-go copies the file as it is and prints none.
 func TestInstallSummary_HooksAndCodexAgentIntegratedOnRerun(t *testing.T) {
 	onePkgProject(t, "    - ./pkg\n", map[string]string{
 		"pkg/apm.yml":                 "name: pkg\nversion: 1.0.0\n",

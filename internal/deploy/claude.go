@@ -8,10 +8,8 @@ func (a *claudeAdapter) Name() string { return "claude" }
 
 func (a *claudeAdapter) DeployRoots() []string { return []string{".claude/"} }
 
-// SupportedTypes omits hooks: claude hooks are merged into .claude/settings.json
-// at compile time (deferred, alongside CLAUDE.md), not deployed as standalone files.
 func (a *claudeAdapter) SupportedTypes() []PrimitiveType {
-	return []PrimitiveType{TypeInstructions, TypeAgents, TypeSkills, TypeCommands, TypePrompts}
+	return []PrimitiveType{TypeInstructions, TypeAgents, TypeSkills, TypeCommands, TypePrompts, TypeHooks}
 }
 
 func (a *claudeAdapter) checkInstruction(p Primitive, deployDir string) error {

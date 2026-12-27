@@ -102,6 +102,10 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if err != nil {
 		return fmt.Errorf("validate apm.yml: %w", err)
 	}
+	marketplaces, err := newMarketplaceResolver(m)
+	if err != nil {
+		return err
+	}
 
 	// F1 (07-11-update-local-deps): mirror install.go's 1b-2 normalization so
 	// a local/absolute-path dependency is copy-materialized into
@@ -200,21 +204,32 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		}
 	}
 
-	// mkt-029/033/F1: same BFS-level marketplace-dict resolution as
-	// runInstall -- an apm.yml dependencies.apm dict entry
-	// ({name, marketplace, version}) must resolve identically whether
-	// reached via `apm install` or `apm update`.
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: newMarketplaceResolveFunc()}
-
-	// Before the first copy, so a refusal leaves earlier copies as they were.
-	for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
-		if err := gitops.CheckLocalCopy("apm_modules", dep); err != nil {
+	marketplaces.lock = existingLock
+	marketplaceProvenance := make(map[string]*marketplace.Provenance)
+	resolveDirect := func() error {
+		var err error
+		if pkg, err = marketplaces.resolveRootsForUpdate(m, marketplaceProvenance, pkg); err != nil {
+			return withoutPrefixOfMarketplaces("update", err)
+		}
+		if err := checkInsecureDirect(allDirectDeps(m), false, m.DefaultHost); err != nil {
 			return err
 		}
+		for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
+			if err := marketplaces.admitLocal(dep); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	if dryRun {
-		return runUpdateDryRun(m, existingLock, deps, pkg, resolverCfg)
+		return runUpdateDryRun(m, existingLock, deps, marketplaces, marketplaceProvenance, func() (string, error) {
+			err := resolveDirect()
+			return pkg, err
+		})
+	}
+	if err := resolveDirect(); err != nil {
+		return err
 	}
 
 	if err := recoverStopped(m, existingLock); err != nil {
@@ -233,6 +248,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
 		Place:           modules.place,
+		LockedHash:      lockedArchiveHash(existingLock),
 	}
 	if placer, ok := deps.loader.(interface {
 		PlaceWith(func(string, func(string) error) error)
@@ -270,6 +286,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
+	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
@@ -277,14 +294,13 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		result, err = resolver.PlanScopedUpdate(m, oldLock, tags, loader, resolverCfg, pkg, frozen)
 	}
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return withoutPrefixOfMarketplaces("update", err)
 	}
 	if err := insecure.reportInsecure(result.Deps); err != nil {
 		return err
 	}
 
-	marketplaceProvenance := make(map[string]*marketplace.Provenance)
-	mergeMarketplaceProvenance(marketplaceProvenance, result.MarketplaceProvenance)
+	marketplaces.addProvenance(marketplaceProvenance, result.MarketplaceProvenance)
 
 	// AC-B2-5/C2: `update` has no --skill flag and no per-call requested
 	// package concept, but it must still respect every dependency's
@@ -294,7 +310,12 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// fed to both buildLockfile and deployAndFinalize so update's lockfile
 	// and deploy filter never disagree.
 	effectiveSubsets := effectiveSkillSubsets(m, nil, nil)
-	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, localDirectDeps(m), "apm_modules")
+	offered, err := skillsOffered(result.Deps, marketplaceProvenance, "apm_modules")
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	applyOfferedSkills(effectiveSubsets, offered, m, result.Deps, skillRequest{})
+	newLock, err := buildLockfile(result, existingLock, regLoader, effectiveSubsets, nil, nil, false, marketplaceProvenance, marketplaces.localDeps(m), "apm_modules")
 	if err != nil {
 		return err
 	}
@@ -314,7 +335,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget(false)
 	}
 
-	return deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
+	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
+	if err == nil {
+		marketplaces.recordInstalledRefs(newLock)
+	}
+	return err
 }
 
 // serviceOnlyDone is the last line of an update with MCP servers alone

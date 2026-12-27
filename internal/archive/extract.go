@@ -25,6 +25,7 @@ const (
 type Limits struct {
 	MaxBytes   int64 // uncompressed total
 	MaxEntries int
+	KeepModes  bool
 }
 
 func (l Limits) normalize() Limits {
@@ -146,6 +147,11 @@ func extractInto(tr *tar.Reader, stage string, lim Limits) ([]string, error) {
 			total += n
 			if total > lim.MaxBytes {
 				return nil, fmt.Errorf("archive: uncompressed size exceeds limit of %d bytes", lim.MaxBytes)
+			}
+			if lim.KeepModes {
+				if err := os.Chmod(target, os.FileMode(hdr.Mode)&0o755|0o600); err != nil {
+					return nil, fmt.Errorf("archive: chmod %q: %w", clean, err)
+				}
 			}
 			files = append(files, clean)
 		default:

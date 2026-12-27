@@ -113,6 +113,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if canPromptCreds() {
 		confirm = promptReplaceMCP
 	}
+	_, listPath := findOrCreateDepSeq(node.Content[0], opts.section(), "mcp")
 	status, err := upsertMCPEntry(node, opts.section(), opts.Name, entryNode, opts.Force, confirm)
 	if err != nil {
 		return err
@@ -150,18 +151,29 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if status != "unchanged" {
 		// A list apm-go starts gets the Oracle's layout; a list the user
 		// already indented keeps theirs.
-		patch := yamlcore.PatchMappingPath
+		splice, rebuild := yamlcore.SpliceSequenceElement, yamlcore.RebuildSequence
 		if compactList {
-			patch = yamlcore.PatchMappingPathCompact
+			splice, rebuild = yamlcore.SpliceSequenceElementCompact, yamlcore.RebuildSequenceCompact
 		}
-		manifestBytes, patched, err := patch(data, node, []string{opts.section(), "mcp"})
+		before, err := yamlcore.SafeLoad(data)
+		if err != nil {
+			return fmt.Errorf("parse apm.yml: %w", err)
+		}
+		op := yamlcore.SeqSet
+		if status == "added" {
+			op = yamlcore.SeqAdd
+		}
+		list, _ := findOrCreateDepSeq(node.Content[0], opts.section(), "mcp")
+		manifestBytes, patched, err := splice(data, before, listPath, op, slices.Index(list.Content, entryNode), entryNode)
+		if err == nil && !patched {
+			manifestBytes, patched, err = rebuild(data, node, listPath)
+		}
 		if err != nil {
 			return fmt.Errorf("serialize apm.yml: %w", err)
 		}
 		if !patched {
-			manifestBytes, err = yamlcore.SafeDump(node)
-			if err != nil {
-				return fmt.Errorf("serialize apm.yml: %w", err)
+			if manifestBytes, err = dumpManifest(node); err != nil {
+				return err
 			}
 		}
 		if err := writeProjectManifest(manifestBytes); err != nil {
@@ -626,8 +638,7 @@ func upsertMCPEntry(doc *yamllib.Node, section, name string, entryNode *yamllib.
 		return "", fmt.Errorf("manifest root is not a mapping")
 	}
 
-	depsNode := findOrCreateMappingChild(root, section)
-	mcpSeq := findOrCreateSeqChild(depsNode, "mcp")
+	mcpSeq, _ := findOrCreateDepSeq(root, section, "mcp")
 
 	for i, existing := range mcpSeq.Content {
 		if mcpEntryName(existing) != name {
@@ -848,28 +859,6 @@ func strMapNode(m map[string]string) *yamllib.Node {
 		pairs = append(pairs, [2]*yamllib.Node{strNode(k), strNode(m[k])})
 	}
 	return mapNode(pairs)
-}
-
-func findOrCreateMappingChild(parent *yamllib.Node, key string) *yamllib.Node {
-	for i := 0; i < len(parent.Content)-1; i += 2 {
-		if parent.Content[i].Value == key {
-			return parent.Content[i+1]
-		}
-	}
-	child := &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map"}
-	parent.Content = append(parent.Content, strNode(key), child)
-	return child
-}
-
-func findOrCreateSeqChild(parent *yamllib.Node, key string) *yamllib.Node {
-	for i := 0; i < len(parent.Content)-1; i += 2 {
-		if parent.Content[i].Value == key {
-			return parent.Content[i+1]
-		}
-	}
-	child := &yamllib.Node{Kind: yamllib.SequenceNode, Tag: "!!seq"}
-	parent.Content = append(parent.Content, strNode(key), child)
-	return child
 }
 
 func parseKVPairs(pairs []string) (map[string]string, error) {

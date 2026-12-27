@@ -41,6 +41,8 @@ type Loader struct {
 	// reuses it (measured, issue #124 item x1).
 	Cached func(ref *manifest.DependencyReference, version string) (Resolution, bool)
 
+	LockedHash func(ref *manifest.DependencyReference, version string) string
+
 	Place func(dir string, write func(into string) error) error
 
 	resolutions map[string]Resolution
@@ -140,11 +142,17 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 	if err := lockfile.VerifyArchiveBytes(body, chosen.Digest); err != nil {
 		return nil, fmt.Errorf("%s: %w", ref.RepoURL, err)
 	}
+	if l.LockedHash != nil {
+		if locked := l.LockedHash(ref, chosen.Version); locked != "" && lockfile.VerifyArchiveBytes(body, locked) != nil {
+			return nil, &RepublishedError{Package: uniqueKey(ref), Version: chosen.Version, Locked: locked, Served: lockfile.HashBytes(body)}
+		}
+	}
 
 	extract := func(into string) error {
 		_, err := archive.SafeExtract(bytes.NewReader(body), into, archive.Limits{
 			MaxBytes:   l.MaxBytes,
 			MaxEntries: l.MaxEntries,
+			KeepModes:  true,
 		})
 		return err
 	}
@@ -171,6 +179,16 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 	})
 
 	return parseSubManifest(destDir)
+}
+
+type RepublishedError struct {
+	Package, Version, Locked, Served string
+}
+
+func (e *RepublishedError) Error() string {
+	return fmt.Sprintf("the registry now serves other content as %s %s: apm.lock.yaml records %s, the registry sent %s; "+
+		"if you trust the new content, delete the 'resolved_hash:' line of %s in apm.lock.yaml and run the command again",
+		e.Package, e.Version, e.Locked, e.Served, e.Package)
 }
 
 // record keeps r as the resolution of ref, by its unique key.

@@ -468,7 +468,7 @@ func TestInstallRunFinish_SerializeFailures(t *testing.T) {
 			outcome: installOutcome{
 				newLock:  &lockfile.Lockfile{Version: "1"},
 				node:     scalar("x"),
-				packages: []string{"acme/pkg"},
+				packages: packageTexts("acme/pkg"),
 			},
 			want: "update apm.yml: manifest root is not a mapping",
 		},
@@ -479,7 +479,7 @@ func TestInstallRunFinish_SerializeFailures(t *testing.T) {
 				node: &yamllib.Node{Kind: yamllib.MappingNode, Tag: "!!map", Content: []*yamllib.Node{
 					scalar("name"), misplaced,
 				}},
-				packages: []string{"acme/pkg"},
+				packages: packageTexts("acme/pkg"),
 			},
 			want: "serialize apm.yml: YAML encode error: ",
 		},

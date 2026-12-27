@@ -63,6 +63,7 @@ type uninstallAmbiguous struct {
 	Name    string
 	Matches int
 	Local   string
+	Locked  *uninstallAPMTarget
 }
 
 // uninstallAPMTarget is a PACKAGE argument matched to an existing
@@ -254,7 +255,12 @@ func resolveMarketplaceUninstallTarget(name, plugin, mkt, ref string, m *manifes
 	// match it directly. No lockfile/registry lookup applies here at all:
 	// the identity is already sitting in apm.yml, nothing to look up.
 	if isDev, identity, found := findManifestMarketplaceDictTarget(m, plugin, mkt); found {
-		res.APMTargets = append(res.APMTargets, uninstallAPMTarget{Name: name, IdentityKey: identity, IsDev: isDev})
+		target := uninstallAPMTarget{Name: name, IdentityKey: identity, IsDev: isDev}
+		if rows := marketplaceRows(lock, mkt, plugin); len(rows) > 1 {
+			res.Ambiguous = append(res.Ambiguous, uninstallAmbiguous{Name: plugin + "@" + mkt, Matches: len(rows), Locked: &target})
+			return
+		}
+		res.APMTargets = append(res.APMTargets, target)
 		return
 	}
 

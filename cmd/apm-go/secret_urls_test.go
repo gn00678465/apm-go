@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,6 +48,9 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 	}
 	market := func(source string) string {
 		return "name: p\nversion: 1.0.0\nmarketplace:\n  owner: {name: o}\n  packages:\n    - name: a\n      description: d\n      source: " + inYAML(source) + "\n      ref: v1.0.0\n"
+	}
+	declared := func(source string) string {
+		return "name: p\nversion: 1.0.0\ntargets: [claude]\nmarketplaces:\n  - name: demo\n    source: " + inYAML(source) + "\n"
 	}
 	lock := "lockfile_version: '1'\ndependencies:\n- repo_url: foo/bar\n  host: 127.0.0.1\n  port: 2\n  resolved_commit: " + strings.Repeat("a", 40) + "\n  resolved_ref: main\n  deployed_files: []\n"
 	registered, err := json.Marshal(map[string]any{"marketplaces": []map[string]string{{"name": "demo", "url": url, "ref": "main", "path": "marketplace.json", "host": "127.0.0.1:2"}}})
@@ -114,6 +119,10 @@ func secretURLCases(t *testing.T, url string) []secretURLCase {
 		{argv: args("install", "--mcp", "m", "--env", "K="+url, "--", "node"), manifest: market("./x")},
 		{argv: args("marketplace", "add", url, "-n", "demo"), reaches: true},
 		{argv: args("marketplace", "add", url, "extra")},
+		{argv: args("marketplace", "add", url, "--ref", "main")},
+		{argv: args("marketplace", "add", strings.Replace(url, "foo/bar", "foo/bar/tree/dev", 1))},
+		{argv: args("install", "x@demo"), manifest: declared(url), reaches: true},
+		{argv: args("install", "x@demo"), manifest: declared(strings.Replace(url, "foo/bar", "foo/bar/tree/dev", 1))},
 		{argv: args("marketplace", "update"), home: markets, reaches: true},
 		{argv: args("marketplace", "update", "demo"), home: markets, reaches: true},
 		{argv: args("marketplace", "browse", "demo"), home: markets, reaches: true},
@@ -198,6 +207,7 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 		{"credentials of a rewritten URL", plain, rewrite("https://u:" + urlSecret + "@127.0.0.1:1/"), false},
 		{"credentials", "https://u:" + urlSecret + "@127.0.0.1:2/foo/bar.git", nil, false},
 		{"query", plain + "?token=" + urlSecret, nil, false},
+		{"password with a hash", "https://u:" + urlSecret + "#x@127.0.0.1:2/foo/bar.git", nil, false},
 		{"password with a slash", "https://u:" + urlSecret + "/x@127.0.0.1:2/foo/bar.git", nil, false},
 		{"password with no scheme and a colon", "bob:" + urlSecret + "@127.0.0.1:foo/bar.git", nil, false},
 		{"password with no scheme and a slash", "bob:" + urlSecret + "@127.0.0.1/foo/bar", nil, false},
@@ -252,7 +262,7 @@ func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
 					return
 				}
 				noSecretIn(t, c.argv, res.text())
-				if c.asks && strings.HasPrefix(form.url, "https://") && !strings.Contains(res.text(), "invalid port") && !strings.Contains(res.text(), "cannot check "+plain+" for a newer commit: ") {
+				if c.asks && strings.HasPrefix(form.url, "https://") && !strings.Contains(res.text(), "invalid port") && !strings.Contains(res.text(), "url-form requires host/owner/repo") && !strings.Contains(res.text(), "cannot check "+plain+" for a newer commit: ") {
 					t.Errorf("%q does not ask the remote, so it proves nothing:\n%s", c.argv, res.text())
 				}
 				if form.reaches && c.reaches && !strings.Contains(res.text(), "127.0.0.1:1") {
@@ -545,5 +555,94 @@ func TestFrozenInstall_ErrorHoldsNoPasswordOfTheLock(t *testing.T) {
 	noSecretIn(t, argv, res.text())
 	if want := "Cannot resolve 127.0.0.1/foo/bar: incompatible immutable requirements."; res.code != 1 || !strings.Contains(res.text(), want) {
 		t.Errorf("exit %d, want 1 and %q:\n%s", res.code, want, res.text())
+	}
+}
+
+type catalogAtAnyURL struct{ catalog string }
+
+func (s *catalogAtAnyURL) RoundTrip(req *http.Request) (*http.Response, error) {
+	status, body := http.StatusNotFound, "{}"
+	if strings.Contains(req.URL.Path, "marketplace.json") {
+		status, body = http.StatusOK, s.catalog
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+}
+
+func TestQueryOfAMarketplaceURLIsWrittenWithTheWholeURLAlone(t *testing.T) {
+	const query = "?token=" + urlSecret
+	for name, tt := range map[string]struct{ url, prefix, plugin string }{
+		"github":          {"https://github.com/acme/shop", "https://github.com/", "in"},
+		"gitlab":          {"https://gitlab.com/acme/shop", "https://gitlab.com/", "in"},
+		"git":             {"https://git.example.com/acme/shop.git", "https://git.example.com/", "in"},
+		"marketplacefile": {"https://cdn.example.com/acme/marketplace.json", "https://cdn.example.com/", "demo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := remotesOn(t, tt.prefix, "https://github.com/")
+			demo := "/b"
+			if name == "github" {
+				demo = "/a"
+			}
+			remoteRepo(t, root+demo, "acme/demo", "right")
+			shop := filepath.Join(root, "a", "acme", "shop.git")
+			catalog := func(ref string) string {
+				return `{"name":"shop","owner":{"name":"o"},"plugins":[{"name":"demo","source":{"source":"github","repo":"acme/demo","ref":"` + ref + `"}},{"name":"in","source":"./plugins/in"}]}`
+			}
+			files := map[string]string{"marketplace.json": catalog("v1.0.0")}
+			for rel, content := range demoPackage("in") {
+				files["plugins/in/"+rel] = content
+			}
+			subdirGitRepo(t, shop, files)
+			gitCmd(t, shop, "branch", "-M", "main")
+			config := os.Getenv("GIT_CONFIG_GLOBAL")
+			writeTestFile(t, config, readTestFile(t, config)+"[url \"ssh://remotes/a/acme/shop.git\"]\n\tinsteadOf = "+tt.url+query+"\n")
+			server := &catalogAtAnyURL{catalog("v1.0.0")}
+			before := http.DefaultTransport
+			http.DefaultTransport = server
+			t.Cleanup(func() { http.DefaultTransport = before })
+
+			run := func(code int, argv ...string) string {
+				t.Helper()
+				out := wantRun(t, code, argv...)
+				noSecretIn(t, argv, out)
+				for _, dir := range []string{os.Getenv("APM_CONFIG_DIR"), "."} {
+					tree, err := readTree(dir, ".")
+					if err != nil {
+						t.Fatal(err)
+					}
+					for rel, content := range tree {
+						if rel == "marketplaces.json" || rel == "apm.lock.yaml" && name == "marketplacefile" {
+							content = strings.ReplaceAll(content, tt.url+query, "")
+						}
+						if strings.Contains(rel+content, urlSecret) {
+							t.Errorf("after %q, %s holds the query:\n%s", argv, rel, content)
+						}
+					}
+				}
+				return out
+			}
+			run(0, "marketplace", "add", tt.url+query, "--name", "shop")
+			run(0, "marketplace", "list", "-v")
+			writeDeclaring(t, "", "")
+			run(0, "install", "demo@shop")
+			if len(recordedRefs(t)) != 1 {
+				t.Fatalf("recorded refs %v, want one", recordedRefs(t))
+			}
+			server.catalog = catalog("v2.0.0")
+			writeTestFile(t, filepath.Join(shop, "marketplace.json"), server.catalog)
+			gitCmd(t, shop, "commit", "-am", "v2")
+			gitCmd(t, filepath.Join(root, demo, "acme", "demo.git"), "tag", "v2.0.0")
+			if out := run(0, "install", "demo@shop"); !strings.Contains(out, refChanged) {
+				t.Errorf("the changed ref is not found again:\n%s", out)
+			}
+			run(0, "install", "--frozen")
+			if tt.plugin == "in" {
+				run(0, "install", "in@shop")
+				wantDemoText(t, "in")
+			} else {
+				run(1, "install", "in@shop")
+			}
+			run(0, "update")
+			run(0, "uninstall", "demo@shop")
+		})
 	}
 }

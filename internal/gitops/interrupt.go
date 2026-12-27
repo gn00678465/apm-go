@@ -22,7 +22,6 @@ const (
 type commandRun struct {
 	ctx     context.Context
 	writing atomic.Bool
-	atWrite []func()
 }
 
 var (
@@ -58,19 +57,8 @@ func BeginWrite() error {
 		return ErrInterrupted
 	}
 	run.writing.Store(true)
-	for _, do := range run.atWrite {
-		do()
-	}
 	afterBeginWrite()
 	return nil
-}
-
-func AtFirstWrite(do func()) {
-	if run := currentRun.Load(); run != nil && !run.writing.Load() {
-		run.atWrite = append(run.atWrite, do)
-		return
-	}
-	do()
 }
 
 func Writing() bool {

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
@@ -75,13 +74,24 @@ func (o installOutcome) manifestToWrite(source []byte) ([]byte, error) {
 		}
 		content = e.apply(content)
 	}
-	if got, err := yamlcore.SafeLoad(content); err != nil || !sameYAML(got, o.node) {
-		if content, err = yamlcore.SafeDump(o.node); err != nil {
-			return nil, fmt.Errorf("serialize apm.yml: %w", err)
+	if got, err := yamlcore.SafeLoad(content); err != nil || !yamlcore.SameValue(got, o.node) {
+		if content, err = dumpManifest(o.node); err != nil {
+			return nil, err
 		}
 	}
 	if crlf {
 		content = bytes.ReplaceAll(content, []byte("\n"), []byte("\r\n"))
+	}
+	return content, nil
+}
+
+func dumpManifest(node *yamllib.Node) ([]byte, error) {
+	content, err := yamlcore.SafeDump(node)
+	if err != nil {
+		return nil, fmt.Errorf("serialize apm.yml: %w", err)
+	}
+	if got, err := yamlcore.SafeLoad(content); err != nil || !yamlcore.SameValue(got, node) {
+		return nil, errors.New("serialize apm.yml: apm-go cannot write this layout again without changing its content")
 	}
 	return content, nil
 }
@@ -100,7 +110,6 @@ func (e manifestEdit) apply(src []byte) []byte {
 	}
 	root := doc.Content[0]
 	path := []string{e.section, "apm"}
-	last := e.op == yamlcore.SeqTake && e.idx == 0
 	if seq := findApmSeq(root, e.section); seq != nil && seq.Kind == yamllib.SequenceNode {
 		if e.op == yamlcore.SeqSet {
 			if node, value, ok := changedScalar(seq.Content[e.idx], e.entry); ok {
@@ -109,34 +118,22 @@ func (e manifestEdit) apply(src []byte) []byte {
 				}
 			}
 		}
-		last = last && len(seq.Content) == 1
 		if out, ok, err := yamlcore.SpliceSequenceElement(src, doc, path, e.op, e.idx, e.entry); err != nil {
 			return nil
-		} else if ok && !last {
-			return out
 		} else if ok {
-			if doc, err = yamlcore.SafeLoad(out); err != nil {
-				return nil
-			}
-			src, root = out, doc.Content[0]
+			return out
 		}
 	}
-	seq, path := findOrCreateApmSeq(root, e.section)
+	seq, path := findOrCreateDepSeq(root, e.section, "apm")
 	switch {
 	case e.op == yamlcore.SeqAdd:
 		seq.Content = append(seq.Content, e.entry)
 		seq.Style &^= yamllib.FlowStyle
 	case e.op == yamlcore.SeqSet:
 		seq.Content[e.idx] = e.entry
-	case len(seq.Content) > 0:
-		seq.Content = slices.Delete(seq.Content, e.idx, e.idx+1)
 	}
-	out, _, _ := yamlcore.PatchMappingPath(src, doc, path)
+	out, _, _ := yamlcore.RebuildSequence(src, doc, path)
 	return out
-}
-
-func sameYAML(a, b *yamllib.Node) bool {
-	return a.Kind == b.Kind && a.ShortTag() == b.ShortTag() && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameYAML)
 }
 
 func changedScalar(before, after *yamllib.Node) (node *yamllib.Node, value string, ok bool) {

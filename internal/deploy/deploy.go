@@ -20,31 +20,6 @@ import (
 type DepDeployResult struct {
 	Files  []string
 	Hashes map[string]string
-	// Overwritten holds each path of Files that a later bucket of the Run
-	// wrote again, a single-file target such as .codex/hooks.json: the
-	// content on disk is that bucket's, so only that bucket records it.
-	Overwritten map[string]bool
-}
-
-// Recorded returns Files and Hashes without Overwritten: what the lock
-// records for the bucket.
-func (d *DepDeployResult) Recorded() ([]string, map[string]string) {
-	if len(d.Overwritten) == 0 {
-		return d.Files, d.Hashes
-	}
-	var files []string
-	hashes := make(map[string]string, len(d.Hashes))
-	for _, f := range d.Files {
-		if !d.Overwritten[f] {
-			files = append(files, f)
-		}
-	}
-	for f, h := range d.Hashes {
-		if !d.Overwritten[f] {
-			hashes[f] = h
-		}
-	}
-	return files, hashes
 }
 
 // DeclaredMCP is an MCP server as a direct dependency's apm.yml declares it
@@ -68,6 +43,9 @@ type MCPProv struct {
 }
 
 type DeployResult struct {
+	Hooks         []HookEntry
+	HookSource    string
+	ChangedHooks  []HookEntry
 	PerDep        map[string]*DepDeployResult // key="" for local
 	Diags         []string
 	MCPFiles      map[string]string // relative path -> sha256 hash, for merged (multi-source) MCP config files
@@ -282,6 +260,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	activeDeployMode.projectDir = projectDir
 	activeDeployMode.adopted = map[string]bool{}
+	activeDeployMode.hookFiles = map[string]hookFileOwner{}
 	activeDeployMode.force = o.force
 	activeDeployMode.unmanaged = newUnmanagedGuard(managed)
 	activeDeployMode.hookPackage = projectHookPackage(projectDir)
@@ -304,6 +283,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		activeDeployMode.adopted, activeDeployMode.unmanaged, activeDeployMode.hookPackage = nil, nil, ""
 		activeDeployMode.links = nil
 		activeDeployMode.force = false
+		activeDeployMode.hookFiles = nil
 	}()
 	// 1. Collect primitives in priority order
 	var ordered []Primitive
@@ -385,11 +365,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	directDeps = append(directDeps, m.ParsedDeps...)
 	directDeps = append(directDeps, m.ParsedDevDeps...)
 
-	// depCanonKeys maps each direct dependency's raw DepRefKey (the key every
-	// Primitive.DepKey below actually carries) to its CanonicalDepKey, so the
-	// --skill filter application below can look a primitive's dependency up
-	// in filter.Subsets by canonical (case-fold-safe) identity without
-	// requiring Primitive itself to carry the full DependencyReference.
 	directKeys := make(map[string]bool)
 	depCanonKeys := make(map[string]string, len(directDeps))
 	// targetSubsets maps a dependency's DepKey to the targets it may deploy
@@ -467,6 +442,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			noteTargetSubset(dep.Key, dep.TargetSubset, declared)
 			packageNames[dep.Key] = name
+			depCanonKeys[dep.Key] = dep.Identity()
 			ordered = append(ordered, prims...)
 			noteSourceReadFailure(dep.Key, dep.Key, dependencySourceReadFailure(modulePath))
 
@@ -552,29 +528,15 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		ordered = filtered
 	}
 
-	// 3. Resolve conflicts. A dependency with `targets:` competes for a name
-	// only on the targets it allows, so with any such dependency each
-	// target gets its own winners, as in the Oracle (install/services.py:294).
-	// A copilot hook competes only for its file (targetKey). The diagnostics
-	// keep naming hooks of one name while another target deploys them by
-	// name, and leave them out when copilot is the one target deploying
-	// hooks.
-	diagKey, copilotHooksOnly := nameKey, copilotOnlyHookTarget(targets)
-	if copilotHooksOnly {
-		diagKey = targetKey("copilot")
+	hookTarget := ""
+	if slices.Contains(targets, "copilot") {
+		hookTarget = "copilot"
 	}
-	resolveFor := func(target string, prims []Primitive) ([]Primitive, []string) {
-		w, diags := resolvePrimitivesBy(prims, diagKey)
-		if target == "copilot" && !copilotHooksOnly {
-			w, _ = resolvePrimitivesBy(prims, targetKey(target))
-		}
-		return w, diags
-	}
-	winners, conflictDiags := resolvePrimitivesBy(ordered, diagKey)
+	winners, conflictDiags := resolvePrimitivesBy(ordered, targetKey(hookTarget))
 	winnersByTarget := make(map[string][]Primitive, len(targets))
 	if len(targetSubsets) == 0 {
 		for _, target := range targets {
-			winnersByTarget[target], _ = resolveFor(target, ordered)
+			winnersByTarget[target], _ = resolvePrimitivesBy(ordered, targetKey(target))
 		}
 	} else {
 		conflictDiags = nil
@@ -585,7 +547,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					allowed = append(allowed, p)
 				}
 			}
-			w, diags := resolveFor(target, allowed)
+			w, diags := resolvePrimitivesBy(allowed, targetKey(target))
 			winnersByTarget[target] = w
 			conflictDiags = append(conflictDiags, diags...)
 		}
@@ -658,25 +620,57 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	written := make(map[string]map[primitiveID][]string, len(targets))
 
 	deployedSkills := make(map[string]bool)
-	// Track which primitive first wrote each destination path, to warn on
-	// fixed-path overwrites (e.g. multiple hook files -> .agents/hooks.json).
-	writtenBy := make(map[string]string)
-	// lastBucket holds the PerDep key of the bucket that last wrote each path.
-	lastBucket := make(map[string]string)
 	// Track, per bundle-target, the ordered/deduplicated DepKeys that
 	// actually produced at least one file this Run -- passed to
 	// FinalizeBundles below.
 	bundledDepsByTarget := make(map[string][]string)
 	bundledDepsSeen := make(map[string]map[string]bool)
+	record := func(target, depKey string, files []string) {
+		if len(files) == 0 {
+			return
+		}
+		depResult := result.PerDep[depKey]
+		if depResult == nil {
+			depResult = &DepDeployResult{Hashes: make(map[string]string)}
+			result.PerDep[depKey] = depResult
+		}
+		depResult.Files = append(depResult.Files, files...)
+		for _, f := range files {
+			hash, err := activeDeployMode.unmanaged.hash(deployDir, f)
+			if err != nil {
+				result.unfinished(fmt.Errorf("hash deployed file %s: %w", f, err), depKey)
+				continue
+			}
+			depResult.Hashes[f] = hash
+		}
+		if _, ok := Adapters[target].(BundleTarget); ok && depKey != "" {
+			if bundledDepsSeen[target] == nil {
+				bundledDepsSeen[target] = make(map[string]bool)
+			}
+			if !bundledDepsSeen[target][depKey] {
+				bundledDepsSeen[target][depKey] = true
+				bundledDepsByTarget[target] = append(bundledDepsByTarget[target], depKey)
+			}
+		}
+	}
 
+	result.HookSource = ProjectHookSource(projectDir, func(key string) bool { return packageNames[key] != "" })
 	for _, target := range targets {
 		adapter, ok := Adapters[target]
 		if !ok {
 			continue
 		}
-		_, isBundleTarget := adapter.(BundleTarget)
+		noteHook := func(p Primitive, text string) {
+			n := CommandNote{DepKey: p.DepKey, Package: packageNames[p.DepKey], Text: text, phase: phaseHooks}
+			if !slices.Contains(result.CommandNotes, n) {
+				result.CommandNotes = append(result.CommandNotes, n)
+			}
+		}
+		if adapterSupports(adapter, TypeHooks) {
+			winnersByTarget[target] = routeHooks(target, winnersByTarget[target], noteHook)
+		}
 		for _, p := range winnersByTarget[target] {
-			if !adapterSupports(adapter, p.Type) {
+			if !adapterSupports(adapter, p.Type) || usesHookConfig(target, p) {
 				continue
 			}
 
@@ -685,6 +679,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			var err error
 			if c, ok := adapter.(promptCommander); ok && p.Type == TypePrompts {
 				files, notes, err = deployPromptCommand(p, deployDir, c.commandPath(p.Name), target)
+			} else if target == "copilot" && p.Type == TypeHooks {
+				var texts []string
+				var changed []HookEntry
+				files, texts, changed, err = deployCopilotHook(p, deployDir)
+				result.ChangedHooks = append(result.ChangedHooks, changed...)
+				for _, text := range texts {
+					noteHook(p, text)
+				}
 			} else {
 				files, err = adapter.DeployPrimitive(p, deployDir)
 			}
@@ -734,10 +736,8 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			if err != nil {
 				result.Diags = append(result.Diags,
 					fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
-				if result.FailedBuckets == nil {
-					result.FailedBuckets = make(map[string]bool)
-				}
-				result.FailedBuckets[p.DepKey] = true
+				result.failed(p.DepKey)
+				record(target, p.DepKey, files)
 				continue
 			}
 
@@ -781,57 +781,17 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				files = deduped
 			}
 
-			// Warn when a different primitive overwrites a path already written.
-			for _, f := range files {
-				if prev, ok := writtenBy[f]; ok && prev != p.Name {
-					result.Diags = append(result.Diags, fmt.Sprintf(
-						"%s %q overwrites %s already written by %q (single-file target)",
-						p.Type, p.Name, f, prev))
-				}
-				writtenBy[f] = p.Name
-				lastBucket[f] = p.DepKey
-			}
-
-			if len(files) > 0 {
-				depResult := result.PerDep[p.DepKey]
-				if depResult == nil {
-					depResult = &DepDeployResult{
-						Hashes: make(map[string]string),
-					}
-					result.PerDep[p.DepKey] = depResult
-				}
-				depResult.Files = append(depResult.Files, files...)
-
-				for _, f := range files {
-					hash, err := activeDeployMode.unmanaged.hash(deployDir, f)
-					if err != nil {
-						result.unfinished(fmt.Errorf("hash deployed file %s: %w", f, err), p.DepKey)
-						continue
-					}
-					depResult.Hashes[f] = hash
-				}
-
-				if isBundleTarget && p.DepKey != "" {
-					if bundledDepsSeen[target] == nil {
-						bundledDepsSeen[target] = make(map[string]bool)
-					}
-					if !bundledDepsSeen[target][p.DepKey] {
-						bundledDepsSeen[target][p.DepKey] = true
-						bundledDepsByTarget[target] = append(bundledDepsByTarget[target], p.DepKey)
-					}
-				}
-			}
+			record(target, p.DepKey, files)
 		}
-	}
-
-	for key, dr := range result.PerDep {
-		for _, f := range dr.Files {
-			if lastBucket[f] != key {
-				if dr.Overwritten == nil {
-					dr.Overwritten = make(map[string]bool)
-				}
-				dr.Overwritten[f] = true
-			}
+		entries := planHooks(target, winnersByTarget[target], result.HookSource, deployDir, noteHook,
+			func(p Primitive, err error) {
+				result.Diags = append(result.Diags, fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
+				result.failed(p.DepKey)
+			},
+			func(depKey string, files []string) { record(target, depKey, files) })
+		result.Hooks = append(result.Hooks, entries...)
+		if target == "antigravity" {
+			deployBundleHooks(result, deployDir, func(depKey string, files []string) { record(target, depKey, files) })
 		}
 	}
 
@@ -950,11 +910,15 @@ func (r *DeployResult) unfinished(err error, buckets ...string) {
 		r.Unfinished = err
 	}
 	for _, key := range buckets {
-		if r.FailedBuckets == nil {
-			r.FailedBuckets = make(map[string]bool)
-		}
-		r.FailedBuckets[key] = true
+		r.failed(key)
 	}
+}
+
+func (r *DeployResult) failed(bucket string) {
+	if r.FailedBuckets == nil {
+		r.FailedBuckets = make(map[string]bool)
+	}
+	r.FailedBuckets[bucket] = true
 }
 
 // checkInstructions runs, before the first write, the check each target's

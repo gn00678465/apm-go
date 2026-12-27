@@ -593,14 +593,6 @@ func parseOutputs(node *yaml.Node) []string {
 // calls, rather than reimplementing the rule here (gaps B2).
 func parsePackages(node *yaml.Node) ([]PackageEntry, error) {
 	v := mappingValue(node, "packages")
-	// A bare "packages:" key with nothing after it (explicit YAML null)
-	// counts as "no packages yet", the same way mkt-047's own bare
-	// "marketplace:" key does (isNullNode) -- notably, this is what
-	// yamlcore.SpliceSequenceElement's SeqRemove leaves behind when the
-	// *last* remaining element of a block sequence is removed (the "- ..."
-	// line disappears entirely, and a key with nothing after it parses as
-	// null, not an empty sequence), so `package remove` down to zero
-	// packages must not become a hard error here.
 	if v == nil || isNullNode(v) {
 		return nil, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -642,6 +643,38 @@ func TestInterrupt_AfterARegistryPackageWasExtracted(t *testing.T) {
 	}
 }
 
+func (p *dryRunProject) recordRef(marketplace, plugin, ref string) {
+	p.t.Helper()
+	var registry struct {
+		Marketplaces []struct {
+			Name string
+			Path *string
+		}
+	}
+	if err := json.Unmarshal([]byte(readTestFile(p.t, filepath.Join(p.home, ".apm", "marketplaces.json"))), &registry); err != nil {
+		p.t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Join(p.dir, marketplace))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	for _, m := range registry.Marketplaces {
+		if m.Name == marketplace {
+			path := "marketplace.json"
+			if m.Path != nil {
+				path = *m.Path
+			}
+			pins, err := json.Marshal(map[string]string{"local:" + dir + ":" + path + "#" + plugin: ref})
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			p.inHome(".apm/cache/marketplace/version-pins.json", string(pins))
+			return
+		}
+	}
+	p.t.Fatalf("%s is not registered", marketplace)
+}
+
 func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
 	const dep = "dependencies:\n  apm:\n    - name: pk\n      marketplace: mk\n"
 	for name, tc := range map[string]struct {
@@ -654,8 +687,8 @@ func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
 		"uninstall of a plugin": {interruptHead + "dependencies:\n  apm:\n    - o/r#main\n", []string{"uninstall", "pk@mk"}},
 	} {
 		for how, interrupt := range interruptions {
-			for _, pins := range []string{"", `{"mk/pk/1.0.0":"v0"}`} {
-				t.Run(name+"/"+how+"/"+pins, func(t *testing.T) {
+			for _, recorded := range []string{"", "v0"} {
+				t.Run(name+"/"+how+"/"+recorded, func(t *testing.T) {
 					t.Parallel()
 					srv := newSilentServer(t)
 					p := newDryRunProject(t, map[string]string{
@@ -667,8 +700,8 @@ func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
 					text := readTestFile(t, registry)
 					end := strings.LastIndex(text, "]")
 					writeTestFile(t, registry, text[:end]+`,{"name":"mk2","url":"https://`+srv.Addr().String()+`/o/mk2.git","ref":"main"}`+text[end:])
-					if pins != "" {
-						p.inHome(".apm/cache/marketplace/version-pins.json", pins)
+					if recorded != "" {
+						p.recordRef("mk", "pk/1.0.0", recorded)
 					}
 					before := p.state()
 					cmd, stopped, out := p.runUntilReached(srv, childAsShipped, tc.args...)
@@ -678,6 +711,9 @@ func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
 					endsSoon(t, name, stopped)
 					if code := cmd.ProcessState.ExitCode(); code != 130 {
 						t.Errorf("exit = %d, want 130\n%s", code, out.String())
+					}
+					if warned := strings.Contains(out.String(), refChanged); warned != (recorded != "" && tc.args[0] != "uninstall") {
+						t.Errorf("the interrupted command warned: %v\n%s", warned, out.String())
 					}
 					p.sameState(name, before)
 					p.noTemporaryFiles(name)

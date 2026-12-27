@@ -21,7 +21,7 @@ func TestRun_AntigravityBundlePaths(t *testing.T) {
 		agentContent  = "a-agent\n"
 		skillContent  = "a-skill\n"
 		helperContent = "a-helper\n"
-		hookContent   = `{"a-hook":{"Stop":[]}}`
+		hookContent   = `{"a-hook":{"Stop":[{"type":"command","command":"echo a"}]}}`
 	)
 	depDir := filepath.Join(dir, "apm_modules", "acme", "tool")
 	mkFile(t, depDir, ".apm/instructions/a.instructions.md", ruleContent)
@@ -48,7 +48,7 @@ func TestRun_AntigravityBundlePaths(t *testing.T) {
 		".agents/plugins/tool/agents/a/agent.md":                 agentContent,
 		".agents/plugins/tool/skills/a-skill/SKILL.md":           skillContent,
 		".agents/plugins/tool/skills/a-skill/scripts/helper.txt": helperContent,
-		".agents/plugins/tool/hooks.json":                        hookContent,
+		".agents/plugins/tool/hooks.json":                        stopHooks("echo a"),
 	}
 	for rel, want := range pairs {
 		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
@@ -80,7 +80,6 @@ func TestRun_AntigravityLocalPathsUnchanged(t *testing.T) {
 	mkFile(t, dir, ".apm/instructions/local.instructions.md", "local-rule\n")
 	mkFile(t, dir, ".apm/agents/local.agent.md", "local-agent\n")
 	mkFile(t, dir, ".apm/skills/local-skill/SKILL.md", "local-skill\n")
-	mkFile(t, dir, ".apm/hooks/local.json", `{"local-hook":{"Stop":[]}}`)
 
 	m := &manifest.Manifest{Name: "test", Version: "1.0.0"}
 
@@ -93,7 +92,6 @@ func TestRun_AntigravityLocalPathsUnchanged(t *testing.T) {
 		".agents/rules/local.md",
 		".agents/agents/local/agent.md",
 		".agents/skills/local-skill/SKILL.md",
-		".agents/hooks.json",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
 			t.Errorf("expected local flat path %s: %v", rel, err)
@@ -114,7 +112,7 @@ func TestRun_AntigravityLocalPathsUnchanged(t *testing.T) {
 // dependency and recorded in that dependency's PerDep Files/Hashes.
 func TestRun_AntigravityPluginManifestProvenance(t *testing.T) {
 	dir := t.TempDir()
-	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[]}}`)
+	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[{"type":"command","command":"echo a"}]}}`)
 
 	m := &manifest.Manifest{
 		Name:    "test",
@@ -152,7 +150,7 @@ func TestRun_AntigravityPluginManifestProvenance(t *testing.T) {
 // plugin.json bytes, so provenance never drops it.
 func TestRun_AntigravityPluginManifestReinstall(t *testing.T) {
 	dir := t.TempDir()
-	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[]}}`)
+	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[{"type":"command","command":"echo a"}]}}`)
 
 	m := &manifest.Manifest{
 		Name:    "test",
@@ -258,8 +256,8 @@ func TestAntigravityBundleDir(t *testing.T) {
 // their files into one directory.
 func TestRun_AntigravityBundleNameCollision(t *testing.T) {
 	dir := t.TempDir()
-	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[]}}`)
-	mkFile(t, filepath.Join(dir, "apm_modules", "other-org", "tool"), ".apm/hooks/b.json", `{"b-hook":{"Stop":[]}}`)
+	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "tool"), ".apm/hooks/a.json", `{"a-hook":{"Stop":[{"type":"command","command":"echo a"}]}}`)
+	mkFile(t, filepath.Join(dir, "apm_modules", "other-org", "tool"), ".apm/hooks/b.json", `{"b-hook":{"Stop":[{"type":"command","command":"echo b"}]}}`)
 
 	m := &manifest.Manifest{
 		Name:    "test",
@@ -290,8 +288,8 @@ func TestRun_AntigravityBundleNameCollision(t *testing.T) {
 // neither overwriting the other.
 func TestRun_AntigravityTwoDependencyHooksIsolated(t *testing.T) {
 	dir := t.TempDir()
-	const aHook = `{"a-hook":{"Stop":[]}}`
-	const bHook = `{"b-hook":{"Stop":[]}}`
+	const aHook = `{"a-hook":{"Stop":[{"type":"command","command":"echo a"}]}}`
+	const bHook = `{"b-hook":{"Stop":[{"type":"command","command":"echo b"}]}}`
 	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "dep-a"), ".apm/hooks/a.json", aHook)
 	mkFile(t, filepath.Join(dir, "apm_modules", "acme", "dep-b"), ".apm/hooks/b.json", bHook)
 
@@ -313,15 +311,15 @@ func TestRun_AntigravityTwoDependencyHooksIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected dep-a hooks.json: %v", err)
 	}
-	if string(aBody) != aHook {
-		t.Errorf("dep-a hooks.json = %q, want %q", aBody, aHook)
+	if string(aBody) != stopHooks("echo a") {
+		t.Errorf("dep-a hooks.json = %q, want %q", aBody, stopHooks("echo a"))
 	}
 	bBody, err := os.ReadFile(filepath.Join(dir, ".agents", "plugins", "dep-b", "hooks.json"))
 	if err != nil {
 		t.Fatalf("expected dep-b hooks.json: %v", err)
 	}
-	if string(bBody) != bHook {
-		t.Errorf("dep-b hooks.json = %q, want %q", bBody, bHook)
+	if string(bBody) != stopHooks("echo b") {
+		t.Errorf("dep-b hooks.json = %q, want %q", bBody, stopHooks("echo b"))
 	}
 
 	for _, d := range result.Diags {
@@ -331,42 +329,33 @@ func TestRun_AntigravityTwoDependencyHooksIsolated(t *testing.T) {
 	}
 }
 
-// TestRun_AntigravitySameDependencyHooksOverwriteDiagnostic locks design.md
-// D6: two hook files WITHIN the same dependency still collapse to that
-// dependency's single bundle hooks.json, with the pre-existing overwrite
-// diagnostic -- the residual "same-package" gap the plugin bundle route
-// does not (and per PRD AC2's cross-package scope, need not) eliminate.
-func TestRun_AntigravitySameDependencyHooksOverwriteDiagnostic(t *testing.T) {
+func TestRun_AntigravityMergesTheHooksOfOneDependency(t *testing.T) {
 	dir := t.TempDir()
 	depDir := filepath.Join(dir, "apm_modules", "acme", "dep-a")
-	mkFile(t, depDir, ".apm/hooks/pre.json", `{"event":"pre"}`)
-	mkFile(t, depDir, ".apm/hooks/post.json", `{"event":"post"}`)
+	mkFile(t, depDir, ".apm/hooks/one.json", `{"hooks":{"Stop":[`+commandHook("echo one")+`]}}`)
+	mkFile(t, depDir, ".apm/hooks/two.json", `{"mine":{"Stop":[{"type":"command","command":"echo two"}]},"off":{"enabled":false,"Stop":[{"type":"command","command":"echo off"}]}}`)
+	m, resolved := depManifest("acme/dep-a")
 
-	m := &manifest.Manifest{
-		Name:    "test",
-		Version: "1.0.0",
-		ParsedDeps: []*manifest.DependencyReference{
-			{RepoURL: "acme/dep-a", Owner: "acme", Repo: "dep-a", Source: "git"},
-		},
-	}
-
-	result, err := Run([]string{"antigravity"}, dir, m, nil, nil, "", nil)
+	first, err := Run([]string{"antigravity"}, dir, m, resolved, nil, "", nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	if got, want := readDeployed(t, dir, ".agents/plugins/dep-a/hooks.json"), stopHooks("echo one", "echo two"); got != want {
+		t.Errorf("hooks.json = %q, want %q", got, want)
+	}
+	if len(first.Diags) != 0 || len(first.CommandNotes) != 0 || len(first.ChangedHooks) != 2 {
+		t.Errorf("first run: diags %q, notes %v, %d changed hooks", first.Diags, first.CommandNotes, len(first.ChangedHooks))
+	}
+	second, err := Run([]string{"antigravity"}, dir, m, resolved, nil, "", nil)
+	if err != nil || len(second.ChangedHooks) != 0 {
+		t.Errorf("second run: %v, %d changed hooks, want none", err, len(second.ChangedHooks))
+	}
+}
 
-	hooksPath := filepath.Join(dir, ".agents", "plugins", "dep-a", "hooks.json")
-	if _, err := os.Stat(hooksPath); err != nil {
-		t.Fatalf("expected a single hooks.json for dep-a: %v", err)
+func stopHooks(commands ...string) string {
+	var handlers []string
+	for _, command := range commands {
+		handlers = append(handlers, "      {\n        \"type\": \"command\",\n        \"command\": \""+command+"\"\n      }")
 	}
-
-	found := false
-	for _, d := range result.Diags {
-		if strings.Contains(d, "overwrites") && strings.Contains(d, ".agents/plugins/dep-a/hooks.json") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected overwrite diagnostic for dep-a's colliding hooks, got %v", result.Diags)
-	}
+	return "{\n  \"apm\": {\n    \"Stop\": [\n" + strings.Join(handlers, ",\n") + "\n    ]\n  }\n}\n"
 }

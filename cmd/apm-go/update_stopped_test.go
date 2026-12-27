@@ -184,12 +184,19 @@ func TestStoppedUpdate_FrozenInstallLeavesTheBackup(t *testing.T) {
 			sameTree(t, "install --frozen", treeOf(t, filepath.Join(p.dir, ".claude")), deployed)
 			sameTree(t, "install --frozen", withoutGitIndex(treeOf(t, p.scratch()[0])), backup)
 			if at == "fetch" {
+				p.write(map[string]string{"apm_modules/acme/remote/NOTE": "mine"})
 				p.refusesUntilDeleted("acme/remote", []string{"update", "--dry-run"}, []string{"install"}, []string{"update"})
-				p.remove(filepath.Join(p.dir, "apm_modules", "acme", "remote"))
+				p.remove(filepath.Join(p.dir, "apm_modules", "acme", "remote", "NOTE"))
+				if got := p.head("acme/remote"); got != p.first["acme/remote"] {
+					t.Errorf("acme/remote is at %s, want the locked %s", got, p.first["acme/remote"])
+				}
 			}
 			p.succeeds("install")
 			if got := p.file("apm.lock.yaml"); got != lock {
 				t.Errorf("the install after it changed the lock:\n%s\nwant:\n%s", got, lock)
+			}
+			if left := p.scratch(); len(left) > 0 {
+				t.Errorf("the install after it left %q", left)
 			}
 			p.succeeds("install", "--frozen")
 		})

@@ -108,6 +108,11 @@ func extractZipInto(zr *zip.ReadCloser, stage string, lim Limits) ([]string, err
 		if total > lim.MaxBytes {
 			return nil, fmt.Errorf("archive: uncompressed size exceeds limit of %d bytes", lim.MaxBytes)
 		}
+		if mode := os.FileMode(zf.ExternalAttrs >> 16); lim.KeepModes && mode != 0 {
+			if err := os.Chmod(target, mode&0o755|0o600); err != nil {
+				return nil, fmt.Errorf("archive: chmod %q: %w", clean, err)
+			}
+		}
 		files = append(files, clean)
 	}
 	return files, nil

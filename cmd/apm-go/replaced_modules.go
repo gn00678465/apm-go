@@ -775,7 +775,7 @@ func holdsLocked(dir string, locked *lockfile.LockedDep) (bool, error) {
 	if there, err := present(dir); !there {
 		return false, err
 	}
-	if gitops.Reusable(dir, &manifest.DependencyReference{}, locked.ResolvedRef, gitops.Pin{Commit: locked.ResolvedCommit, Head: locked.ResolvedCommit}) {
+	if gitops.Reusable(dir, &manifest.DependencyReference{}, locked.ResolvedRef, gitops.Pin{Commit: locked.ResolvedCommit, Locked: locked.ResolvedCommit != ""}) {
 		return true, nil
 	}
 	var refused *exec.ExitError
