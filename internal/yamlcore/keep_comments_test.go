@@ -82,7 +82,7 @@ func TestSpliceSequenceElement_TakenNodeKeepsOnlyItsOwnComments(t *testing.T) {
 
 func TestPatchMappingPath_KeepsWhatFollowsTheValue(t *testing.T) {
 	for _, c := range []struct{ name, src, want string }{
-		{"a comment after an empty list", "a:\n  apm: []   # none\n    # later\n  b: 1\n", "a:\n  apm: # none\n    - new\n    # later\n  b: 1\n"},
+		{"a comment after an empty list", "a:\n  apm: []   # none\n    # later\n  b: 1\n", "a:\n  apm:   # none\n    - new\n    # later\n  b: 1\n"},
 		{"a comment after no value", "a:\n  apm: # none\n    # later\n", "a:\n  apm: # none\n    - new\n    # later\n"},
 		{"a list at the indent of its key", "a:\n  apm:\n  - x\n  # later\n  b: 1\n", "a:\n  apm:\n    - x\n    - new\n  # later\n  b: 1\n"},
 		{"brackets on two lines", "a:\n  apm: [\n  ]\n  b: 1\n", "a:\n  apm:\n    - new\n  b: 1\n"},

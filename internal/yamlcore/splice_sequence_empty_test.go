@@ -7,14 +7,14 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-func TestReplaceSequenceWithEmptyFlow_ReplacesAllElements_LeavesSiblingsByteExact(t *testing.T) {
+func TestRemoveSequenceElements_All_LeavesSiblingsByteExact(t *testing.T) {
 	src := []byte(apmManifestFixture)
 	doc, err := SafeLoad(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	out, ok, err := ReplaceSequenceWithEmptyFlow(src, doc, []string{"dependencies", "apm"})
+	out, ok, err := RemoveSequenceElements(src, doc, []string{"dependencies", "apm"}, []int{0, 1})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -52,14 +52,14 @@ func TestReplaceSequenceWithEmptyFlow_ReplacesAllElements_LeavesSiblingsByteExac
 	}
 }
 
-func TestReplaceSequenceWithEmptyFlow_MissingPath_ReturnsOkFalse(t *testing.T) {
+func TestRemoveSequenceElements_MissingPath_ReturnsOkFalse(t *testing.T) {
 	src := []byte(apmManifestFixture)
 	doc, err := SafeLoad(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	out, ok, err := ReplaceSequenceWithEmptyFlow(src, doc, []string{"noSuchKey", "apm"})
+	out, ok, err := RemoveSequenceElements(src, doc, []string{"noSuchKey", "apm"}, []int{0, 1})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -71,14 +71,14 @@ func TestReplaceSequenceWithEmptyFlow_MissingPath_ReturnsOkFalse(t *testing.T) {
 	}
 }
 
-func TestReplaceSequenceWithEmptyFlow_CRLFDocument_KeepsCRLFThroughout(t *testing.T) {
+func TestRemoveSequenceElements_CRLFDocument_KeepsCRLFThroughout(t *testing.T) {
 	src := []byte(strings.ReplaceAll(apmManifestFixture, "\n", "\r\n"))
 	doc, err := SafeLoad(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	out, ok, err := ReplaceSequenceWithEmptyFlow(src, doc, []string{"dependencies", "apm"})
+	out, ok, err := RemoveSequenceElements(src, doc, []string{"dependencies", "apm"}, []int{0, 1})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -100,6 +100,7 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 	// its apm_modules key, the one a lock from before issue #50 names when it
 	// has it; without that a local package loses its declaration order and its
 	// skills: subset.
+	useLockedMarketplaceRefs(m, lock)
 	for _, d := range allDirectDeps(m) {
 		normalizeLocalDep(d)
 	}
@@ -115,7 +116,9 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 		result.Deps = append(result.Deps, lockedResolvedDep(d))
 	}
 	var filter *deploy.SkillFilter
-	if subsets, _ := persistedSkillSubsets(m); len(subsets) > 0 {
+	subsets, _ := persistedSkillSubsets(m)
+	addTransitiveSubsets(subsets, m, lock)
+	if len(subsets) > 0 {
 		filter = &deploy.SkillFilter{Subsets: subsets}
 	}
 	trialDir, err := os.MkdirTemp("", "apm-go-uninstall-*")

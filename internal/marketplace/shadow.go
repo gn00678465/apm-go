@@ -31,7 +31,7 @@ import (
 // failure must never interrupt installation (mkt-034b), and one candidate
 // marketplace failing to fetch must not stop the scan of the rest.
 func detectShadowWarnings(ctx context.Context, pluginName, primaryMktName string) []string {
-	sources, err := LoadRegistry()
+	sources, err := readRegistry()
 	if err != nil {
 		return nil
 	}

@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -72,7 +73,7 @@ func Resolve(
 		// re-enqueue) -- ClassifyReference below will never again see
 		// KindMarketplace for it.
 		if entry.ref.Source == "marketplace" {
-			resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, entry.ref)
+			resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, entry.ref, "")
 			if err != nil {
 				return nil, err
 			}
@@ -96,6 +97,7 @@ func Resolve(
 			Chain:      entry.chain,
 			Constraint: entry.ref.Reference,
 			Depth:      entry.depth,
+			Skills:     entry.ref.OfferedSkills,
 		}
 		constraints[key] = append(constraints[key], ce)
 
@@ -120,21 +122,10 @@ func Resolve(
 		var currentPin string
 		switch kind {
 		case KindGitSemver:
-			// Lock replay: if lockfile has this dep with character-equal constraint,
-			// reuse the locked tag without hitting the network (req-lk-009)
-			if lock != nil && len(constraints[key]) == 1 {
-				action := ReplayDecision(entry.ref, lock)
-				if action == ReplayLocked {
-					locked := lock.FindByKey(key)
-					if locked != nil && locked.ResolvedTag != "" {
-						pins[key] = semver.TagInfo{
-							Name:   locked.ResolvedTag,
-							Commit: locked.ResolvedCommit,
-						}
-						currentPin = locked.ResolvedTag
-						break
-					}
-				}
+			if pin, ok := lockedTag(depRefs[key], constraints[key], lock); ok {
+				pins[key] = pin
+				currentPin = pin.Name
+				break
 			}
 
 			// Fresh resolve: list tags and pick highest in intersection
@@ -190,6 +181,10 @@ func Resolve(
 			continue // leaf package — no transitive deps
 		}
 
+		if err := subManifest.RefuseDependencyMarketplaces(); err != nil {
+			return nil, err
+		}
+
 		// Track and enqueue children
 		var newChildKeys []string
 		for _, subDep := range collectRootDeps(subManifest) {
@@ -219,7 +214,7 @@ func Resolve(
 			// parent re-pin. Resolving here keeps childrenOf/dequeue-time
 			// keys identical, so invalidation actually reaches the child.
 			if subDep.Source == "marketplace" {
-				resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, subDep)
+				resolved, provenance, err := resolveMarketplaceEntry(cfg.MarketplaceResolve, subDep, key)
 				if err != nil {
 					return nil, err
 				}
@@ -292,6 +287,7 @@ func Resolve(
 		if len(cs) > 0 {
 			dep.Constraint = cs[0].Constraint
 			dep.ResolvedBy = findTightestParent(cs)
+			dep.OfferedSkills = offeredSkills(cs)
 		}
 
 		switch dep.Kind {
@@ -308,6 +304,21 @@ func Resolve(
 	}
 
 	return result, nil
+}
+
+func offeredSkills(entries []ConstraintEntry) []string {
+	var skills []string
+	for _, e := range entries {
+		if e.Depth > 1 && entries[0].Depth == 1 {
+			continue
+		}
+		if len(e.Skills) == 0 {
+			return nil
+		}
+		skills = append(skills, e.Skills...)
+	}
+	slices.Sort(skills)
+	return slices.Compact(skills)
 }
 
 // invalidateChildren recursively removes stale children when a parent re-pins.
@@ -345,19 +356,16 @@ func invalidateChildren(
 // PackageLoader/TagLister). resolveFn itself returning an unresolved
 // marketplace dep back (Source still "marketplace") is likewise treated as
 // an error rather than looping forever or being silently accepted.
-func resolveMarketplaceEntry(resolveFn MarketplaceResolveFunc, dep *manifest.DependencyReference) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
+func resolveMarketplaceEntry(resolveFn MarketplaceResolveFunc, dep *manifest.DependencyReference, requiredBy string) (*manifest.DependencyReference, *MarketplaceProvenance, error) {
 	if resolveFn == nil {
 		return nil, nil, fmt.Errorf(
 			"cannot resolve marketplace dependency %q (marketplace %q): no marketplace resolver configured",
 			dep.MarketplacePluginName, dep.MarketplaceName,
 		)
 	}
-	resolved, provenance, err := resolveFn(dep)
+	resolved, provenance, err := resolveFn(dep, requiredBy)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"resolve marketplace dependency %q (marketplace %q): %w",
-			dep.MarketplacePluginName, dep.MarketplaceName, err,
-		)
+		return nil, nil, err
 	}
 	if resolved == nil {
 		return nil, nil, fmt.Errorf(

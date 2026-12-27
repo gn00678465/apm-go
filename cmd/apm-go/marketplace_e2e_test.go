@@ -117,32 +117,6 @@ func unrelatedFixtureEntries() []marketplace.MarketplaceSource {
 
 // ── pure-function unit tests ────────────────────────────────────────────
 
-// TestSplitHTTPSSourceFragment covers mkt-018's "#ref" fragment support:
-// only a full "https://" SOURCE ever has its fragment split off.
-func TestSplitHTTPSSourceFragment(t *testing.T) {
-	tests := []struct {
-		name       string
-		raw        string
-		wantSource string
-		wantRef    string
-	}{
-		{"https with fragment", "https://github.com/owner/repo#v1.2.3", "https://github.com/owner/repo", "v1.2.3"},
-		{"https without fragment", "https://github.com/owner/repo", "https://github.com/owner/repo", ""},
-		{"case-insensitive https scheme", "HTTPS://github.com/owner/repo#main", "HTTPS://github.com/owner/repo", "main"},
-		{"shorthand with a literal # is left untouched", "owner/repo#branch", "owner/repo#branch", ""},
-		{"local path with a literal # is left untouched", "./local#weird", "./local#weird", ""},
-		{"scp remote with a literal # is left untouched", "git@github.com:owner/repo.git#x", "git@github.com:owner/repo.git#x", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotSource, gotRef := splitHTTPSSourceFragment(tt.raw)
-			if gotSource != tt.wantSource || gotRef != tt.wantRef {
-				t.Errorf("splitHTTPSSourceFragment(%q) = (%q, %q), want (%q, %q)", tt.raw, gotSource, gotRef, tt.wantSource, tt.wantRef)
-			}
-		})
-	}
-}
-
 // TestNeedsUnpinnedGitRefWarning covers mkt-018's "Pin this git marketplace
 // with a #ref" decision in isolation from any Fetch call.
 func TestNeedsUnpinnedGitRefWarning(t *testing.T) {
@@ -187,8 +161,8 @@ func TestIsValidMarketplaceAlias(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isValidMarketplaceAlias(tt.alias); got != tt.want {
-				t.Errorf("isValidMarketplaceAlias(%q) = %v, want %v", tt.alias, got, tt.want)
+			if got := marketplace.IsAlias(tt.alias); got != tt.want {
+				t.Errorf("marketplace.IsAlias(%q) = %v, want %v", tt.alias, got, tt.want)
 			}
 		})
 	}
@@ -495,11 +469,6 @@ func TestMarketplaceAdd_PreservesUnrelatedRegistryEntries(t *testing.T) {
 
 // ── C5: `add --name`/`--host` validation ────────────────────────────────
 
-// TestMarketplaceAdd_InvalidNameRejected covers C5's first half: an
-// explicit --name that fails mkt-004's alias format (marketplaceAliasPattern,
-// reused from resolveMarketplaceAlias's fallback path) must be rejected
-// outright -- Python (__init__.py:621-628) exits 1 rather than storing a
-// name that would break the "plugin@marketplace" install syntax.
 func TestMarketplaceAdd_InvalidNameRejected(t *testing.T) {
 	// Arrange
 	isolatedMarketplaceRegistry(t)

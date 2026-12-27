@@ -285,6 +285,7 @@ var hintKindsNotRun = map[string]string{
 	"apm-go global install --skill":               "the generic form for arguments with no spelling to paste",
 	"apm-go global upgrade":                       "the generic form for an id that is not installed",
 	"apm-go global upgrade --check":               "the generic form for an id that is not installed",
+	"apm-go marketplace add --ref":                "printed only when no one spelling of the branch works in every shell",
 	"apm-go marketplace audit --strict --verbose": "printed only when a plugin of a remote source was skipped",
 	"apm-go marketplace migrate --force":          "printed by doctor, which connects to github.com",
 	"apm-go marketplace package set --ref":        "printed only for a HEAD ref of a remote package",

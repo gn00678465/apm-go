@@ -94,6 +94,8 @@ func TestResolveCloneURL_KeepsPort(t *testing.T) {
 		{"https://h.io/o/x.git", "https://h.io/o/x.git"},
 		{"http://h.io/o/x.git", "http://h.io/o/x.git"},
 		{"ssh://git@h.io/o/x.git", "ssh://git@h.io/o/x.git"},
+		{"ssh://alice@h.io/o/x.git", "ssh://alice@h.io/o/x.git"},
+		{"alice@h.io:o/x.git", "alice@h.io:o/x.git"},
 		{"h.io/o/x", "https://h.io/o/x.git"},
 		{"git@h.io:o/x.git", "git@h.io:o/x.git"},
 		{"o/x", "https://github.com/o/x.git"},

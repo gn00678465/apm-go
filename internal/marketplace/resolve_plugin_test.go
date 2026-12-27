@@ -470,29 +470,6 @@ func TestFindPluginCaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestSourceNeedsExplicitGitPath covers mkt-027's host-family gate in
-// isolation: GitHub-family hosts never need the structured DepRef;
-// GitLab/generic-git hosts always do.
-func TestSourceNeedsExplicitGitPath(t *testing.T) {
-	tests := []struct {
-		name string
-		src  *MarketplaceSource
-		want bool
-	}{
-		{"github.com", &MarketplaceSource{URL: "https://github.com/o/r"}, false},
-		{"ghe.com enterprise", &MarketplaceSource{URL: "https://corp.ghe.com/o/r"}, false},
-		{"gitlab.com", &MarketplaceSource{URL: "https://gitlab.com/o/r"}, true},
-		{"generic git host", &MarketplaceSource{URL: "https://git.example.com/o/r"}, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := sourceNeedsExplicitGitPath(tt.src); got != tt.want {
-				t.Errorf("sourceNeedsExplicitGitPath(%q) = %v, want %v", tt.src.URL, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestIsInMarketplaceSource covers mkt-027's in-marketplace detection
 // directly: plain string sources are always in-marketplace; dict sources
 // only when their repo field resolves to the marketplace's own project.
@@ -516,9 +493,9 @@ func TestIsInMarketplaceSource(t *testing.T) {
 			false,
 		},
 		{
-			"dict source with url type never counts as in-marketplace",
+			"dict source with url type naming the marketplace repo",
 			&MarketplacePlugin{Source: map[string]any{"type": "url", "url": "https://gitlab.com/acme-owner/acme-repo"}},
-			false,
+			true,
 		},
 	}
 	for _, tt := range tests {
@@ -721,12 +698,7 @@ func TestResolvePlugin_VersionSpec_SuppressesRegisteredRefPropagation(t *testing
 	}
 }
 
-// TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet covers the other guard
-// mkt-021/033 required: mkt-027's structured DepRef already carries its own
-// path/ref decision, so a version_spec must not be layered on top of it --
-// mirrors the Python original's `if version_spec and dep_ref is None` guard.
-// panicTagLister proves ListTags is never reached.
-func TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet(t *testing.T) {
+func TestResolvePlugin_VersionSpec_ReplacesTheRefOfADepRef(t *testing.T) {
 	// Arrange
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -754,11 +726,11 @@ func TestResolvePlugin_VersionSpec_SkippedWhenDepRefSet(t *testing.T) {
 	if got.DepRef == nil {
 		t.Fatalf("ResolvePlugin() DepRef = nil, want a structured DepRef (test setup regression)")
 	}
-	if got.DepRef.Reference != "" {
-		t.Errorf("ResolvePlugin() DepRef.Reference = %q, want empty -- version_spec must not apply when DepRef is already structured", got.DepRef.Reference)
+	if got.DepRef.Reference != "v9.0.0" {
+		t.Errorf("ResolvePlugin() DepRef.Reference = %q, want the user's v9.0.0", got.DepRef.Reference)
 	}
-	if got.Canonical != "gitlab.com/acme-owner/acme-repo/plugins/p" {
-		t.Errorf("ResolvePlugin() Canonical = %q, want the plain mkt-027 canonical, unaffected by version_spec", got.Canonical)
+	if got.Canonical != "gitlab.com/acme-owner/acme-repo/plugins/p#v9.0.0" {
+		t.Errorf("ResolvePlugin() Canonical = %q, want it to carry the user's ref", got.Canonical)
 	}
 }
 
@@ -891,7 +863,7 @@ func TestResolvePlugin_CrossRepoMisconfig_InMarketplaceExempt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePlugin() returned unexpected error: %v", err)
 	}
-	want := "acme-owner/acme-repo/plugins/p"
+	want := "corp.ghe.com/acme-owner/acme-repo/plugins/p"
 	if got.Canonical != want {
 		t.Errorf("ResolvePlugin() Canonical = %q, want %q", got.Canonical, want)
 	}
@@ -927,9 +899,8 @@ func TestResolvePlugin_MKT034_RefSwapPinWarning(t *testing.T) {
 		t.Fatalf("ResolvePlugin() first call Warnings = %v, want none (nothing pinned yet)", first.Warnings)
 	}
 
-	// Re-register the SAME marketplace name with a DIFFERENT registered ref
-	// -- the canonical's "#ref" changes (feat/x -> v2.0) while the pin key
-	// (acme/p, no declared plugin version) stays identical.
+	RecordRefPins([]*RefPin{first.Pin})
+
 	if err := AddSource(MarketplaceSource{
 		Name: "acme", URL: "https://github.com/acme-owner/acme-repo", Ref: "v2.0",
 		Path: "marketplace.json", Owner: "acme-owner", Repo: "acme-repo", Host: "github.com",

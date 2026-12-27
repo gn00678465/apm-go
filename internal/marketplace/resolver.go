@@ -62,36 +62,23 @@ func stringField(m map[string]any, key string) string {
 	return ""
 }
 
-// resolvePluginSource maps a marketplace plugin's Source field to a
-// canonical "owner/repo[/path][#ref]" dependency string (mkt-026),
-// mirroring the Python original's resolve_plugin_source
-// (resolver.py:659-719). marketplaceOwner/marketplaceRepo supply the
-// relative-string case's base coordinate (the registered marketplace's own
-// repo).
-//
-// This function does NOT handle the mkt-025 local-marketplace fast path
-// (resolveLocalRelativeSource) or mkt-027's non-GitHub-family
-// structured-DepRef case -- both are the calling ResolvePlugin flow's
-// responsibility (a later step), exactly as in the Python original, where
-// resolve_plugin_source is one helper resolve_marketplace_plugin calls
-// after its own local/host-specific branching.
-func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplaceRepo string) (string, error) {
+func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplaceRepo, pluginRoot string) (string, error) {
 	switch src := plugin.Source.(type) {
 	case nil:
 		return "", fmt.Errorf("plugin %q has no source defined", plugin.Name)
 	case string:
-		return resolveRelativeSource(src, marketplaceOwner, marketplaceRepo)
+		rel, err := relativePluginPath(src, pluginRoot)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSuffix(marketplaceOwner+"/"+marketplaceRepo+"/"+rel, "/"), nil
 	case map[string]any:
 		sourceType := coercePluginType(src)
 		switch sourceType {
 		case "":
 			return "", fmt.Errorf("plugin %q has dict source with no 'type' and no inferrable 'repo' field", plugin.Name)
-		case "github":
-			return resolveGitHubSource(plugin.Name, src)
-		case "url":
-			return resolveURLSource(plugin.Name, src)
-		case "git-subdir", "gitlab":
-			return resolveGitSubdirSource(plugin.Name, src)
+		case "github", "url", "git-subdir", "gitlab":
+			return resolveShorthandSource(plugin.Name, src, sourceType)
 		case "npm":
 			return "", fmt.Errorf("plugin %q uses npm source type which is not supported by APM; APM requires Git-based sources (ask the marketplace maintainer to add a 'github' source)", plugin.Name)
 		default:
@@ -102,48 +89,26 @@ func resolvePluginSource(plugin *MarketplacePlugin, marketplaceOwner, marketplac
 	}
 }
 
-// resolveRelativeSource resolves a plain relative-path plugin source (a
-// string, not a dict) to "marketplaceOwner/marketplaceRepo[/rel]" --
-// mirrors _resolve_relative_source (resolver.py:590-605). An empty or
-// "."-only relative path resolves to the marketplace project root itself.
-func resolveRelativeSource(source, marketplaceOwner, marketplaceRepo string) (string, error) {
-	rel, err := normalizeRelativePluginSource(source)
-	if err != nil {
+func relativePluginPath(source, pluginRoot string) (string, error) {
+	rel := trimRelativePath(source)
+	if root := trimRelativePath(pluginRoot); root != "" && root != "." && rel != "" && rel != "." && !strings.Contains(rel, "/") {
+		rel = root + "/" + rel
+	}
+	if rel == "" || rel == "." {
+		return "", nil
+	}
+	if err := validateRelativeSourcePath(rel, "relative source path"); err != nil {
 		return "", err
-	}
-	if rel != "" && rel != "." {
-		return fmt.Sprintf("%s/%s/%s", marketplaceOwner, marketplaceRepo, rel), nil
-	}
-	return fmt.Sprintf("%s/%s", marketplaceOwner, marketplaceRepo), nil
-}
-
-// normalizeRelativePluginSource trims a relative plugin source string to its
-// canonical relative-path form and rejects any "."/".." path-traversal
-// segment, mirroring _normalise_relative_plugin_source
-// (resolver.py:608-632, sans the metadata.pluginRoot bare-name backfill --
-// out of this step's scope). Returns "" or "." when source names the
-// marketplace project root itself.
-func normalizeRelativePluginSource(source string) (string, error) {
-	rel := strings.Trim(source, "/")
-	rel = strings.TrimPrefix(rel, "./")
-	rel = strings.Trim(rel, "/")
-	if rel != "" && rel != "." {
-		if err := validateRelativeSourcePath(rel, "relative source path"); err != nil {
-			return "", err
-		}
 	}
 	return rel, nil
 }
 
-// resolveLocalRelativeSource resolves a purely relative-path plugin source
-// declared by a local (Kind() == KindLocal) marketplace's manifest to an
-// absolute local filesystem canonical path -- mkt-025's fast path,
-// mirroring _resolve_local_relative_source (resolver.py:635-656). Callers
-// are responsible for having already confirmed mkt.Kind() == KindLocal and
-// that plugin.Source is a string; the routing decision itself belongs to
-// ResolvePlugin's main flow (a later step), not this helper.
-func resolveLocalRelativeSource(source string, mkt *MarketplaceSource) (string, error) {
-	rel, err := normalizeRelativePluginSource(source)
+func trimRelativePath(path string) string {
+	return strings.Trim(strings.TrimPrefix(strings.Trim(path, "/"), "./"), "/")
+}
+
+func resolveLocalRelativeSource(source, pluginRoot string, mkt *MarketplaceSource) (string, error) {
+	rel, err := relativePluginPath(source, pluginRoot)
 	if err != nil {
 		return "", err
 	}
@@ -154,98 +119,41 @@ func resolveLocalRelativeSource(source string, mkt *MarketplaceSource) (string, 
 	// entries, or a legacy apm-go write) or a "file://" URI (this ticket's
 	// new writes) -- LocalFilesystemPath accepts both indefinitely.
 	root := LocalFilesystemPath(mkt.URL)
-	if rel != "" && rel != "." {
+	if rel != "" {
 		return filepath.Join(root, filepath.FromSlash(rel)), nil
 	}
 	return root, nil
 }
 
-// resolveGitHubSource resolves a dict source whose coerced type is "github"
-// to "owner/repo[/path][#ref]" -- mirrors _resolve_github_source
-// (resolver.py:514-536). Accepts a "path" field (the Copilot CLI format) as
-// a virtual subdirectory, in addition to "repo"'s "repository" alias.
-func resolveGitHubSource(pluginName string, src map[string]any) (string, error) {
-	repo := stringField(src, "repo")
-	if repo == "" {
-		repo = stringField(src, "repository")
-	}
-	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid github source: 'repo' (or 'repository') field must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
-	}
-	ref := stringField(src, "ref")
-	path := strings.Trim(stringField(src, "path"), "/")
-
-	base := repo
-	if path != "" {
-		if err := validateRelativeSourcePath(path, "github source path"); err != nil {
-			return "", err
-		}
-		base = repo + "/" + path
-	}
-	if ref != "" {
-		return base + "#" + ref, nil
-	}
-	return base, nil
-}
-
-// resolveURLSource resolves a dict source whose coerced type is "url" by
-// delegating to manifest.ParseDepString to extract an owner/repo coordinate
-// from any Git URL shape it accepts (HTTPS, SCP-style SSH) -- mirrors
-// _resolve_url_source (resolver.py:539-559). The URL's host is deliberately
-// NOT preserved in the canonical, matching the Python original (tracked
-// upstream as #1010, not a Go-side gap to fix here).
-func resolveURLSource(pluginName string, src map[string]any) (string, error) {
-	rawURL := stringField(src, "url")
-	if rawURL == "" {
+func resolveShorthandSource(pluginName string, src map[string]any, sourceType string) (string, error) {
+	repo := pluginLocator(src, sourceType)
+	if repo == "" && sourceType == "url" {
 		return "", fmt.Errorf("plugin %q has a url source with an empty 'url' field", pluginName)
 	}
-	dep, err := manifest.ParseDepString(rawURL)
-	if err != nil {
-		return "", fmt.Errorf("plugin %q: cannot resolve url source %q: %w", pluginName, manifest.SafeSource(rawURL), err)
-	}
-	if dep.IsLocal {
-		return "", fmt.Errorf("plugin %q: url source %q resolves to a local path, not a git coordinate", pluginName, rawURL)
-	}
-	if dep.Reference != "" {
-		return dep.RepoURL + "#" + dep.Reference, nil
-	}
-	return dep.RepoURL, nil
-}
-
-// resolveGitSubdirSource resolves a dict source whose coerced type is
-// "git-subdir" or "gitlab" to "owner/repo[/subdir][#ref]" -- mirrors
-// _resolve_git_subdir_source (resolver.py:562-587); GitLab-native manifest
-// entries share this resolver with git-subdir, per the Python original's
-// own comment ("GitLab-native marketplace entries mirror git-subdir").
-func resolveGitSubdirSource(pluginName string, src map[string]any) (string, error) {
-	repo := stringField(src, "repo")
-	if repo == "" {
-		repo = stringField(src, "url")
-	}
 	if strings.Contains(repo, "://") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: expected 'owner/repo' but got a URL %q; use source type 'url' for full URL references", pluginName, manifest.SafeSource(repo))
+		return "", fmt.Errorf("plugin %q has invalid %s source: 'repo' has to be 'owner/repo' or '<host>/owner/repo', got the URL %q; ask the marketplace maintainer to write it as 'url'", pluginName, sourceType, manifest.SafeSource(repo))
 	}
-	if repo == "" || !strings.Contains(repo, "/") {
-		return "", fmt.Errorf("plugin %q has invalid git-subdir source: 'repo' (or 'url') must be 'owner/repo', got %q", pluginName, manifest.SafeSource(repo))
+	if !strings.Contains(repo, "/") {
+		return "", fmt.Errorf("plugin %q has invalid %s source: the repository must be 'owner/repo', got %q", pluginName, sourceType, manifest.SafeSource(repo))
 	}
-	ref := stringField(src, "ref")
-	subdir := stringField(src, "subdir")
-	if subdir == "" {
-		subdir = stringField(src, "path")
+	if ref, err := manifest.ParseDepString(repo); err == nil && ref.IsLocal {
+		return "", fmt.Errorf("plugin %q: %s source %q resolves to a local path, not a git coordinate", pluginName, sourceType, repo)
 	}
-	subdir = strings.Trim(subdir, "/")
-
-	base := repo
+	subdir, err := pluginSubdirectory(pluginName, src, sourceType)
+	if err != nil {
+		return "", err
+	}
 	if subdir != "" {
-		if err := validateRelativeSourcePath(subdir, "git-subdir source path"); err != nil {
-			return "", err
-		}
-		base = repo + "/" + subdir
+		repo += "/" + subdir
 	}
-	if ref != "" {
-		return base + "#" + ref, nil
+	pin, err := pluginPin(pluginName, src)
+	if err != nil {
+		return "", err
 	}
-	return base, nil
+	if pin != "" {
+		repo += "#" + pin
+	}
+	return repo, nil
 }
 
 // validateRelativeSourcePath rejects a "."/".." path-traversal segment

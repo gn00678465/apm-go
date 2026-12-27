@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Declared marketplaces」：未知的鍵拒絕、結束碼 1、不寫任何檔案
+-- exit --
+1
+-- stdout --
+ x Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: unknown key(s) url; allowed keys are name, source, ref
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml fdbbfca42335a85f

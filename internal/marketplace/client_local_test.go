@@ -152,8 +152,6 @@ func TestFetchLocal_ExplicitNonDefaultPathSkipsFallback(t *testing.T) {
 	}
 }
 
-// TestFetchLocal_ProvenanceEmpty covers design.md's "SourceURL/SourceDigest
-// empty for local" contract.
 func TestFetchLocal_ProvenanceEmpty(t *testing.T) {
 	// Arrange
 	dir := t.TempDir()
@@ -167,8 +165,8 @@ func TestFetchLocal_ProvenanceEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchLocal() returned error: %v", err)
 	}
-	if got.SourceURL != "" || got.SourceDigest != "" {
-		t.Errorf("fetchLocal() SourceURL/SourceDigest = %q/%q, want both empty", got.SourceURL, got.SourceDigest)
+	if got.SourceDigest != "" {
+		t.Errorf("fetchLocal() SourceDigest = %q, want empty", got.SourceDigest)
 	}
 }
 

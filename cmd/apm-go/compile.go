@@ -158,5 +158,8 @@ func loadCompileManifest(projectDir string) (*manifest.Manifest, []manifest.Diag
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse apm.yml: %w", err)
 	}
+	if err := checkMarketplaceDeclarations(m); err != nil {
+		return nil, nil, err
+	}
 	return m, diags, nil
 }

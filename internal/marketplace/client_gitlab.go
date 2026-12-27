@@ -108,6 +108,7 @@ func fetchGitLabAtPath(ctx context.Context, s *MarketplaceSource, path, ref stri
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, false, fmt.Errorf("parse marketplace manifest from GitLab: %w", err)
 	}
+	manifest.SourceDigest = catalogDigest(data)
 	return &manifest, false, nil
 }
 
