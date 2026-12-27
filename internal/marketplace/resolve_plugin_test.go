@@ -899,9 +899,8 @@ func TestResolvePlugin_MKT034_RefSwapPinWarning(t *testing.T) {
 		t.Fatalf("ResolvePlugin() first call Warnings = %v, want none (nothing pinned yet)", first.Warnings)
 	}
 
-	// Re-register the SAME marketplace name with a DIFFERENT registered ref
-	// -- the canonical's "#ref" changes (feat/x -> v2.0) while the pin key
-	// (acme/p, no declared plugin version) stays identical.
+	RecordRefPins([]*RefPin{first.Pin})
+
 	if err := AddSource(MarketplaceSource{
 		Name: "acme", URL: "https://github.com/acme-owner/acme-repo", Ref: "v2.0",
 		Path: "marketplace.json", Owner: "acme-owner", Repo: "acme-repo", Host: "github.com",

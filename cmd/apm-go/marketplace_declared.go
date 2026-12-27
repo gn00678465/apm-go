@@ -28,6 +28,7 @@ type marketplaceResolver struct {
 	frozen   bool
 	updates  func(dep *manifest.DependencyReference, row *lockfile.LockedDep) bool
 	say      func(func())
+	resolved []*marketplace.Resolution
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
@@ -114,6 +115,7 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	for _, w := range res.Warnings {
 		r.say(func() { ux.Warn(os.Stderr, "%s", w) })
 	}
+	r.resolved = append(r.resolved, res)
 	resolved := res.DepRef
 	if resolved == nil {
 		if resolved, err = depRefFromMarketplaceCanonical(res.Canonical); err != nil {
@@ -122,6 +124,17 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	}
 	resolved.OfferedSkills = res.Skills
 	return resolved, res.Provenance, nil
+}
+
+func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
+	var pins []*marketplace.RefPin
+	for _, res := range r.resolved {
+		rows := marketplaceRows(lock, res.Provenance.DiscoveredVia, res.Provenance.MarketplacePluginName)
+		if res.Pin != nil && slices.ContainsFunc(rows, func(row *lockfile.LockedDep) bool { return row.ResolvedRef == res.Pin.Ref }) {
+			pins = append(pins, res.Pin)
+		}
+	}
+	marketplace.RecordRefPins(pins)
 }
 
 func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[string]*marketplace.Provenance) error {

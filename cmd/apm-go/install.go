@@ -1088,10 +1088,14 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	}
 
 	// 6-9. Deploy primitives, no-op check, write lockfile, persist packages.
-	return deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
+	err = deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: localDeclaredPaths(m), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
+	if err == nil {
+		marketplaces.recordInstalledRefs(newLock)
+	}
+	return err
 }
 
 // printFrozenVerifiedDeps lists every dependency a successful --frozen

@@ -190,6 +190,7 @@ func TestRefSwapWarningNamesTheDeclaredMarketplaceAlone(t *testing.T) {
 	dir := t.TempDir()
 	d, _ := declare(t, "marketplaces:\n  - name: shop\n    source: "+filepath.ToSlash(dir)+"\n")
 	resolve := func(ref string) []string {
+		t.Helper()
 		catalog := `{"name": "shop", "plugins": [{"name": "demo", "version": "1.0.0", "source": {"source": "github", "repo": "a/b", "ref": "` + ref + `"}}]}`
 		if err := os.WriteFile(filepath.Join(dir, "marketplace.json"), []byte(catalog), 0o600); err != nil {
 			t.Fatal(err)
@@ -198,6 +199,7 @@ func TestRefSwapWarningNamesTheDeclaredMarketplaceAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		RecordRefPins([]*RefPin{res.Pin})
 		return res.Warnings
 	}
 	if got := resolve("v1"); len(got) != 0 {
