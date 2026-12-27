@@ -475,6 +475,11 @@ func (ss *session) install(req InstallRequest, items []installItem, res *Install
 		if ok && existing.Source != it.src {
 			return fmt.Errorf("skill %s is already installed from %s %s; uninstall it first", it.id, existing.Source.Type, gitops.SafeURL(existing.Source.Ref))
 		}
+		if ok {
+			if err := ss.checkRepublished(it.id, it.src, it.tree); err != nil {
+				return fmt.Errorf("skill %s: %w; nothing was changed", it.id, err)
+			}
+		}
 		known[i] = ok
 	}
 	for i, it := range items {
@@ -638,6 +643,40 @@ func (ss *session) ledgerFromAnother(id SkillID, src Source) bool {
 	return known && from != src.origin()
 }
 
+type RepublishedError struct {
+	Source, Version  string
+	Recorded, Served projector.Digest
+}
+
+func (e *RepublishedError) Error() string {
+	return fmt.Sprintf("the registry now serves other content as %s %s: state.json records %s, the registry sent %s; if you trust the new content, uninstall the skill and install it again",
+		e.Source, e.Version, e.Recorded, e.Served)
+}
+
+func (ss *session) checkRepublished(id SkillID, src Source, res *FetchResult) error {
+	if src.Type != SourceRegistry || !ss.ledgerFrom(id, src) {
+		return nil
+	}
+	served, err := projector.HashTree(res.Dir)
+	if err != nil {
+		return err
+	}
+	var recorded projector.Digest
+	for _, r := range ss.st.Skills[id].Revisions {
+		switch {
+		case r.ResolvedRef != res.ResolvedRef:
+		case r.Rev == served:
+			return nil
+		case recorded == "":
+			recorded = r.Rev
+		}
+	}
+	if recorded == "" {
+		return nil
+	}
+	return &RepublishedError{Source: src.Ref, Version: res.ResolvedRef, Recorded: recorded, Served: served}
+}
+
 func (ss *session) needsObject(id SkillID, src Source) (bool, error) {
 	sk, ok := ss.st.Skills[id]
 	if src.Type == SourceLocalLink {
@@ -755,6 +794,9 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 		if err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {
 			return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
 		}
+	}
+	if err := ss.checkRepublished(id, src, &res); err != nil {
+		return got, res, err
 	}
 	got, err = ss.ingest(id, res)
 	return got, res, err

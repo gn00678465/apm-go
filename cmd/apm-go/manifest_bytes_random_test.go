@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/rand"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -39,6 +40,9 @@ func randomManifest(r *rand.Rand) string {
 			}
 			if r.Intn(2) == 0 {
 				fmt.Fprintf(&b, "%salias:  x%s\n", in, trail())
+			} else if r.Intn(3) == 0 {
+				fmt.Fprintf(&b, "%salias: %s%s\n%s  x\n\n", in, pick("|+", ">+", "|-"), trail(), in)
+				note(in)
 			}
 			if r.Intn(2) == 0 {
 				fmt.Fprintf(&b, "%sskills:%s\n", in, trail())
@@ -57,10 +61,10 @@ func randomManifest(r *rand.Rand) string {
 			return
 		}
 		note("")
-		fmt.Fprintf(&b, "%s:%s\n", key, trail())
+		fmt.Fprintf(&b, "%s:%s%s\n", key, pick("", "", " !!map"), trail())
 		in := pick("  ", "    ")
 		mcp := func() {
-			fmt.Fprintf(&b, "%smcp:%s\n%s  - name: srv # keep\n%s    command: \"x\"\n", in, trail(), in, in)
+			fmt.Fprintf(&b, "%smcp:%s%s\n%s  - name: srv # keep\n%s    command: \"x\"\n", in, pick("", "", " !!seq"), trail(), in, in)
 		}
 		first := r.Intn(4) == 0
 		if first {
@@ -68,11 +72,11 @@ func randomManifest(r *rand.Rand) string {
 		}
 		note(in)
 		if r.Intn(5) == 0 {
-			fmt.Fprintf(&b, "%sapm: []%s\n", in, trail())
+			fmt.Fprintf(&b, "%sapm: %s[]%s\n", in, pick("", "!!seq "), trail())
 		} else if r.Intn(8) == 0 {
-			fmt.Fprintf(&b, "%sapm: [\n%s  %s,\n%s]%s\n", in, in, strings.Join(pkgs, ", "), in, trail())
+			fmt.Fprintf(&b, "%sapm: %s[\n%s  %s,\n%s]%s\n", in, pick("", "!!seq "), in, strings.Join(pkgs, ", "), in, trail())
 		} else {
-			fmt.Fprintf(&b, "%sapm:%s\n", in, trail())
+			fmt.Fprintf(&b, "%sapm:%s%s\n", in, pick("", "", " !!seq"), trail())
 			at := in + pick("", "  ")
 			for _, p := range pkgs {
 				entry(at, p)
@@ -131,7 +135,7 @@ func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
 				}
 				continue
 			}
-			if text == "" || text[0] == ']' || text == "# of a skill" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
+			if text == "" || text[0] == ']' || text == "# of a skill" || text == "x" || strings.Contains(line, "acme/") || fields[key] || fields[strings.TrimSpace(word)] || key == "apm" || key == "alias" {
 				continue
 			}
 			at := -1
@@ -147,4 +151,85 @@ func TestManifestToWrite_RandomLayoutsKeepEveryOtherLine(t *testing.T) {
 			left = left[at+1:]
 		}
 	}
+}
+
+func TestManifestToWrite_InBracesOnlyAnEntryWithItsOwnCommentWritesTheWholeFile(t *testing.T) {
+	const runs = 6000
+	r := rand.New(rand.NewSource(5))
+	pick := func(options ...string) string { return options[r.Intn(len(options))] }
+	whole := map[string]int{}
+	for run := range runs {
+		notes := 0
+		gap := func() string {
+			if r.Intn(4) > 0 {
+				return pick("", " ")
+			}
+			notes++
+			return fmt.Sprintf(" # note %d. ]}\n    ", notes)
+		}
+		list := func(pkgs ...string) string {
+			tag := pick("", "", "!!seq ")
+			if r.Intn(4) == 0 {
+				return tag + "[" + gap() + "]"
+			}
+			var b strings.Builder
+			b.WriteString(tag + "[" + gap())
+			for i, p := range pkgs {
+				if i > 0 {
+					b.WriteString("," + pick(" ", gap()))
+				}
+				b.WriteString(pick(p, p+"#v1", "{git: "+p+", ref: v1}", "!!map {git: "+p+"}", "{git: "+p+","+gap()+"ref: v1}"))
+			}
+			return b.String() + gap() + "]"
+		}
+		section := func(pkgs ...string) string {
+			value := pick("~", "null", "!!null ~", list(pkgs...), list(pkgs...), list(pkgs...))
+			return pick("", "", "!!map ") + "{" + gap() + pick("", "mcp: [srv],"+pick(" ", gap())) + "apm: " + value + gap() + "}"
+		}
+		open, end := "name:   p\nversion: '1.0.0'\n", "\n"
+		if r.Intn(5) == 0 {
+			open, end = "{name:   p, version: '1.0.0',\n", "}\n"
+		}
+		sep := map[string]string{"\n": "\n", "}\n": ",\n"}[end]
+		src := open + "dependencies: " + section("acme/one", "acme/two") + pick("", sep+"devDependencies: "+section("acme/dev"), sep+"devDependencies: "+section("acme/dev")) + end
+		c := manifestBytesCase{src: src, dev: r.Intn(3) == 0, subsets: map[string][]string{}}
+		pkg := pick("acme/one", "acme/two", "acme/dev", "acme/new")
+		if r.Intn(3) == 0 {
+			c.subsets[pkg] = []string{"a"}
+		}
+		c.packages = []string{pkg + pick("", "#v1", "#v2")}
+		got := manifestBytesAfter(t, c)
+		if _, err := yamlcore.SafeLoad([]byte(got)); err != nil {
+			t.Fatalf("run %d: %v\n%s", run, err, got)
+		}
+		if !strings.Contains(got, "name:   p") {
+			section, after, found := strings.Cut(src, pkg)
+			moved := found && strings.Contains(section, "devDependencies") != c.dev
+			own := regexp.MustCompile(`^(#v1)?(, ?ref: v1)?}? ?,? ?# note`).MatchString(after)
+			why := ""
+			switch {
+			case own && moved:
+				why = "moved with its comment"
+			case strings.HasPrefix(after, ", # note"):
+				why = "changed around the comment inside it"
+			}
+			whole[why]++
+			if why == "" {
+				t.Errorf("run %d: %v dev=%v %v\n%s\nis written whole:\n%s", run, c.packages, c.dev, c.subsets, src, got)
+			}
+			continue
+		}
+		for i := 1; i <= notes; i++ {
+			if text := fmt.Sprintf("# note %d.", i); strings.Contains(src, text) && strings.Count(got, text) != 1 {
+				t.Errorf("run %d: %v dev=%v %v\n%s\n%q is there %d times:\n%s", run, c.packages, c.dev, c.subsets, src, text, strings.Count(got, text), got)
+			}
+		}
+		if t.Failed() {
+			break
+		}
+	}
+	if len(whole) != 2 {
+		t.Errorf("written whole for %v, want both reasons", whole)
+	}
+	t.Logf("%v of %d files were written whole", whole, runs)
 }

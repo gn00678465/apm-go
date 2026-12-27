@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// apmManifestFixture is a hand-authored, commented apm.yml-shaped document
-// (not machine-generated -- 舊坑 1: a fresh fixture with no hand formatting
-// would not exercise byte-exact preservation), used across
-// RemoveMappingKey/ReplaceSequenceWithEmptyFlow tests.
 const apmManifestFixture = `name: demo-project
 version: 1.0.0
 

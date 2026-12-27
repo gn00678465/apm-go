@@ -38,6 +38,7 @@ func SafeLoad(data []byte) (*yaml.Node, error) {
 	if err := validateNode(&doc); err != nil {
 		return nil, err
 	}
+	(&layout{src: data}).settleTagComments(&doc)
 	return &doc, nil
 }
 
@@ -73,7 +74,7 @@ func safeDump(doc *yaml.Node, manifestStyle bool) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("YAML encoder init error: %w", err)
 	}
-	if err := dumper.Dump(doc); err != nil {
+	if err := dumper.Dump(writable(doc, false)); err != nil {
 		return nil, fmt.Errorf("YAML encode error: %w", err)
 	}
 	if err := dumper.Close(); err != nil {
@@ -83,6 +84,21 @@ func safeDump(doc *yaml.Node, manifestStyle bool) ([]byte, error) {
 		return normalizeAstralScalars(buf.Bytes()), nil
 	}
 	return buf.Bytes(), nil
+}
+
+func writable(n *yaml.Node, inFlow bool) *yaml.Node {
+	c := *n
+	if inFlow && c.Kind == yaml.ScalarNode && c.Value == "" && c.ShortTag() == "!!null" {
+		c.Value = "null"
+	}
+	if tag := c.ShortTag(); tag == "!!map" || tag == "!!seq" {
+		c.Style &^= yaml.TaggedStyle
+	}
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		c.Content[i] = writable(child, inFlow || isFlow(n))
+	}
+	return &c
 }
 
 // normalizeAstralScalars repairs a limitation in go-yaml's printable-rune

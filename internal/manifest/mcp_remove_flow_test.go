@@ -150,10 +150,6 @@ func TestRemoveMCPServersFromManifest_FlowSequence_RemoveBoth_RendersEmptyFlow(t
 	}
 }
 
-// TestRemoveMCPServersFromManifest_FlowDevSequence_PartialRemove_SharesFallback
-// exercises removeSeqIndices's flow fallback via the dev-mcp path, proving
-// the shared helper picks up the RebuildSequenceValueDropping fallback for
-// MCP (not just dependencies.apm).
 func TestRemoveMCPServersFromManifest_FlowDevSequence_PartialRemove_SharesFallback(t *testing.T) {
 	doc, src := mustLoadManifestFixture(t, flowUninstallMCPManifestFixture)
 
@@ -205,7 +201,6 @@ dependencies:
   apm:
     - acme/foo
   mcp:
-    # scalar-form entry
     - name: dict-server
       transport: stdio
       command: my-cmd

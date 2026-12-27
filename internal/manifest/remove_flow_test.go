@@ -7,14 +7,6 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// flowUninstallManifestFixture mirrors uninstallManifestFixture's shape but
-// writes dependencies.apm / devDependencies.apm as FLOW-style sequences
-// ("apm: [a, b]") -- reproducing the reported bug: `apm-go uninstall
-// mattpocock/skills` against a flow-style dependencies.apm failed with
-// "remove apm.yml dependency entries: dependencies.apm: unexpected document
-// shape while emptying", because SpliceSequenceElement /
-// ReplaceSequenceWithEmptyFlow intentionally reject flow-style sequences and
-// the manifest removers had no fallback for that ok=false.
 const flowUninstallManifestFixture = `name: demo-project
 version: 1.0.0
 
@@ -154,10 +146,6 @@ func TestRemovePackagesFromManifest_FlowSequence_RemoveBoth_RendersEmptyFlow(t *
 	}
 }
 
-// TestRemovePackagesFromManifest_FlowDevSequence_PartialRemove_SharesFallback
-// exercises removeSeqIndices's flow fallback via the dev (not prod) path,
-// proving the shared helper (not just applyProdRemoval) picks up the
-// RebuildSequenceValueDropping fallback.
 func TestRemovePackagesFromManifest_FlowDevSequence_PartialRemove_SharesFallback(t *testing.T) {
 	doc, src := mustLoadManifestFixture(t, flowUninstallManifestFixture)
 

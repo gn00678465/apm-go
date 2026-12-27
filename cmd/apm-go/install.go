@@ -996,6 +996,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			MaxBytes:        deps.maxArchiveBytes,
 			MaxEntries:      deps.maxEntries,
 			Cached:          lockedRegistryResolution(existingLock, "apm_modules"),
+			LockedHash:      lockedArchiveHash(existingLock),
 		}
 
 		newLocalCopies := absentCopies(allDirectDeps(m)...)
@@ -2618,7 +2619,7 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []newPackage, effecti
 		sectionKey, otherSectionKey = "devDependencies", "dependencies"
 	}
 
-	apmSeq, _ := findOrCreateApmSeq(root, sectionKey)
+	apmSeq, _ := findOrCreateDepSeq(root, sectionKey, "apm")
 
 	// Index existing entries two ways: by canonical identity (codex
 	// C3/H2 -- locates the SAME already-declared dependency even across a
@@ -2772,18 +2773,17 @@ func persistPackagesToManifest(doc *yamllib.Node, packages []newPackage, effecti
 	return edits, nil
 }
 
-func findOrCreateApmSeq(root *yamllib.Node, sectionKey string) (seq *yamllib.Node, path []string) {
+func findOrCreateDepSeq(root *yamllib.Node, sectionKey, list string) (seq *yamllib.Node, path []string) {
 	at := len(root.Content)
 	for i := 0; i < len(root.Content)-1; i += 2 {
-		if sectionKey == "devDependencies" && root.Content[i].Value == "includes" {
+		if list == "apm" && sectionKey == "devDependencies" && root.Content[i].Value == "includes" {
 			at = i + 2
 		}
 	}
 	section, inPlace := childOrNew(root, sectionKey, at, yamllib.MappingNode, "!!map")
-	inPlace = inPlace && section.Style&yamllib.FlowStyle == 0
-	seq, _ = childOrNew(section, "apm", len(section.Content), yamllib.SequenceNode, "!!seq")
+	seq, _ = childOrNew(section, list, len(section.Content), yamllib.SequenceNode, "!!seq")
 	if inPlace {
-		return seq, []string{sectionKey, "apm"}
+		return seq, []string{sectionKey, list}
 	}
 	return seq, []string{sectionKey}
 }
@@ -3405,7 +3405,12 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 		}
 		fetch := absent
-		if !absent && ref.LocalSourcePath == "" {
+		if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok {
+			if l.pin != nil {
+				l.pin(rel, pin)
+			}
+			fetch = absent || !gitops.Reusable(dir, ref, resolvedRef, pin)
+		} else if !absent && ref.LocalSourcePath == "" {
 			fetch = l.fetches(ref, resolvedRef, rel, dir)
 		}
 		if l.fetched != nil && !l.fetched[key] && fetch {
@@ -3415,7 +3420,8 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 		}
 	}
-	return l.next.LoadPackage(ref, resolvedRef)
+	m, err := l.next.LoadPackage(ref, resolvedRef)
+	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
@@ -3469,14 +3475,17 @@ func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			return nil, err
 		}
 	}
-	if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
+	if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok && l.pin != nil && !l.scope.has(deploy.DepRefKey(ref), true) {
+		l.pin(deploy.DepRefDir(ref), pin)
+	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
 		if l.changed(ref) {
 			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
 		} else if ref.VirtualPath == "" {
 			l.pin(deploy.DepRefDir(ref), updatePin(ref, resolvedRef, l.locked(ref), l.scope, l.tags))
 		}
 	}
-	return l.next.LoadPackage(ref, resolvedRef)
+	m, err := l.next.LoadPackage(ref, resolvedRef)
+	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l remoteChangeLoader) locked(ref *manifest.DependencyReference) *lockfile.LockedDep {
@@ -3517,6 +3526,19 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 			return registry.Resolution{}, false
 		}
 		return registry.Resolution{ResolvedURL: entry.ResolvedURL, ResolvedHash: entry.ResolvedHash, Version: entry.Version}, true
+	}
+}
+
+func lockedArchiveHash(lock *lockfile.Lockfile) func(*manifest.DependencyReference, string) string {
+	return func(ref *manifest.DependencyReference, version string) string {
+		if lock == nil {
+			return ""
+		}
+		entry := lock.FindByKey(deploy.DepRefKey(ref))
+		if entry == nil || entry.Source != "registry" || entry.Version != version {
+			return ""
+		}
+		return entry.ResolvedHash
 	}
 }
 

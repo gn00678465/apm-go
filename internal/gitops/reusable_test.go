@@ -123,3 +123,25 @@ func TestLoadPackage_VirtualFileTakesOnlyThatFile(t *testing.T) {
 		t.Errorf("recorded branch = %q, want %q", b, branch)
 	}
 }
+
+func TestReusable_LockedPinJudgesTheCommitAndNotTheRefName(t *testing.T) {
+	dir := t.TempDir()
+	first := initRepoWithTag(t, dir, "v1", "")
+	gitCmd(t, dir, "commit", "--allow-empty", "-m", "second")
+	second := gitCmd(t, dir, "rev-parse", "HEAD")
+	ref := &manifest.DependencyReference{RepoURL: "o/r"}
+	for _, name := range []string{"main", "v1", first[:8], ""} {
+		if !Reusable(dir, ref, name, Pin{Commit: second, Locked: true}) {
+			t.Errorf("%q: a clean checkout at the locked commit is not reused", name)
+		}
+		if Reusable(dir, ref, name, Pin{Commit: first, Locked: true}) {
+			t.Errorf("%q: a checkout at another commit is reused", name)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "edited"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if Reusable(dir, ref, "main", Pin{Commit: second, Locked: true}) {
+		t.Error("an edited checkout is reused")
+	}
+}
