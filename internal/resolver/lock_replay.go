@@ -5,6 +5,7 @@ import (
 
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/semver"
 )
 
 type ReplayAction int
@@ -40,6 +41,23 @@ func ReplayDecision(ref *manifest.DependencyReference, lock *lockfile.Lockfile) 
 		return ReplayLocked
 	}
 	return ReResolve
+}
+
+func lockedTag(first *manifest.DependencyReference, constraints []ConstraintEntry, lock *lockfile.Lockfile) (semver.TagInfo, bool) {
+	if ReplayDecision(first, lock) != ReplayLocked {
+		return semver.TagInfo{}, false
+	}
+	locked := lock.FindByKey(depKey(first))
+	if locked.ResolvedTag == "" {
+		return semver.TagInfo{}, false
+	}
+	tag := semver.TagInfo{Name: locked.ResolvedTag, Commit: locked.ResolvedCommit}
+	if len(constraints) > 1 {
+		if _, err := pickHighestInIntersection(constraints, []semver.TagInfo{tag}); err != nil {
+			return semver.TagInfo{}, false
+		}
+	}
+	return tag, true
 }
 
 func SameRemote(ref *manifest.DependencyReference, locked *lockfile.LockedDep) bool {

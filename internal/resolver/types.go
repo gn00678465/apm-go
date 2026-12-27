@@ -25,10 +25,6 @@ type PackageLoader interface {
 	LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error)
 }
 
-// MarketplaceProvenance mirrors internal/marketplace.Provenance's four
-// mkt-031 fields (DiscoveredVia/MarketplacePluginName/SourceURL/
-// SourceDigest), redeclared here so internal/resolver never needs to import
-// internal/marketplace -- see MarketplaceResolveFunc's doc comment for why.
 type MarketplaceProvenance struct {
 	DiscoveredVia         string
 	MarketplacePluginName string
@@ -36,24 +32,7 @@ type MarketplaceProvenance struct {
 	SourceDigest          string
 }
 
-// MarketplaceResolveFunc collapses a Source=="marketplace" DependencyReference
-// (mkt-033's apm.yml dict-form {name, marketplace, version} entry, classified
-// KindMarketplace) into an ordinary git/local DependencyReference (mkt-029 --
-// there is no marketplace primitive past this point) BEFORE Resolve's BFS
-// bookkeeping (dedup key, constraints, kind classification) ever looks at it.
-// Resolve calls this uniformly for every KindMarketplace entry it dequeues,
-// root or transitive alike (mirrors the Python original's
-// resolve_marketplace_plugin call sites at apm_resolver.py:547/565/711), so
-// a marketplace dict dependency declared inside a transitively-fetched
-// sub-manifest resolves exactly the same way a root one does.
-//
-// internal/marketplace deliberately does not import internal/resolver (see
-// version_spec.go's TagLister doc comment), and by the same reasoning
-// internal/resolver does not import internal/marketplace either -- this
-// function type is the dependency-injection seam cmd/apm-go wires with a
-// closure around marketplace.ResolvePlugin, keeping both packages
-// import-cycle-free of each other.
-type MarketplaceResolveFunc func(dep *manifest.DependencyReference) (resolved *manifest.DependencyReference, provenance *MarketplaceProvenance, err error)
+type MarketplaceResolveFunc func(dep *manifest.DependencyReference, requiredBy string) (resolved *manifest.DependencyReference, provenance *MarketplaceProvenance, err error)
 
 // ResolverConfig holds resolution configuration.
 type ResolverConfig struct {
@@ -97,6 +76,22 @@ type ResolvedDep struct {
 	Alias         string
 	Insecure      bool
 	AllowInsecure bool
+	OfferedSkills []string
+}
+
+func (d ResolvedDep) Identity() string {
+	ref, err := manifest.ParseDepString(d.RepoURL)
+	if err != nil {
+		ref = &manifest.DependencyReference{RepoURL: d.RepoURL}
+	}
+	if d.Host != "" {
+		ref.Host = d.Host
+	}
+	id := manifest.CanonicalRepoIdentity(ref)
+	if id == "" || d.VirtualPath == "" {
+		return id
+	}
+	return id + "/" + d.VirtualPath
 }
 
 func (d ResolvedDep) ModuleDir() string {
@@ -108,6 +103,7 @@ type ConstraintEntry struct {
 	Chain      []string // chain from root: ["owner/repo@^1.2.0", "owner/bar@^2.0.0"]
 	Constraint string   // the ref/range for this entry
 	Depth      int
+	Skills     []string
 }
 
 // ResolutionResult is the output of the resolver.

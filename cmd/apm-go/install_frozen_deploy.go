@@ -107,23 +107,19 @@ func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath stri
 	return true
 }
 
-// copyMissingLocalPackages copies each local package apm.yml declares that has
-// no copy in apm_modules/, because the frozen source step skips local
-// packages and compile and uninstall read the copy even when every deployed
-// file is on disk; Oracle 0.33.0 copies them in a frozen install too
-// (install/phases/resolve.py:580). Only the apm.yml reference carries the
-// source path: a lock entry sent to the loader would be cloned as git.
-func copyMissingLocalPackages(deps *installDeps, m *manifest.Manifest) error {
-	newLocalCopies := absentLocalCopies(m)
-	for _, dep := range allDirectDeps(m) {
-		if dep.LocalSourcePath == "" {
-			continue
+func copyMissingLocal(loader resolver.PackageLoader, marketplaces *marketplaceResolver, deps []*manifest.DependencyReference) error {
+	missing := slices.DeleteFunc(slices.Clone(deps), func(dep *manifest.DependencyReference) bool {
+		_, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(deploy.DepRefDir(dep))))
+		return dep.LocalSourcePath == "" || err == nil
+	})
+	for _, dep := range missing {
+		if err := marketplaces.admitLocal(dep); err != nil {
+			return err
 		}
-		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(deploy.DepRefDir(dep)))); err == nil {
-			continue
-		}
-		if _, err := deps.loader.LoadPackage(dep, ""); err != nil {
-			removeNewLocalCopies(newLocalCopies)
+	}
+	marketplaces.noteAbsent(missing)
+	for _, dep := range missing {
+		if _, err := loader.LoadPackage(dep, ""); err != nil {
 			return fmt.Errorf("frozen install: copy local package %s: %w", dep.LocalDeclaredPath, err)
 		}
 	}
@@ -143,7 +139,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		result.Deps = append(result.Deps, lockedResolvedDep(d))
 	}
 	var filter *deploy.SkillFilter
-	if subsets := effectiveSkillSubsets(m, nil, nil); len(subsets) > 0 {
+	subsets := effectiveSkillSubsets(m, nil, nil)
+	addTransitiveSubsets(subsets, m, lock)
+	if len(subsets) > 0 {
 		filter = &deploy.SkillFilter{Subsets: subsets}
 	}
 	trialDir, err := os.MkdirTemp("", "apm-go-frozen-*")
@@ -329,4 +327,16 @@ func lockedResolvedDep(d *lockfile.LockedDep) resolver.ResolvedDep {
 		Insecure:          d.IsInsecure,
 		AllowInsecure:     d.AllowInsecure,
 	}
+}
+
+func useDeclaredScheme(ref *manifest.DependencyReference, row *lockfile.LockedDep, m *manifest.Manifest) {
+	for _, d := range allDirectDeps(m) {
+		if !d.SchemeUnknown && deploy.DepRefKey(d) == deploy.DepRefKey(ref) && hostLabel(d) == hostLabel(ref) {
+			if d.Scheme == "ssh" || d.Scheme == "git" {
+				ref.Scheme, ref.SSHUser = d.Scheme, d.SSHUser
+			}
+			return
+		}
+	}
+	ref.SchemeUnknown = row.DiscoveredVia != ""
 }

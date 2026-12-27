@@ -90,18 +90,11 @@ func TestResolvePluginSource_FiveShapes(t *testing.T) {
 			wantCanonical: "owner/repo/pkg/a",
 		},
 		{
-			name: "url dict source resolves via manifest.ParseDepString, drops host",
+			name: "url dict source that is a shorthand",
 			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
-				"type": "url", "url": "https://github.com/owner/repo#v2.0",
+				"type": "url", "url": "owner/repo", "path": "pkg/a",
 			}},
-			wantCanonical: "owner/repo#v2.0",
-		},
-		{
-			name: "url dict source without ref",
-			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
-				"type": "url", "url": "https://gitlab.example.com/owner/repo",
-			}},
-			wantCanonical: "owner/repo",
+			wantCanonical: "owner/repo/pkg/a",
 		},
 	}
 	for _, tt := range tests {
@@ -109,7 +102,7 @@ func TestResolvePluginSource_FiveShapes(t *testing.T) {
 			// Arrange -- tt.plugin, tt.mktOwner, tt.mktRepo
 
 			// Act
-			got, err := resolvePluginSource(&tt.plugin, tt.mktOwner, tt.mktRepo)
+			got, err := resolvePluginSource(&tt.plugin, tt.mktOwner, tt.mktRepo, "")
 
 			// Assert
 			if err != nil {
@@ -160,7 +153,7 @@ func TestResolvePluginSource_Errors(t *testing.T) {
 			plugin: MarketplacePlugin{Name: "p", Source: map[string]any{
 				"type": "git-subdir", "repo": "https://example.com/owner/repo",
 			}},
-			wantErrHas: "expected 'owner/repo' but got a URL",
+			wantErrHas: "'repo' has to be 'owner/repo' or '<host>/owner/repo', got the URL",
 		},
 		{
 			name: "git-subdir dict missing repo",
@@ -203,7 +196,7 @@ func TestResolvePluginSource_Errors(t *testing.T) {
 			// Arrange -- tt.plugin
 
 			// Act
-			got, err := resolvePluginSource(&tt.plugin, "mktOwner", "mktRepo")
+			got, err := resolvePluginSource(&tt.plugin, "mktOwner", "mktRepo", "")
 
 			// Assert
 			if err == nil {
@@ -239,7 +232,7 @@ func TestResolvePluginSource_NPMRejected(t *testing.T) {
 			plugin := MarketplacePlugin{Name: "npm-plugin", Source: tt.source}
 
 			// Act
-			got, err := resolvePluginSource(&plugin, "mktOwner", "mktRepo")
+			got, err := resolvePluginSource(&plugin, "mktOwner", "mktRepo", "")
 
 			// Assert
 			if err == nil {
@@ -332,7 +325,7 @@ func TestResolveLocalRelativeSource(t *testing.T) {
 			// Arrange -- mkt, tt.source
 
 			// Act
-			got, err := resolveLocalRelativeSource(tt.source, mkt)
+			got, err := resolveLocalRelativeSource(tt.source, "", mkt)
 
 			// Assert
 			if err != nil {
@@ -356,7 +349,7 @@ func TestResolveLocalRelativeSource_FileURI(t *testing.T) {
 		t.Fatalf("test setup: MarketplaceSource{URL: %q}.Kind() = %v, want KindLocal", mkt.URL, mkt.Kind())
 	}
 
-	got, err := resolveLocalRelativeSource("plugins/foo", mkt)
+	got, err := resolveLocalRelativeSource("plugins/foo", "", mkt)
 	if err != nil {
 		t.Fatalf("resolveLocalRelativeSource returned unexpected error: %v", err)
 	}
@@ -393,7 +386,7 @@ func TestResolveLocalRelativeSource_Errors(t *testing.T) {
 			// Arrange -- tt.mkt, tt.source
 
 			// Act
-			got, err := resolveLocalRelativeSource(tt.source, tt.mkt)
+			got, err := resolveLocalRelativeSource(tt.source, "", tt.mkt)
 
 			// Assert
 			if err == nil {

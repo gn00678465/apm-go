@@ -360,11 +360,6 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	directDeps = append(directDeps, m.ParsedDeps...)
 	directDeps = append(directDeps, m.ParsedDevDeps...)
 
-	// depCanonKeys maps each direct dependency's raw DepRefKey (the key every
-	// Primitive.DepKey below actually carries) to its CanonicalDepKey, so the
-	// --skill filter application below can look a primitive's dependency up
-	// in filter.Subsets by canonical (case-fold-safe) identity without
-	// requiring Primitive itself to carry the full DependencyReference.
 	directKeys := make(map[string]bool)
 	depCanonKeys := make(map[string]string, len(directDeps))
 	// targetSubsets maps a dependency's DepKey to the targets it may deploy
@@ -442,6 +437,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			noteTargetSubset(dep.Key, dep.TargetSubset, declared)
 			packageNames[dep.Key] = name
+			depCanonKeys[dep.Key] = dep.Identity()
 			ordered = append(ordered, prims...)
 			noteSourceReadFailure(dep.Key, dep.Key, dependencySourceReadFailure(modulePath))
 

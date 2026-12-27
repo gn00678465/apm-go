@@ -36,12 +36,6 @@ const (
 	KindGit    SourceKind = "git"
 )
 
-// MarketplaceSource is a registered marketplace repository, as stored in
-// ~/.apm/marketplaces.json. URL is the canonical location (a local
-// filesystem path or a remote URL/SCP-style SSH remote); Owner/Repo/Host/
-// Branch are convenience mirror fields kept for parity with the Python
-// original's marketplaces.json shape (mkt-001), and Branch is a legacy
-// alias for Ref.
 type MarketplaceSource struct {
 	Name string `json:"name"`
 	URL  string `json:"url,omitempty"`
@@ -282,6 +276,8 @@ type MarketplacePlugin struct {
 	// JSON itself.
 	SourceMarketplace string `json:"-"`
 
+	Skills json.RawMessage `json:"-"`
+
 	// Registry is parsed from the manifest's "registry" key for parity
 	// with the Python original's field, but nothing in apm-go dispatches
 	// on it: the dedicated-registry routing it names was shipped as a
@@ -310,10 +306,6 @@ type MarketplaceManifest struct {
 	// install-ref subtask's resolver; parsed here for manifest parity).
 	PluginRoot string `json:"-"`
 
-	// SourceURL and SourceDigest are provenance metadata populated by the
-	// fetch layer (client.go, added in a later step), not read from the
-	// manifest JSON.
-	SourceURL    string `json:"-"`
 	SourceDigest string `json:"-"`
 
 	// StructuralErrors are raw manifest-shape diagnostics retained by the
@@ -1455,6 +1447,7 @@ func parsePluginEntry(obj map[string]json.RawMessage) (plugin MarketplacePlugin,
 		Version:     rawStringField(obj["version"]),
 		Tags:        rawStringSliceField(obj["tags"]),
 		Registry:    rawStringField(obj["registry"]),
+		Skills:      obj["skills"],
 	}, true, ""
 }
 

@@ -2,35 +2,12 @@ package manifest
 
 import (
 	"fmt"
-	"sort"
 
 	"go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// RemoveMCPServersFromManifest removes every dependencies.mcp /
-// devDependencies.mcp entry in doc whose Name (ParseMCPEntry's Name --
-// a bare-string entry's own value, or a dict entry's "name" field) is
-// present in serverNames, splicing the removal into src as a byte-level edit
-// (yamlcore.SpliceSequenceElement) so every untouched entry -- including its
-// hand-authored formatting/comments -- and every unrelated part of the
-// document survive byte-exact. This is un-064's standalone-MCP counterpart to
-// RemovePackagesFromManifest (un-020~022), symmetric with upsertMCPEntry's
-// insertion path (mcpinstall.go).
-//
-// Mirrors RemovePackagesFromManifest's empty-section handling exactly:
-//   - dependencies.mcp always stays present, even when every entry is
-//     removed: it is rendered as an inline "mcp: []" rather than deleted --
-//     `apm-go init` itself always writes an empty "mcp: []" under
-//     dependencies, so the prod key is never deleted, only ever emptied.
-//   - devDependencies.mcp is deleted outright when every entry is removed.
-//   - if devDependencies then has no key other than mcp, the whole
-//     devDependencies key is deleted too, leaving no empty shell behind.
-//
-// Returns the new document bytes and the subset of serverNames that were
-// actually found (and removed) in either sequence, so callers can report
-// "not found" for the rest.
 func RemoveMCPServersFromManifest(src []byte, doc *yaml.Node, serverNames map[string]bool) (out []byte, removed map[string]bool, err error) {
 	removed = map[string]bool{}
 	if len(serverNames) == 0 {
@@ -48,41 +25,28 @@ func RemoveMCPServersFromManifest(src []byte, doc *yaml.Node, serverNames map[st
 	prodPlan := planMCPSeqRemoval(root, []string{"dependencies", "mcp"}, serverNames, removed)
 	devPlan := planMCPSeqRemoval(root, []string{"devDependencies", "mcp"}, serverNames, removed)
 
-	type pendingOp struct {
-		line int
-		run  func(cur []byte) ([]byte, error)
-	}
-	var ops []pendingOp
+	var ops []func(cur []byte) ([]byte, error)
 
 	if prodPlan != nil {
 		plan := prodPlan
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return applyProdMCPRemoval(cur, doc, plan)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return removeSeqIndices(cur, doc, []string{"dependencies", "mcp"}, plan.indices)
 		})
 	}
 	if devPlan != nil {
 		plan := devPlan
 		deleteWholeWrapper := len(plan.indices) == plan.total && devMappingHasOnlyKey(root, "mcp")
-		ops = append(ops, pendingOp{
-			line: plan.keyLine,
-			run: func(cur []byte) ([]byte, error) {
-				return applyDevMCPRemoval(cur, doc, plan, deleteWholeWrapper)
-			},
+		ops = append(ops, func(cur []byte) ([]byte, error) {
+			return applyDevMCPRemoval(cur, doc, plan, deleteWholeWrapper)
 		})
 	}
 
-	// Same ordering rule as RemovePackagesFromManifest: process the
-	// physically LATER section of the document first, since each splice op
-	// is computed against doc's ORIGINAL Line numbers.
-	sort.Slice(ops, func(i, j int) bool { return ops[i].line > ops[j].line })
-
 	cur := src
 	for _, op := range ops {
-		cur, err = op.run(cur)
-		if err != nil {
+		if doc, err = yamlcore.SafeLoad(cur); err != nil {
+			return nil, nil, err
+		}
+		if cur, err = op(cur); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -106,7 +70,7 @@ func planMCPSeqRemoval(root *yaml.Node, path []string, serverNames map[string]bo
 			if val.Kind != yaml.SequenceNode {
 				return nil
 			}
-			plan := &seqRemovalPlan{keyLine: cur.Content[idx].Line, total: len(val.Content)}
+			plan := &seqRemovalPlan{total: len(val.Content)}
 			for elIdx, entry := range val.Content {
 				m, perr := ParseMCPEntry(entry)
 				if perr != nil {
@@ -123,7 +87,6 @@ func planMCPSeqRemoval(root *yaml.Node, path []string, serverNames map[string]bo
 			if len(plan.indices) == 0 {
 				return nil
 			}
-			sort.Sort(sort.Reverse(sort.IntSlice(plan.indices)))
 			return plan
 		}
 		if val.Kind != yaml.MappingNode {
@@ -146,31 +109,6 @@ func devMappingHasOnlyKey(root *yaml.Node, key string) bool {
 		return false
 	}
 	return len(val.Content) == 2 && val.Content[0].Value == key
-}
-
-func applyProdMCPRemoval(src []byte, doc *yaml.Node, plan *seqRemovalPlan) ([]byte, error) {
-	path := []string{"dependencies", "mcp"}
-	if len(plan.indices) == plan.total {
-		out, ok, err := yamlcore.ReplaceSequenceWithEmptyFlow(src, doc, path)
-		if err != nil {
-			return nil, fmt.Errorf("empty dependencies.mcp: %w", err)
-		}
-		if ok {
-			return out, nil
-		}
-		// mi-fix (flow): ReplaceSequenceWithEmptyFlow intentionally rejects
-		// flow-style sequences ("mcp: [a, b]"); fall back to a whole-value
-		// rebuild via RebuildSequenceValueDropping (see its own doc comment).
-		out, ok, err = yamlcore.RebuildSequenceValueDropping(src, doc, path, plan.indices)
-		if err != nil {
-			return nil, fmt.Errorf("empty dependencies.mcp (flow fallback): %w", err)
-		}
-		if !ok {
-			return nil, fmt.Errorf("dependencies.mcp: unexpected document shape while emptying")
-		}
-		return out, nil
-	}
-	return removeSeqIndices(src, doc, path, plan.indices)
 }
 
 func applyDevMCPRemoval(src []byte, doc *yaml.Node, plan *seqRemovalPlan, deleteWholeWrapper bool) ([]byte, error) {

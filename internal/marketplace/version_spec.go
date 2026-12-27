@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/semver"
 )
 
@@ -47,7 +48,8 @@ type ResolveOptions struct {
 	VersionSpec string
 	// Tags is consulted only when VersionSpec is itself a semver range
 	// expression (semver.IsSemverRange); nil falls back to DefaultTagLister.
-	Tags TagLister
+	Tags     TagLister
+	Declared *Declarations
 }
 
 // tagLister returns o.Tags, falling back to DefaultTagLister when unset.
@@ -85,12 +87,18 @@ func (o ResolveOptions) tagLister() TagLister {
 // `canonical.split("#", 1)[0]` -- version_spec always wins over it.
 func applyVersionSpec(canonical, versionSpec string, tags TagLister) (string, error) {
 	base, _, _ := strings.Cut(canonical, "#")
-
-	if !semver.IsSemverRange(versionSpec) {
-		return base + "#" + versionSpec, nil
+	ref, err := refForVersionSpec(versionSpec, func() ([]semver.TagInfo, error) { return tags.ListTags(repoCoordinate(base)) })
+	if err != nil {
+		return "", err
 	}
+	return base + "#" + ref, nil
+}
 
-	listed, err := tags.ListTags(repoCoordinate(base))
+func refForVersionSpec(versionSpec string, list func() ([]semver.TagInfo, error)) (string, error) {
+	if !semver.IsSemverRange(versionSpec) {
+		return versionSpec, nil
+	}
+	listed, err := list()
 	if err != nil {
 		return "", fmt.Errorf("list tags to resolve version spec %q: %w", versionSpec, err)
 	}
@@ -99,9 +107,18 @@ func applyVersionSpec(canonical, versionSpec string, tags TagLister) (string, er
 		return "", fmt.Errorf("resolve version spec %q: %w", versionSpec, err)
 	}
 	if !ok {
-		return base + "#" + versionSpec, nil
+		return versionSpec, nil
 	}
-	return base + "#" + winner.Name, nil
+	return winner.Name, nil
+}
+
+func tagsOf(tags TagLister, ref *manifest.DependencyReference) ([]semver.TagInfo, error) {
+	if byRef, ok := tags.(interface {
+		ListTagsForRef(*manifest.DependencyReference) ([]semver.TagInfo, error)
+	}); ok {
+		return byRef.ListTagsForRef(ref)
+	}
+	return tags.ListTags(ref.RepoURL)
 }
 
 // repoCoordinate trims a fragment-free canonical string down to just its

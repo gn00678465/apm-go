@@ -262,3 +262,36 @@ func selfUpdateBinary(b *contractBox) { b.write("~/bin/apm-go", "apm-go 0.1.0\n"
 func ruleProject(targets string) func(*contractBox) {
 	return steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"+targets), file("p/.apm/instructions/a.instructions.md", "Rule.\n"))
 }
+
+func declaring(marketplaces, deps string) func(*contractBox) {
+	return file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\nmarketplaces:\n"+marketplaces+"dependencies:\n  apm:\n"+deps)
+}
+
+const (
+	declaredAtHome = "  - name: shop\n    source: ~/mk\n"
+	oneFromShop    = "    - name: one\n      marketplace: shop\n"
+)
+
+var homeMarketplace = steps(
+	file("~/mk/marketplace.json", "{\"name\": \"mk\", \"owner\": {\"name\": \"me\"}, \"plugins\": [{\"name\": \"one\", \"source\": \"./one\"}]}\n"),
+	file("~/mk/one/apm.yml", manifestOf("one")),
+	file("~/mk/one/.apm/agents/a.agent.md", "---\nname: a\ndescription: d\n---\nhome\n"),
+)
+
+var declaredSourceChanged = steps(
+	homeMarketplace,
+	file("p/apm.lock.yaml", `lockfile_version: '1'
+dependencies:
+- repo_url: github/awesome-copilot
+  host: github.com
+  resolved_commit: `+strings.Repeat("a", 40)+`
+  resolved_ref: main
+  virtual_path: one
+  is_virtual: true
+  depth: 1
+  discovered_via: shop
+  marketplace_plugin_name: one
+  source_url: https://github.com/github/awesome-copilot
+`),
+	declaring(declaredAtHome, oneFromShop),
+)

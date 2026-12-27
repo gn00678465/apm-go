@@ -1,79 +1,72 @@
 package yamlcore
 
 import (
-	"bytes"
+	"math"
+	"slices"
 
 	"go.yaml.in/yaml/v4"
 )
 
-// RemoveMappingKey deletes the mapping key-value pair located at the dotted
-// mapping key path within doc (e.g. []string{"devDependencies", "apm"}),
-// splicing the deletion into the original src bytes so every other byte of
-// src is preserved verbatim -- reusing the exact same span rule
-// PatchMappingPath's replace path uses (patch.go's spanEndOffset/
-// lineStartOffset): the key's own span runs from the start of its key's
-// line through the byte immediately before the next sibling key at that
-// level (or through end of the enclosing mapping/document when it's the
-// last key).
-//
-// This is the "delete a whole key" counterpart to PatchMappingPath (replace
-// a key's value) and SpliceSequenceElement (add/remove/set one sequence
-// element) -- needed by uninstall's un-021 devDependencies-wrapper cleanup,
-// which must remove an entire mapping key (not just splice a sequence
-// element), while leaving unrelated sibling keys and their formatting
-// byte-exact.
-//
-// doc must be the unmutated *yaml.Node tree produced by SafeLoad(src).
-// Returns ok=false (err=nil) when the path doesn't resolve to an existing
-// mapping key (already absent, an intermediate segment isn't a block
-// mapping, or path is empty) -- callers should treat that as a no-op.
 func RemoveMappingKey(src []byte, doc *yaml.Node, path []string) (out []byte, ok bool, err error) {
 	if len(path) == 0 {
 		return nil, false, nil
 	}
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	if root.Kind != yaml.MappingNode {
-		return nil, false, nil
+	want := cloneNode(doc)
+	cur, left := doc, want
+	if cur.Kind == yaml.DocumentNode && len(cur.Content) > 0 {
+		cur, left = cur.Content[0], left.Content[0]
 	}
 
 	var frames []pathFrame
-	cur := root
 	for i, key := range path {
+		if cur.Kind != yaml.MappingNode {
+			return nil, false, nil
+		}
 		idx := findMappingKeyIndex(cur, key)
 		if idx == -1 || cur.Content[idx].Line == 0 {
 			return nil, false, nil
 		}
-		isLast := i == len(path)-1
-		if isLast {
-			frames = append(frames, pathFrame{mapping: cur, keyIdx: idx})
-			return removeKeySpan(src, frames)
-		}
-		valNode := cur.Content[idx+1]
-		if valNode.Kind != yaml.MappingNode {
-			return nil, false, nil
-		}
 		frames = append(frames, pathFrame{mapping: cur, keyIdx: idx})
-		cur = valNode
+		if i == len(path)-1 {
+			left.Content = slices.Delete(left.Content, idx, idx+2)
+			break
+		}
+		cur, left = cur.Content[idx+1], left.Content[idx+1]
 	}
-	return nil, false, nil
-}
-
-func removeKeySpan(src []byte, frames []pathFrame) ([]byte, bool, error) {
-	level := len(frames) - 1
-	f := frames[level]
-	keyNode := f.mapping.Content[f.keyIdx]
-
-	start := lineStartOffset(src, keyNode.Line)
-	end := spanEndOffset(src, frames, level)
-	if end < start {
+	cuts, ok := pairCuts(src, frames)
+	if !ok {
 		return nil, false, nil
 	}
+	if out = cut(src, cuts); !holds(out, want) {
+		last := &cuts[len(cuts)-1]
+		last.end = afterBlankLines(src, last.end)
+		if out = cut(src, cuts); !holds(out, want) {
+			return nil, false, nil
+		}
+	}
+	return out, true, nil
+}
 
-	var buf bytes.Buffer
-	buf.Write(src[:start])
-	buf.Write(src[end:])
-	return buf.Bytes(), true, nil
+func pairCuts(src []byte, frames []pathFrame) ([]span, bool) {
+	level := len(frames) - 1
+	f := frames[level]
+	l := &layout{src: src}
+	mapping := l.untagged(f.mapping)
+	if isFlow(mapping) {
+		return l.flowCuts(mapping, f.keyIdx/2)
+	}
+	pairs, ok := l.pairs(mapping, mapping.Column-1)
+	if !ok {
+		return nil, false
+	}
+	floor, indent := 0, math.MaxInt
+	if i := f.keyIdx / 2; i > 0 {
+		floor, indent = nextLine(src, pairs[i-1].end), mapping.Column-1
+	}
+	start := commentAbove(src, lineStartOffset(src, mapping.Content[f.keyIdx].Line), floor, indent)
+	end := spanEndOffset(src, frames, level)
+	if end < start {
+		return nil, false
+	}
+	return []span{{start, end}}, true
 }

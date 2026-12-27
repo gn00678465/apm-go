@@ -1,0 +1,10 @@
+basis: PRODUCT.md "marketplace add <source>"：倉庫頁面的網址以結束碼 1 停下，不抓取也不註冊，並印出加入那個倉庫的指令
+-- exit --
+1
+-- stdout --
+ x https://github.com/acme/mk/tree/dev is a page of a repository, not a repository, so nothing was registered; add the repository with 'apm-go marketplace add https://github.com/acme/mk --ref dev'
+-- stderr --
+-- tree --
+home/
+tmp/
+work/
