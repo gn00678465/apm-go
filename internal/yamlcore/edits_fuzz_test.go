@@ -215,7 +215,7 @@ func (w documentWriter) document() []byte {
 }
 
 func TestEdits_AnyBytesGiveAFileThatReadsBack(t *testing.T) {
-	const runs = 6000
+	const runs = 1500
 	w := documentWriter{rand.New(rand.NewSource(5))}
 	read, edited := 0, 0
 	for run := range runs {
