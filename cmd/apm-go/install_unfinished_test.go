@@ -219,7 +219,7 @@ func TestInstallAndUpdate_FailureBetweenAnyTwoWritesIsFinishedByTheSameCommand(t
 	}{
 		{[]string{"install"}, []string{"apm.lock.yaml"}},
 		{[]string{"install", "./extra"}, []string{"apm.lock.yaml", "apm.yml"}},
-		{[]string{"update"}, []string{"apm.lock.yaml"}},
+		{[]string{"update"}, []string{"new apm_modules/_local/dep", "new apm_modules/_local/other", "apm.lock.yaml"}},
 	} {
 		setup(t, tc.args)
 		seen, heal := failProjectWriteAt(t, "")
