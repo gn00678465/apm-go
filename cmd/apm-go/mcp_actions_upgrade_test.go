@@ -97,7 +97,7 @@ func TestInstall_ActionsExpressionUpgradeFromEarlierRelease(t *testing.T) {
 				"apm.lock.yaml":      actionsUpgradeLock(quotedUnset, "codex"),
 				".codex/config.toml": "[mcp_servers.demo]\ncommand = \"echo\"\nargs = []\n\n[mcp_servers.demo.env]\n",
 			},
-			wantOut: " > Installing dependencies from apm.yml...\n" + noChange("codex"),
+			wantOut: " > Installing dependencies from apm.yml...\n+- MCP Servers (1)\n i Targeting declared target from apm.yml: codex\n|   >  demo (self-defined, stdio)\n|     +- Configuring for Codex...\n + Configured MCP server 'demo' for Codex CLI\n  + demo\n|   +  demo -> Codex (configured)\n + Configured 1 server\n\n + Installed 1 MCP server in <DUR>.\n",
 			after: map[string]string{
 				"apm.lock.yaml":      actionsUpgradeLock(quotedUnset, "codex"),
 				".codex/config.toml": "[mcp_servers.demo]\ncommand = \"echo\"\nargs = []\n\n[mcp_servers.demo.env]\nMSG = \"" + quotedUnset + "\"\n",

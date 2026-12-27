@@ -1,10 +1,10 @@
 package deploy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/apm-go/apm/internal/manifest"
@@ -144,7 +144,17 @@ func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fi
 }
 
 func sameJSON(a, b any) bool {
-	x, errX := json.Marshal(a)
-	y, errY := json.Marshal(b)
-	return errX == nil && errY == nil && bytes.Equal(x, y)
+	x, errX := numbersAsFloats(a)
+	y, errY := numbersAsFloats(b)
+	return errX == nil && errY == nil && reflect.DeepEqual(x, y)
+}
+
+func numbersAsFloats(val any) (any, error) {
+	data, err := json.Marshal(val)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(data, &out)
+	return out, err
 }

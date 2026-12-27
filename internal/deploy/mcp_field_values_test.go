@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,12 +69,39 @@ func TestDeployMCPServers_TheSecondRunChangesNoServer(t *testing.T) {
 	}
 	for target, servers := range prims {
 		dir := t.TempDir()
-		for run := range 2 {
-			_, written, changed, _, err := DeployMCPServers(dir, target, servers, nil, nil, false)
-			want := []int{len(written), 0}[run]
-			if err != nil || len(written) == 0 || len(changed) != want {
-				t.Errorf("%s, run %d: %d servers written, changed %v, want %d; %v", target, run+1, len(written), changed, want, err)
-			}
+		_, first, changed, _, err := DeployMCPServers(dir, target, servers, nil, nil, false)
+		if err != nil || len(first) == 0 || len(changed) != len(first) {
+			t.Fatalf("%s: %d servers written, %d changed, %v", target, len(first), len(changed), err)
+		}
+		recorded := map[string]bool{}
+		for _, name := range first {
+			recorded[name] = true
+		}
+		_, again, changed, _, err := DeployMCPServers(dir, target, servers, recorded, nil, false)
+		if err != nil || len(again) != len(first) || len(changed) != 0 {
+			t.Errorf("%s again: %d of %d servers written, changed %v, %v", target, len(again), len(first), changed, err)
+		}
+	}
+}
+
+func TestSameJSON_NumbersCompareByValue(t *testing.T) {
+	for _, tc := range []struct {
+		a, b any
+		want bool
+	}{
+		{5.0, json.Number("5.0"), true},
+		{1e20, json.Number("1e+20"), true},
+		{int64(5), json.Number("5"), true},
+		{map[string]any{"t": []any{5.0}}, map[string]any{"t": []any{json.Number("5.0")}}, true},
+		{5.0, json.Number("5.5"), false},
+		{5.0, "5", false},
+		{true, "true", false},
+		{nil, "null", false},
+		{[]any{5.0}, []any{json.Number("6")}, false},
+		{map[string]any{"t": 5.0}, map[string]any{}, false},
+	} {
+		if got := sameJSON(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameJSON(%#v, %#v) = %v", tc.a, tc.b, got)
 		}
 	}
 }
