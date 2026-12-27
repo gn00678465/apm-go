@@ -1,7 +1,6 @@
 package marketplace
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,11 +49,7 @@ func catalogIdentity(src *MarketplaceSource) string {
 		}
 		return "local:" + dir + ":" + src.Path
 	case KindURL:
-		file, query, _ := strings.Cut(originKey(src.URL), "?")
-		if query != "" {
-			file += fmt.Sprintf("?sha256:%x", sha256.Sum256([]byte(query)))
-		}
-		return "url:" + file
+		return "url:" + originKey(src.URL)
 	}
 	return originKey(src.URL) + ":" + src.Path
 }

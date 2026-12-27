@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -553,5 +555,94 @@ func TestFrozenInstall_ErrorHoldsNoPasswordOfTheLock(t *testing.T) {
 	noSecretIn(t, argv, res.text())
 	if want := "Cannot resolve 127.0.0.1/foo/bar: incompatible immutable requirements."; res.code != 1 || !strings.Contains(res.text(), want) {
 		t.Errorf("exit %d, want 1 and %q:\n%s", res.code, want, res.text())
+	}
+}
+
+type catalogAtAnyURL struct{ catalog string }
+
+func (s *catalogAtAnyURL) RoundTrip(req *http.Request) (*http.Response, error) {
+	status, body := http.StatusNotFound, "{}"
+	if strings.Contains(req.URL.Path, "marketplace.json") {
+		status, body = http.StatusOK, s.catalog
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+}
+
+func TestQueryOfAMarketplaceURLIsWrittenWithTheWholeURLAlone(t *testing.T) {
+	const query = "?token=" + urlSecret
+	for name, tt := range map[string]struct{ url, prefix, plugin string }{
+		"github":          {"https://github.com/acme/shop", "https://github.com/", "in"},
+		"gitlab":          {"https://gitlab.com/acme/shop", "https://gitlab.com/", "in"},
+		"git":             {"https://git.example.com/acme/shop.git", "https://git.example.com/", "in"},
+		"marketplacefile": {"https://cdn.example.com/acme/marketplace.json", "https://cdn.example.com/", "demo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := remotesOn(t, tt.prefix, "https://github.com/")
+			demo := "/b"
+			if name == "github" {
+				demo = "/a"
+			}
+			remoteRepo(t, root+demo, "acme/demo", "right")
+			shop := filepath.Join(root, "a", "acme", "shop.git")
+			catalog := func(ref string) string {
+				return `{"name":"shop","owner":{"name":"o"},"plugins":[{"name":"demo","source":{"source":"github","repo":"acme/demo","ref":"` + ref + `"}},{"name":"in","source":"./plugins/in"}]}`
+			}
+			files := map[string]string{"marketplace.json": catalog("v1.0.0")}
+			for rel, content := range demoPackage("in") {
+				files["plugins/in/"+rel] = content
+			}
+			subdirGitRepo(t, shop, files)
+			gitCmd(t, shop, "branch", "-M", "main")
+			config := os.Getenv("GIT_CONFIG_GLOBAL")
+			writeTestFile(t, config, readTestFile(t, config)+"[url \"ssh://remotes/a/acme/shop.git\"]\n\tinsteadOf = "+tt.url+query+"\n")
+			server := &catalogAtAnyURL{catalog("v1.0.0")}
+			before := http.DefaultTransport
+			http.DefaultTransport = server
+			t.Cleanup(func() { http.DefaultTransport = before })
+
+			run := func(code int, argv ...string) string {
+				t.Helper()
+				out := wantRun(t, code, argv...)
+				noSecretIn(t, argv, out)
+				for _, dir := range []string{os.Getenv("APM_CONFIG_DIR"), "."} {
+					tree, err := readTree(dir, ".")
+					if err != nil {
+						t.Fatal(err)
+					}
+					for rel, content := range tree {
+						if rel == "marketplaces.json" || rel == "apm.lock.yaml" && name == "marketplacefile" {
+							content = strings.ReplaceAll(content, tt.url+query, "")
+						}
+						if strings.Contains(rel+content, urlSecret) {
+							t.Errorf("after %q, %s holds the query:\n%s", argv, rel, content)
+						}
+					}
+				}
+				return out
+			}
+			run(0, "marketplace", "add", tt.url+query, "--name", "shop")
+			run(0, "marketplace", "list", "-v")
+			writeDeclaring(t, "", "")
+			run(0, "install", "demo@shop")
+			if len(recordedRefs(t)) != 1 {
+				t.Fatalf("recorded refs %v, want one", recordedRefs(t))
+			}
+			server.catalog = catalog("v2.0.0")
+			writeTestFile(t, filepath.Join(shop, "marketplace.json"), server.catalog)
+			gitCmd(t, shop, "commit", "-am", "v2")
+			gitCmd(t, filepath.Join(root, demo, "acme", "demo.git"), "tag", "v2.0.0")
+			if out := run(0, "install", "demo@shop"); !strings.Contains(out, refChanged) {
+				t.Errorf("the changed ref is not found again:\n%s", out)
+			}
+			run(0, "install", "--frozen")
+			if tt.plugin == "in" {
+				run(0, "install", "in@shop")
+				wantDemoText(t, "in")
+			} else {
+				run(1, "install", "in@shop")
+			}
+			run(0, "update")
+			run(0, "uninstall", "demo@shop")
+		})
 	}
 }

@@ -1,7 +1,8 @@
 package marketplace
 
 import (
-	"net/url"
+	"crypto/sha256"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -28,8 +29,9 @@ func SameOrigin(a, b string) bool {
 
 func originKey(origin string) string {
 	_, key, _ := strings.Cut(normalizeRepoURL(origin), "://")
-	if u, err := url.Parse(origin); err == nil && u.RawQuery != "" {
-		key += "?" + u.RawQuery
+	address, _, _ := strings.Cut(origin, "#")
+	if _, query, _ := strings.Cut(address, "?"); query != "" {
+		key += fmt.Sprintf("?sha256:%x", sha256.Sum256([]byte(query)))
 	}
 	return key
 }

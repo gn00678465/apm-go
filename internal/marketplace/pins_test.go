@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,43 @@ func TestRefPinNamesTheCatalogItsPluginAndTheVersion(t *testing.T) {
 		if got := newRefPin(c.src, "Demo", c.version, "v1").key; got != c.want {
 			t.Errorf("%s = %s, want %s", c.src.URL, got, c.want)
 		}
+	}
+}
+
+func TestPinsFileHoldsNoQueryOfTheCatalogsURL(t *testing.T) {
+	const secret = "ZQsecretQZ"
+	for kind, url := range map[SourceKind]string{
+		KindGitHub: "https://github.com/acme/mk",
+		KindGitLab: "https://gitlab.com/acme/mk",
+		KindGit:    "https://git.example.com:8443/acme/mk.git",
+		KindURL:    "https://cdn.example.com/acme/marketplace.json",
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			path := pinsFile(t, "")
+			var pins []*RefPin
+			for _, query := range []string{"", "?token=" + secret, "?token=" + secret + "2", "?token=" + secret + "%zz#x"} {
+				src, err := ParseMarketplaceSource(url+query, "")
+				if err != nil || src.Kind() != kind {
+					t.Fatalf("%s is %v, %v; want a source of kind %s", url+query, src, err, kind)
+				}
+				pins = append(pins, newRefPin(src, "demo", "", "v"+string(rune('0'+len(pins)))))
+			}
+			RecordRefPins(pins)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), secret) || strings.Contains(string(data), "token") {
+				t.Errorf("the file holds the query:\n%s", data)
+			}
+			if got := recordedPins(t); len(got) != len(pins) {
+				t.Errorf("recorded %v, want one record for each of the %d URLs", got, len(pins))
+			}
+		})
+	}
+	remote := gitCatalog("git@git.example.com:acme/mk?token=" + secret)
+	if key := newRefPin(remote, "demo", "", "v1").key; strings.Contains(key, secret) || key == newRefPin(gitCatalog(remote.URL+"2"), "demo", "", "v1").key {
+		t.Errorf("the key of an SSH remote is %s", key)
 	}
 }
 
