@@ -138,6 +138,37 @@ func TestPatchMappingPath_FillingAnEmptyKeyChangesNothingElse(t *testing.T) {
 	}
 }
 
+func TestPatchMappingPath_AnEmptyValueOnItsOwnLineLeavesNoBlankLine(t *testing.T) {
+	for _, tt := range []struct{ empty, want string }{
+		{"    []\n", "    - ./lib\n"},
+		{"      []  \n", "    - ./lib\n"},
+		{"    [\n    ]\n", "    - ./lib\n"},
+		{"    ~\n", "    - ./lib\n"},
+		{"    []   # none\n", "    - ./lib\n       # none\n"},
+		{"    # about\n    []\n", "    - ./lib\n    # about\n"},
+		{"    !!seq\n    []\n", "    !!seq\n    - ./lib\n"},
+		{"    !!seq []\n", "    !!seq\n    - ./lib\n"},
+	} {
+		for _, ending := range []string{"\n", "\r\n"} {
+			for _, tail := range []string{"", "\n", "  mcp: []\n", "\n# the end\nscripts: {}\n"} {
+				file := func(value string) string {
+					return strings.ReplaceAll("name: p\ndependencies:\n  apm:\n"+value+tail, "\n", ending)
+				}
+				doc, err := SafeLoad([]byte(file(tt.empty)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dependencies := doc.Content[0].Content[3]
+				setChild(dependencies, "apm", &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./lib"}}})
+				out, ok, err := PatchMappingPath([]byte(file(tt.empty)), doc, []string{"dependencies", "apm"})
+				if want := file(tt.want); err != nil || !ok || string(out) != want {
+					t.Errorf("%q: ok %v, %v\ngot\n%q\nwant\n%q", file(tt.empty), ok, err, out, want)
+				}
+			}
+		}
+	}
+}
+
 func TestPatchMappingPath_AListInBracesChangesOnlyTheElement(t *testing.T) {
 	r := rand.New(rand.NewSource(3))
 	pick := func(options ...string) string { return options[r.Intn(len(options))] }

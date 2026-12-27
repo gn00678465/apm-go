@@ -80,6 +80,9 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 	}
 	body = matchLineEndings(src, body[bytes.IndexByte(body, '\n')+1:])
 	below, old := nextLine(src, pair.colon), l.replaced(pair.value, mapping.Content[i+1], value)
+	if old.start > pair.value.start {
+		below = nextLine(src, pair.value.start)
+	}
 	if old.start < below {
 		below = nextLine(src, max(pair.colon, old.end))
 	}
@@ -96,7 +99,15 @@ func fillEmptyValue(src []byte, path []string, value *yaml.Node, dump dumpFunc) 
 	case old.start < below:
 		return replace(replace(src, rest, string(body)), old, ""), true
 	}
-	return replace(replace(src, old, ""), rest, string(body)), true
+	return replace(replace(src, wholeLines(src, old), ""), rest, string(body)), true
+}
+
+func wholeLines(src []byte, at span) span {
+	start, end := lineStart(src, at.start), lineEnd(src, at.end)
+	if len(bytes.Trim(src[start:at.start], " \t")) > 0 || len(bytes.Trim(src[at.end:end], " \t\r")) > 0 {
+		return at
+	}
+	return span{start, end + breakWidth(src, end)}
 }
 
 func isEmpty(n *yaml.Node) bool {
