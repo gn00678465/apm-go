@@ -47,6 +47,8 @@ type Primitive struct {
 	// PackageDir is the directory of the dependency p comes from, below
 	// apm_modules: the key's, or its alias's. "" for local content.
 	PackageDir string
+	HookDir    string
+	Inline     []byte
 }
 
 func (p Primitive) origin() string {
@@ -229,7 +231,7 @@ func collectPackage(t sourceTree) ([]Primitive, error) {
 	if err != nil {
 		return nil, err
 	}
-	prims = append(prims, withoutRepeatedSkills(prims, pluginPrims)...)
+	prims = append(stagedHooksFirst(prims, pluginPrims), withoutRepeatedSkills(prims, pluginPrims)...)
 	if skillsDeclared {
 		return prims, nil
 	}
@@ -270,8 +272,10 @@ func collectFromAPMDir(t sourceTree, apmRel string, root, staged bool) ([]Primit
 		sources = append(sources, source{apmRel + "/agents", TypeAgents, extractAgentName})
 	}
 	sources = append(sources,
-		source{apmRel + "/commands", TypeCommands, extractBaseName},
-		source{apmRel + "/hooks", TypeHooks, extractHookName})
+		source{apmRel + "/commands", TypeCommands, extractBaseName})
+	if !staged {
+		sources = append(sources, source{apmRel + "/hooks", TypeHooks, extractHookName})
+	}
 	if root {
 		sources = append(sources, source{"hooks", TypeHooks, extractHookName})
 	}

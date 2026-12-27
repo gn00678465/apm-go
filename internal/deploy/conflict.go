@@ -9,34 +9,16 @@ type conflictKey struct {
 
 func nameKey(p Primitive) conflictKey { return conflictKey{Name: p.Name, Type: p.Type} }
 
-// targetKey is the conflict key of target: the name, but for a copilot hook
-// the file it writes, <package>-<stem>.json (integration/hook_integrator.py:
-// 1065-1067), so hooks of one name from two packages do not compete there.
 func targetKey(target string) func(Primitive) conflictKey {
-	if target != "copilot" {
-		return nameKey
-	}
 	return func(p Primitive) conflictKey {
-		if p.Type == TypeHooks {
+		switch {
+		case p.Type != TypeHooks:
+			return nameKey(p)
+		case target == "copilot":
 			return conflictKey{Name: copilotHookFile(p), Type: p.Type}
 		}
-		return nameKey(p)
+		return conflictKey{Name: p.DepKey + "\x00" + p.Name, Type: p.Type}
 	}
-}
-
-// copilotOnlyHookTarget reports whether copilot is the one target of targets
-// that deploys hooks.
-func copilotOnlyHookTarget(targets []string) bool {
-	copilot := false
-	for _, t := range targets {
-		if a, ok := Adapters[t]; ok && adapterSupports(a, TypeHooks) {
-			if t != "copilot" {
-				return false
-			}
-			copilot = true
-		}
-	}
-	return copilot
 }
 
 // ResolvePrimitives applies req-pr-002 (local wins) and req-pr-003 (first-declared wins).

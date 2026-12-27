@@ -101,18 +101,16 @@ func TestSkillDirectoryIsManaged(t *testing.T) {
 	}
 }
 
-func TestPlaceFile_HookOverTheFileOfTheUser(t *testing.T) {
+func TestPlaceFile_CopilotHookOverTheFileOfTheUser(t *testing.T) {
 	root := t.TempDir()
 	old := activeDeployMode.unmanaged
 	t.Cleanup(func() { activeDeployMode.unmanaged = old })
 	activeDeployMode.unmanaged = newUnmanagedGuard(&Managed{Paths: map[string]bool{}, Root: root})
-	for f, want := range map[string]placement{".codex/hooks.json": placeWrite, ".github/hooks/p-h.json": placeSkip} {
-		abs := filepath.Join(root, filepath.FromSlash(f))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(abs), 0o755), os.WriteFile(abs, []byte("MINE"), 0o644)); err != nil {
-			t.Fatal(err)
-		}
-		if got := placeFile(Primitive{Type: TypeHooks, Name: "h"}, f); got != want {
-			t.Errorf("%s: placement %d, want %d", f, got, want)
-		}
+	abs := filepath.Join(root, ".github", "hooks", "p-h.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(abs), 0o755), os.WriteFile(abs, []byte("MINE"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if got := placeFile(Primitive{Type: TypeHooks, Name: "h"}, ".github/hooks/p-h.json"); got != placeSkip {
+		t.Errorf("placement %d, want %d", got, placeSkip)
 	}
 }

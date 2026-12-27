@@ -41,7 +41,7 @@ var governedPaths = map[string]governedRoots{
 	"opencode":     sameForBothBuckets(".opencode", ".agents/skills"),
 	"agent-skills": sameForBothBuckets(".agents/skills"),
 	"antigravity": {
-		local:      []string{".agents/skills", ".agents/rules", ".agents/agents", ".agents/hooks.json"},
+		local:      []string{".agents/skills", ".agents/rules", ".agents/agents", ".agents/hooks.json", ".agents/hooks"},
 		dependency: []string{antigravityBundleRoot},
 	},
 }
@@ -92,6 +92,22 @@ func IsMCPConfigPath(relPath string) bool {
 	return p == userCopilotMCPPath
 }
 
-func NamesMCPConfig(relPath string) bool {
-	return slices.ContainsFunc(MCPConfigPaths(), func(f string) bool { return strings.EqualFold(f, normalizeRelPath(relPath)) })
+func NamesMCPConfig(relPath string) bool { return namesFile(relPath, MCPConfigPaths()) }
+
+func NamesHookConfig(relPath string) bool {
+	return namesFile(relPath, slices.Concat(HookFilePaths(), otherHookFiles))
+}
+
+var otherHookFiles = []string{".claude/settings.local.json", ".github/copilot/settings.json", ".github/copilot/settings.local.json", ".agents/plugins/*/hooks.json"}
+
+func namesFile(relPath string, files []string) bool {
+	parts := strings.Split(strings.ToLower(normalizeRelPath(relPath)), "/")
+	for i, part := range parts {
+		name, _, _ := strings.Cut(part, ":")
+		parts[i] = strings.TrimRight(name, ". ")
+	}
+	return slices.ContainsFunc(files, func(f string) bool {
+		same, _ := path.Match(strings.ToLower(f), strings.Join(parts, "/"))
+		return same
+	})
 }

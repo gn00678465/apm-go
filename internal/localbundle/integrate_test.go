@@ -39,7 +39,6 @@ func TestIntegrateLocalBundle_DeploysToClaudeTarget(t *testing.T) {
 		".claude/commands/greet.md",
 		".claude/rules/baz.md",
 		".claude/skills/bar/SKILL.md",
-		".claude/hooks.json",
 		".mcp.json",
 	}
 	for _, f := range wantFiles {
@@ -78,15 +77,11 @@ func TestIntegrateLocalBundle_DeploysToClaudeTarget(t *testing.T) {
 		t.Errorf(".claude/rules/baz.md = %q, want %q", instrData, want)
 	}
 
-	// hooks.json deploys verbatim to <root>/hooks.json for every target --
-	// Python's routing algorithm has no per-target primitive-support gate
-	// for it (only "instructions" and "extensions" get special-cased).
-	hooksData, err := os.ReadFile(filepath.Join(projectDir, ".claude", "hooks.json"))
-	if err != nil {
-		t.Fatal(err)
+	if _, statErr := os.Lstat(filepath.Join(projectDir, ".claude", "hooks.json")); !os.IsNotExist(statErr) {
+		t.Errorf(".claude/hooks.json: %v, want no file, which Claude Code does not read", statErr)
 	}
-	if !strings.Contains(string(hooksData), "PreToolUse") {
-		t.Errorf(".claude/hooks.json = %s, want the bundle's merged hook content", hooksData)
+	if len(result.Hooks) != 1 || result.Hooks[0].Config != ".claude/settings.json" || result.Hooks[0].Event != "PreToolUse" {
+		t.Errorf("Hooks = %+v, want the bundle's hook for .claude/settings.json", result.Hooks)
 	}
 
 	// The bundle's .mcp.json server must have been wired into the target's
@@ -110,15 +105,8 @@ func TestIntegrateLocalBundle_HooksDeployedForSupportingTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsString(result.Files, ".codex/hooks.json") {
-		t.Errorf("Files = %v, want .codex/hooks.json", result.Files)
-	}
-	data, err := os.ReadFile(filepath.Join(projectDir, ".codex", "hooks.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "PreToolUse") {
-		t.Errorf(".codex/hooks.json = %s, want the bundle's merged hook content", data)
+	if len(result.Hooks) != 1 || result.Hooks[0].Config != ".codex/hooks.json" || result.Hooks[0].Event != "PreToolUse" {
+		t.Errorf("Hooks = %+v, want the bundle's hook for .codex/hooks.json", result.Hooks)
 	}
 
 	// codex's skills primitive DOES override deploy_root to ".agents"

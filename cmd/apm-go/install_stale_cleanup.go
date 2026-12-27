@@ -118,6 +118,8 @@ func lockUnderCurrentKeys(existingLock *lockfile.Lockfile, m *manifest.Manifest)
 		Dependencies:        slices.Clone(existingLock.Dependencies),
 		LocalDeployedFiles:  existingLock.LocalDeployedFiles,
 		LocalDeployedHashes: existingLock.LocalDeployedHashes,
+		LocalBundleFiles:    existingLock.LocalBundleFiles,
+		HookConfigs:         existingLock.HookConfigs,
 	}
 	for _, dep := range slices.Concat(m.ParsedDeps, m.ParsedDevDeps) {
 		if dep.LocalSourcePath == "" || existingLock.FindByKey(dep.RepoURL) != nil {

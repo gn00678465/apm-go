@@ -88,3 +88,19 @@ func TestIsMCPConfigPath(t *testing.T) {
 		}
 	}
 }
+
+func TestNamesHookConfig(t *testing.T) {
+	for rel, want := range map[string]bool{
+		".claude/settings.json": true, ".claude/Settings.JSON": true, ".claude/settings.json.": true, ".claude/settings.json ": true,
+		".claude/settings.json::$DATA": true, ".claude/./settings.json": true, `.claude\settings.local.json`: true, ".codex/APM-hooks.json": true,
+		".agents/plugins/x/hooks.json": true, ".github/copilot/settings.json": true,
+		".claude/skills/x/settings.json": false, ".agents/plugins/x/skills/hooks.json": false, ".claude/settings.md": false,
+	} {
+		if got := NamesHookConfig(rel); got != want {
+			t.Errorf("%q: %v", rel, got)
+		}
+	}
+	if !NamesMCPConfig(".codex/config.toml. ") || NamesMCPConfig(".codex/config.toml.md") {
+		t.Error("MCP config names")
+	}
+}

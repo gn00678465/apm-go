@@ -89,7 +89,11 @@ func collectPluginPrimitives(t sourceTree, m *pluginManifest) (prims []Primitive
 	if err != nil {
 		return nil, false, err
 	}
-	return append(prims, staging...), isJSONKeyPresent(m.Skills), nil
+	hooks, err := stagePluginHooks(t, m)
+	if err != nil {
+		return nil, false, err
+	}
+	return append(append(prims, staging...), hooks...), isJSONKeyPresent(m.Skills), nil
 }
 
 // pluginStage is a staging directory of the Oracle, .apm/agents/ or

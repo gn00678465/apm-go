@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -31,13 +32,20 @@ func frozenViolationError(path, expected, observed string) error {
 type frozenDeployPlan struct {
 	targets []string
 	// missing holds the locked paths with nothing at them.
-	missing map[string]bool
+	missing      map[string]bool
+	missingHooks []deploy.HookViolation
 }
 
 func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifest bool, targetFlag string) (*frozenDeployPlan, error) {
 	deployRoot := "."
 	viol := lockfile.VerifyDeployedState(lock, deployRoot)
-	if len(viol) == 0 {
+	hooks := deploy.CheckHooks(deployRoot, lock.HookConfigs)
+	for _, v := range hooks {
+		if !v.Missing || strings.HasPrefix(v.Source, deploy.BundleHookSource) {
+			return nil, frozenHookError(v)
+		}
+	}
+	if len(viol) == 0 && len(hooks) == 0 {
 		return nil, nil
 	}
 	for _, v := range viol {
@@ -51,6 +59,9 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	}
 	// Without apm.yml there are no direct dependencies and no target to
 	// deploy from.
+	if !haveManifest && len(viol) == 0 {
+		return nil, frozenHookError(hooks[0])
+	}
 	if !haveManifest {
 		return nil, frozenViolationError(viol[0].Path, viol[0].Expected, "")
 	}
@@ -72,7 +83,12 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	for _, v := range viol {
 		missing[v.Path] = true
 	}
-	return &frozenDeployPlan{targets: targets, missing: missing}, nil
+	for _, v := range hooks {
+		if target, _ := deploy.HookConfigTarget(v.Config); !slices.Contains(targets, target) {
+			return nil, frozenHookError(v)
+		}
+	}
+	return &frozenDeployPlan{targets: targets, missing: missing, missingHooks: hooks}, nil
 }
 
 // frozenTargetsGovern reports whether targets govern relPath in every bucket
@@ -148,6 +164,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		if err = frozenDeployMatchesLock(trial, lock); err == nil {
 			err = p.missingDeployed(trial, lock)
 		}
+		if err == nil {
+			_, err = p.planHooks(trial.Hooks, lock)
+		}
 	} else {
 		err = fmt.Errorf("frozen install: deploy: %w", err)
 	}
@@ -176,6 +195,20 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 
 	if err := frozenDeployMatchesLock(deployed, lock); err != nil {
 		return err
+	}
+	entries, err := p.planHooks(deployed.Hooks, lock)
+	if err != nil {
+		return err
+	}
+	out := deploy.ReconcileHooks(".", deploy.HookRequest{Entries: entries, Recorded: lock.HookConfigs, Keep: func(string, string) bool { return true }})
+	if out.Err != nil {
+		return fmt.Errorf("frozen install: deploy: %w", out.Err)
+	}
+	for _, d := range out.Diags {
+		ux.Warn(os.Stderr, "%s", d)
+	}
+	if hooks := deploy.CheckHooks(".", lock.HookConfigs); len(hooks) > 0 {
+		return frozenHookError(hooks[0])
 	}
 	if viol := lockfile.VerifyDeployedState(lock, "."); len(viol) > 0 {
 		return frozenViolationError(viol[0].Path, viol[0].Expected, viol[0].Observed)
@@ -217,7 +250,7 @@ func frozenDeployMatchesLock(deployed *deploy.DeployResult, lock *lockfile.Lockf
 		if dr == nil {
 			return nil
 		}
-		_, hashes := dr.Recorded()
+		hashes := dr.Hashes
 		for _, path := range slices.Sorted(maps.Keys(hashes)) {
 			written := hashes[path]
 			if written == "" {

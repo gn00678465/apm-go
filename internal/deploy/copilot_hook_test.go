@@ -34,7 +34,7 @@ func TestCopilotHook_BytesAreTheOracles(t *testing.T) {
 		{"events at the top level", `{"preToolUse": [{"bash": "a"}]}`,
 			"{\n  \"hooks\": {\n    \"preToolUse\": [\n      {\n        \"bash\": \"a\"\n      }\n    ]\n  },\n  \"version\": 1\n}\n"},
 	} {
-		got, err := copilotHookBytes([]byte(tt.src))
+		got, err := copilotHookBytes([]byte(tt.src), newHookRewriter("copilot", Primitive{}))
 		if err != nil || string(got) != tt.want {
 			t.Errorf("%s: %q, %v\nwant %q", tt.name, got, err, tt.want)
 		}
@@ -61,7 +61,7 @@ func TestCopilotHook_RefusedDocuments(t *testing.T) {
 		`{"hooks": {"a": [{}, {"hooks": [1]}]}}`: `hook event "a" entry 1 handlers must be objects`,
 		`{"hooks": {"a": [{"hooks": {}}]}}`:      `hook event "a" entry 0 handlers must be objects`,
 	} {
-		got, err := copilotHookBytes([]byte(src))
+		got, err := copilotHookBytes([]byte(src), newHookRewriter("copilot", Primitive{}))
 		var refused *copilotHookError
 		if !errors.As(err, &refused) || err.Error() != want {
 			t.Errorf("%q: %q, %v, want %q", src, got, err, want)

@@ -3,6 +3,7 @@ package gitops
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -210,5 +211,42 @@ func TestLoadPackage_SubdirectoryAtShortCommit(t *testing.T) {
 	}
 	if got := r.SubdirCommit("remote/pkg"); got != c1 {
 		t.Errorf("SubdirCommit = %q, want %s", got, c1)
+	}
+}
+
+func TestLoadPackage_KeepsTheModeOfAScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit")
+	}
+	_, remoteDir := chdirToFakeRemote(t)
+	commitRefRemote(t, remoteDir)
+	local := t.TempDir()
+	for _, dir := range []string{filepath.Join(remoteDir, "pkg"), local} {
+		for name, mode := range map[string]os.FileMode{"apm.yml": 0o644, "run.sh": 0o755, "set.sh": 0o755 | os.ModeSetuid} {
+			p := filepath.Join(dir, name)
+			if err := os.WriteFile(p, []byte("name: pkg\nversion: 1.0.0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gitCmd(t, remoteDir, "add", "-A")
+	gitCmd(t, remoteDir, "commit", "-m", "scripts")
+	for name, ref := range map[string]*manifest.DependencyReference{
+		"subdirectory": {RepoURL: "remote", VirtualPath: "pkg", VirtualType: "subdirectory"},
+		"local":        {RepoURL: "_local/kit", Source: "git", LocalSourcePath: local},
+	} {
+		r := &RealPackageLoader{ModulesDir: t.TempDir()}
+		if _, err := r.LoadPackage(ref, ""); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		dir, _ := r.installPath(ref)
+		for file, want := range map[string]os.FileMode{"apm.yml": 0o644, "run.sh": 0o755, "set.sh": 0o755} {
+			if info, err := os.Stat(filepath.Join(dir, file)); err != nil || info.Mode() != want {
+				t.Errorf("%s: %s: %v %v, want %v", name, file, info, err, want)
+			}
+		}
 	}
 }
