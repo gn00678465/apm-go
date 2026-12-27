@@ -62,7 +62,22 @@ func readBundleLock() (*lockfile.Lockfile, *yamllib.Node, error) {
 func bundleOptions(lf *lockfile.Lockfile, m *manifest.Manifest, force bool) localbundle.Options {
 	opts := localbundle.Options{
 		Recorded: map[string]string{}, Staged: map[string]string{}, Deployed: map[string]string{},
-		ModuleDirs: declaredModuleDirs(m, lf), Force: force,
+		HookOwners: map[string]string{}, ModuleDirs: declaredModuleDirs(m, lf), Force: force,
+	}
+	for _, f := range lf.OwnDeployedFiles() {
+		opts.HookOwners[f] = "the project"
+	}
+	for i := range lf.Dependencies {
+		for _, f := range lf.Dependencies[i].DeployedFiles {
+			opts.HookOwners[f] = lf.Dependencies[i].UniqueKey()
+		}
+	}
+	for config, sources := range lf.HookConfigs {
+		for source := range sources {
+			if lf.LocalBundleFiles[config] {
+				opts.HookOwners[config] = source
+			}
+		}
 	}
 	files := lf.OwnDeployedFiles()
 	for i := range lf.Dependencies {

@@ -323,8 +323,11 @@ func (r *hookRewriter) reference(dest string, quote byte, dialect shellDialect, 
 	case "antigravity":
 		prefix, below = "./", strings.TrimPrefix(dest, r.runsIn)
 	case "claude":
-		if prefix = "${CLAUDE_PROJECT_DIR}/"; dialect == powershell {
+		switch prefix = "${CLAUDE_PROJECT_DIR}/"; dialect {
+		case powershell:
 			prefix = "$env:CLAUDE_PROJECT_DIR/"
+		case cmdShell:
+			prefix = "%CLAUDE_PROJECT_DIR%/"
 		}
 	}
 	mark, plain := `"`, isPlainPath(dest)

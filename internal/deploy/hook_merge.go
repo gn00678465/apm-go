@@ -661,7 +661,7 @@ func (m *hookMerge) section() string {
 			}
 		}
 	}
-	return hashHookEntries(events)
+	return hashText(compactJSON(events))
 }
 
 func (m *hookMerge) judge() {
@@ -676,14 +676,29 @@ func (m *hookMerge) judge() {
 	if s.whole && len(s.section) > 0 {
 		notWritten, written = m.before == s.section[0], m.before == s.section[len(s.section)-1]
 	}
-	created, known := s.whole, written || notWritten
+	lockSays := func(expected func(source string) string) bool {
+		for _, sources := range []map[string]string{m.old, listed, s.behind} {
+			for source := range sources {
+				if !edited[source] && !s.absent[source] && m.old[source] != expected(source) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	finished := lockSays(func(source string) string { return listed[source] })
+	stopped := (written || notWritten) && (len(m.old) == 0 || lockSays(func(source string) string {
+		if lock, behind := s.behind[source]; behind {
+			return lock
+		}
+		return listed[source]
+	}))
 	for source, recorded := range m.old {
-		if listed[source] == "" && (s.behind[source] != recorded || !written && !notWritten) {
+		if listed[source] == "" && (s.behind[source] != recorded || !stopped) {
 			m.missing[source] = true
-			known = known && s.absent[source]
 		}
 	}
-	created = created && (known || len(m.missing) == 0)
+	created := s.whole && (len(m.missing) == 0 || stopped || finished && (written || notWritten))
 	changing := map[string]bool{}
 	for event, hooks := range s.events {
 		for _, h := range hooks {
@@ -692,12 +707,12 @@ func (m *hookMerge) judge() {
 	}
 	for source, hash := range listed {
 		recorded := m.old[source]
-		lock, behind := s.behind[source]
+		_, behind := s.behind[source]
 		switch {
 		case edited[source]:
 			s.doubt[source] = true
 		case !changing[source] && (recorded == hash || len(m.old) == 0 && (s.whole || !s.checked)):
-		case behind && (recorded == lock || len(m.old) == 0) && known:
+		case behind && stopped:
 		default:
 			s.doubt[source], created = true, false
 		}

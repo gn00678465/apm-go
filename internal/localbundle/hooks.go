@@ -46,6 +46,15 @@ func integrateBundleHook(hook *deploy.BundleHook, target, projectDir string, pro
 		result.diag(d)
 	}
 	result.Raw[lockfile.HashBytes(lockfile.CanonicalDeployedBytes(hook.Source))] = true
+	if target == "copilot" && len(hook.Files) > 0 && !opts.Force {
+		record := hook.Files[len(hook.Files)-1].Rel
+		owner, owned := hashOf(projectDir, record, opts.HookOwners)
+		if _, err := os.Lstat(inProject(projectDir, record)); err == nil && owned && owner != deploy.BundleHookSource+result.Slug {
+			result.keep(record, fmt.Sprintf("keeping %q: apm.lock.yaml records it as a hook file of %s, so the bundle's hooks of %s are not installed for copilot; give one of them another name, or run again with --force to overwrite the file",
+				record, strings.TrimPrefix(owner, deploy.BundleHookSource), rel))
+			return nil
+		}
+	}
 	for i, f := range hook.Files {
 		native := i == len(hook.Files)-1 && target == "copilot"
 		var old []byte

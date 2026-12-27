@@ -295,3 +295,73 @@ func TestInstallHooks_EachDifferentCommandHasItsLine(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallHooks_TwoOwnersOfOneCopilotFile(t *testing.T) {
+	const file = ".github/hooks/aaa-b-test.json"
+	hook := func(command string) string { return hookSourceText("Stop", "echo "+command) }
+	type owner struct{ name, stem string }
+	first, second := owner{"aaa", "b-test"}, owner{"aaa-b", "test"}
+	for _, owners := range [][2]owner{{first, second}, {second, first}} {
+		for _, command := range []string{"same", "other"} {
+			t.Run(owners[0].name+" "+command, func(t *testing.T) {
+				proj := hookProject(t, "copilot")
+				bundle := func(o owner, version, stem, command string) string {
+					return namedBundle(t, proj, o.name, version, map[string]string{"hooks/" + stem + ".json": hook(command)})
+				}
+				had, wants := owners[0], owners[1]
+				run(t, 0, "install", bundle(had, "v1", had.stem, "same"))
+				before, lock := hookFile(t, file), hookFile(t, "apm.lock.yaml")
+				out := run(t, 0, "install", bundle(wants, "v1", wants.stem, command))
+				wantIn(t, out, `keeping "`+file+`"`, "a hook file of "+had.name+",", "--force", "(1 skipped)")
+				wantNotIn(t, out, "runs echo")
+				run(t, 0, "install", bundle(wants, "v2", "else", "else"))
+				if got := hookFile(t, file); got != before {
+					t.Errorf("%s became %s", file, got)
+				}
+				wantIn(t, hookFile(t, "apm.lock.yaml"), lock[strings.Index(lock, "  "+file+":\n"):])
+				wantIn(t, run(t, 0, "install", bundle(had, "v2", had.stem, "newer")), "runs echo newer")
+
+				out = run(t, 0, "install", bundle(wants, "v3", wants.stem, command), "--force")
+				wantIn(t, out, "Hooks of "+wants.name+" written to "+file, "runs echo "+command)
+				wantIn(t, run(t, 0, "install", bundle(had, "v3", had.stem, "newest")), "a hook file of "+wants.name+",")
+				wantIn(t, hookFile(t, file), "echo "+command)
+				wantIn(t, run(t, 0, "install", bundle(wants, "v4", "else", "else")), "stale hook file", file)
+				wantIn(t, run(t, 0, "install", bundle(had, "v3", had.stem, "newest")), "runs echo newest")
+				run(t, 0, "audit")
+				run(t, 0, "install", "--frozen")
+			})
+		}
+	}
+}
+
+func TestInstallHooks_ABundleLeavesTheCopilotFileOfAPackage(t *testing.T) {
+	for _, dep := range []string{"aaa", ""} {
+		for _, command := range []string{"same", "other"} {
+			t.Run(dep+" "+command, func(t *testing.T) {
+				file, label, source, proj := ".github/hooks/aaa-b-test.json", "a hook file of _local/aaa,", "aaa/.apm/hooks/b-test.json", ""
+				if dep != "" {
+					proj = hookProject(t, "copilot", dep)
+				} else {
+					proj = hookProject(t, "copilot")
+					file, label, source = ".github/hooks/proj-b-test.json", "a hook file of the project,", ".apm/hooks/b-test.json"
+				}
+				writeCompileFile(t, proj, source, hookSourceText("Stop", "echo same"))
+				run(t, 0, "install")
+				before := hookFile(t, file)
+				name := strings.TrimSuffix(strings.TrimPrefix(file, ".github/hooks/"), "-test.json")
+				bundle := namedBundle(t, proj, name, "v1", map[string]string{"hooks/test.json": hookSourceText("Stop", "echo "+command)})
+				wantIn(t, run(t, 0, "install", bundle), `keeping "`+file+`"`, label)
+				run(t, 0, "install", namedBundle(t, proj, name, "v2", map[string]string{"hooks/else.json": hookSourceText("Stop", "echo else")}))
+				if got := hookFile(t, file); got != before {
+					t.Errorf("%s became %s", file, got)
+				}
+				run(t, 0, "install", "--frozen")
+				wantIn(t, run(t, 0, "install", bundle, "--force"), "(local bundle)")
+				wantIn(t, hookFile(t, file), "echo "+command)
+				run(t, 0, "install")
+				wantIn(t, hookFile(t, file), "echo same")
+				wantIn(t, run(t, 0, "install", bundle), label)
+			})
+		}
+	}
+}

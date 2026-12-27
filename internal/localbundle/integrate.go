@@ -42,6 +42,7 @@ type Options struct {
 	Recorded   map[string]string
 	Staged     map[string]string
 	Deployed   map[string]string
+	HookOwners map[string]string
 	ModuleDirs map[string]bool
 	Force      bool
 }
