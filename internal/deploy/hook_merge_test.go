@@ -221,6 +221,25 @@ func TestReconcileHooks_AStoppedWriteIsFinished(t *testing.T) {
 	}
 }
 
+func TestReconcileHooks_TheSidecarOfAProjectWithFewerPackages(t *testing.T) {
+	hook := func(source, command string) HookEntry {
+		return hookOf(t, codexHooksPath, source, "Stop", commandHook(command))
+	}
+	other := t.TempDir()
+	out := ReconcileHooks(other, HookRequest{Entries: []HookEntry{hook("acme/a", "echo a")}})
+	ReconcileHooks(other, HookRequest{Entries: []HookEntry{hook("acme/a", "echo mine")}, Recorded: out.Recorded})
+
+	root := t.TempDir()
+	out = ReconcileHooks(root, HookRequest{Entries: []HookEntry{hook("acme/a", "echo a"), hook("acme/b", "echo b")}})
+	user := `{"hooks":{"Stop":[` + commandHook("echo mine") + `]}}`
+	mkFile(t, root, codexHooksPath, user)
+	mkFile(t, root, codexSidecarPath, fileText(t, other, codexSidecarPath))
+	ReconcileHooks(root, HookRequest{Recorded: out.Recorded})
+	if got := fileText(t, root, codexHooksPath); got != user {
+		t.Errorf("got %q, want the user's file %q", got, user)
+	}
+}
+
 type hookDisk interface {
 	reconcile(entries []HookEntry, recorded map[string]map[string]string) *HookOutcome
 	text() string
