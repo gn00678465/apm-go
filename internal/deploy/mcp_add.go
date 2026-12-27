@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -27,7 +28,7 @@ type mcpPlan struct {
 	diags                []string
 }
 
-func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitive, recorded map[string]bool, force bool) (mcpPlan, error) {
+func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (mcpPlan, error) {
 	entries, diags := adapter.mcpEntries(prims)
 	plan := mcpPlan{same: map[string]bool{}, write: map[string]bool{}, refused: map[string]bool{}, diags: diags}
 	unmarshal, managed := json.Unmarshal, managedMCPKeys
@@ -49,13 +50,18 @@ func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitiv
 	if declared && !isObject {
 		return plan, &KeptMCPConfigError{fmt.Errorf("existing %s has a %q that holds no servers by name, refusing to overwrite", t.relPath, t.topKey)}
 	}
+	for i := range prims {
+		if name := prims[i].Name; recorded[name] {
+			prims[i].MCPFields = writtenMCPFields(t.target, existing[name], fields[name])
+		}
+	}
 	for _, p := range prims {
 		entry, usable := entries[p.Name]
 		current, exists := existing[p.Name]
 		switch {
 		case !usable:
 			plan.refused[p.Name] = recorded[p.Name] && exists
-		case exists && sameMCPEntry(current, entry, managed, p.mcpFieldNames()):
+		case exists && sameMCPEntry(current, entry, managed, p.mcpFieldNames(entry)):
 			plan.same[p.Name] = true
 		case exists && !force && !recorded[p.Name]:
 			plan.kept = append(plan.kept, p.Name)
@@ -88,7 +94,7 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	if !ok {
 		return nil, nil
 	}
-	plan, err := planMCP(root, adapter, t, prims, nil, force)
+	plan, err := planMCP(root, adapter, t, prims, nil, nil, force)
 	added := &AddedMCP{Kept: plan.kept, Diags: plan.diags}
 	if err != nil {
 		return added, err
@@ -104,18 +110,13 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 	return added, nil
 }
 
-func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]string, force bool) (files, written, diags []string, err error) {
+func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (files, written, diags []string, err error) {
 	adapter, t, ok := mcpWriterFor(target)
 	if !ok || len(prims) == 0 {
 		return nil, nil, nil, nil
 	}
 	prims = slices.Clone(prims)
-	for i, p := range prims {
-		if recorded[p.Name] {
-			prims[i].MCPFields = fields[p.Name]
-		}
-	}
-	plan, err := planMCP(root, adapter, t, prims, recorded, force)
+	plan, err := planMCP(root, adapter, t, prims, recorded, fields, force)
 	if err != nil {
 		return nil, nil, plan.diags, err
 	}

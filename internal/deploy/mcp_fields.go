@@ -116,6 +116,18 @@ func mcpFieldRefusal(target string, stdio bool, f manifest.MCPField) string {
 	return fmt.Sprintf("%s (%s)", f.Name, problem)
 }
 
+func writtenMCPFields(target string, current any, recorded []manifest.MCPField) []string {
+	entry, _ := current.(map[string]any)
+	_, stdio := entry["command"]
+	var names []string
+	for _, f := range recorded {
+		if _, there := entry[f.Name]; there && mcpFieldRefusal(target, stdio, f) == "" {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
 func mcpConfigPath(target string) string {
 	t, _ := mcpRemoveTargetFor(target)
 	return t.relPath

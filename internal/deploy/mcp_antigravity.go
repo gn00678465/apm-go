@@ -17,7 +17,7 @@ func (a *antigravityAdapter) WriteMCP(prims []Primitive, projectDir string) ([]s
 	}
 	keepPrimOrder(prims, entries, "env", "headers")
 	relPath := ".agents/mcp_config.json"
-	if err := writeOrderedMCP(projectDir, relPath, "mcpServers", entries, consideredNames(prims), primNames(prims), antigravityMCPFile); err != nil {
+	if err := writeOrderedMCP(projectDir, relPath, "mcpServers", entries, consideredNames(prims, entries), primNames(prims), antigravityMCPFile); err != nil {
 		return nil, nil, diags, err
 	}
 	return []string{relPath}, entryNames(entries), diags, nil

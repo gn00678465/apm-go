@@ -19,7 +19,7 @@ func (a *claudeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string
 	}
 	keepPrimOrder(prims, entries, "env", "headers")
 	relPath := ".mcp.json"
-	if err := writeOrderedMCP(projectDir, relPath, "mcpServers", entries, consideredNames(prims), primNames(prims), claudeMCPFile); err != nil {
+	if err := writeOrderedMCP(projectDir, relPath, "mcpServers", entries, consideredNames(prims, entries), primNames(prims), claudeMCPFile); err != nil {
 		return nil, nil, diags, err
 	}
 	return []string{relPath}, entryNames(entries), diags, nil

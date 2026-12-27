@@ -20,7 +20,7 @@ func (a *opencodeAdapter) WriteMCP(prims []Primitive, projectDir string) ([]stri
 		return nil, nil, diags, nil
 	}
 	relPath := "opencode.json"
-	if err := writeMergedMCPJSON(projectDir, relPath, "mcp", entries, consideredNames(prims), 0600); err != nil {
+	if err := writeMergedMCPJSON(projectDir, relPath, "mcp", entries, consideredNames(prims, entries), 0600); err != nil {
 		return nil, nil, diags, err
 	}
 	return []string{relPath}, entryNames(entries), diags, nil

@@ -114,19 +114,21 @@ func resolveMCPServer(s *manifest.MCPDependency, mode manifest.ResolveMode, envP
 
 // consideredNames returns the set of MCP server names evaluated in this
 // deploy run, for mergeMCPServers's redeploy-cleanup logic.
-func consideredNames(prims []Primitive) map[string][]string {
+func consideredNames(prims []Primitive, entries map[string]map[string]any) map[string][]string {
 	names := make(map[string][]string, len(prims))
 	for _, p := range prims {
-		names[p.Name] = p.mcpFieldNames()
+		names[p.Name] = p.mcpFieldNames(entries[p.Name])
 	}
 	return names
 }
 
-func (p Primitive) mcpFieldNames() []string {
+func (p Primitive) mcpFieldNames(entry map[string]any) []string {
 	var names []string
 	if p.MCP != nil {
 		for _, f := range p.MCP.Fields {
-			names = append(names, f.Name)
+			if _, written := entry[f.Name]; written {
+				names = append(names, f.Name)
+			}
 		}
 	}
 	return append(names, p.MCPFields...)

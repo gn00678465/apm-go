@@ -201,16 +201,22 @@ func recordedMCP(lock *lockfile.Lockfile) map[string]map[string]bool {
 	return recorded
 }
 
-func recordedMCPFields(lock *lockfile.Lockfile) map[string][]string {
-	fields := map[string][]string{}
+func recordedMCPFields(lock *lockfile.Lockfile) map[string][]manifest.MCPField {
+	fields := map[string][]manifest.MCPField{}
 	if lock == nil {
 		return fields
 	}
 	for server, config := range lock.MCPConfigs {
-		for i := 0; config != nil && i+1 < len(config.Content); i += 2 {
-			if name := config.Content[i].Value; !modeledMCPField(name) {
-				fields[server] = append(fields[server], name)
-			}
+		fields[server] = mcpConfigFields(config)
+	}
+	return fields
+}
+
+func mcpConfigFields(config *yamllib.Node) []manifest.MCPField {
+	var fields []manifest.MCPField
+	for i := 0; config != nil && i+1 < len(config.Content); i += 2 {
+		if name := config.Content[i].Value; !modeledMCPField(name) {
+			fields = append(fields, manifest.MCPField{Name: name, Value: config.Content[i+1]})
 		}
 	}
 	return fields

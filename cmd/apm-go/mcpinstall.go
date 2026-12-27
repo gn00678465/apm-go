@@ -788,7 +788,7 @@ func nodeToValue(n *yamllib.Node) any {
 	return nil
 }
 
-func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]string, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
+func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]manifest.MCPField, force bool) (deployedTargets, skippedTargets, droppedTargets []string, writes []*deploy.WriteError, err error) {
 	for _, d := range targetDiags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

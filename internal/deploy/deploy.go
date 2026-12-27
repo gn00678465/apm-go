@@ -856,7 +856,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
-			recorded, fields := declaredMCP, map[string][]string(nil)
+			recorded, fields := declaredMCP, map[string][]manifest.MCPField(nil)
 			if managed != nil {
 				recorded, fields = managed.MCP[target], managed.MCPFields
 			}
