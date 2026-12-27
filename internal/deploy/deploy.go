@@ -81,9 +81,10 @@ type DeployResult struct {
 	// Oracle's install validates every server before it writes any
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
-	MCPFailure  error
-	Unfinished  error
-	WriteErrors []*WriteError
+	MCPFailure   error
+	Unfinished   error
+	WriteErrors  []*WriteError
+	BlockedHooks map[string]string
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a

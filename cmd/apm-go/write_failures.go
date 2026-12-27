@@ -45,5 +45,8 @@ func keptPaths(deployed *deploy.DeployResult) map[string]bool {
 	for _, w := range deployed.WriteErrors {
 		kept[normalizeDeployPath(w.Path)] = true
 	}
+	for config := range deployed.BlockedHooks {
+		kept[config] = true
+	}
 	return kept
 }

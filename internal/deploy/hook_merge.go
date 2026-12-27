@@ -160,6 +160,7 @@ func (m *hookMerge) run() {
 	}
 	if err != nil {
 		m.keepRecords()
+		m.out.Blocked[m.c.path] = err.Error()
 		m.out.Err = errors.Join(m.out.Err, fmt.Errorf("write hooks to %s: %w", m.c.path, err))
 	}
 }

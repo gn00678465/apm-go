@@ -43,7 +43,7 @@ func reconcileHooks(m *manifest.Manifest, existingLock, newLock *lockfile.Lockfi
 		LinkRoot: ".",
 		Entries:  deployed.Hooks, Keep: keep, Recorded: hookRecords(existingLock), Whole: writtenHookFiles(existingLock, deployed.HookSource),
 	})
-	newLock.HookConfigs = out.Recorded
+	newLock.HookConfigs, deployed.BlockedHooks = out.Recorded, out.Blocked
 	deployed.Diags = append(deployed.Diags, out.Diags...)
 	return out
 }

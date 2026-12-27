@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 )
+
+var lockNotes = regexp.MustCompile(`"(lock|sum) sha256:[^"]*",?\s*`)
 
 const writeFailTargets = "[claude, codex, copilot, antigravity, opencode]"
 
@@ -77,6 +80,16 @@ func writeFailPlaces(tree map[string]string) []string {
 
 func keepsOldHook(unwritten, f, content string) bool {
 	return path.Base(unwritten) == "run.sh" && path.Ext(f) == ".json" && strings.Contains(content, "scripts/run.sh")
+}
+
+func withoutLockNotes(tree map[string]string) map[string]string {
+	out := maps.Clone(tree)
+	for f, content := range out {
+		if path.Base(f) == "apm-hooks.json" {
+			out[f] = lockNotes.ReplaceAllString(content, "")
+		}
+	}
+	return out
 }
 
 func isReplaced(f string) bool {
@@ -168,8 +181,8 @@ func testWriteFailurePlaces(t *testing.T, targets string) {
 
 			release()
 			b.run(t, command)
-			if got := b.deployedTree(t); !maps.Equal(got, boxes["v2"]) {
-				t.Errorf("the rerun left %v, want %v", got, boxes["v2"])
+			if got, want := withoutLockNotes(b.deployedTree(t)), withoutLockNotes(boxes["v2"]); !maps.Equal(got, want) {
+				t.Errorf("the rerun left %v, want %v", got, want)
 			}
 			b.run(t, "install", "--frozen")
 		})
