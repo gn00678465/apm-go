@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -8,6 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/resolver"
 )
 
 const refChanged = " ref changed: was "
@@ -220,4 +225,55 @@ func TestRecordOfAnEarlierReleaseIsKeptAndNotRead(t *testing.T) {
 	writeTestFile(t, filepath.Join(os.Getenv("APM_CONFIG_DIR"), "cache", "marketplace", "version-pins.json"), `{"shop/demo": "gone"}`)
 	wantNoRefWarning(t, "install")
 	wantRecorded(t, map[string]string{"shop/demo": "gone", "demo": "v1.0.0"})
+}
+
+type interruptedLoader struct {
+	*gitops.RealPackageLoader
+	interrupt func()
+}
+
+func (l interruptedLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	defer l.interrupt()
+	return l.RealPackageLoader.LoadPackage(ref, resolvedRef)
+}
+
+func TestInterruptedRunRecordsNoRefAndWarnsAgain(t *testing.T) {
+	for _, argv := range [][]string{{"update"}, {"update", "demo@shop"}, {"install", "demo@shop"}} {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+			p := publishedPlugin(t)
+			first := []string{"install"}
+			if argv[0] == "install" {
+				writeDeclaring(t, "", "")
+				first = argv
+			}
+			wantNoRefWarning(t, first...)
+			p.publishRef(t, "v2.0.0")
+			before := projectState(t)
+
+			interrupted := func() {
+				t.Helper()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				defer gitops.UseContext(ctx)()
+				loader := newGitPackageLoader
+				defer func() { newGitPackageLoader = loader }()
+				newGitPackageLoader = func(dir string) resolver.PackageLoader {
+					return interruptedLoader{&gitops.RealPackageLoader{ModulesDir: dir}, cancel}
+				}
+				if out := wantRun(t, 1, argv...); strings.Count(out, refChanged) != 1 {
+					t.Errorf("the interrupted run does not warn once:\n%s", out)
+				}
+			}
+			for range 2 {
+				interrupted()
+				wantRecorded(t, map[string]string{"demo": "v1.0.0"})
+			}
+			if argv[0] == "update" && !maps.Equal(withoutGitIndex(projectState(t)), withoutGitIndex(before)) {
+				t.Error("the interrupted update left the project changed")
+			}
+			wantRefWarning(t, "v1.0.0", "v2.0.0", argv...)
+			wantRecorded(t, map[string]string{"demo": "v2.0.0"})
+			wantNoRefWarning(t, argv...)
+		})
+	}
 }

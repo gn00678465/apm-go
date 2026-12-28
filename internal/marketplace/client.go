@@ -1,8 +1,11 @@
 package marketplace
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // Fetch retrieves and parses s's marketplace.json manifest, dispatching to
@@ -11,6 +14,11 @@ import (
 // commands (cmd/apm-go/marketplace.go) call only Fetch, never
 // fetchGitHub/fetchGitLab/fetchGit/fetchLocal/fetchURL directly.
 func Fetch(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, error) {
+	m, err := fetch(ctx, s)
+	return m, cmp.Or(gitops.Stopped(), err)
+}
+
+func fetch(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest, error) {
 	switch s.Kind() {
 	case KindGitHub:
 		return fetchGitHub(ctx, s)

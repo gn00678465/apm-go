@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
@@ -148,12 +149,12 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	if err != nil {
 		return fmt.Errorf("frozen install: create trial deploy directory: %w", err)
 	}
-	defer os.RemoveAll(trialDir)
+	defer gitops.RemoveTemp(trialDir)
 	// Whether a path is the user's is read in the real deploy root, so the
 	// trial leaves out what the deploy in place leaves.
 	managed := lockManaged(lock, ".")
 	managed.NoAdopt = true
-	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed)
+	trial, err := deploy.Run(p.targets, ".", m, result, filter, trialDir, managed, deploy.WithStop(gitops.Interrupted))
 	if err == nil {
 		err = errors.Join(trial.Unfinished, writeFailuresError(trial.WriteErrors, "Nothing is installed: the trial deploy in the temporary directory failed."))
 	}
@@ -179,6 +180,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 
 	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
 	if err == nil {
+		err = gitops.Stopped()
+	}
+	if err == nil {
 		err = deployed.Unfinished
 	}
 	if err != nil {
@@ -199,6 +203,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		}
 	}
 	out := deploy.ReconcileHooks(".", deploy.HookRequest{Entries: entries, Recorded: lock.HookConfigs, Keep: func(string, string) bool { return true }})
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	hookWrites, err := deploy.SplitWriteErrors(out.Err)
 	if err != nil {
 		return fmt.Errorf("frozen install: deploy: %w", err)

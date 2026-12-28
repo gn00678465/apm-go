@@ -1,11 +1,16 @@
 package marketplace
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 func gitCatalog(url string) *MarketplaceSource {
@@ -125,6 +130,69 @@ func TestRefPinWarnsOfAnotherRefForTheSameVersionAlone(t *testing.T) {
 	}
 }
 
+func TestRecordRefPins_InterruptedWhileItEncodes(t *testing.T) {
+	const old = `{"k": "v0"}`
+	for name, tc := range map[string]struct {
+		content string
+		writing bool
+	}{
+		"a record":                       {old, false},
+		"no record":                      {"", false},
+		"a record of a run that writes":  {old, true},
+		"no record of a run that writes": {"", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := pinsFile(t, tc.content)
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(gitops.UseContext(ctx))
+			if tc.writing {
+				if err := gitops.BeginWrite(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			encode := encodeRefPins
+			t.Cleanup(func() { encodeRefPins = encode })
+			encodeRefPins = func(pins map[string]string) ([]byte, error) {
+				cancel()
+				return encode(pins)
+			}
+			err := RecordRefPins([]*RefPin{{"k", "v1"}})
+			if tc.writing {
+				if got := recordedPins(t)["k"]; err != nil || got != "v1" {
+					t.Errorf("RecordRefPins = %v and the ref is %q, want nil and v1", err, got)
+				}
+				return
+			}
+			if !errors.Is(err, gitops.ErrInterrupted) {
+				t.Errorf("RecordRefPins = %v, want ErrInterrupted", err)
+			}
+			if tc.content == "" {
+				if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("an interrupted record made %s (%v)", filepath.Dir(path), err)
+				}
+				return
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != old {
+				t.Errorf("an interrupted record left %q (%v), want %q", data, err, old)
+			}
+		})
+	}
+}
+
+func TestLoadRegistry_InterruptedMakesNoFile(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config")
+	t.Setenv("APM_CONFIG_DIR", config)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(gitops.UseContext(ctx))
+	cancel()
+	if _, err := LoadRegistry(); !errors.Is(err, gitops.ErrInterrupted) {
+		t.Errorf("LoadRegistry = %v, want ErrInterrupted", err)
+	}
+	if _, err := os.Stat(config); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an interrupted LoadRegistry made %s (%v)", config, err)
+	}
+}
+
 func TestRecordRefPinsKeepsTheOtherRecords(t *testing.T) {
 	path := pinsFile(t, `{"acme/demo": "old", "github.com/acme/mk:marketplace.json#other": "v3"}`)
 	pin := newRefPin(gitCatalog("https://github.com/acme/mk"), "demo", "", "v1")
@@ -174,5 +242,48 @@ func TestRecordingNothingWritesNoFile(t *testing.T) {
 	RecordRefPins(nil)
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Errorf("the directory is there: %v", err)
+	}
+}
+
+func TestCatalogIdentity_FileThatIsPutBackAfterTheSourceWasRead(t *testing.T) {
+	catalog := filepath.Join(t.TempDir(), "pkg", "catalog.json")
+	parse := func() *MarketplaceSource {
+		src, err := ParseMarketplaceSource(catalog, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	early := parse()
+	if err := os.Mkdir(filepath.Dir(catalog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog, []byte(`{"name":"mk","plugins":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchLocal(context.Background(), early); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := catalogIdentity(early), catalogIdentity(parse()); got != want {
+		t.Errorf("identity %q, want %q", got, want)
+	}
+}
+
+func TestCatalogIdentity_DirectoryThatIsNotThereBelowALink(t *testing.T) {
+	root := t.TempDir()
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	src := &MarketplaceSource{URL: filepath.Join(link, "pkg", "mk"), Path: defaultManifestPath}
+	absent := catalogIdentity(src)
+	if err := os.MkdirAll(filepath.Join(real, "pkg", "mk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogIdentity(src); got != absent {
+		t.Errorf("identity %q while the directory is not there, want %q", absent, got)
 	}
 }

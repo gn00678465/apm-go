@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -94,11 +93,7 @@ content.`,
 				return err
 			}
 			if asJSON {
-				data, err := json.MarshalIndent(out, "", "  ")
-				if err != nil {
-					return err
-				}
-				if _, err := fmt.Fprintf(os.Stdout, "%s\n", data); err != nil {
+				if err := printJSON(out); err != nil {
 					return err
 				}
 			} else {

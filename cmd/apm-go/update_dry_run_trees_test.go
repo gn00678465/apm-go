@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/gitops"
@@ -149,22 +148,6 @@ func TestCopyCheckout(t *testing.T) {
 	}
 	if err := copyCheckout(filepath.Join(src, "absent"), dst); err == nil {
 		t.Error("copyCheckout of a missing directory = nil error")
-	}
-}
-
-func TestRemoveScratch(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "scratch")
-	writeTestFile(t, filepath.Join(dir, "f"), "1")
-	held, err := os.Open(filepath.Join(dir, "f"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.AfterFunc(3*removeRetryWait, func() { held.Close() })
-	if err := removeScratch(dir); err != nil {
-		t.Errorf("removeScratch while a file is open for a moment: %v", err)
-	}
-	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-		t.Errorf("the directory stays: %v", err)
 	}
 }
 

@@ -17,19 +17,22 @@ func TestLooksSecret(t *testing.T) {
 
 func TestCollectHeaderValues(t *testing.T) {
 	askedSecret := map[string]bool{}
-	ask := func(label string, secret bool) string {
+	ask := func(label string, secret bool) (string, error) {
 		askedSecret[label] = secret
 		switch label {
 		case "token":
-			return "ghp_x"
+			return "ghp_x", nil
 		case "X-Custom":
-			return "v"
+			return "v", nil
 		default: // X-Blank and anything else
-			return ""
+			return "", nil
 		}
 	}
 
-	got := collectHeaderValues([]string{"Authorization", "X-Custom", "X-Blank"}, ask)
+	got, err := collectHeaderValues([]string{"Authorization", "X-Custom", "X-Blank"}, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if got["Authorization"] != "Bearer ghp_x" {
 		t.Errorf("Authorization = %q, want %q", got["Authorization"], "Bearer ghp_x")
@@ -46,9 +49,9 @@ func TestCollectHeaderValues(t *testing.T) {
 }
 
 func TestCollectHeaderValues_EmptyTokenSkipsAuthorization(t *testing.T) {
-	ask := func(label string, secret bool) string { return "" }
-	if got := collectHeaderValues([]string{"Authorization"}, ask); len(got) != 0 {
-		t.Errorf("empty token must produce no Authorization header, got %v", got)
+	ask := func(label string, secret bool) (string, error) { return "", nil }
+	if got, err := collectHeaderValues([]string{"Authorization"}, ask); err != nil || len(got) != 0 {
+		t.Errorf("empty token must produce no Authorization header, got %v, %v", got, err)
 	}
 }
 

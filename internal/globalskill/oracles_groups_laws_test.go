@@ -486,11 +486,14 @@ func (c *lawsCheck) contentPutBack(k mKey) bool {
 	is, _ := c.recs[k.t+":"+k.s].(map[string]any)
 	text, _ := was["last_error"].(string)
 	blamed := strings.Contains(text, "the stored content of revision") || strings.HasSuffix(text, "is no longer in the object store")
-	healed := is["status"] == "ok" && is["last_error"] == nil || is["pending"] != nil && is["last_error"] == unfinishedText
+	healed := is["status"] == "ok" && is["last_error"] == nil && is["pending"] == nil || is["pending"] != nil && is["last_error"] == unfinishedText
 	put := c.op.Kind == opInstallGroup && c.op.Skill == k.s && was["status"] == "error" && blamed && healed &&
 		reflect.DeepEqual(withoutMark(was), withoutMark(is))
 	if put {
 		c.ran("law10:outside-record-healed")
+		if is["pending"] != nil {
+			c.ran("law10:outside-unfinished-move-kept")
+		}
 	}
 	return put
 }

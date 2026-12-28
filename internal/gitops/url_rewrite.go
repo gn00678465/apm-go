@@ -93,6 +93,7 @@ func execConfigProbe(ctx context.Context, p ConfigProbe) ([]byte, int, error) {
 	cmd := exec.CommandContext(ctx, "git", p.Args...)
 	cmd.Env = p.Env
 	cmd.WaitDelay = configProbeWaitDelay
+	stopWithChildren(cmd)
 	if p.RepoNeutral && cmd.Err == nil {
 		// git_env.py:669: the directory of the git executable is never inside
 		// the user's repository.
@@ -122,7 +123,7 @@ var errGitNotFound = errors.New("git executable not found")
 
 func runConfigProbe(p ConfigProbe, timeoutCategory string) ([]byte, int, error) {
 	for _, timeout := range configProbeTimeouts {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(CommandContext(), timeout)
 		out, code, err := configProbe(ctx, p)
 		cancel()
 		switch {

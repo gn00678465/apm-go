@@ -224,11 +224,14 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 			return pkg, err
 		}, serviceOnly)
 	}
+	if err := recoverDecided(m, existingLock); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
 	if err := resolveDirect(); err != nil {
 		return err
 	}
 
-	if err := recoverStoppedUpdate(m, existingLock); err != nil {
+	if err := recoverStopped(m, existingLock); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
 	modules := &replacedModules{}
@@ -243,11 +246,13 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		Next:            deps.loader,
 		MaxBytes:        deps.maxArchiveBytes,
 		MaxEntries:      deps.maxEntries,
-		Replace:         modules.replace,
+		Place:           modules.place,
 		LockedHash:      lockedArchiveHash(existingLock),
 	}
-	if replacer, ok := deps.loader.(interface{ ReplaceWith(func(string) error) }); ok {
-		replacer.ReplaceWith(modules.replace)
+	if placer, ok := deps.loader.(interface {
+		PlaceWith(func(string, func(string) error) error)
+	}); ok {
+		placer.PlaceWith(modules.place)
 	}
 
 	// req-lk-010: force a from-scratch download for the update's scope, even
@@ -276,7 +281,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 
 	insecure := updateInsecureLoader(m, regLoader)
 	tags := newTagCommits(deps.tags)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags, modules: modules}
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
@@ -318,7 +323,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if existingLock != nil {
 		planBase = lockUnderCurrentKeys(existingLock, m)
 	}
-	printUpdatePlan(updatePlan(planBase, plannedDeps(newLock, result, pkg), nil))
+	plan := updatePlan(planBase, plannedDeps(newLock, result, pkg), nil)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	printUpdatePlan(plan)
 
 	chosen := resolveInstallTargets("", m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -331,7 +340,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 
 	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
 	if err == nil {
-		marketplaces.recordInstalledRefs(newLock)
+		err = marketplaces.recordInstalledRefs(newLock)
 	}
 	return err
 }

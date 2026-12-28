@@ -43,7 +43,7 @@ type Loader struct {
 
 	LockedHash func(ref *manifest.DependencyReference, version string) string
 
-	Replace func(dir string) error
+	Place func(dir string, write func(into string) error) error
 
 	resolutions map[string]Resolution
 	downloaded  map[string]bool
@@ -148,16 +148,20 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 		}
 	}
 
-	if l.Replace != nil {
-		if err := l.Replace(destDir); err != nil {
-			return nil, fmt.Errorf("replace %s: %w", destDir, err)
-		}
+	extract := func(into string) error {
+		_, err := archive.SafeExtract(bytes.NewReader(body), into, archive.Limits{
+			MaxBytes:   l.MaxBytes,
+			MaxEntries: l.MaxEntries,
+			KeepModes:  true,
+		})
+		return err
 	}
-	if _, err := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
-		MaxBytes:   l.MaxBytes,
-		MaxEntries: l.MaxEntries,
-		KeepModes:  true,
-	}); err != nil {
+	if l.Place != nil {
+		err = l.Place(destDir, extract)
+	} else {
+		err = extract(destDir)
+	}
+	if err != nil {
 		return nil, err
 	}
 

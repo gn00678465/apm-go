@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/localbundle"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
@@ -320,6 +321,9 @@ func removeUninstallHooks(lock *lockfile.Lockfile, removed, refreshed map[string
 	})
 	lock.HookConfigs = out.Recorded
 	whole.putBack(lock, out.Blocked)
+	if err := gitops.Stopped(); err != nil {
+		return out, err
+	}
 	for _, d := range out.Diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
@@ -366,6 +370,9 @@ func installBundleHooks(lock *lockfile.Lockfile, result *localbundle.IntegrateRe
 	maps.Copy(other, out.Blocked)
 	next := withoutHookFiles(lock, other)
 	next.HookConfigs = out.Recorded
+	if gitops.Stopped() != nil {
+		return next, out
+	}
 	for _, d := range out.Diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

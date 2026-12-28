@@ -61,6 +61,18 @@ func (l subdirPathLoader) LoadPackage(ref *manifest.DependencyReference, resolve
 	return l.RealPackageLoader.LoadPackage(&local, resolvedRef)
 }
 
+func (l subdirPathLoader) CloneURL(ref *manifest.DependencyReference) string {
+	return pathRemote(ref.RepoURL)
+}
+
+func pathRemote(repo string) string {
+	abs, err := filepath.Abs(repo)
+	if err != nil {
+		panic(err)
+	}
+	return filepath.ToSlash(abs)
+}
+
 // subdirPathTagLister lists the tags of a git dependency from the same path
 // subdirPathLoader clones it from.
 type subdirPathTagLister struct{}

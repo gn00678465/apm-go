@@ -285,6 +285,9 @@ func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode,
 		hashes[record] = hash
 		return nil
 	}
+	if err := deploy.BeforeWrite(); err != nil {
+		return err
+	}
 	rootRW, rerr := projectRW.Sub(dest.root)
 	if rerr != nil {
 		return rerr

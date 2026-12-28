@@ -142,6 +142,9 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 		checks = append(checks, checkDuplicateNames(cfg))
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	renderDoctorTable(checks)
 
 	for _, c := range checks {
@@ -154,7 +157,7 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 
 // checkGit: doctor.py:112-140.
 func checkGit(deps doctorDeps) doctorCheck {
-	ctx, cancel := context.WithTimeout(context.Background(), doctorTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), doctorTimeout)
 	defer cancel()
 	r := deps.runGit(ctx, "--version")
 	c := doctorCheck{name: "git"}
@@ -185,7 +188,7 @@ func checkNetwork(deps doctorDeps) doctorCheck {
 		c.detail = err.Error()
 		return c
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), doctorTimeout)
+	ctx, cancel := context.WithTimeout(gitops.CommandContext(), doctorTimeout)
 	defer cancel()
 	r := deps.runGit(ctx, "ls-remote", remote, "HEAD")
 	switch {

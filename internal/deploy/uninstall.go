@@ -121,6 +121,9 @@ func RemoveDeployedFiles(projectDir string, files []string, hashes map[string]st
 			continue
 		}
 
+		if BeforeWrite() != nil {
+			return removed, append(kept, f), diags
+		}
 		if err := os.Remove(target); err != nil {
 			kept = append(kept, f)
 			diags = append(diags, fmt.Sprintf("keeping %q: failed to remove: %v", f, err))
@@ -242,6 +245,9 @@ func SafeRemoveModuleDir(projectDir, identityKey string) (removed bool, err erro
 		}
 		return false, statErr
 	}
+	if err := BeforeWrite(); err != nil {
+		return false, err
+	}
 	if err := os.RemoveAll(target); err != nil {
 		return false, err
 	}
@@ -273,6 +279,9 @@ func cleanupDanglingSymlinks(projectDir, dir string) {
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if _, statErr := os.Stat(dir); statErr != nil && os.IsNotExist(statErr) {
+				if BeforeWrite() != nil {
+					return
+				}
 				os.Remove(dir)
 				dir = filepath.Dir(dir)
 				continue
@@ -280,7 +289,7 @@ func cleanupDanglingSymlinks(projectDir, dir string) {
 			return
 		}
 		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) > 0 {
+		if err != nil || len(entries) > 0 || BeforeWrite() != nil {
 			return
 		}
 		os.Remove(dir)
@@ -305,7 +314,7 @@ func cleanupEmptyParents(projectDir, dir string) {
 			return
 		}
 		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) > 0 {
+		if err != nil || len(entries) > 0 || BeforeWrite() != nil {
 			return
 		}
 		if err := os.Remove(dir); err != nil {

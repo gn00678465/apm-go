@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -134,6 +135,9 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 }
 
 func removeUninstallLockfile() error {
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	err := beforeProjectWrite("apm.lock.yaml")
 	if err == nil {
 		err = os.Remove("apm.lock.yaml")

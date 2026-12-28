@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/rootfs"
@@ -439,6 +440,9 @@ func (r *installRun) finish(o installOutcome) error {
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
 	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if o.unfinished != nil {
 		var failed *writeFailures
 		if errors.As(o.unfinished, &failed) {
@@ -465,6 +469,9 @@ func (r *installRun) finish(o installOutcome) error {
 	}
 	if warnStaleAgentsMD() {
 		r.noteDiagnostic()
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	r.printDiagnostics(o)
 	r.printInstallSummary(o.apmInstalled, o.mcpConfigured)
@@ -641,6 +648,9 @@ func lockIsCanonical(lock *lockfile.Lockfile, node *yamllib.Node) bool {
 // writeLockfileBytes replaces apm.lock.yaml through a temporary file in the
 // same directory. The mode is 0600, the Oracle's.
 func writeLockfileBytes(data []byte) error {
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	if err := beforeProjectWrite("apm.lock.yaml"); err != nil {
 		return fmt.Errorf("write apm.lock.yaml: %w", err)
 	}
@@ -686,7 +696,7 @@ func removeLegacyLocalModules(oldLock, newLock *lockfile.Lockfile) {
 		if (!isLegacyLocalEntry(dep) && !gitPath) || overlapsModuleDir(newLock, dep.ModuleDir()) {
 			continue
 		}
-		if _, err := deploy.SafeRemoveModuleDir(".", dep.ModuleDir()); err != nil {
+		if _, err := deploy.SafeRemoveModuleDir(".", dep.ModuleDir()); err != nil && gitops.Stopped() == nil {
 			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dep.ModuleDir(), err)
 		}
 	}

@@ -25,6 +25,7 @@ func newRestoreProject(t *testing.T) *restoreProject {
 	t.Helper()
 	reg := newTestRegistry(t)
 	reg.publish(t, "1.0.0", map[string]string{"apm.yml": "name: demo\nversion: 1.0.0\n", ".apm/agents/reg.agent.md": testAgentFile("reg", "reg")})
+	reg.publish(t, "2.0.0", map[string]string{"apm.yml": "name: demo\nversion: 2.0.0\n", ".apm/agents/reg.agent.md": testAgentFile("reg", "next")})
 	p := &restoreProject{dryRunProject: newDryRunProject(t, nil), first: map[string]string{}}
 	p.manifest = "name: proj\nversion: 1.0.0\ntargets: [claude]\nregistries:\n  local:\n    url: " + reg.URL + "\n    insecure: true\n  default: local\n" +
 		"dependencies:\n  apm:\n    - acme/remote#main\n    - acme/other\n    - acme/mono/skills/x#main\n    - acme/mono/prompts/p.prompt.md#main\n" +

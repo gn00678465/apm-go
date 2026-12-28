@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/experimental"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
@@ -27,6 +28,9 @@ func experimentalCmd() *cobra.Command {
 				}
 				rows[i] = []string{f.Name, status, f.Description}
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			ux.Table(cmd.OutOrStdout(), []string{"FEATURE", "STATUS", "DESCRIPTION"}, rows)
 			return nil
 		},
@@ -38,7 +42,7 @@ func experimentalCmd() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := experimental.Enable(args[0]); err != nil {
+			if err := experimental.Enable(args[0], gitops.BeginWrite); err != nil {
 				if strings.HasPrefix(err.Error(), "unknown experimental feature") {
 					// Oracle commands/experimental.py:129-137 renders an
 					// unknown feature as an error plus this list hint and exits
@@ -65,7 +69,7 @@ func experimentalCmd() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := experimental.Disable(args[0]); err != nil {
+			if err := experimental.Disable(args[0], gitops.BeginWrite); err != nil {
 				if strings.HasPrefix(err.Error(), "unknown experimental feature") {
 					// Same Oracle unknown-feature contract as enable above.
 					ux.Error(cmd.OutOrStdout(), "Unknown experimental feature: %s", args[0])

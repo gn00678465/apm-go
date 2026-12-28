@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/ux"
 )
@@ -19,6 +20,9 @@ const (
 )
 
 func warnGlobalDeprecated(hint string) {
+	if gitops.Stopped() != nil {
+		return
+	}
 	ux.Warn(os.Stderr, "--global/-g is deprecated; use '%s' instead. It will be removed in a future release.", hint)
 }
 

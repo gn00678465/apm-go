@@ -156,6 +156,9 @@ func Migrate(dir string, opts MigrateOptions) (diff string, err error) {
 	if _, verr := yamlcore.SafeLoad(out); verr != nil {
 		return "", fmt.Errorf("migration produced invalid YAML, aborting without writing: %w", verr)
 	}
+	if err := gitops.BeginWrite(); err != nil {
+		return "", err
+	}
 	if err := WriteFileKeepingModeAndOwner(apmPath, out); err != nil {
 		return "", err
 	}

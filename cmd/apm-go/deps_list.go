@@ -59,6 +59,9 @@ func runDepsList(w io.Writer, global, all, insecure, skills bool) error {
 	}
 	width := max(120, ux.TerminalColumns(120))
 	for i, s := range scopes {
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
@@ -82,6 +85,9 @@ type depsRow struct {
 // registers, so its line cannot appear.
 func showScopeDeps(w io.Writer, s depsScope, insecureOnly, skills bool, width int) {
 	rows, orphans, ok := resolveScopeDeps(w, s.dir, insecureOnly)
+	if gitops.Stopped() != nil {
+		return
+	}
 	if !ok {
 		ux.Info(w, "No APM dependencies installed (%s scope)", s.label)
 		return
@@ -265,6 +271,9 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		version := "unknown"
 		if c.hasManifest {
 			m, err := loadStrictManifest(filepath.Join(c.dir, "apm.yml"))
+			if gitops.Stopped() != nil {
+				return nil, nil, false
+			}
 			if err != nil {
 				// The Oracle never forwards the error, which names the
 				// absolute apm.yml path (cli.py:418-424).

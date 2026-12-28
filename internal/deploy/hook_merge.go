@@ -258,6 +258,9 @@ func (d diskHooks) read(rel string) (data []byte, exists bool, err error) {
 }
 
 func (d diskHooks) write(rel string, data []byte) error {
+	if err := BeforeWrite(); err != nil {
+		return err
+	}
 	dir := filepath.Dir(d.abs(rel))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return &WriteError{rel, err}
@@ -274,6 +277,11 @@ func (d diskHooks) write(rel string, data []byte) error {
 }
 
 func (d diskHooks) remove(rel string) error {
+	if _, err := os.Lstat(d.abs(rel)); err == nil {
+		if err := BeforeWrite(); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(d.abs(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return &WriteError{rel, err}
 	}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -140,6 +141,9 @@ func bridgeArgs(allowed []string, count func([]string) error, project cobra.Posi
 type rawArgsKey struct{}
 
 func executeRoot(root *cobra.Command, args []string) (*cobra.Command, error) {
+	if err := gitops.Stopped(); err != nil {
+		return root, err
+	}
 	root.SetArgs(args)
 	return root.ExecuteContextC(context.WithValue(context.Background(), rawArgsKey{}, args))
 }

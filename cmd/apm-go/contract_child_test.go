@@ -17,6 +17,7 @@ import (
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -74,10 +75,7 @@ func runContractDoctor() {
 		}
 		return gitResult{err: fmt.Errorf("unexpected git %v", args)}
 	}}))
-	if cmd, err := executeRoot(root, os.Args[1:]); err != nil {
-		os.Exit(renderRootError(cmd, err))
-	}
-	os.Exit(0)
+	os.Exit(runUntilInterrupted(func() (*cobra.Command, error) { return executeRoot(root, os.Args[1:]) }))
 }
 
 type contractTransport struct{ refused string }

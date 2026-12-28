@@ -224,6 +224,11 @@ type runOptions struct {
 	only       map[string]bool
 	force      bool
 	modulesDir string
+	stop       func() error
+}
+
+func WithStop(stop func() error) RunOption {
+	return func(o *runOptions) { o.stop = stop }
 }
 
 func WithModulesDir(dir string) RunOption {
@@ -260,6 +265,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	activeDeployMode.adopted = map[string]bool{}
 	activeDeployMode.hookFiles = map[string]hookFileOwner{}
 	activeDeployMode.force = o.force
+	activeDeployMode.stop, activeDeployMode.stopped = o.stop, nil
 	activeDeployMode.unmanaged = newUnmanagedGuard(managed)
 	activeDeployMode.hookPackage = projectHookPackage(projectDir)
 	// Links are rewritten as they read from the real deploy root, also by a
@@ -282,6 +288,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		activeDeployMode.links = nil
 		activeDeployMode.force = false
 		activeDeployMode.hookFiles = nil
+		activeDeployMode.stop, activeDeployMode.stopped = nil, nil
 	}()
 	// 1. Collect primitives in priority order
 	var ordered []Primitive
@@ -695,6 +702,9 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			} else {
 				files, err = adapter.DeployPrimitive(p, deployDir)
 			}
+			if activeDeployMode.stopped != nil {
+				return nil, activeDeployMode.stopped
+			}
 			for _, n := range notes {
 				n.DepKey, n.Package = p.DepKey, packageNames[p.DepKey]
 				result.CommandNotes = append(result.CommandNotes, n)
@@ -813,6 +823,9 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			continue
 		}
 		filesByDep, err := bundleAdapter.FinalizeBundles(depKeys, deployDir)
+		if activeDeployMode.stopped != nil {
+			return nil, activeDeployMode.stopped
+		}
 		if err != nil {
 			var left []string
 			for _, key := range depKeys {
@@ -895,6 +908,15 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				result.MCPFiles[f] = hash
 			}
 		}
+	}
+
+	if o.stop != nil {
+		if err := o.stop(); err != nil {
+			return nil, err
+		}
+	}
+	if activeDeployMode.stopped != nil {
+		return nil, activeDeployMode.stopped
 	}
 
 	result.Conflicts = conflictDiags

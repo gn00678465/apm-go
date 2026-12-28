@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/manifest"
@@ -221,6 +224,18 @@ func targetsNotUpdated(n int) error {
 	return withSilentExitCode(1, fmt.Errorf("%d target(s) were not updated", n))
 }
 
+func printJSON(v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(os.Stdout, "%s\n", data)
+	return err
+}
+
 func readGlobalLedger(svc globalskill.Service) (globalskill.Config, globalskill.State, error) {
 	if _, err := os.Stat(svc.Paths.Root()); errors.Is(err, os.ErrNotExist) {
 		return globalskill.NewConfig(), globalskill.NewState(), nil
@@ -239,5 +254,5 @@ func readGlobalLedger(svc globalskill.Service) (globalskill.Config, globalskill.
 		return globalskill.Config{}, globalskill.State{}, err
 	}
 	st, err := globalskill.NewStateStore(svc.Paths).Load()
-	return cfg, st, err
+	return cfg, st, cmp.Or(gitops.Stopped(), err)
 }

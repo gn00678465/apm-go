@@ -49,7 +49,7 @@ func (p *restoreProject) entry(dir string) string {
 		p.t.Fatal(err)
 	}
 	for _, path := range found {
-		if readTestFile(p.t, path) == dir+"\n" {
+		if strings.HasPrefix(readTestFile(p.t, path), dir+"\n") {
 			return filepath.Dir(path)
 		}
 	}
@@ -183,9 +183,20 @@ func TestStoppedUpdate_FrozenInstallLeavesTheBackup(t *testing.T) {
 			}
 			sameTree(t, "install --frozen", treeOf(t, filepath.Join(p.dir, ".claude")), deployed)
 			sameTree(t, "install --frozen", withoutGitIndex(treeOf(t, p.scratch()[0])), backup)
+			if at == "fetch" {
+				p.write(map[string]string{"apm_modules/acme/remote/NOTE": "mine"})
+				p.refusesUntilDeleted("acme/remote", []string{"update", "--dry-run"}, []string{"install"}, []string{"update"})
+				p.remove(filepath.Join(p.dir, "apm_modules", "acme", "remote", "NOTE"))
+				if got := p.head("acme/remote"); got != p.first["acme/remote"] {
+					t.Errorf("acme/remote is at %s, want the locked %s", got, p.first["acme/remote"])
+				}
+			}
 			p.succeeds("install")
 			if got := p.file("apm.lock.yaml"); got != lock {
 				t.Errorf("the install after it changed the lock:\n%s\nwant:\n%s", got, lock)
+			}
+			if left := p.scratch(); len(left) > 0 {
+				t.Errorf("the install after it left %q", left)
 			}
 			p.succeeds("install", "--frozen")
 		})
@@ -223,12 +234,15 @@ func TestStoppedUpdate_NewLock(t *testing.T) {
 
 func TestStoppedUpdate_IncompleteBackup(t *testing.T) {
 	t.Parallel()
-	for name, damage := range map[string]func(p *restoreProject){
-		"checkout with no HEAD": func(p *restoreProject) {
+	for name, tc := range map[string]struct {
+		damage func(p *restoreProject)
+		left   int
+	}{
+		"checkout with no HEAD": {damage: func(p *restoreProject) {
 			p.remove(filepath.Join(p.entry("acme/remote"), "content", ".git", "HEAD"))
 			p.remove(filepath.Join(p.entry("acme/mono/skills/x"), "content", "SKILL.md"))
-		},
-		"name cut short": func(p *restoreProject) {
+		}},
+		"name cut short": {left: 1, damage: func(p *restoreProject) {
 			for _, dir := range []string{"acme/remote", "acme/mono/skills/x"} {
 				if err := os.WriteFile(filepath.Join(p.entry(dir), "replaced"), []byte("acme"), 0o644); err != nil {
 					p.t.Fatal(err)
@@ -239,14 +253,14 @@ func TestStoppedUpdate_IncompleteBackup(t *testing.T) {
 				p.t.Fatal(err)
 			}
 			p.write(map[string]string{"apm_modules/" + filepath.Base(p.scratch()[0]) + "/" + strconv.Itoa(len(entries)) + "/created": "acme"})
-		},
+		}},
 	} {
 		for _, command := range []string{"install", "update"} {
 			t.Run(name+", "+command, func(t *testing.T) {
 				t.Parallel()
 				p, list, _ := newStoppedProject(t)
 				p.stopUpdate("fetch")
-				damage(p)
+				tc.damage(p)
 				p.write(map[string]string{"apm_modules/acme/keep/notes.txt": "mine"})
 				if got := p.deps("list"); got != list {
 					t.Errorf("deps list:\n%s\nwant:\n%s", got, list)
@@ -261,27 +275,30 @@ func TestStoppedUpdate_IncompleteBackup(t *testing.T) {
 				if got := p.head("acme/remote"); got != p.locked("acme/remote") {
 					t.Errorf("acme/remote is at %s, locked at %s", got, p.locked("acme/remote"))
 				}
-				if left := p.scratch(); len(left) > 0 {
-					t.Errorf("%s left %q", command, left)
+				if left := p.scratch(); len(left) != tc.left {
+					t.Errorf("%s left %q, want %d", command, left, tc.left)
 				}
 			})
 		}
 	}
 }
 
-func TestStoppedUpdate_FirstUpdateLeavesNothing(t *testing.T) {
+func TestStoppedUpdate_WhatIsNoLongerDeclaredStays(t *testing.T) {
 	t.Parallel()
 	p := newRestoreProject(t)
 	p.remove(filepath.Join(p.dir, "apm_modules"))
 	p.remove(filepath.Join(p.dir, "apm.lock.yaml"))
 	p.stopUpdate("fetch")
 	p.write(map[string]string{"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./dep\n"})
-	p.succeeds("install")
-	if _, err := os.Lstat(filepath.Join(p.dir, "apm_modules", "acme")); !os.IsNotExist(err) {
-		t.Errorf("the packages only the stopped update made are still there: %v", err)
+	out := p.succeeds("install")
+	for _, dir := range []string{"acme/remote", "acme/other", "acme/demo"} {
+		if !strings.Contains(out, " ! apm_modules/"+dir+" was not removed: ") || !pathExists(filepath.Join(p.dir, "apm_modules", filepath.FromSlash(dir))) {
+			t.Errorf("%s has to stay, and install has to say so:\n%s", dir, out)
+		}
 	}
-	if left := p.scratch(); len(left) > 0 {
-		t.Errorf("install left %q", left)
+	p.remove(filepath.Join(p.dir, "apm_modules", "acme"))
+	if out := p.succeeds("install"); strings.Contains(out, " ! apm_modules/") || len(p.scratch()) > 0 {
+		t.Errorf("once they are deleted, install left %q:\n%s", p.scratch(), out)
 	}
 }
 
@@ -398,7 +415,7 @@ func TestStoppedUpdate_DryRunSaysWhatUpdateDoes(t *testing.T) {
 	t.Run("only a backup that was being removed", func(t *testing.T) {
 		t.Parallel()
 		p := newRestoreProject(t)
-		store := "apm_modules/" + updateBackupPrefix + "1" + updateBackupDone
+		store := "apm_modules/" + updateBackupPrefix + "1" + backupDone
 		p.write(map[string]string{store + "/" + scratchMarker: scratchMarkerText, store + "/0/replaced": "acme/other\n"})
 		if got, want := p.dryRunText(), dryRunPlan(p.removeRow()); got != want {
 			t.Errorf("update --dry-run:\n%s\nwant:\n%s", got, want)

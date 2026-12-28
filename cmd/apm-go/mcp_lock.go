@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -107,7 +108,11 @@ func ensureClaudeDir(root string, targets map[string]bool) {
 	if !targets["claude"] {
 		return
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
+	dir := filepath.Join(root, ".claude")
+	if info, err := os.Stat(dir); err == nil && info.IsDir() || gitops.BeginWrite() != nil {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		ux.Warn(os.Stderr, "could not create .claude: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package globalskill
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 const lockHelperEnv = "APM_GO_GLOBALSKILL_LOCK_HELPER"
@@ -207,5 +210,17 @@ func TestFileLock_ReleaseIsIdempotent(t *testing.T) {
 	var none *FileLock
 	if err := none.Release(); err != nil {
 		t.Errorf("Release of a nil lock = %v, want nil", err)
+	}
+}
+
+func TestAcquireLock_StopsAtAnInterrupt(t *testing.T) {
+	path := testPaths(t).LockFile()
+	lockHolder(t, path)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(gitops.UseContext(ctx))
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	if _, err := AcquireLock(path, time.Minute); !errors.Is(err, gitops.ErrInterrupted) || time.Since(start) > 10*time.Second {
+		t.Errorf("AcquireLock = %v after %s, want ErrInterrupted at once", err, time.Since(start))
 	}
 }

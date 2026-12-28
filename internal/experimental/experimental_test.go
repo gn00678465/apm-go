@@ -18,7 +18,7 @@ func TestEnableDisableRoundtrip(t *testing.T) {
 		t.Fatalf("RequireEnabled off: want hint, got %v", err)
 	}
 
-	if err := Enable("registries"); err != nil {
+	if err := Enable("registries", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if !IsEnabled("registries") {
@@ -28,7 +28,7 @@ func TestEnableDisableRoundtrip(t *testing.T) {
 		t.Errorf("RequireEnabled on: %v", err)
 	}
 
-	if err := Disable("registries"); err != nil {
+	if err := Disable("registries", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if IsEnabled("registries") {
@@ -38,10 +38,10 @@ func TestEnableDisableRoundtrip(t *testing.T) {
 
 func TestUnknownFlag(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	if err := Enable("nope"); err == nil || !strings.Contains(err.Error(), "unknown") {
+	if err := Enable("nope", func() error { return nil }); err == nil || !strings.Contains(err.Error(), "unknown") {
 		t.Errorf("Enable unknown: %v", err)
 	}
-	if err := Disable("nope"); err == nil {
+	if err := Disable("nope", func() error { return nil }); err == nil {
 		t.Errorf("Disable unknown should error")
 	}
 }
@@ -69,7 +69,7 @@ func TestKnown(t *testing.T) {
 
 func TestEnablePersistsAcrossReload(t *testing.T) {
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	if err := Enable("registries"); err != nil {
+	if err := Enable("registries", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// fresh load() (no in-process cache) still sees it enabled

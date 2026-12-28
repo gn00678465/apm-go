@@ -101,9 +101,25 @@ func (rw *RootWriter) CheckWritable(rel string) error {
 }
 
 type Batch struct {
-	rw    *RootWriter
-	steps []batchStep
-	wrote map[string][]byte
+	BeforeReplace func() error
+	Stopped       func() error
+	rw            *RootWriter
+	steps         []batchStep
+	wrote         map[string][]byte
+}
+
+func (b *Batch) Begin() error {
+	if b.BeforeReplace == nil {
+		return nil
+	}
+	return b.BeforeReplace()
+}
+
+func (b *Batch) Halted() error {
+	if b.Stopped == nil {
+		return nil
+	}
+	return b.Stopped()
 }
 
 type batchStep struct{ undo, finish func() error }
@@ -184,6 +200,9 @@ func (b *Batch) ReplaceFile(rel string, data []byte, check func(old []byte, exis
 	written, err := rw.contents(tmp, true)
 	swap.built.add(tmp, written)
 	if err != nil {
+		return err
+	}
+	if err := b.Begin(); err != nil {
 		return err
 	}
 	old, err := swap.SetAside(rel, true)

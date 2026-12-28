@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"charm.land/huh/v2"
 	"github.com/apm-go/apm/internal/ux"
 )
 
@@ -62,55 +64,61 @@ func stdoutIsTTY() bool {
 // remote MCP servers such as github-mcp-server expect); other headers take
 // the raw entered value. An empty entry skips that header, so the server is
 // deployed without it rather than with a blank credential.
-func collectHeaderValues(requiredHeaders []string, ask func(label string, secret bool) string) map[string]string {
+func collectHeaderValues(requiredHeaders []string, ask func(label string, secret bool) (string, error)) (map[string]string, error) {
 	headers := map[string]string{}
 	for _, name := range requiredHeaders {
 		if strings.EqualFold(name, "Authorization") {
-			if token := ask("token", true); token != "" {
+			token, err := ask("token", true)
+			if err != nil {
+				return nil, err
+			}
+			if token != "" {
 				headers["Authorization"] = "Bearer " + token
 			}
 			continue
 		}
-		if v := ask(name, looksSecret(name)); v != "" {
+		v, err := ask(name, looksSecret(name))
+		if err != nil {
+			return nil, err
+		}
+		if v != "" {
 			headers[name] = v
 		}
 	}
-	return headers
+	return headers, nil
 }
 
 // promptRegistryHeaders interactively collects values for a registry remote's
 // required headers, returning the header map to set on the deploy dep. Returns
 // nil when there is nothing to prompt for or prompting is disabled
 // (non-interactive / CI), so the caller can fall back to a diagnostic.
-func promptRegistryHeaders(requiredHeaders []string) map[string]string {
+func promptRegistryHeaders(requiredHeaders []string) (map[string]string, error) {
 	if len(requiredHeaders) == 0 || !canPromptCreds() {
-		return nil
+		return nil, nil
 	}
 	ux.Section(os.Stderr, "Credentials needed")
-	hdrs := collectHeaderValues(requiredHeaders, ttyAsk)
-	if len(hdrs) == 0 {
-		return nil
-	}
-	return hdrs
+	return collectHeaderValues(requiredHeaders, ttyAsk)
 }
 
 // ttyAsk prompts for a single credential value. Secret values are read
 // without echo via ux.Password (a masked huh Input) so a token never lands
 // in the terminal (or its scrollback) or any log; non-secret values use
 // ux.InputText.
-func ttyAsk(label string, secret bool) string {
+func ttyAsk(label string, secret bool) (string, error) {
+	var val string
+	var err error
 	if secret {
-		val, err := ux.Password(label)
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(val)
+		val, err = ux.Password(label)
+	} else {
+		val, err = ux.InputText(label, "")
 	}
-	val, err := ux.InputText(label, "")
+	if errors.Is(err, huh.ErrUserAborted) {
+		return "", err
+	}
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	return strings.TrimSpace(val)
+	return strings.TrimSpace(val), nil
 }
 
 // promptReplaceMCP shows the replacement diff and asks the user to confirm

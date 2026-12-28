@@ -15,6 +15,7 @@ import (
 	yamllib "go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -348,7 +349,7 @@ func readScopeLock(dir string) ([]lockEntry, error) {
 }
 
 func warnUnreadableLock(w io.Writer, dir string, err error) {
-	if err != nil {
+	if err != nil && gitops.Stopped() == nil {
 		ux.Warn(w, "%s cannot be read, so the result is incomplete: %s", filepath.Join(dir, "apm.lock.yaml"), onOneLine(err.Error()))
 	}
 }

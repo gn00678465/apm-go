@@ -12,6 +12,7 @@ import (
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/pluginjson"
 	"github.com/apm-go/apm/internal/ux"
@@ -590,6 +591,9 @@ func writePluginScaffold(cwd string, mode initMode, apmYML []byte, name, version
 		scaffold = pluginjson.ScaffoldAgent
 	}
 	if err := scaffold(stage.Dir(), name, version, description, author); err != nil {
+		return err
+	}
+	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
 	return stage.Commit()

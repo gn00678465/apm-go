@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +13,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
@@ -95,6 +99,76 @@ func TestSelfUpdate_NoTTY_PrintsNoProgressLines(t *testing.T) {
 	}
 	if got, err := os.ReadFile(binary); err != nil || !bytes.Equal(got, body) {
 		t.Errorf("binary not replaced with the asset (err %v)", err)
+	}
+}
+
+type interruptedOnce struct {
+	context.Context
+	answered *atomic.Bool
+}
+
+func (c interruptedOnce) Err() error {
+	if c.answered.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestSelfUpdate_InterruptedAfterAnAnswer(t *testing.T) {
+	asset := selfupdate.PlatformAssetName()
+	body := []byte("new")
+	for name, tc := range map[string]struct {
+		answer string
+		tag    string
+		check  bool
+	}{
+		"check of a newer release":   {"/repos/", "v0.4.0", true},
+		"check of the same release":  {"/repos/", "v0.3.0", true},
+		"update to the same release": {"/repos/", "v0.3.0", false},
+		"update that has downloaded": {"/dl/asset", "v0.4.0", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var answered atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, tc.answer) {
+					answered.Store(true)
+				}
+				switch r.URL.Path {
+				case "/dl/asset":
+					w.Write(body)
+				case "/dl/sums":
+					fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(body), asset)
+				default:
+					fmt.Fprintf(w, `{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]}`,
+						tc.tag, asset, "http://"+r.Host+"/dl/asset", "http://"+r.Host+"/dl/sums")
+				}
+			}))
+			t.Cleanup(srv.Close)
+			dir := t.TempDir()
+			binary := filepath.Join(dir, "apm-go")
+			writeTestFile(t, binary, "old")
+			t.Cleanup(selfupdate.SetReleasesForTest(srv.URL, binary))
+			orig := version.Version
+			version.Version = "0.3.0"
+			t.Cleanup(func() { version.Version = orig })
+			ux.Init()
+			t.Cleanup(gitops.UseContext(interruptedOnce{context.Background(), &answered}))
+
+			var err error
+			stdout, stderr := captureInitOutput(t, func() { err = runSelfUpdate(tc.check) })
+			if !errors.Is(err, gitops.ErrInterrupted) {
+				t.Errorf("an interrupted self-update = %v, want ErrInterrupted", err)
+			}
+			if text := stdout + stderr; strings.Contains(text, "0.3.0") || strings.Contains(text, "Binary") || strings.Contains(text, " x ") {
+				t.Errorf("an interrupted self-update printed a result:\n%s", text)
+			}
+			if got := readTestFile(t, binary); got != "old" {
+				t.Errorf("an interrupted self-update replaced the binary with %q", got)
+			}
+			if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
+				t.Errorf("an interrupted self-update left %v (%v)", left, err)
+			}
+		})
 	}
 }
 

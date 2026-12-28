@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -55,12 +54,7 @@ func globalListCmd(d globalDeps) *cobra.Command {
 			}
 			out := globalListing(cfg, st, only, tag)
 			if asJSON {
-				data, err := json.MarshalIndent(out, "", "  ")
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprintf(os.Stdout, "%s\n", data)
-				return err
+				return printJSON(out)
 			}
 			printGlobalListing(out)
 			return nil

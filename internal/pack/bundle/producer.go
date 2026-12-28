@@ -80,6 +80,15 @@ type ProduceOptions struct {
 	// dry-run's projected path and the real write agree on the same
 	// fallback.
 	ArchiveFormat string
+
+	Stopped func() error
+}
+
+func (o ProduceOptions) stopped() error {
+	if o.Stopped == nil {
+		return nil
+	}
+	return o.Stopped()
 }
 
 // ProduceResult mirrors Python's PackResult.
@@ -164,6 +173,9 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 			return nil, err
 		}
 		sanitizedDepMCP, dropped := SanitizeServers(servers)
+		if err := opts.stopped(); err != nil {
+			return nil, err
+		}
 		PrintSecretWarning(w, dropped)
 		if mergedMCP, err = DeepMerge(mergedMCP, sanitizedDepMCP, false); err != nil {
 			return nil, err
@@ -193,6 +205,9 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 		return nil, err
 	}
 	rootMCP, rootDropped := SanitizeServers(rootServers)
+	if err := opts.stopped(); err != nil {
+		return nil, err
+	}
 	PrintSecretWarning(w, rootDropped)
 	if mergedMCP, err = DeepMerge(mergedMCP, rootMCP, true); err != nil {
 		return nil, err
@@ -239,7 +254,14 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 	if b.opts.DryRun {
 		return b.result(), nil
 	}
-	scanBundleSources(w, b.fileMap, b.opts.Force)
+	hidden := scanBundleSources(b.fileMap, b.opts.Force)
+	if err := b.opts.stopped(); err != nil {
+		return nil, err
+	}
+	if hidden > 0 {
+		ux.Warn(w, "Bundle contains %d hidden character(s) across source files "+
+			"-- run 'apm-go audit' to inspect before publishing", hidden)
+	}
 
 	outRel, err := batch.Root().Rel(b.opts.OutputDir)
 	if err != nil {
@@ -267,6 +289,9 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 	var staged []string
 	files, err := b.build(w, outRW, stage, func(name string) { staged = append(staged, name) })
 	if err := errors.Join(err, s.Built(staged)); err != nil {
+		return nil, err
+	}
+	if err := batch.Begin(); err != nil {
 		return nil, err
 	}
 	if err := b.replace(s); err != nil {
@@ -327,7 +352,7 @@ func (b *Bundle) generated(w io.Writer) ([]generatedFile, error) {
 		wrapped := ObjectValue(JSONField{Key: "mcpServers", Val: b.mcp})
 		files = append(files, generatedFile{".mcp.json", MarshalIndent(wrapped.SortedClone())})
 	}
-	pluginJSON, err := findOrSynthesizePluginJSON(w, b.pluginJSON, b.opts.ApmYMLNode, b.opts.SuppressMissingPluginJSONInfo)
+	pluginJSON, err := b.findOrSynthesizePluginJSON(w)
 	if err != nil {
 		return nil, err
 	}
@@ -434,8 +459,7 @@ func readRegularFile(path string) ([]byte, error) {
 // via SecurityGate.ScanText (WARN_POLICY never blocks regardless of
 // force -- force only affects file_map/plugin.json overwrite, never the
 // scan). Only the total finding count is reported (no per-file detail).
-func scanBundleSources(w io.Writer, fileMap *FileMap, force bool) {
-	total := 0
+func scanBundleSources(fileMap *FileMap, force bool) (total int) {
 	for _, key := range fileMap.Keys() {
 		src, _ := fileMap.Source(key)
 		info, err := os.Lstat(src)
@@ -454,10 +478,7 @@ func scanBundleSources(w io.Writer, fileMap *FileMap, force bool) {
 		verdict := security.SecurityGate{}.ScanText(string(data), src, security.WarnPolicy)
 		total += len(verdict.AllFindings())
 	}
-	if total > 0 {
-		ux.Warn(w, "Bundle contains %d hidden character(s) across source files "+
-			"-- run 'apm-go audit' to inspect before publishing", total)
-	}
+	return total
 }
 
 func (fm *FileMap) read(key string) ([]byte, os.FileMode, error) {
@@ -523,22 +544,29 @@ func findPluginJSON(projectRoot string) (string, error) {
 	return "", nil
 }
 
-func findOrSynthesizePluginJSON(w io.Writer, found string, apmYMLNode *yaml.Node, suppressMissingInfo bool) (JSONValue, error) {
-	if found != "" {
-		data, err := os.ReadFile(found)
+func (b *Bundle) findOrSynthesizePluginJSON(w io.Writer) (JSONValue, error) {
+	var parsed JSONValue
+	var unreadable error
+	if b.pluginJSON != "" {
+		data, err := os.ReadFile(b.pluginJSON)
 		if err != nil {
-			return JSONValue{}, fmt.Errorf("read %s: %w", found, err)
+			return JSONValue{}, fmt.Errorf("read %s: %w", b.pluginJSON, err)
 		}
-		v, err := DecodeJSONValue(data)
-		if err == nil {
-			return v, nil
-		}
-		ux.Warn(w, "Found plugin.json at %s but could not parse it: %v. Falling back to synthesis from apm.yml.", found, err)
+		parsed, unreadable = DecodeJSONValue(data)
 	}
-	if !suppressMissingInfo {
+	if err := b.opts.stopped(); err != nil {
+		return JSONValue{}, err
+	}
+	if b.pluginJSON != "" {
+		if unreadable == nil {
+			return parsed, nil
+		}
+		ux.Warn(w, "Found plugin.json at %s but could not parse it: %v. Falling back to synthesis from apm.yml.", b.pluginJSON, unreadable)
+	}
+	if !b.opts.SuppressMissingPluginJSONInfo {
 		ux.Info(w, "No plugin.json found; synthesising from apm.yml.")
 	}
-	m, err := Synthesize(apmYMLNode)
+	m, err := Synthesize(b.opts.ApmYMLNode)
 	if err != nil {
 		return JSONValue{}, err
 	}

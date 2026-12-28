@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/ux"
@@ -139,6 +140,9 @@ func runGlobalInstall(d globalDeps, in globalInstallInput) error {
 			return subpaths
 		},
 	})
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	for _, n := range res.Notes {
 		ux.Warn(os.Stdout, "%s", n)
 	}

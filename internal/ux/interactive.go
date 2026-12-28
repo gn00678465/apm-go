@@ -1,6 +1,7 @@
 package ux
 
 import (
+	"context"
 	"os"
 
 	"charm.land/huh/v2"
@@ -25,6 +26,22 @@ type Field struct {
 	Validate func(string) error
 }
 
+var promptContext = context.Background()
+
+func SetPromptContext(ctx context.Context) (restore func()) {
+	prev := promptContext
+	promptContext = ctx
+	return func() { promptContext = prev }
+}
+
+func runUntilCancelled(f *huh.Form) error {
+	err := f.RunWithContext(promptContext)
+	if promptContext.Err() != nil {
+		return huh.ErrUserAborted
+	}
+	return err
+}
+
 // runField executes a huh field. It is a swappable seam so tests can
 // exercise field construction (Title/Value/Options/theme wiring) without
 // needing a real interactive terminal.
@@ -34,16 +51,15 @@ type Field struct {
 // huh's accessible mode (triggered by TERM=dumb) defaults prompts to stdout,
 // which would contaminate a command's redirected stdout and appear to hang.
 var runField = func(f huh.Field) error {
-	return huh.NewForm(huh.NewGroup(f)).
+	return runUntilCancelled(huh.NewForm(huh.NewGroup(f)).
 		WithShowHelp(false).
-		WithOutput(os.Stderr).
-		Run()
+		WithOutput(os.Stderr))
 }
 
 // runForm executes a huh form. It is a swappable seam so tests can exercise
 // form construction without needing a real interactive terminal.
 var runForm = func(f *huh.Form) error {
-	return f.Run()
+	return runUntilCancelled(f)
 }
 
 // runMultiSelectField executes a huh MultiSelect field with its own form
@@ -65,10 +81,9 @@ var runForm = func(f *huh.Form) error {
 // doc comment): huh's accessible mode (TERM=dumb) defaults prompts to
 // stdout otherwise.
 var runMultiSelectField = func(f huh.Field, showHelp bool) error {
-	return huh.NewForm(huh.NewGroup(f)).
+	return runUntilCancelled(huh.NewForm(huh.NewGroup(f)).
 		WithShowHelp(showHelp).
-		WithOutput(os.Stderr).
-		Run()
+		WithOutput(os.Stderr))
 }
 
 // Confirm asks a yes/no question with the given default. When prompting

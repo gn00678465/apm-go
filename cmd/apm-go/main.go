@@ -106,10 +106,7 @@ func main() {
 	ux.SetTextFilter(gitops.SanitizeMessage)
 	gitops.RememberArguments(append(os.Args[1:], os.Getenv("MCP_REGISTRY_URL"))...)
 	root := buildRootCmd()
-	cmd, err := executeRoot(root, os.Args[1:])
-	if err != nil {
-		os.Exit(renderRootError(cmd, err))
-	}
+	os.Exit(runUntilInterrupted(func() (*cobra.Command, error) { return executeRoot(root, os.Args[1:]) }))
 }
 
 func validateCmd() *cobra.Command {
@@ -148,6 +145,9 @@ func validateCmd() *cobra.Command {
 			if err := checkMarketplaceDeclarations(m); err != nil {
 				return err
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if len(diags) > 0 {
 				ux.Warn(os.Stderr, "%d diagnostic(s) found in %s", len(diags), args[0])
 				items := make([]ux.Item, len(diags))
@@ -179,6 +179,9 @@ func normalizeCmd() *cobra.Command {
 			out, err := yamlcore.SafeDump(node)
 			if err != nil {
 				return fmt.Errorf("dump: %w", err)
+			}
+			if err := gitops.Stopped(); err != nil {
+				return err
 			}
 			_, err = os.Stdout.Write(out)
 			return err

@@ -23,14 +23,14 @@ type ClaudeMD struct {
 	MissingImport bool
 }
 
-func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
+func WriteClaudeMD(projectDir string, begin func() error) (ClaudeMD, error) {
 	agents, err := os.Stat(filepath.Join(projectDir, agentsMDName))
 	if err != nil || !agents.Mode().IsRegular() {
 		return ClaudeMD{}, nil
 	}
 	path := filepath.Join(projectDir, claudeMDName)
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		if _, err := atomicWrite(path, claudeMDContent, nil); err != nil {
+		if _, err := atomicWrite(path, claudeMDContent, nil, begin); err != nil {
 			return ClaudeMD{}, err
 		}
 		return ClaudeMD{Wrote: true}, nil
@@ -50,7 +50,8 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 		return ClaudeMD{Kept: &KeptFile{claudeMDName, KeptUnreadable, err}}, nil
 	}
 	if string(data) == claudeMDContent {
-		return ClaudeMD{Private: openToOthers(path)}, nil
+		private, err := openToOthers(path, begin)
+		return ClaudeMD{Private: private}, err
 	}
 	return ClaudeMD{MissingImport: !importsAgentsMD(string(data))}, nil
 }

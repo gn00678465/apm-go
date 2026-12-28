@@ -208,6 +208,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	// manifestBefore is apm.yml as it was before the run, when it existed.
 	var manifestBefore []byte
 	defer func() {
+		if runErr != nil && gitops.Interrupted() != nil && !gitops.Writing() {
+			removeStoppedModuleDirs(newModuleDirs)
+			restoreManifest(manifestBefore)
+			return
+		}
 		var refused *installRefusedError
 		if errors.As(runErr, &refused) {
 			removeNewLocalCopies(newModuleDirs)
@@ -301,7 +306,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 	marketplaces.frozen = frozen
-	if lock, _, err := readUninstallLockfile(); err == nil && len(packages) > 0 {
+	lock, _, lockRead := readUninstallLockfile()
+	if lockRead == nil && len(packages) > 0 {
 		marketplaces.lock = lock
 	}
 
@@ -415,8 +421,16 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	updatedEntries := 0
 	var heldLines []func()
 	invalid := 0
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if announce {
 		ux.Success(os.Stdout, "Validating %d %s...", len(packages), pluralWord(len(packages), "package", "packages"))
+	}
+	if !frozen && lockRead == nil && slices.ContainsFunc(packages, readsFiles) {
+		if err := recoverDecided(m, marketplaces.lock); err != nil {
+			return err
+		}
 	}
 	if len(packages) > 0 {
 		// mi-fix (MI2): key by deploy.DepRefKey (RepoURL, or
@@ -600,6 +614,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 	}
+	if err := gitops.Interrupted(); err != nil {
+		return err
+	}
 	if announce {
 		// core/command_logger.py:302-315.
 		if invalid == len(packages) {
@@ -670,8 +687,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return fmt.Errorf("read apm.lock.yaml: %w", lockErr)
 	}
 	defer func() { runErr = withoutLockedCredentials(runErr, existingLock) }()
-	if !frozen {
-		if err := recoverStoppedUpdate(m, existingLock); err != nil {
+	if !frozen && !hasAnyDeps {
+		if err := recoverStopped(m, existingLock); err != nil {
 			return err
 		}
 	}
@@ -708,6 +725,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if err != nil {
 			return err
 		}
+
+		newModuleDirs = absentLockedDirs(existingLock, m)
 
 		// (A2) Registry archives: verify bytes' SHA-256 before extraction
 		// (req-lk-013), then safe-extract enforcing path/link/size/entry guards
@@ -750,15 +769,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 					continue
 				}
 				return fmt.Errorf("frozen install: cannot materialize registry dependency %q (no local archive and no resolved_url)", dep.UniqueKey())
-			}
-
-			// A trust anchor exists: (re)materialize from verified bytes so the
-			// cache provably matches resolved_hash, replacing any pre-existing tree.
-			// Hash is verified BEFORE any extraction (req-lk-013).
-			if materialized {
-				if err := os.RemoveAll(destDir); err != nil {
-					return fmt.Errorf("frozen install: reset %s: %w", destDir, err)
-				}
 			}
 
 			if hasLocal {
@@ -834,23 +844,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				// locked ref before deciding whether to skip re-cloning, so
 				// a stale/tampered checkout is replaced rather than
 				// silently trusted.
-				// VirtualType is set because the loader takes only the
-				// virtual path's directory for a subdirectory reference and
-				// the whole repository for a reference with no type.
-				ref := &manifest.DependencyReference{
-					RepoURL:           dep.RepoURL,
-					Host:              dep.Host,
-					Port:              dep.Port,
-					ArtifactoryPrefix: dep.RegistryPrefix,
-					VirtualPath:       dep.VirtualPath,
-					VirtualType:       manifest.VirtualTypeOf(dep.VirtualPath),
-					Owner:             ownerFromRepoURL(dep.RepoURL),
-					Repo:              repoFromRepoURL(dep.RepoURL),
-					Source:            "git",
-					Alias:             dep.Alias,
-				}
+				ref := lockedGitRef(&dep)
 				if dep.IsInsecure {
-					ref.Scheme, ref.AllowInsecure, ref.HTTPApproved = "http", dep.AllowInsecure, approvedHTTP[dep.UniqueKey()]
+					ref.HTTPApproved = approvedHTTP[dep.UniqueKey()]
 				} else {
 					useDeclaredScheme(ref, &dep, m)
 				}
@@ -892,6 +888,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		ux.Success(os.Stdout, "Frozen install: all dependencies pinned and verified")
 		// R12d (prd.md/design.md §3): existingLock.Dependencies is already
 		// the exact set (A)/(B) above just re-verified -- --verbose just
@@ -962,9 +961,15 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 		marketplaces.lock = existingLock
 		marketplaces.say = func(line func()) { heldLines = append(heldLines, line) }
+		if err := recoverDecided(m, existingLock); err != nil {
+			return err
+		}
 		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
 			printHeldLines(heldLines)
 			return withoutPrefixOfMarketplaces("resolve", err)
+		}
+		if err := recoverStopped(m, existingLock); err != nil {
+			return err
 		}
 		err := checkInsecureDirect(allDirectDeps(m), deps.allowInsecure, m.DefaultHost)
 		for _, dep := range allDirectDeps(m) {
@@ -1012,6 +1017,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 			fetched.pin = pinner.PinCheckout
 		}
+		defer func() {
+			if newModuleDirs == nil {
+				newModuleDirs = fetched.keys
+			}
+		}()
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
 			MarketplaceResolve: marketplaces.resolve,
 		})
@@ -1097,7 +1107,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
 	if err == nil {
-		marketplaces.recordInstalledRefs(newLock)
+		err = marketplaces.recordInstalledRefs(newLock)
 	}
 	return err
 }
@@ -1180,12 +1190,19 @@ func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, a
 }
 
 func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag string, force bool) error {
+	var errs []string
+	if info.HasPackMeta {
+		errs = localbundle.VerifyBundleIntegrity(info.SourceDir, info.PackMeta)
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if !info.HasLockfile {
 		ux.Warn(os.Stderr, "Bundle has no apm.lock.yaml -- skipping integrity check. "+
 			"This bundle may have been produced by an older or non-apm-go tool.")
 	} else if !info.HasPackMeta {
 		ux.Warn(os.Stderr, "Bundle has an apm.lock.yaml but no 'pack:' metadata section -- skipping integrity check.")
-	} else if errs := localbundle.VerifyBundleIntegrity(info.SourceDir, info.PackMeta); len(errs) > 0 {
+	} else if len(errs) > 0 {
 		ux.Error(os.Stderr, "Bundle integrity check failed:")
 		items := make([]ux.Item, len(errs))
 		for i, e := range errs {
@@ -1197,6 +1214,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 
 	targets, targetDiags, m, err := resolveBundleTargets(targetFlag)
 	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
 		return err
 	}
 	for _, d := range targetDiags {
@@ -1223,6 +1243,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	claimEarlierBundleFiles(lock, earlier)
 	opts := bundleOptions(lock, m, force)
 	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", opts)
+	if err == nil {
+		err = gitops.Stopped()
+	}
 	if err != nil {
 		return fmt.Errorf("deploy local bundle: %w", err)
 	}
@@ -1260,6 +1283,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		}
 		cleaned = cleaned || len(hooks.Written) > 0 || !lockfile.IsSemanticEqual(before, lock)
 		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta, ".", opts)) || cleaned
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	if written == 0 && len(result.Hooks) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))
@@ -2068,6 +2094,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			runOpts = append(runOpts, deploy.WithForce())
 		}
 		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, "", lockManaged(existingLock, detectRoot), runOpts...)
+		if err == nil {
+			err = gitops.Stopped()
+		}
 		var rejected *deploy.RejectedInstructionError
 		if run != nil && errors.As(err, &rejected) {
 			printTargets()
@@ -2090,6 +2119,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
 			if oldPrev != nil {
 				orphans = orphanDeps(oldPrev, newLock)
+			}
+			if err := gitops.Stopped(); err != nil {
+				return err
 			}
 		}
 		apmPhase = len(result.Deps) > 0 || len(deployResult.Hooks) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
@@ -2200,6 +2232,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					}
 				}
 				ensureClaudeDir(detectRoot, mcpTargets)
+				if err := gitops.Stopped(); err != nil {
+					return err
+				}
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
 				mcpConfigured = printMCPBlock(manifestMCPOrder(m, newLock.MCPServers, targetsByServer), mcpBlockDeclared(declaredMCP, deployResult.DependencyMCP),
 					newLock, existingLock, targetsByServer, mcpWritten, slices.ContainsFunc(writeErrors, func(w *deploy.WriteError) bool { return deploy.IsMCPConfigPath(w.Path) }),
@@ -2226,6 +2261,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
 		cleanup := cleanStaleDeployments(m, oldPrev, oldLock, newLock, orphans, deployResult, targets, only, ".")
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
@@ -2292,6 +2330,10 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+
 	// 6b. Merge surviving deployed files from the existing lockfile.
 	// A re-install with a different --target (or stale-skill reconciliation
 	// that kept a hand-edited file) may leave files on disk that this run's
@@ -2325,11 +2367,16 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	failure := cmp.Or(mcpFailure, unfinished)
 	unchanged := existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock)
 	if unchanged && len(mcpWritten) == 0 {
-		modules.commit()
+		if err := modules.commit(); err != nil {
+			return err
+		}
 		if failure != nil {
 			return failure
 		}
 		warnStaleAgentsMD()
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
@@ -2349,7 +2396,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			return err
 		}
 	}
-	modules.commit()
+	if err := modules.commit(); err != nil {
+		return err
+	}
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
@@ -2469,6 +2518,9 @@ func updateGitignoreForApmModulesWithWrite(write func(io.Writer, string) (int, e
 		}
 	}
 
+	if gitops.BeginWrite() != nil {
+		return
+	}
 	f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		ux.Warn(os.Stdout, "Could not update .gitignore: %v", err)
@@ -3146,6 +3198,14 @@ func resolvePositionalPackage(pkg string, r *marketplaceResolver) (*manifest.Dep
 	return r.lookup(plugin, mkt, ref)
 }
 
+func readsFiles(pkg string) bool {
+	if _, _, _, ok, err := marketplace.ParseRef(pkg); ok && err == nil {
+		return true
+	}
+	ref, err := manifest.ParseDepString(pkg)
+	return err == nil && ref.IsLocal
+}
+
 // depRefFromMarketplaceCanonical parses a marketplace.Resolution's Canonical
 // string through the SAME pipeline an ordinary positional package argument
 // already goes through (manifest.ParseDepString), with one necessary
@@ -3430,6 +3490,37 @@ func absentCopies(deps ...*manifest.DependencyReference) []string {
 	return absent
 }
 
+func removeStoppedModuleDirs(dirs []string) {
+	for _, dir := range dirs {
+		path := filepath.Join("apm_modules", filepath.FromSlash(dir))
+		if err := removeNewModuleDir(dir); err != nil {
+			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
+			continue
+		}
+		for parent := filepath.Dir(path); parent != "." && os.Remove(parent) == nil; {
+			parent = filepath.Dir(parent)
+		}
+	}
+}
+
+func removeNewModuleDir(dir string) error {
+	if err := deploy.CheckModuleDir(".", dir); err != nil {
+		return err
+	}
+	return gitops.RemoveTemp(filepath.Join("apm_modules", filepath.FromSlash(dir)))
+}
+
+func absentLockedDirs(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
+	absent := absentCopies(allDirectDeps(m)...)
+	for i := range lock.Dependencies {
+		dir := lock.Dependencies[i].ModuleDir()
+		if _, err := os.Lstat(filepath.Join("apm_modules", filepath.FromSlash(dir))); os.IsNotExist(err) && !slices.Contains(absent, dir) {
+			absent = append(absent, dir)
+		}
+	}
+	return absent
+}
+
 func removeNewLocalCopies(dirs []string) {
 	for _, dir := range dirs {
 		if _, err := deploy.SafeRemoveModuleDir(".", dir); err != nil {
@@ -3527,16 +3618,9 @@ type remoteChangeLoader struct {
 	scope *updateScope
 	tags  *tagCommits
 	pin   func(dir string, pin gitops.Pin)
-
-	modules *replacedModules
 }
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if dir := deploy.DepRefDir(ref); dir != "" {
-		if err := l.modules.noteAbsent(filepath.Join("apm_modules", filepath.FromSlash(dir))); err != nil {
-			return nil, err
-		}
-	}
 	if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok && l.pin != nil && !l.scope.has(deploy.DepRefKey(ref), true) {
 		l.pin(deploy.DepRefDir(ref), pin)
 	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
@@ -3739,9 +3823,25 @@ func clonedSubdirCommit(regLoader *registry.Loader, key string) string {
 	return ""
 }
 
-// lockedKind is the reference kind of a dependency the lock records, for a
-// resolution rebuilt from the lock: deploy.Run reads a registry package's
-// root skill whole.
+func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {
+	ref := &manifest.DependencyReference{
+		RepoURL:           d.RepoURL,
+		Host:              d.Host,
+		Port:              d.Port,
+		ArtifactoryPrefix: d.RegistryPrefix,
+		VirtualPath:       d.VirtualPath,
+		VirtualType:       manifest.VirtualTypeOf(d.VirtualPath),
+		Owner:             ownerFromRepoURL(d.RepoURL),
+		Repo:              repoFromRepoURL(d.RepoURL),
+		Source:            "git",
+		Alias:             d.Alias,
+	}
+	if d.IsInsecure {
+		ref.Scheme, ref.AllowInsecure = "http", d.AllowInsecure
+	}
+	return ref
+}
+
 func lockedKind(d *lockfile.LockedDep) resolver.ReferenceKind {
 	switch {
 	case d.Source == "registry":

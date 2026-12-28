@@ -41,12 +41,12 @@ func latestCommit(url, ref string, insecureHTTP bool) (string, error) {
 	if ref != "" {
 		wanted = []string{"refs/heads/" + ref, "refs/tags/" + ref + "^{}", "refs/tags/" + ref}
 	}
-	ctx, cancel := context.WithTimeout(gitContext(), latestCommitTimeout)
+	ctx, cancel := context.WithTimeout(CommandContext(), latestCommitTimeout)
 	defer cancel()
 	hardened := cloneCommandFor(url, insecureHTTP, append([]string{"ls-remote", "--", url}, wanted...)...)
 	cmd := exec.CommandContext(ctx, hardened.Args[0], hardened.Args[1:]...)
 	cmd.Env = append(hardened.Env, "LC_ALL=C")
-	cmd.WaitDelay = time.Second
+	stopWithChildren(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		reason := err.Error()

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
@@ -116,12 +116,8 @@ type uninstallResolution struct {
 // behaviors get proven (Review Gate A).
 type marketplaceRegistryResolver func(plugin, mkt string, opts marketplace.ResolveOptions) (*marketplace.Resolution, error)
 
-// defaultMarketplaceRegistryResolver is the real implementation; callers
-// outside tests should always pass this (mirrors resolvePositionalPackage's
-// own context.Background() use -- no cancellation/timeout plumbing exists
-// anywhere else in this resolution path either).
 func defaultMarketplaceRegistryResolver(plugin, mkt string, opts marketplace.ResolveOptions) (*marketplace.Resolution, error) {
-	return marketplace.ResolvePlugin(context.Background(), plugin, mkt, opts)
+	return marketplace.ResolvePlugin(gitops.CommandContext(), plugin, mkt, opts)
 }
 
 // resolveUninstallTargets resolves every uninstall PACKAGE argument in names

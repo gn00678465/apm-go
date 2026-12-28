@@ -98,6 +98,9 @@ func inTheWay(root, rel string) string {
 }
 
 func writeDeployed(root, rel string, data []byte, mode fs.FileMode) error {
+	if err := BeforeWrite(); err != nil {
+		return err
+	}
 	abs := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return writeFailed(root, rel, err)

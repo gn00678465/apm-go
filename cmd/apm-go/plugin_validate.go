@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/pack/bundle"
 	"github.com/apm-go/apm/internal/pluginjson"
 	"github.com/apm-go/apm/internal/ux"
@@ -74,6 +75,9 @@ func runPluginValidate(cmd *cobra.Command, path string, strict, verbose bool) er
 	ux.Progress(w, "Validating plugin '%s'...", displayManifestPath(loc.path))
 
 	report, readErr := readAndValidate(loc.path, loc.boundary)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if readErr != nil {
 		ux.Error(w, "%s", readErr)
 		return withSilentExitCode(1, readErr)

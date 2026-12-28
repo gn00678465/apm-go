@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/localbundle"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
@@ -199,6 +200,9 @@ func cleanRetiredFiles(lf *lockfile.Lockfile, kind string, retired []string) boo
 		return false
 	}
 	removed, _, diags := deploy.RemoveDeployedFiles(".", retired, lf.LocalDeployedHashes)
+	if gitops.Stopped() != nil {
+		return false
+	}
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

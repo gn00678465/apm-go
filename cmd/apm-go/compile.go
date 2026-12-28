@@ -10,6 +10,7 @@ import (
 
 	"github.com/apm-go/apm/internal/compile"
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -58,14 +59,17 @@ func runCompile(targetFlag, projectDir string) error {
 
 	manifest.PrintWarnings(diags)
 	warnUnreadableLock(os.Stdout, projectDir, lockErr)
-	result, err := compile.Run(projectDir, m, lock)
+	result, err := compile.Run(projectDir, m, lock, gitops.BeginWrite)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}
 	var claude compile.ClaudeMD
 	var claudeErr error
 	if slices.Contains(targets, "claude") {
-		claude, claudeErr = compile.WriteClaudeMD(projectDir)
+		claude, claudeErr = compile.WriteClaudeMD(projectDir, gitops.BeginWrite)
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	for _, s := range result.Skipped {
 		ux.Warn(os.Stdout, "Skipping %s: %v", s.RelPath, s.Err)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"charm.land/huh/v2"
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
@@ -67,6 +67,12 @@ func confirmOrRequireYes(label, errMsg string) (proceed bool, err error) {
 		return false, fmt.Errorf("%s", errMsg)
 	}
 	yes, cerr := confirmFn(label, false)
+	if err := gitops.Interrupted(); err != nil {
+		return false, err
+	}
+	if errors.Is(cerr, huh.ErrUserAborted) {
+		return false, cerr
+	}
 	if cerr != nil {
 		return false, fmt.Errorf("%s", errMsg)
 	}
@@ -225,7 +231,7 @@ func marketplaceAddCmd() *cobra.Command {
 				ux.Warn(cmd.ErrOrStderr(), "Pin this git marketplace with a #ref (e.g. SOURCE#v1.2.3) to avoid silently tracking a moving branch")
 			}
 
-			m, err := marketplace.Fetch(context.Background(), src)
+			m, err := marketplace.Fetch(gitops.CommandContext(), src)
 			if err != nil {
 				return marketplaceAddFetchError(provisionalLabel, src, err)
 			}
@@ -477,7 +483,7 @@ func marketplaceBrowseCmd() *cobra.Command {
 			// Oracle marketplace browse starts with symbol="search" and keeps
 			// the stream-facing record visible even in non-TTY mode.
 			ux.Running(w, "Fetching plugins from '%s'...", name)
-			m, err := marketplace.Fetch(context.Background(), src)
+			m, err := marketplace.Fetch(gitops.CommandContext(), src)
 			if err != nil {
 				return fmt.Errorf("could not reach marketplace %q: %w", name, err)
 			}
@@ -536,7 +542,7 @@ func marketplaceUpdateCmd() *cobra.Command {
 					return marketplaceNotRegisteredErr("update", name)
 				}
 				ux.Progress(w, "Refreshing marketplace '%s'...", name)
-				m, err := marketplace.Fetch(context.Background(), src)
+				m, err := marketplace.Fetch(gitops.CommandContext(), src)
 				if err != nil {
 					return fmt.Errorf("refresh marketplace %q: %w", name, err)
 				}
@@ -563,7 +569,10 @@ func marketplaceUpdateCmd() *cobra.Command {
 			failed := 0
 			for i := range sources {
 				s := &sources[i]
-				m, ferr := marketplace.Fetch(context.Background(), s)
+				m, ferr := marketplace.Fetch(gitops.CommandContext(), s)
+				if err := gitops.Interrupted(); err != nil {
+					return err
+				}
 				if ferr != nil {
 					ux.Error(cmd.ErrOrStderr(), "failed to refresh marketplace %q: %v", s.Name, ferr)
 					failed++
@@ -686,7 +695,7 @@ func marketplaceValidateCmd() *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			ux.Progress(w, "Validating marketplace '%s'...", name)
-			m, err := marketplace.Fetch(context.Background(), src)
+			m, err := marketplace.Fetch(gitops.CommandContext(), src)
 			if err != nil {
 				return fmt.Errorf("could not reach marketplace %q: %w", name, err)
 			}

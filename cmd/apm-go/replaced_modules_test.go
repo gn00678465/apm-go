@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +23,11 @@ func writeModules(t *testing.T, files map[string]string) {
 
 func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 	before := map[string]string{"apm_modules/acme/a/old.md": "old\n", "apm_modules/acme/keep/k.md": "k\n"}
+	commit := func(r *replacedModules) {
+		if err := r.commit(); err != nil {
+			t.Error(err)
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		files  map[string]string
@@ -29,17 +36,19 @@ func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 	}{
 		{"rollback", before, (*replacedModules).rollback, before},
 		{"rollback with no apm_modules before", nil, (*replacedModules).rollback, map[string]string{}},
-		{"commit", before, (*replacedModules).commit, map[string]string{"apm_modules/acme/a/new.md": "new\n", "apm_modules/acme/keep/k.md": "k\n", "apm_modules/other/b/new.md": "new\n"}},
+		{"commit", before, commit, map[string]string{"apm_modules/acme/a/new.md": "new\n", "apm_modules/acme/keep/k.md": "k\n", "apm_modules/other/b/new.md": "new\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := chdirTemp(t)
 			writeModules(t, tc.files)
 			var r replacedModules
 			for _, pkg := range []string{"acme/a", "other/b"} {
-				if err := r.replace(filepath.Join("apm_modules", filepath.FromSlash(pkg))); err != nil {
+				if err := r.place(filepath.Join("apm_modules", filepath.FromSlash(pkg)), func(into string) error {
+					writeTestFile(t, filepath.Join(into, "new.md"), "new\n")
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
-				writeModules(t, map[string]string{"apm_modules/" + pkg + "/new.md": "new\n"})
 			}
 			tc.finish(&r)
 			got := map[string]string{}
@@ -55,6 +64,20 @@ func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReplacedModules_FailureNamesThePackageDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join("apm_modules", "acme", "tools")
+	var cause error
+	err := (&replacedModules{}).place(dir, func(into string) error {
+		cause = fmt.Errorf("Cloning into '%s'... %s %q", into, filepath.ToSlash(into)+"/x", into)
+		return cause
+	})
+	want := fmt.Sprintf("Cloning into '%s'... %s %q", dir, filepath.ToSlash(dir)+"/x", dir)
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Errorf("error = %v, want %s", err, want)
 	}
 }
 
@@ -79,7 +102,7 @@ func TestReplacedModules_BackupThatCannotBePutBackStays(t *testing.T) {
 func TestModuleStep_UndoWithoutItsContentKeepsTheEntry(t *testing.T) {
 	chdirTemp(t)
 	writeModules(t, map[string]string{"apm_modules/" + updateBackupPrefix + "1/0/replaced": "acme/a\n"})
-	steps, err := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))
+	steps, _, err := leftSteps(filepath.Join("apm_modules", updateBackupPrefix+"1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +134,7 @@ func TestLeftByStoppedUpdate_DirectoryThatStaysIsNotChecked(t *testing.T) {
 	linkDirectory(t, filepath.Join(dir, "outside"), filepath.Join("apm_modules", "acme"))
 	for source, fails := range map[string]bool{"local": false, "git": true} {
 		lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{RepoURL: "acme/a", Source: source, ResolvedCommit: strings.Repeat("a", 40)}}}
-		left, err := leftByStoppedUpdate(&manifest.Manifest{}, lock)
+		left, err := leftByStopped(&manifest.Manifest{}, lock)
 		if (err != nil) != fails || len(left.undone) > 0 {
 			t.Errorf("%s: %+v, %v", source, left, err)
 		}
@@ -141,17 +164,19 @@ func TestHoldsLocked_WhatCannotBeJudged(t *testing.T) {
 
 func TestLeftSteps(t *testing.T) {
 	chdirTemp(t)
-	files := map[string]string{"1/replaced": "acme/a\n", "2/created": "other/x/b\n", "4/replaced": "acme/b\n", "5/replaced": "acme/unfinished", "6/created": "\n", "9/replaced": "acme/after-a-gap\n"}
+	files := map[string]string{"1/replaced": "acme/a\n", "2/created": "other/x/b\n", "4/replaced": "acme/b\n" + updateRecord + "\n", "5/replaced": "acme/unfinished", "6/created": "\n", "7/aside/x": "", "8/created": "acme/c\nmore\n", "9/replaced": "acme/after-a-gap\n"}
 	steps := map[string][][]string{}
-	for _, name := range []string{updateBackupPrefix + "1", updateBackupPrefix + "2" + updateBackupDone, uninstallRefreshPrefix + "3"} {
+	kept := map[string]int{}
+	for _, name := range []string{updateBackupPrefix + "1", updateBackupPrefix + "2" + backupDone, uninstallRefreshPrefix + "3"} {
 		store := filepath.Join("apm_modules", name)
 		for path, text := range files {
 			writeTestFile(t, filepath.Join(store, filepath.FromSlash(path)), text)
 		}
-		left, err := leftSteps(store)
+		left, unread, err := leftSteps(store)
 		if err != nil {
 			t.Fatal(err)
 		}
+		kept[name] = len(unread)
 		for _, s := range left {
 			steps[name] = append(steps[name], append([]string{filepath.ToSlash(s.dir), s.kind(), filepath.Base(s.entry)}, s.parents...))
 		}
@@ -162,6 +187,9 @@ func TestLeftSteps(t *testing.T) {
 		{"apm_modules/acme/b", "replaced", "4", filepath.Join("apm_modules", "acme")},
 		{"apm_modules/acme/after-a-gap", "replaced", "9", filepath.Join("apm_modules", "acme")},
 	}}
+	if want := map[string]int{updateBackupPrefix + "1": 4, updateBackupPrefix + "2" + backupDone: 1, uninstallRefreshPrefix + "3": 0}; !maps.Equal(kept, want) {
+		t.Errorf("entries that stay = %v, want %v", kept, want)
+	}
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("leftSteps = %q, want %q", steps, want)
 	}
@@ -239,7 +267,7 @@ func TestModuleStep_Undoes(t *testing.T) {
 				}
 			}
 			for replaced, want := range map[bool]bool{true: tc.replaced, false: tc.created} {
-				step := moduleStep{dir: filepath.Join("apm_modules", "acme", "a", "s"), entry: entry, replaced: replaced}
+				step := moduleStep{dir: filepath.Join("apm_modules", "acme", "a", "s"), entry: entry, replaced: replaced, noDigest: true}
 				if got, err := step.undoes(tc.current, lock); got != want || err != nil {
 					t.Errorf("undoes with replaced=%v = %v, %v, want %v", replaced, got, err, want)
 				}

@@ -2,17 +2,13 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
@@ -26,75 +22,29 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
-const (
-	interruptedExitCode = 130
-	interruptGrace      = time.Second
-	removeRetries       = 40
-	removeRetryWait     = 50 * time.Millisecond
-
-	serviceOnlyPreview = "[dry-run] would reconcile MCP/LSP configuration; no files written"
-)
+const serviceOnlyPreview = "[dry-run] would reconcile MCP/LSP configuration; no files written"
 
 func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error), serviceOnly bool) error {
-	interrupts := make(chan os.Signal, 2)
-	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(interrupts)
 	scratch, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
 	if err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
 	restoreTemp := useTempDir(scratch)
-	ctx, cancel := context.WithCancel(context.Background())
-	restoreGit := gitops.UseContext(ctx)
+	defer func() {
+		restoreTemp()
+		if err := gitops.RemoveTemp(scratch); err != nil {
+			ux.Warn(os.Stdout, "could not remove the temporary directory %s: %v; delete it by hand", scratch, err)
+		}
+	}()
 	run := &updateDryRun{
 		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force, serviceOnly: serviceOnly,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
-	done := make(chan error, 1)
-	go func() {
-		if err := os.Mkdir(run.root, 0o755); err != nil {
-			done <- fmt.Errorf("update --dry-run: create scratch directory: %w", err)
-			return
-		}
-		done <- run.preview(deps, marketplaces)
-	}()
-
-	interrupted := false
-	select {
-	case err = <-done:
-	case <-interrupts:
-		interrupted = true
-		go func() {
-			<-interrupts
-			os.Exit(interruptedExitCode)
-		}()
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(interruptGrace):
-		}
+	if err := os.Mkdir(run.root, 0o755); err != nil {
+		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
 	}
-	cancel()
-	if !interrupted {
-		restoreGit()
-		restoreTemp()
-	}
-	rerr := removeScratch(scratch)
-	if interrupted {
-		select {
-		case <-done:
-		case <-time.After(2 * removeRetryWait):
-		}
-		rerr = removeScratch(scratch)
-	}
-	if rerr != nil {
-		ux.Warn(os.Stdout, "could not remove the temporary directory %s: %v; delete it by hand", scratch, rerr)
-	}
-	if interrupted {
-		return withSilentExitCode(interruptedExitCode, errors.New("interrupted"))
-	}
-	if err != nil {
+	if err := run.preview(deps, marketplaces); err != nil {
 		return projectPathsError(err, scratch)
 	}
 	return nil
@@ -120,16 +70,6 @@ func useTempDir(dir string) (restore func()) {
 	}
 }
 
-func removeScratch(dir string) error {
-	for try := 1; ; try++ {
-		err := os.RemoveAll(dir)
-		if err == nil || try == removeRetries {
-			return err
-		}
-		time.Sleep(removeRetryWait)
-	}
-}
-
 type updateDryRun struct {
 	m                *manifest.Manifest
 	existingLock     *lockfile.Lockfile
@@ -151,12 +91,17 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		oldLock = r.existingLock
 	}
 	var err error
+	if r.left, err = decidedByStopped(r.m, r.existingLock); err != nil {
+		return fmt.Errorf("update --dry-run: %w", err)
+	}
+	marketplaces.left = r.left
 	if r.pkg, err = r.resolveDirect(); err != nil {
 		return err
 	}
-	if r.left, err = leftByStoppedUpdate(r.m, r.existingLock); err != nil {
+	if r.left, err = leftByStopped(r.m, r.existingLock); err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
 	}
+	marketplaces.left = r.left
 	gitLoader := newGitPackageLoader(r.modulesDir)
 	regLoader := &registry.Loader{
 		Registries:      r.m.Registries,
@@ -203,6 +148,9 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return err
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	prevLock := oldLock
 	if r.existingLock != nil {
 		prevLock = lockUnderCurrentKeys(r.existingLock, r.m)
@@ -222,6 +170,9 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return nil
 	}
 	outcome, err := r.trial(result, newLock, prevLock, subsets, chosen.targets)
+	if ierr := gitops.Interrupted(); ierr != nil {
+		return ierr
+	}
 	if r.serviceOnly {
 		ux.Info(os.Stdout, serviceOnlyPreview)
 		if err != nil {
@@ -234,6 +185,9 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return err
 	}
 	rows := r.rows(prevLock, newLock, planned, outcome)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	printUpdatePlan(rows)
 	if err := errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten)); err != nil {
 		return err
@@ -256,6 +210,7 @@ type dryRunOutcome struct {
 }
 
 func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLock *lockfile.Lockfile, subsets map[string][]string, targets []string) (*dryRunOutcome, error) {
+	defer deploy.SetBeforeWrite(gitops.Interrupted)()
 	out := &dryRunOutcome{targets: targets}
 	for i := range result.Deps {
 		out.moduleDirs = append(out.moduleDirs, result.Deps[i].ModuleDir())
@@ -281,7 +236,7 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if len(subsets) > 0 {
 			filter = &deploy.SkillFilter{Subsets: subsets}
 		}
-		opts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithModulesDir(r.modulesDir)}
+		opts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithModulesDir(r.modulesDir), deploy.WithStop(gitops.Interrupted)}
 		if r.force {
 			opts = append(opts, deploy.WithForce())
 		}
@@ -645,8 +600,14 @@ func (l checkoutCopyLoader) pinCheckout(dir string, pin gitops.Pin) {
 }
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if source := ref.LocalSourcePath; source != "" {
+		moved := *ref
+		moved.LocalSourcePath = l.run.left.readFrom(source)
+		m, err := l.next.LoadPackage(&moved, resolvedRef)
+		return m, atPath(err, moved.LocalSourcePath, source)
+	}
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
+	if dir != "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
 		l.run.clones[dir] = ref.VirtualPath == ""
 		if l.pin != nil && !slices.Contains(l.cleared, dir) {
 			if err := l.offerCheckout(dir, ref.Alias); err != nil {
@@ -727,6 +688,27 @@ func copyCheckout(src, dst string) error {
 	})
 }
 
+var pathSpellings = []func(string) string{
+	func(p string) string { return p },
+	filepath.ToSlash,
+	func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
+}
+
+func packagePathsError(err error, incoming, dir string) error {
+	text := err.Error()
+	for _, spell := range pathSpellings {
+		text = strings.ReplaceAll(text, spell(incoming), spell(dir))
+	}
+	return &projectPathError{text: text, err: err}
+}
+
+func atPath(err error, from, path string) error {
+	if err == nil || from == path {
+		return err
+	}
+	return packagePathsError(err, from, path)
+}
+
 func projectPathsError(err error, scratch string) error {
 	project, absErr := filepath.Abs(".")
 	if absErr != nil {
@@ -734,11 +716,7 @@ func projectPathsError(err error, scratch string) error {
 	}
 	text := err.Error()
 	replace := func(scratch, project string) {
-		for _, spell := range []func(string) string{
-			func(p string) string { return p },
-			filepath.ToSlash,
-			func(p string) string { return strings.ReplaceAll(p, `\`, `\\`) },
-		} {
+		for _, spell := range pathSpellings {
 			for _, dir := range []string{filepath.Join(scratch, "project"), scratch} {
 				text = strings.ReplaceAll(text, "'"+spell(dir), "'"+spell(project))
 				text = strings.ReplaceAll(text, spell(dir+string(filepath.Separator)), "")

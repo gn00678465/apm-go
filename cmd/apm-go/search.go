@@ -1,13 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -107,7 +107,10 @@ func searchCmd() *cobra.Command {
 			ux.Running(w, "Searching '%s' for '%s'...", marketplaceName, query)
 
 			// Oracle __init__.py:1382-1383 (search_marketplace -> fetch_marketplace).
-			m, err := marketplace.Fetch(context.Background(), src)
+			m, err := marketplace.Fetch(gitops.CommandContext(), src)
+			if ierr := gitops.Interrupted(); ierr != nil {
+				return ierr
+			}
 			if err != nil {
 				err = fmt.Errorf("Search failed: %w", err)
 				if !verbose {

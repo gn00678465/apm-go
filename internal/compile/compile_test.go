@@ -250,7 +250,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 	mkFile(t, dir, ".apm/instructions/a.instructions.md", "Body A.\n")
 	m := &manifest.Manifest{}
 
-	result, err := Run(dir, m, lockOf(dir))
+	result, err := Run(dir, m, lockOf(dir), writes)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result2, err := Run(dir, m, lockOf(dir))
+	result2, err := Run(dir, m, lockOf(dir), writes)
 	if err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestRun_WritesAndIsIdempotent(t *testing.T) {
 
 	// Changing the input must change both content and Build ID.
 	mkFile(t, dir, ".apm/instructions/a.instructions.md", "Body A changed.\n")
-	result3, err := Run(dir, m, lockOf(dir))
+	result3, err := Run(dir, m, lockOf(dir), writes)
 	if err != nil {
 		t.Fatalf("third Run: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestSortedTransitiveDeps_ExcludesDirectKeys(t *testing.T) {
 func TestRun_ProjectDirWithoutContent(t *testing.T) {
 	dir := t.TempDir()
 	m := &manifest.Manifest{}
-	result, err := Run(dir, m, lockOf(dir))
+	result, err := Run(dir, m, lockOf(dir), writes)
 	if err != nil {
 		t.Fatalf("Run on empty project: %v", err)
 	}
@@ -407,12 +407,12 @@ func TestWriteFile_AtomicFailurePreservesExisting(t *testing.T) {
 	}
 
 	original := atomicWrite
-	atomicWrite = func(path, content string, judged []byte) (*PrivateFile, error) {
+	atomicWrite = func(path, content string, judged []byte, begin func() error) (*PrivateFile, error) {
 		return nil, errors.New("simulated atomic write failure")
 	}
 	defer func() { atomicWrite = original }()
 
-	wrote, _, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n")
+	wrote, _, _, err := WriteAGENTSMD(dir, "DIFFERENT NEW CONTENT\n", writes)
 	if err == nil {
 		t.Fatal("expected an error from a simulated atomic-write failure")
 	}

@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
@@ -193,6 +194,9 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 
 	if err := packageEditValidate(out, prefix); err != nil {
 		return false, fmt.Errorf("edit produced an invalid config, aborting without writing: %w", err)
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return false, err
 	}
 	if err := WriteFileKeepingModeAndOwner(path, out); err != nil {
 		return false, err

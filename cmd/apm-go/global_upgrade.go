@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -53,6 +54,9 @@ func runGlobalUpgrade(d globalDeps, req globalskill.UpgradeRequest) error {
 		return err
 	}
 	res, err := svc.Upgrade(req)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	printGlobalWarnings(res.Warnings)
 	failed := 0
 	for _, u := range res.Skills {

@@ -8,14 +8,20 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/rootfs"
+	"github.com/apm-go/apm/internal/selfupdate"
+	"github.com/apm-go/apm/internal/ux"
+	"github.com/apm-go/apm/internal/version"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -23,8 +29,13 @@ const (
 	childLocalRemotes = "local-remotes"
 	childContract     = "contract"
 	childStopEnv      = "APM_GO_TEST_STOP_AT"
+	childInterruptEnv = "APM_GO_TEST_INTERRUPT_AT"
+	childReleasesEnv  = "APM_GO_TEST_RELEASES"
 	childAsShipped    = "as-shipped"
+	childModuleStep   = "module step "
 	childIntrudeEnv   = "APM_GO_TEST_INTRUDE"
+	childWatchEnv     = "APM_GO_TEST_WATCH"
+	interruptedHere   = "--- interrupted here ---\n"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -40,6 +51,17 @@ func runAsAPM() {
 				os.Exit(9)
 			}
 			return beforeWrite(step)
+		}
+		if step, ok := strings.CutPrefix(stopAt, childModuleStep); ok {
+			left, err := strconv.Atoi(step)
+			if err != nil {
+				panic(err)
+			}
+			afterModuleStep = func() {
+				if left--; left == 0 {
+					os.Exit(9)
+				}
+			}
 		}
 		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
 			loader := subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}
@@ -66,8 +88,87 @@ func runAsAPM() {
 	default:
 		panic(childProcessEnv + "=" + mode)
 	}
+	setUpInterrupt(os.Getenv(childInterruptEnv))
+	if report := os.Getenv(childWatchEnv); report != "" {
+		gitops.SetBeginWriteHookForTest(func() { reportReadsBeforeAChange(report) })
+	}
+	if api := os.Getenv(childReleasesEnv); api != "" {
+		version.Version = "0.1.0"
+		selfupdate.SetReleasesForTest(api, filepath.Join(os.Getenv("HOME"), "bin", "apm-go"))
+	}
 	main()
 	os.Exit(0)
+}
+
+func interruptSelf() {
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		panic(err)
+	}
+	how, inConsole := strings.CutSuffix(os.Getenv(childInterruptEnv+"_HOW"), " in a console")
+	if inConsole {
+		self = consoleGroup(self)
+	}
+	if err := interruptions[how](&exec.Cmd{Process: self}); err != nil {
+		panic(err)
+	}
+}
+
+func setUpInterrupt(at string) {
+	interrupt := func() {
+		interruptSelf()
+		for gitops.Interrupted() == nil {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	switch at {
+	case "":
+	case "start":
+		ux.Init()
+		os.Exit(runUntilInterrupted(func() (*cobra.Command, error) {
+			interrupt()
+			return executeRoot(buildRootCmd(), os.Args[1:])
+		}))
+	case "file":
+		go func() {
+			for {
+				if _, err := os.Stat(os.Getenv(childInterruptEnv + "_FILE")); err == nil {
+					interruptSelf()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+	case "read":
+		files := filepath.SplitList(os.Getenv(childInterruptEnv + "_FILES"))
+		watch := mustWatchOpens(files[0])
+		go func() {
+			for _, next := range files[1:] {
+				for !watch.opened() {
+				}
+				opened := watch
+				watch = mustWatchOpens(next)
+				opened.release()
+			}
+			for !watch.opened() {
+			}
+			interrupt()
+			if _, err := os.Stderr.WriteString(interruptedHere); err != nil {
+				panic(err)
+			}
+			watch.release()
+		}()
+	case "write":
+		gitops.SetBeginWriteHookForTest(interrupt)
+	case "write twice":
+		gitops.SetBeginWriteHookForTest(func() {
+			interrupt()
+			interruptSelf()
+			time.Sleep(time.Minute)
+		})
+	default:
+		panic(childInterruptEnv + "=" + at)
+	}
 }
 
 func intruder(at []string) func(step, path string) {

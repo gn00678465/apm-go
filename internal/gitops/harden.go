@@ -1,12 +1,10 @@
 package gitops
 
 import (
-	"context"
 	"fmt"
 	"os/exec"
 	"runtime"
 	"strings"
-	"sync/atomic"
 )
 
 // allowedGitProtocols is the DEFAULT allow-list SecureGitEnv hands to every
@@ -29,22 +27,8 @@ const allowedGitProtocols = "https:ssh:git"
 // never reach the file protocol.
 const allowedGitProtocolsLocal = allowedGitProtocols + ":file"
 
-var commandContext atomic.Pointer[context.Context]
-
-func UseContext(ctx context.Context) (restore func()) {
-	prev := commandContext.Swap(&ctx)
-	return func() { commandContext.Store(prev) }
-}
-
-func gitContext() context.Context {
-	if set := commandContext.Load(); set != nil {
-		return *set
-	}
-	return context.Background()
-}
-
 func newGit(args ...string) *exec.Cmd {
-	return exec.CommandContext(gitContext(), "git", args...)
+	return exec.CommandContext(CommandContext(), "git", args...)
 }
 
 // gitCommand builds an *exec.Cmd for `git args...` with the project's full
@@ -64,7 +48,7 @@ func gitCommand(args ...string) *exec.Cmd {
 // is never used for a remote clone.
 func gitLocalCloneCommand(args ...string) *exec.Cmd {
 	cmd := newGit(args...)
-	cmd.Env = secureGitEnvWithProtocols(allowedGitProtocolsLocal)
+	setGitEnv(cmd, allowedGitProtocolsLocal)
 	return cmd
 }
 
@@ -83,7 +67,7 @@ func cloneCommandFor(url string, insecureHTTP bool, args ...string) *exec.Cmd {
 	}
 	if insecureHTTP && strings.HasPrefix(strings.ToLower(url), "http://") {
 		cmd := newGit(args...)
-		cmd.Env = secureGitEnvWithProtocols(allowedGitProtocolsHTTP)
+		setGitEnv(cmd, allowedGitProtocolsHTTP)
 		return cmd
 	}
 	return gitCommand(args...)
@@ -98,7 +82,7 @@ func cloneCommandFor(url string, insecureHTTP bool, args ...string) *exec.Cmd {
 // file transport.
 func ApplyCloneEnv(cmd *exec.Cmd, url string) {
 	if isLocalCloneURL(url) {
-		cmd.Env = secureGitEnvWithProtocols(allowedGitProtocolsLocal)
+		setGitEnv(cmd, allowedGitProtocolsLocal)
 		return
 	}
 	ApplySecureGitEnv(cmd)

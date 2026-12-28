@@ -17,7 +17,9 @@ import (
 
 const (
 	updateBackupPrefix     = ".apm-update-backup-"
-	updateBackupDone       = ".done"
+	backupDone             = ".done"
+	scratchDone            = ".apm-go-done"
+	uninstallBackupPrefix  = ".apm-uninstall-backup-"
 	uninstallRefreshPrefix = ".apm-uninstall-refresh-"
 	scratchMarker          = ".apm-go-scratch"
 	scratchMarkerText      = "This directory belongs to apm-go, which removes it\n"
@@ -48,10 +50,13 @@ func dropScratch(dir string) error {
 			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
+			afterModuleStep()
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, scratchMarker)); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{scratchDone, scratchMarker} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	if err := os.Remove(dir); err != nil {
 		return errors.Join(err, markScratch(dir))
@@ -60,16 +65,29 @@ func dropScratch(dir string) error {
 }
 
 func isScratchName(name string) bool {
-	number, ok := strings.CutPrefix(strings.TrimSuffix(name, updateBackupDone), updateBackupPrefix)
-	if !ok {
-		number, ok = strings.CutPrefix(name, uninstallRefreshPrefix)
+	number, ok := strings.CutPrefix(name, uninstallRefreshPrefix)
+	for _, prefix := range []string{updateBackupPrefix, uninstallBackupPrefix} {
+		if !ok {
+			number, ok = strings.CutPrefix(strings.TrimSuffix(name, backupDone), prefix)
+		}
 	}
 	n, err := strconv.ParseUint(number, 10, 32)
 	return ok && err == nil && strconv.FormatUint(n, 10) == number
 }
 
-func isScratchEntry(scratch, name string) bool {
+func isBackup(scratch string) bool {
+	return strings.HasPrefix(scratch, updateBackupPrefix) || strings.HasPrefix(scratch, uninstallBackupPrefix)
+}
+
+func stoppedCommand(scratch string) string {
 	if strings.HasPrefix(scratch, updateBackupPrefix) {
+		return "update"
+	}
+	return "uninstall"
+}
+
+func isScratchEntry(scratch, name string) bool {
+	if isBackup(scratch) {
 		_, ok := entryNumber(name)
 		return ok
 	}
@@ -83,14 +101,14 @@ func entryNumber(name string) (int, bool) {
 
 func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	entries, err := os.ReadDir(modules)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !deploy.IsAbsent(err) {
 		return nil, err
 	}
 	var left []string
 	for _, e := range entries {
 		own, err := isOwnScratch(modules, e, declared)
 		if err != nil {
-			return nil, fmt.Errorf("read what a stopped update left in %s: %w", filepath.ToSlash(filepath.Join(modules, e.Name())), err)
+			return nil, leftError(filepath.Join(modules, e.Name()), err)
 		}
 		if own {
 			left = append(left, filepath.Join(modules, e.Name()))
@@ -99,9 +117,13 @@ func leftScratch(modules string, declared map[string]bool) ([]string, error) {
 	return left, nil
 }
 
+func leftError(scratch string, err error) error {
+	return fmt.Errorf("read what a stopped %s left in %s: %w", stoppedCommand(filepath.Base(scratch)), filepath.ToSlash(scratch), err)
+}
+
 func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool, error) {
 	name := e.Name()
-	backup := strings.HasPrefix(name, updateBackupPrefix)
+	backup := isBackup(name)
 	if !e.IsDir() || !isScratchName(name) || holdsPackage(declared, name) {
 		return false, nil
 	}
@@ -121,7 +143,7 @@ func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() == scratchMarker {
+		if entry.Name() == scratchMarker || backup && entry.Name() == scratchDone && entry.Type().IsRegular() {
 			continue
 		}
 		if !entry.IsDir() || !isScratchEntry(name, entry.Name()) {
@@ -132,13 +154,22 @@ func isOwnScratch(modules string, e fs.DirEntry, declared map[string]bool) (bool
 			return false, err
 		}
 		if !backup && len(inside) > 1 || slices.ContainsFunc(inside, func(f fs.DirEntry) bool {
-			record := f.Type().IsRegular() && (f.Name() == "replaced" || f.Name() == "created")
-			return backup && !record && f.Name() != "content" || !backup && !f.IsDir()
+			return backup && !isBackupFile(f) || !backup && !f.IsDir()
 		}) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func isBackupFile(f fs.DirEntry) bool {
+	switch f.Name() {
+	case "replaced", "created", "written":
+		return f.Type().IsRegular()
+	case "new", "new.apmtmp", "aside":
+		return f.IsDir()
+	}
+	return f.Name() == "content"
 }
 
 func holdsPackage(declared map[string]bool, name string) bool {

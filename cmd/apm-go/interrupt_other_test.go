@@ -13,6 +13,8 @@ var interruptions = map[string]func(cmd *exec.Cmd) error{
 	"terminate": func(cmd *exec.Cmd) error { return cmd.Process.Signal(syscall.SIGTERM) },
 }
 
+func consoleGroup(self *os.Process) *os.Process { return self }
+
 func inOwnGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }

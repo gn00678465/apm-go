@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -37,6 +36,7 @@ type marketplaceResolver struct {
 	copies   map[string]*manifest.DependencyReference
 	absent   []string
 	parents  []string
+	left     leftModules
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
@@ -103,11 +103,7 @@ func (r *marketplaceResolver) noteAbsent(deps []*manifest.DependencyReference) {
 
 func (r *marketplaceResolver) removeCopies(cause error) error {
 	for _, dir := range r.absent {
-		err := deploy.CheckModuleDir(".", dir)
-		if err == nil {
-			err = os.RemoveAll(filepath.Join("apm_modules", filepath.FromSlash(dir)))
-		}
-		if err != nil {
+		if err := removeNewModuleDir(dir); err != nil {
 			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
 		}
 	}
@@ -128,15 +124,16 @@ func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) erro
 }
 
 func (r *marketplaceResolver) checkLocalSource(dep *manifest.DependencyReference) error {
-	if info, err := os.Stat(dep.LocalSourcePath); err != nil || !info.IsDir() {
+	source := r.left.readFrom(dep.LocalSourcePath)
+	if info, err := os.Stat(source); err != nil || !info.IsDir() {
 		return nil
 	}
-	m, err := packageManifest(dep.LocalSourcePath)
+	m, err := packageManifest(source)
 	var link *archive.SymlinkError
 	if errors.As(err, &link) {
-		err = cmp.Or(gitops.CheckLocalLink(dep.LocalSourcePath, "apm.yml"), err)
+		err = cmp.Or(gitops.CheckLocalLink(source, "apm.yml"), err)
 	}
-	if err != nil {
+	if err = atPath(err, source, dep.LocalSourcePath); err != nil {
 		return fmt.Errorf("read apm.yml of local package %s: %w", manifest.SafeSource(dep.LocalDeclaredPath), err)
 	}
 	if m == nil {
@@ -246,7 +243,7 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	return resolved, res.Provenance, nil
 }
 
-func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
+func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) error {
 	var pins []*marketplace.RefPin
 	for _, res := range r.resolved {
 		rows := marketplaceRows(lock, res.Provenance.DiscoveredVia, res.Provenance.MarketplacePluginName)
@@ -254,11 +251,11 @@ func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
 			pins = append(pins, res.Pin)
 		}
 	}
-	marketplace.RecordRefPins(pins)
+	return marketplace.RecordRefPins(pins)
 }
 
 func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.DependencyReference, *marketplace.Resolution, error) {
-	res, err := marketplace.ResolvePlugin(context.Background(), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
+	res, err := marketplace.ResolvePlugin(marketplace.ReadLocalFrom(gitops.CommandContext(), r.left.readFrom), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
 	if err != nil {
 		return nil, nil, err
 	}

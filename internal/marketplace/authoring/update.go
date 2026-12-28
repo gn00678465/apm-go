@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/semver"
 	"github.com/apm-go/apm/internal/yamlcore"
 )
@@ -185,7 +186,10 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 		return fmt.Errorf("edit of %s did not produce exactly the planned values, aborting without writing", path)
 	}
 	if dryRun {
-		return nil
+		return gitops.Stopped()
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
 	}
 	return WriteFileKeepingModeAndOwner(path, out)
 }

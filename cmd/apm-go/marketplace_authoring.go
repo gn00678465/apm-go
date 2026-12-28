@@ -58,17 +58,11 @@ func marketplaceInitCmd() *cobra.Command {
 			w := cmd.OutOrStdout()
 			scaffoldedApmYML := false
 
-			if _, statErr := os.Stat("apm.yml"); os.IsNotExist(statErr) {
-				shell := authoring.RenderMinimalApmYMLShell(name)
-				if err := os.WriteFile("apm.yml", []byte(shell), 0o644); err != nil {
-					return fmt.Errorf("write apm.yml: %w", err)
-				}
-				scaffoldedApmYML = true
-			} else if statErr != nil {
-				return fmt.Errorf("stat apm.yml: %w", statErr)
-			}
-
 			src, err := os.ReadFile("apm.yml")
+			if os.IsNotExist(err) {
+				src, err = []byte(authoring.RenderMinimalApmYMLShell(name)), nil
+				scaffoldedApmYML = true
+			}
 			if err != nil {
 				return fmt.Errorf("read apm.yml: %w", err)
 			}
@@ -271,6 +265,9 @@ func marketplaceCheckCmd() *cobra.Command {
 			if err != nil {
 				return configLoadError(err)
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if src == authoring.ConfigSourceLegacy {
 				ux.Warn(cmd.ErrOrStderr(), "reading legacy marketplace.yml; run 'apm-go marketplace migrate' to fold it into apm.yml")
 			}
@@ -308,6 +305,9 @@ func marketplaceCheckCmd() *cobra.Command {
 				Prober:   authoring.DefaultCommitProber,
 				Manifest: authoring.DefaultManifestVersionFetcher,
 			}, offline)
+			if err := gitops.Interrupted(); err != nil {
+				return err
+			}
 			failed := 0
 			// Upstream's Entry Health Check table (__init__.py:1246-1287):
 			// one row per entry -- passing entries included -- with the
@@ -407,6 +407,9 @@ func marketplaceOutdatedCmd() *cobra.Command {
 			if err != nil {
 				return configLoadError(err)
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if src == authoring.ConfigSourceLegacy {
 				ux.Warn(cmd.ErrOrStderr(), "reading legacy marketplace.yml; run 'apm-go marketplace migrate' to fold it into apm.yml")
 			}
@@ -415,6 +418,9 @@ func marketplaceOutdatedCmd() *cobra.Command {
 				Lister:  authoring.DefaultRefLister,
 				Objects: authoring.DefaultSubdirObjectReader,
 			}, offline, includePrerelease, loadCurrentMarketplaceVersions())
+			if err := gitops.Interrupted(); err != nil {
+				return err
+			}
 
 			w := cmd.OutOrStdout()
 			upgradable, failed := 0, 0

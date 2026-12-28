@@ -21,7 +21,7 @@ func TestRun_KeepsAnAgentsMDItCannotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := Run(dir, &manifest.Manifest{}, lockOf(dir))
+	result, err := Run(dir, &manifest.Manifest{}, lockOf(dir), writes)
 	if err != nil {
 		t.Fatal(err)
 	}

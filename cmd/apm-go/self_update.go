@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -40,16 +41,21 @@ Pre-release versions are excluded; only stable releases are considered.`,
 }
 
 func runSelfUpdate(checkOnly bool) error {
-	apiCtx, apiCancel := context.WithTimeout(context.Background(), selfUpdateAPITimeout)
+	apiCtx, apiCancel := context.WithTimeout(gitops.CommandContext(), selfUpdateAPITimeout)
 	defer apiCancel()
 
 	spin := ux.Spinner(os.Stderr, "Checking for updates...")
 
 	u := &selfupdate.Updater{
-		HTTPClient: &http.Client{Timeout: selfUpdateAPITimeout},
+		HTTPClient:    &http.Client{Timeout: selfUpdateAPITimeout},
+		BeforeReplace: gitops.BeginWrite,
 	}
 
 	result, rel, err := u.CheckLatest(apiCtx)
+	if serr := gitops.Stopped(); serr != nil {
+		spin.Stop()
+		return serr
+	}
 	if err != nil {
 		spin.Fail(fmt.Sprintf("Update check failed: %s", err))
 		return withSilentExitCode(1, err)
@@ -67,7 +73,7 @@ func runSelfUpdate(checkOnly bool) error {
 
 	spin.Update(fmt.Sprintf("Downloading v%s...", result.Latest))
 
-	dlCtx, dlCancel := context.WithTimeout(context.Background(), selfUpdateDownloadTimeout)
+	dlCtx, dlCancel := context.WithTimeout(gitops.CommandContext(), selfUpdateDownloadTimeout)
 	defer dlCancel()
 
 	u.HTTPClient = &http.Client{Timeout: selfUpdateDownloadTimeout}
@@ -89,6 +95,10 @@ func runSelfUpdate(checkOnly bool) error {
 	}
 
 	binaryPath, err := u.Apply(dlCtx, rel)
+	if serr := gitops.Stopped(); serr != nil {
+		spin.Stop()
+		return serr
+	}
 	if err != nil {
 		spin.Fail(fmt.Sprintf("Update failed: %s", err))
 		return withSilentExitCode(1, err)

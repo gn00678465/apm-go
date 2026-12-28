@@ -75,6 +75,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 	defer windows.CloseHandle(proc.Process)
 	windows.CloseHandle(proc.Thread)
 
+	start := time.Now()
 	var out termOutput
 	drained := make(chan struct{})
 	go func() {
@@ -92,7 +93,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 	driven := make(chan struct{})
 	go func() {
 		defer close(driven)
-		out.drive(c.script, done, func(s string) { inWrite.WriteString(s) })
+		out.drive(start, c.script, done, func(s string) { inWrite.WriteString(s) })
 	}()
 
 	event, err := windows.WaitForSingleObject(proc.Process, uint32(termTimeout/time.Millisecond))
@@ -113,7 +114,7 @@ func runInTerminal(c termCommand) ([]byte, int, error) {
 	closeConsole()
 	<-drained
 	if timedOut {
-		return out.bytes(), 0, fmt.Errorf("no exit after %s", termTimeout)
+		return out.bytes(), 0, out.noExit(start)
 	}
 	return out.bytes(), int(code), nil
 }

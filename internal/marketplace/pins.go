@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // pinsFileName is the ref-pin cache's filename inside the apm cache
@@ -43,15 +45,22 @@ func newRefPin(src *MarketplaceSource, plugin, version, ref string) *RefPin {
 func catalogIdentity(src *MarketplaceSource) string {
 	switch src.Kind() {
 	case KindLocal:
-		dir := LocalFilesystemPath(src.URL)
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
-		}
-		return "local:" + dir + ":" + src.Path
+		return "local:" + resolvedPath(LocalFilesystemPath(src.URL)) + ":" + src.Path
 	case KindURL:
 		return "url:" + originKey(src.URL)
 	}
 	return originKey(src.URL) + ":" + src.Path
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolvedPath(parent), filepath.Base(path))
 }
 
 func (p *RefPin) changeWarning(plugin, mktName string) string {
@@ -63,18 +72,19 @@ func (p *RefPin) changeWarning(plugin, mktName string) string {
 	return fmt.Sprintf("Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.", plugin, mktName, previous, p.Ref)
 }
 
-func RecordRefPins(installed []*RefPin) {
+func RecordRefPins(installed []*RefPin) error {
 	pins, err := loadRefPins()
 	if err != nil {
-		return
+		return nil
 	}
 	before := maps.Clone(pins)
 	for _, p := range installed {
 		pins[p.key] = p.Ref
 	}
-	if !maps.Equal(pins, before) {
-		saveRefPins(pins)
+	if maps.Equal(pins, before) {
+		return nil
 	}
+	return saveRefPins(pins)
 }
 
 func loadRefPins() (map[string]string, error) {
@@ -93,22 +103,27 @@ func loadRefPins() (map[string]string, error) {
 	return pins, nil
 }
 
-// saveRefPins atomically overwrites the pin file with pins: write a temp
-// file in the same directory, then rename over the destination (mirrors
-// registry.go's SaveRegistry). Fail-open (version_pins.py's save_ref_pins,
-// :109-124): any error along the way is silently swallowed rather than
-// propagated -- this is an advisory cache, not a source of truth.
-func saveRefPins(pins map[string]string) {
+var encodeRefPins = func(pins map[string]string) ([]byte, error) { return json.MarshalIndent(pins, "", "  ") }
+
+func saveRefPins(pins map[string]string) error {
 	p, err := pinsPath()
 	if err != nil {
-		return
+		return nil
 	}
+	data, err := encodeRefPins(pins)
+	if err != nil {
+		return nil
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	replaceRefPins(p, data)
+	return nil
+}
+
+func replaceRefPins(p string, data []byte) {
 	dir := filepath.Dir(p)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
-	data, err := json.MarshalIndent(pins, "", "  ")
-	if err != nil {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, pinsFileName+".*.tmp")

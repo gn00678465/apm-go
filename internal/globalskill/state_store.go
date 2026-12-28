@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/rootfs"
 )
@@ -465,6 +466,9 @@ func (s StateStore) Save(st State) error {
 }
 
 func writeRootFile(p Paths, name string, data []byte) error {
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
 	rw, err := rootfs.OpenRootWriter(p.Root())
 	if err != nil {
 		return err

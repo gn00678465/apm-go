@@ -87,6 +87,13 @@ func sharedLocalProject(t *testing.T, three bool) string {
 	root := t.TempDir()
 	setTestHome(t, filepath.Join(root, "home"))
 	proj := filepath.Join(root, "proj")
+	writeSharedLocalProject(t, proj, three)
+	t.Chdir(proj)
+	return proj
+}
+
+func writeSharedLocalProject(t *testing.T, proj string, three bool) {
+	t.Helper()
 	writeCompileFile(t, proj, "a/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
 	writeCompileFile(t, proj, "a/dep/.apm/skills/sa/SKILL.md", sharedSkillA)
 	writeCompileFile(t, proj, "b/dep/apm.yml", "name: dep\nversion: 2.0.0\n")
@@ -108,8 +115,6 @@ func sharedLocalProject(t *testing.T, three bool) string {
 	}
 	writeCompileFile(t, proj, "apm.yml", manifest)
 	writeCompileFile(t, proj, "apm.lock.yaml", sharedLocalLock(paths...))
-	t.Chdir(proj)
-	return proj
 }
 
 // Removing one of two local declarations that share apm_modules/_local/dep

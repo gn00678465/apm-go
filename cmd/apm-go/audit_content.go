@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/security"
 	"github.com/apm-go/apm/internal/ux"
@@ -64,6 +65,9 @@ func runAuditContentScan(out, errOut io.Writer, lock *lockfile.Lockfile) error {
 		all = append(all, security.ScanFile(p)...)
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if len(all) == 0 {
 		ux.Success(out, "audit --content: %d file(s) scanned, no hidden characters", len(paths))
 		return nil

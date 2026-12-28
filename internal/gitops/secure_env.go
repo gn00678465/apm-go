@@ -51,5 +51,10 @@ func secureGitEnvWithProtocols(protocols string) []string {
 // every git subprocess call site should use to harden itself against
 // interactive credential prompts.
 func ApplySecureGitEnv(cmd *exec.Cmd) {
-	cmd.Env = SecureGitEnv()
+	setGitEnv(cmd, allowedGitProtocols)
+}
+
+func setGitEnv(cmd *exec.Cmd, protocols string) {
+	cmd.Env = secureGitEnvWithProtocols(protocols)
+	stopWithChildren(cmd)
 }

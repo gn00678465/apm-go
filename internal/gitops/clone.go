@@ -26,18 +26,21 @@ type RealPackageLoader struct {
 	virtualBranches map[string]string
 	pins            map[string]Pin
 	latest          map[string]string
-	replace         func(dir string) error
+	place           func(dir string, write func(into string) error) error
 }
 
-func (r *RealPackageLoader) ReplaceWith(replace func(dir string) error) {
-	r.replace = replace
+func (r *RealPackageLoader) PlaceWith(place func(dir string, write func(into string) error) error) {
+	r.place = place
 }
 
-func (r *RealPackageLoader) clear(dir string) error {
-	if r.replace != nil {
-		return r.replace(dir)
+func (r *RealPackageLoader) replaceDir(dir string, write func(into string) error) error {
+	if r.place != nil {
+		return r.place(dir, write)
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove stale %s: %w", dir, err)
+	}
+	return write(dir)
 }
 
 type Pin struct {
@@ -80,6 +83,41 @@ func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef 
 	}
 	head, err := ResolveCommit(installDir)
 	return err == nil && head == pin.Head
+}
+
+func UnchangedClone(dir string, remotes []string) bool {
+	for _, path := range []string{dir, filepath.Join(dir, ".git")} {
+		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	read := func(args ...string) (string, bool) {
+		cmd := gitCommand(args...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err == nil
+	}
+	origin, ok := read("config", "--local", "--get-all", "remote.origin.url")
+	if !ok || !slices.Contains(remotes, origin) {
+		return false
+	}
+	fetched, err := os.ReadFile(filepath.Join(dir, ".git", "shallow"))
+	if err != nil && !os.IsNotExist(err) {
+		return false
+	}
+	added, ok := read(append([]string{"rev-list", "-n", "1", "--all", "--not", "--remotes=origin"}, strings.Fields(string(fetched))...)...)
+	if !ok || added != "" {
+		return false
+	}
+	changed, ok := read("status", "--porcelain", "--ignored", "--untracked-files=all")
+	if !ok || changed != "" {
+		return false
+	}
+	files, ok := read("ls-files", "-v")
+	return ok && !slices.ContainsFunc(strings.Split(files, "\n"), func(file string) bool {
+		return file != "" && !strings.HasPrefix(file, "H ")
+	})
 }
 
 func isVirtualRef(ref *manifest.DependencyReference) bool {
@@ -142,12 +180,6 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 			return parseModuleManifest(installDir)
 		}
-		// Stale/mismatched checkout (req-lk-007): skipping the clone here
-		// would silently keep wrong content forever, changing the
-		// observable post-install result versus a fresh install.
-		if err := r.clear(installDir); err != nil {
-			return nil, fmt.Errorf("remove stale checkout %s: %w", installDir, err)
-		}
 	}
 
 	want := cloneTarget{ref: resolvedRef}
@@ -181,8 +213,13 @@ func (r *RealPackageLoader) fetch(ref *manifest.DependencyReference, installDir 
 		return r.cloneAndExtractSubdir(cloneURL, installDir, want, ref.RepoURL, ref.VirtualPath, insecureHTTP)
 	}
 
-	if err := r.cloneTo(cloneURL, installDir, want, ref.RepoURL, insecureHTTP); err != nil {
-		return nil, fmt.Errorf("clone %s: %w%s", SafeURL(cloneURL), err, nestedRepositoryHint(ref))
+	if err := r.replaceDir(installDir, func(into string) error {
+		if err := r.cloneTo(cloneURL, into, want, ref.RepoURL, insecureHTTP); err != nil {
+			return fmt.Errorf("clone %s: %w%s", SafeURL(cloneURL), err, nestedRepositoryHint(ref))
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	return parseModuleManifest(installDir)
@@ -208,7 +245,7 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir string, w
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for subdirectory clone: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer RemoveTemp(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneTo(cloneURL, tmpClone, want, repo, insecureHTTP); err != nil {
@@ -236,16 +273,21 @@ func (r *RealPackageLoader) cloneAndExtractSubdir(cloneURL, installDir string, w
 		return nil, fmt.Errorf("subdirectory %q: %w", virtualPath, err)
 	}
 
-	created := absentDirs(installDir)
-	if err := os.MkdirAll(installDir, 0755); err != nil {
-		return nil, fmt.Errorf("create install dir: %w", err)
-	}
-	if err := copyDirContents(subdir, installDir); err != nil {
-		err = errors.Join(err, os.RemoveAll(installDir))
-		for _, dir := range created {
-			_ = os.Remove(dir)
+	if err := r.replaceDir(installDir, func(into string) error {
+		created := absentDirs(into)
+		if err := os.MkdirAll(into, 0755); err != nil {
+			return fmt.Errorf("create install dir: %w", err)
 		}
-		return nil, fmt.Errorf("extract subdirectory %q: %w", virtualPath, err)
+		if err := copyDirContents(subdir, into); err != nil {
+			err = errors.Join(err, os.RemoveAll(into))
+			for _, dir := range created {
+				_ = os.Remove(dir)
+			}
+			return fmt.Errorf("extract subdirectory %q: %w", virtualPath, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	r.recordSubdirCommit(installDir, commit)
@@ -257,7 +299,7 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir string, wan
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir for virtual file clone: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer RemoveTemp(tmpDir)
 
 	tmpClone := filepath.Join(tmpDir, "repo")
 	if err := r.cloneTo(cloneURL, tmpClone, want, ref.RepoURL, insecureHTTP); err != nil {
@@ -284,14 +326,18 @@ func (r *RealPackageLoader) cloneAndExtractFile(cloneURL, installDir string, wan
 		return nil, fmt.Errorf("virtual file %q: %w", ref.VirtualPath, err)
 	}
 
-	created := absentDirs(installDir)
-	err = writeVirtualPackage(installDir, ref, content)
-	if err != nil {
-		err = errors.Join(err, os.RemoveAll(installDir))
-		for _, dir := range created {
-			_ = os.Remove(dir)
+	if err := r.replaceDir(installDir, func(into string) error {
+		created := absentDirs(into)
+		if err := writeVirtualPackage(into, ref, content); err != nil {
+			err = errors.Join(err, os.RemoveAll(into))
+			for _, dir := range created {
+				_ = os.Remove(dir)
+			}
+			return fmt.Errorf("write virtual file package %q: %w", ref.VirtualPath, err)
 		}
-		return nil, fmt.Errorf("write virtual file package %q: %w", ref.VirtualPath, err)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	r.recordSubdirCommit(installDir, commit)
@@ -440,6 +486,10 @@ func installPathIn(modulesDir string, ref *manifest.DependencyReference) (string
 	return filepath.Join(modulesDir, safe), nil
 }
 
+func (r *RealPackageLoader) CloneURL(ref *manifest.DependencyReference) string {
+	return r.resolveCloneURL(ref)
+}
+
 func (r *RealPackageLoader) resolveCloneURL(ref *manifest.DependencyReference) string {
 	// Local filesystem git repo (git: ./path or git: ../path)
 	if ref.Owner == "" && ref.Repo == "" && ref.RepoURL != "" {
@@ -476,7 +526,7 @@ func (r *RealPackageLoader) cloneTo(url, dir string, want cloneTarget, repo stri
 		if r.cloneRepo(url, dir, want.ref, repo, insecureHTTP) == nil && headIs(dir, want.commit) {
 			return nil
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		if err := errors.Join(Interrupted(), RemoveTemp(dir)); err != nil {
 			return err
 		}
 	}
@@ -541,7 +591,7 @@ func (r *RealPackageLoader) cloneRepoAtCommit(url, dir, ref, repo string, insecu
 	out, err := revParse.Output()
 	if err != nil {
 		missing := &MissingCommitError{Ref: ref, Repo: repo, URL: SafeURL(url), Reason: strings.TrimSpace(SanitizeGitOutput(stderr.String()))}
-		return errors.Join(missing, os.RemoveAll(dir))
+		return errors.Join(missing, RemoveTemp(dir))
 	}
 	checkoutCmd := gitCommand("-c", autocrlfOff, "checkout", "--detach", strings.TrimSpace(string(out)))
 	checkoutCmd.Dir = dir
@@ -635,22 +685,21 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 	// Replace any stale prior materialization so the result matches a fresh
 	// copy of the current source (parity with the stale-checkout repair on the
 	// git path).
-	if err := r.clear(installDir); err != nil {
-		return nil, fmt.Errorf("remove stale local copy %s: %w", installDir, err)
-	}
-	created := absentDirs(filepath.Dir(installDir))
-	if err := os.MkdirAll(filepath.Dir(installDir), 0o755); err != nil {
-		return nil, err
-	}
-	if err := copyTreeDereferencing(src, installDir, src, nil); err != nil {
-		err = errors.Join(err, os.RemoveAll(installDir))
-		// The Oracle removes an apm_modules it created that is empty after
-		// a failed install (install/resolution_staging.py:195-200). A
-		// directory that another copy filled since is not empty and stays.
-		for _, dir := range created {
-			_ = os.Remove(dir)
+	if err := r.replaceDir(installDir, func(into string) error {
+		created := absentDirs(filepath.Dir(into))
+		if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
+			return err
 		}
-		return nil, fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
+		if err := copyTreeDereferencing(src, into, src, nil); err != nil {
+			err = errors.Join(err, os.RemoveAll(into))
+			for _, dir := range created {
+				_ = os.Remove(dir)
+			}
+			return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	return r.parseSubManifest(installDir)

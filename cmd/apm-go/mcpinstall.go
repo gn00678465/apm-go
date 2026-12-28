@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +14,7 @@ import (
 	yamllib "go.yaml.in/yaml/v4"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/mcpregistry"
@@ -122,6 +122,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if host, local := mcpregistry.LocalHost(effectiveRegistryURL(opts)); local {
 		ux.Warn(os.Stdout, "--registry host '%s' is loopback/private/link-local; only registry-resolved installs will reach it. Confirm this is intentional (local dev / private mirror).", host)
 	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if status == "skipped" {
 		// The user declined the replacement: the operation is cancelled
 		// and no file changes, the lock included.
@@ -188,6 +191,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return err
 	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if len(skipped) > 0 {
 		ux.Info(os.Stdout, "Skipped MCP config for %s  (active targets: %s)",
 			strings.Join(skipped, ", "), strings.Join(deployed, ", "))
@@ -244,6 +250,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		}
 	}
 	ensureClaudeDir(deployRoot, targetSet)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
 		map[string]map[string]bool{opts.Name: targetSet}, map[string]bool{opts.Name: wrote}, failed != nil, deployed, opts.TargetFlag != "", len(m.Target) > 0)
 
@@ -538,7 +547,7 @@ func resolveFromRegistry(opts mcpInstallOpts) (deployDep *manifest.MCPDependency
 	if cerr != nil {
 		return nil, nil, fmt.Errorf("--registry: %w", cerr)
 	}
-	dep, requiredHeaders, rerr := mcpregistry.ResolveDeployable(context.Background(), client, opts.Name, opts.Version, opts.Transport)
+	dep, requiredHeaders, rerr := mcpregistry.ResolveDeployable(gitops.CommandContext(), client, opts.Name, opts.Version, opts.Transport)
 	if rerr != nil {
 		return nil, nil, rerr
 	}
@@ -549,7 +558,11 @@ func resolveFromRegistry(opts mcpInstallOpts) (deployDep *manifest.MCPDependency
 		// a bare registry reference, keeping secrets out of a committed file.
 		// Only when nothing was collected (non-interactive, or left blank) do
 		// we fall back to the guidance diagnostic.
-		if hdrs := promptRegistryHeaders(requiredHeaders); len(hdrs) > 0 {
+		hdrs, err := promptRegistryHeaders(requiredHeaders)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(hdrs) > 0 {
 			dep.Headers = hdrs
 		} else {
 			diags = append(diags, fmt.Sprintf(
