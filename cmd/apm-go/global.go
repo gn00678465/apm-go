@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -221,6 +222,18 @@ func printReplaced(id globalskill.SkillID, path string) {
 func targetsNotUpdated(n int) error {
 	ux.Error(os.Stdout, "%d target(s) were not updated; run 'apm-go global doctor' for details, or retry with --force to take over a path that is not apm-go's", n)
 	return withSilentExitCode(1, fmt.Errorf("%d target(s) were not updated", n))
+}
+
+func printJSON(v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(os.Stdout, "%s\n", data)
+	return err
 }
 
 func readGlobalLedger(svc globalskill.Service) (globalskill.Config, globalskill.State, error) {

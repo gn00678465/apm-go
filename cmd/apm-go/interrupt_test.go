@@ -658,21 +658,32 @@ func TestInterrupt_JSONKeepsStdoutWhole(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		how = "interrupt"
 	}
-	p := newDryRunProject(t, nil)
-	withPack(p)
-	p.env = append(p.env, childInterruptEnv+"=write", childInterruptEnv+"_HOW="+how)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "pack", "--json")
-	cmd.Dir, cmd.Env = p.dir, append(isolatedEnv(p.home, p.env...), childProcessEnv+"="+childAsShipped)
-	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	inOwnGroup(cmd)
-	_ = cmd.Run()
-	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.HasPrefix(stdout.String(), "{") || strings.Contains(stdout.String(), "Interrupted") || !strings.Contains(stderr.String(), "Interrupted too late") {
-		t.Errorf("exit = %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	for _, tc := range []struct {
+		setup func(p *dryRunProject)
+		args  []string
+	}{
+		{withPack, []string{"pack", "--json"}},
+		{withoutSkillLinks, []string{"global", "doctor", "--fix", "--json"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
+			p := newDryRunProject(t, nil)
+			tc.setup(p)
+			p.env = append(p.env, childInterruptEnv+"=write", childInterruptEnv+"_HOW="+how)
+			cmd := exec.Command(exe, tc.args...)
+			cmd.Dir, cmd.Env = p.dir, append(isolatedEnv(p.home, p.env...), childProcessEnv+"="+childAsShipped)
+			var stdout, stderr strings.Builder
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			inOwnGroup(cmd)
+			_ = cmd.Run()
+			if code := cmd.ProcessState.ExitCode(); code != 130 || !json.Valid([]byte(stdout.String())) || !strings.Contains(stderr.String(), "Interrupted too late") {
+				t.Errorf("exit = %d, want 130, a whole JSON document and the line that it finished\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 

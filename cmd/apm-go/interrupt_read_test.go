@@ -74,6 +74,13 @@ func withGlobalSkillOn(targets string) func(p *dryRunProject) {
 	}
 }
 
+func withoutSkillLinks(p *dryRunProject) {
+	withGlobalSkillOn("claude")(p)
+	if err := os.RemoveAll(filepath.Join(p.home, ".claude", "skills")); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func withoutClaudeFiles(p *dryRunProject) {
 	withInstalled(p)
 	if err := os.RemoveAll(filepath.Join(p.dir, ".claude")); err != nil {
@@ -149,12 +156,7 @@ func interruptedReads() []interruptedRead {
 		{"global enable", withGlobalSkillOn("claude"), args("global", "enable", "sk", "--target", "codex"), args(global + "state.json")},
 		{"global disable", withGlobalSkillOn("claude,codex"), args("global", "disable", "sk", "--target", "codex"), args(global + "state.json")},
 		{"global uninstall", withGlobalSkillOn("claude,codex"), args("global", "uninstall", "sk"), args(global + "state.json")},
-		{"global doctor --fix", func(p *dryRunProject) {
-			withGlobalSkillOn("claude")(p)
-			if err := os.RemoveAll(filepath.Join(p.home, ".claude", "skills")); err != nil {
-				p.t.Fatal(err)
-			}
-		}, args("global", "doctor", "--fix"), args(global + "state.json")},
+		{"global doctor --fix", withoutSkillLinks, args("global", "doctor", "--fix"), args(global + "state.json")},
 	}
 }
 

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -183,12 +181,7 @@ func globalGroupListCmd(d globalDeps) *cobra.Command {
 			}
 			out := globalGroupListing(cfg)
 			if asJSON {
-				data, err := json.MarshalIndent(out, "", "  ")
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprintf(os.Stdout, "%s\n", data)
-				return err
+				return printJSON(out)
 			}
 			printGlobalGroups(out)
 			return nil

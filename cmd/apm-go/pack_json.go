@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace/build"
 	"github.com/apm-go/apm/internal/pack/bundle"
 )
@@ -176,6 +177,9 @@ func writePackJSON(w io.Writer, env any, oneLine bool) error {
 		var buf bytes.Buffer
 		writePythonCompactJSON(&buf, v)
 		out = buf.Bytes()
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	_, err = fmt.Fprintf(w, "%s\n", out)
 	return err
