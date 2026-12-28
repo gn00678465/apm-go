@@ -123,7 +123,7 @@ func copilotHookDocument(src []byte) (*orderedObject, error) {
 	if err != nil {
 		return nil, errors.New("not valid JSON")
 	}
-	doc, ok := pythonNumbers(val).(*orderedObject)
+	doc, ok := pythonNumbers(val, false).(*orderedObject)
 	if !ok {
 		return nil, errors.New("the top level is not an object")
 	}
@@ -218,15 +218,15 @@ func equalsOne(val any) bool {
 	return false
 }
 
-func pythonNumbers(val any) any {
+func pythonNumbers(val any, keepValue bool) any {
 	switch v := val.(type) {
 	case *orderedObject:
 		for _, key := range v.keys {
-			v.vals[key] = pythonNumbers(v.vals[key])
+			v.vals[key] = pythonNumbers(v.vals[key], keepValue)
 		}
 	case []any:
 		for i := range v {
-			v[i] = pythonNumbers(v[i])
+			v[i] = pythonNumbers(v[i], keepValue)
 		}
 	case json.Number:
 		if v == "-0" {
@@ -236,7 +236,9 @@ func pythonNumbers(val any) any {
 			return v
 		}
 		if f, _ := strconv.ParseFloat(string(v), 64); !math.IsInf(f, 0) {
-			return json.Number(manifest.PyFloatRepr(f))
+			if n := json.Number(manifest.PyFloatRepr(f)); !keepValue || exactNumber(n) == exactNumber(v) {
+				return n
+			}
 		}
 	}
 	return val

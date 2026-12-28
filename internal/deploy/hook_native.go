@@ -155,7 +155,7 @@ func (c hookConfig) parseHookFile(data []byte) ([]hookEvent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("not valid JSON")
 	}
-	doc, ok := pythonNumbers(decoded).(*orderedObject)
+	doc, ok := pythonNumbers(decoded, true).(*orderedObject)
 	if !ok {
 		return nil, fmt.Errorf("the top level is not an object")
 	}

@@ -3,7 +3,10 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -518,4 +521,86 @@ func TestInstallHooks_CommandOfSeveralLinesIsShownWhole(t *testing.T) {
 	proj := hookProject(t, "claude", "one")
 	writeCompileFile(t, proj, "one/.apm/hooks/one.json", hookSourceText("Stop", `echo 'a   b'\necho c`))
 	wantIn(t, run(t, 0, "install"), `Stop: runs, escaped: "echo 'a   b'\necho c" (one.json)`)
+}
+
+func TestInstallHooks_NumbersKeepTheirValue(t *testing.T) {
+	const pluginHooks = ".agents/plugins/one/hooks.json"
+	configs := []string{claudeSettings, codexHooks, antigravityHooks, pluginHooks}
+	for number, want := range map[string]string{
+		"9007199254740993.0":                   "9007199254740993.0",
+		"-9007199254740993.0":                  "-9007199254740993.0",
+		"9007199254740993e0":                   "9007199254740993e0",
+		"9007199254740993":                     "9007199254740993",
+		"9007199254740992.0":                   "9007199254740992.0",
+		"0.1000000000000000055511151231257827": "0.1000000000000000055511151231257827",
+		"1.5":                                  "1.5",
+		"1.50":                                 "1.5",
+		"1e3":                                  "1000.0",
+		"1E22":                                 "1e+22",
+		"0.1":                                  "0.1",
+		"-0.0":                                 "-0.0",
+		"1e400":                                "1e400",
+	} {
+		t.Run(number, func(t *testing.T) {
+			proj := hookProject(t, "claude, codex, antigravity", "one")
+			hook := func(number string) string {
+				return `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo one","timeout":` + number + `}]}]}}`
+			}
+			writeCompileFile(t, proj, "one/.apm/hooks/one.json", hook(number))
+			writeCompileFile(t, proj, ".apm/hooks/own.json", hook(number))
+			user := hook("9007199254740992")
+			writeCompileFile(t, proj, claudeSettings, user)
+			writeCompileFile(t, proj, codexHooks, user)
+			run(t, 0, "install")
+			state := func() string {
+				text := hookFile(t, "apm.lock.yaml")
+				for _, config := range configs {
+					text += "\n" + hookFile(t, config) + hookFile(t, path.Dir(config)+"/apm-hooks.json")
+				}
+				return text
+			}
+			timeouts := func(config string) []string {
+				var out []string
+				for _, found := range regexp.MustCompile(`"timeout": ?([^\s},]+)`).FindAllStringSubmatch(hookFile(t, config), -1) {
+					out = append(out, found[1])
+				}
+				return out
+			}
+			check := func(when, want string) {
+				t.Helper()
+				for config, wants := range map[string][]string{
+					claudeSettings:   {"9007199254740992", want, want},
+					codexHooks:       {"9007199254740992", want, want},
+					antigravityHooks: {want},
+					pluginHooks:      {want},
+				} {
+					if got := timeouts(config); !slices.Equal(got, wants) {
+						t.Errorf("%s, %s: timeouts %v, want %v", when, config, got, wants)
+					}
+				}
+			}
+			check("install", want)
+			first := state()
+			for _, args := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}, {"audit"}} {
+				run(t, 0, args...)
+				if got := state(); got != first {
+					t.Errorf("%v changed\n%s\nto\n%s", args, first, got)
+				}
+			}
+			writeCompileFile(t, proj, "one/.apm/hooks/one.json", hook("7"))
+			writeCompileFile(t, proj, ".apm/hooks/own.json", hook("7"))
+			run(t, 0, "update")
+			check("after the packages changed", "7")
+			run(t, 0, "uninstall", "./one")
+			if err := os.RemoveAll(filepath.Join(proj, ".apm")); err != nil {
+				t.Fatal(err)
+			}
+			run(t, 0, "install")
+			for _, config := range []string{claudeSettings, codexHooks} {
+				if got := hookFile(t, config); got != user {
+					t.Errorf("%s: left %s, want %s", config, got, user)
+				}
+			}
+		})
+	}
 }
