@@ -61,7 +61,7 @@ func checkFrozenManifestSync(deps []*manifest.DependencyReference, lock *lockfil
 	for _, r := range reasons {
 		ux.Plain(os.Stdout, "%s", r)
 	}
-	ux.Info(os.Stdout, "Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options.")
+	ux.Info(os.Stdout, "Tip: rerun 'apm-go install' without --frozen to create or repair package lock state, retaining the original options.%s", lockfile.InstallNote("apm-go install"))
 	return withSilentExitCode(1, errors.New("--frozen: apm.lock.yaml is out of sync with apm.yml:\n"+strings.Join(reasons, "\n")))
 }
 

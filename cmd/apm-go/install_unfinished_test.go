@@ -77,6 +77,7 @@ func (p *dryRunProject) lockRecordsTheServersOnDisk() {
 }
 
 func TestStaleMCPCleanupFailure_LockRecordsWhatWasDeployed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -124,6 +125,7 @@ func TestStaleMCPCleanupFailure_LockRecordsWhatWasDeployed(t *testing.T) {
 }
 
 func TestStaleMCPCleanupFailure_CreatedManifestIsRemovedAndTheFilesStayRecorded(t *testing.T) {
+	t.Parallel()
 	p := staleServerProject(t)
 	if err := os.Remove(filepath.Join(p.dir, "apm.yml")); err != nil {
 		t.Fatal(err)
@@ -149,6 +151,7 @@ func linkCodexConfig(t *testing.T, p *dryRunProject) {
 }
 
 func TestUpdateDryRun_StaleMCPCleanupFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, says string
 		breakIt    func(t *testing.T, p *dryRunProject)

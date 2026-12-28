@@ -99,7 +99,7 @@ func stageLocalRefreshes(plan *uninstallPlan) (*localRefreshes, error) {
 		}
 		staged, err := stageLocalCopy(survivors[0], &r.cleanup)
 		if err != nil {
-			ux.Error(os.Stdout, "Failed to refresh %s from its declared local path. Check the exact path in apm.yml, run 'apm-go install', and retry.", label)
+			ux.Error(os.Stdout, "Failed to refresh %s from its declared local path. Check the exact path in apm.yml, run 'apm-go install', and retry.%s", label, lockfile.InstallNote("apm-go install"))
 			r.discard()
 			return nil, errors.New("Error uninstalling packages: A surviving local dependency could not be staged. No manifest changes were made.")
 		}

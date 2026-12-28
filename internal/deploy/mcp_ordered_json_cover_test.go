@@ -251,7 +251,7 @@ func TestWriteOrderedMCPJSON_ValueJSONCannotHoldLeavesFileAsItWas(t *testing.T) 
 			dir := t.TempDir()
 			path := writeClaudeMCPFixture(t, dir, before)
 			err := writeOrderedMCP(dir, ".mcp.json", "mcpServers",
-				map[string]map[string]any{"s1": tt.entry}, map[string]bool{"s1": true}, []string{"s1"}, claudeMCPFile)
+				map[string]map[string]any{"s1": tt.entry}, map[string][]string{"s1": nil}, []string{"s1"}, claudeMCPFile)
 			if err == nil {
 				t.Fatal("no error")
 			}

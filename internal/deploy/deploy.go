@@ -36,10 +36,11 @@ type DeclaredMCP struct {
 // "server -> which targets got it" (R13) without re-deriving the target
 // from File's path shape.
 type MCPProv struct {
-	Server string
-	Source string // "local" or "dependency:<key>"
-	File   string
-	Target string
+	Server  string
+	Source  string // "local" or "dependency:<key>"
+	File    string
+	Target  string
+	Changed bool
 }
 
 type DeployResult struct {
@@ -81,8 +82,10 @@ type DeployResult struct {
 	// Oracle's install validates every server before it writes any
 	// (integration/mcp_integrator_install.py:54-94); the packages deploy as
 	// before.
-	MCPFailure error
-	Unfinished error
+	MCPFailure   error
+	Unfinished   error
+	WriteErrors  []*WriteError
+	BlockedHooks map[string]string
 	// DependencyMCP holds, by name, each MCP server a direct dependency
 	// declares, as its apm.yml declares it, and the package that declares
 	// it. The first declaration wins and the project's own come first, so a
@@ -311,6 +314,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	// packageNames names each source in a note: the project's own content
 	// "_local", as the Oracle does.
 	packageNames := map[string]string{"": "_local"}
+	var packages []sourceTree
 
 	declaredMCP := map[string]bool{}
 	noteDeclaredMCP := func(servers []*manifest.MCPDependency) {
@@ -409,6 +413,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 		noteTargetSubset(key, dep.TargetSubset, declared)
 		packageNames[key] = name
+		packages = append(packages, sourceTree{dir: modulePath, depKey: key})
 		ordered = append(ordered, prims...)
 		noteSourceReadFailure(key, key, dependencySourceReadFailure(modulePath))
 
@@ -437,6 +442,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			}
 			noteTargetSubset(dep.Key, dep.TargetSubset, declared)
 			packageNames[dep.Key] = name
+			packages = append(packages, sourceTree{dir: modulePath, depKey: dep.Key})
 			depCanonKeys[dep.Key] = dep.Identity()
 			ordered = append(ordered, prims...)
 			noteSourceReadFailure(dep.Key, dep.Key, dependencySourceReadFailure(modulePath))
@@ -643,6 +649,16 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 	}
 
+	for _, t := range packages {
+		if o.only != nil && !o.only[t.depKey] {
+			continue
+		}
+		for _, n := range pluginSkillNotes(t) {
+			n.Package = packageNames[t.depKey]
+			result.CommandNotes = append(result.CommandNotes, n)
+		}
+	}
+
 	result.HookSource = ProjectHookSource(projectDir, func(key string) bool { return packageNames[key] != "" })
 	for _, target := range targets {
 		adapter, ok := Adapters[target]
@@ -723,9 +739,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 				continue
 			}
 			if err != nil {
-				result.Diags = append(result.Diags,
-					fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
-				result.failed(p.DepKey)
+				result.deployFailed(p, target, err)
 				record(target, p.DepKey, files)
 				continue
 			}
@@ -773,10 +787,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 			record(target, p.DepKey, files)
 		}
 		entries := planHooks(target, winnersByTarget[target], result.HookSource, deployDir, noteHook,
-			func(p Primitive, err error) {
-				result.Diags = append(result.Diags, fmt.Sprintf("deploy %s to %s failed: %v", p.Name, target, err))
-				result.failed(p.DepKey)
-			},
+			func(p Primitive, err error) { result.deployFailed(p, target, err) },
 			func(depKey string, files []string) { record(target, depKey, files) })
 		result.Hooks = append(result.Hooks, entries...)
 		if target == "antigravity" {
@@ -809,7 +820,14 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 					left = append(left, key)
 				}
 			}
-			result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, err), left...)
+			writes, rest := SplitWriteErrors(err)
+			result.WriteErrors = append(result.WriteErrors, writes...)
+			for _, key := range left {
+				result.failed(key)
+			}
+			if rest != nil {
+				result.unfinished(fmt.Errorf("finalize %s bundles: %w", target, rest))
+			}
 		}
 		for depKey, files := range filesByDep {
 			depResult := result.PerDep[depKey]
@@ -839,30 +857,31 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 	if len(mcpWinners) > 0 && mcpFailure == nil && result.Unfinished == nil {
 		for _, target := range targets {
-			adapter, ok := Adapters[target]
-			if !ok {
-				continue
+			recorded, fields := declaredMCP, map[string][]manifest.MCPField(nil)
+			if managed != nil {
+				recorded, fields = managed.MCP[target], managed.MCPFields
 			}
-			mcpAdapter, ok := adapter.(MCPTarget)
-			if !ok {
-				continue
-			}
-			files, written, mcpWriteDiags, err := mcpAdapter.WriteMCP(mcpWinners, deployDir)
-			if err != nil {
-				d := fmt.Sprintf("write mcp config for %s failed: %v", target, err)
-				result.Diags = append(result.Diags, d)
-				result.MCPDiags = append(result.MCPDiags, d)
-				continue
-			}
+			files, written, changed, mcpWriteDiags, err := DeployMCPServers(deployDir, target, mcpWinners, recorded, fields, o.force)
 			result.Diags = append(result.Diags, mcpWriteDiags...)
 			result.MCPDiags = append(result.MCPDiags, mcpWriteDiags...)
+			if writes, rest := SplitWriteErrors(err); rest == nil {
+				result.WriteErrors = append(result.WriteErrors, writes...)
+			} else {
+				d := fmt.Sprintf("write mcp config for %s failed: %v", target, rest)
+				result.Diags = append(result.Diags, d)
+				result.MCPDiags = append(result.MCPDiags, d)
+			}
+			if err != nil {
+				continue
+			}
 			for _, f := range files {
 				for _, name := range written {
 					result.MCPProvenance = append(result.MCPProvenance, MCPProv{
-						Server: name,
-						Source: mcpSourceByName[name],
-						File:   f,
-						Target: target,
+						Server:  name,
+						Source:  mcpSourceByName[name],
+						File:    f,
+						Target:  target,
+						Changed: changed[name],
 					})
 				}
 				hash, err := lockfile.HashDeployedFile(filepath.Join(deployDir, f))

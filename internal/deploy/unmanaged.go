@@ -8,12 +8,15 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 type Managed struct {
-	Paths  map[string]bool
-	Bundle map[string]bool
-	Root   string
+	Paths     map[string]bool
+	Bundle    map[string]bool
+	MCP       map[string]map[string]bool
+	MCPFields map[string][]manifest.MCPField
+	Root      string
 	// NoAdopt leaves what would be adopted as a path left to the user: a
 	// frozen install writes no lock, so an adopted path would be one the
 	// lock does not have, and its check of the deploy against the lock

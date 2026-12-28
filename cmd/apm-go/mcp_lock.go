@@ -52,17 +52,30 @@ func mcpConfigNode(dep *manifest.MCPDependency) *yamllib.Node {
 	case string:
 		add("registry", strNode(reg))
 	}
+	field := func(name string) {
+		if value := dep.Field(name); value != nil {
+			add(name, value)
+		}
+	}
+	field("package")
 	if dep.Headers != nil {
 		add("headers", orderedStrMapNode(dep.Headers, dep.HeaderOrder))
 	}
+	field("tools")
 	if dep.URL != "" {
 		add("url", strNode(dep.URL))
 	}
 	if dep.Command != "" {
 		add("command", strNode(dep.Command))
 	}
+	field("cwd")
 	if dep.Enabled != nil {
 		add("enabled", dep.Enabled)
+	}
+	for _, f := range dep.Fields {
+		if !modeledMCPField(f.Name) && !slices.Contains([]string{"package", "tools", "cwd"}, f.Name) {
+			add(f.Name, f.Value)
+		}
 	}
 	return mapNode(pairs)
 }
@@ -172,12 +185,96 @@ func recordMCPState(lock *lockfile.Lockfile, declared map[string]*manifest.MCPDe
 	}
 }
 
-func keepMCPState(lock, old *lockfile.Lockfile) {
-	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
-	addMCPState(lock, old)
+func recordedMCP(lock *lockfile.Lockfile) map[string]map[string]bool {
+	recorded := map[string]map[string]bool{}
+	if lock == nil {
+		return recorded
+	}
+	for target, servers := range lock.MCPTargetServers {
+		recorded[target] = stringSet(servers)
+	}
+	if lock.MCPTargetServers == nil && lock.MCPConfigs == nil {
+		for _, target := range deploy.MCPTargets() {
+			recorded[target] = stringSet(lock.MCPServers)
+		}
+	}
+	return recorded
 }
 
-func addMCPState(lock, old *lockfile.Lockfile) {
+func recordedMCPFields(lock *lockfile.Lockfile) map[string][]manifest.MCPField {
+	fields := map[string][]manifest.MCPField{}
+	if lock == nil {
+		return fields
+	}
+	for server, config := range lock.MCPConfigs {
+		fields[server] = mcpConfigFields(config)
+	}
+	return fields
+}
+
+func mcpConfigFields(config *yamllib.Node) []manifest.MCPField {
+	var fields []manifest.MCPField
+	for i := 0; config != nil && i+1 < len(config.Content); i += 2 {
+		if name := config.Content[i].Value; !modeledMCPField(name) {
+			fields = append(fields, manifest.MCPField{Name: name, Value: config.Content[i+1]})
+		}
+	}
+	return fields
+}
+
+func keepUnremovedMCPFields(lock, old *lockfile.Lockfile, target, server, root string) {
+	config := lock.MCPConfigs[server]
+	if config == nil || old == nil {
+		return
+	}
+	for _, f := range deploy.MCPFieldsLeft(root, target, server, mcpConfigFields(old.MCPConfigs[server]), mcpConfigFields(config)) {
+		at := 0
+		for at < len(config.Content) && config.Content[at].Value != f.Name {
+			at += 2
+		}
+		config.Content = slices.Replace(config.Content, at, min(at+2, len(config.Content)), strNode(f.Name), f.Value)
+	}
+}
+
+func modeledMCPField(name string) bool {
+	_, modeled := manifest.MCPFieldAlias(name)
+	return modeled
+}
+
+func keepUnwrittenMCP(lock, old *lockfile.Lockfile, declared, targets []string, root string) {
+	recorded, stillDeclared := recordedMCP(old), stringSet(declared)
+	for _, target := range targets {
+		present, err := deploy.MCPServersIn(root, target)
+		for _, server := range sortedStringSet(recorded[target]) {
+			if !stillDeclared[server] || containsString(lock.MCPTargetServers[target], server) || err == nil && !present[server] {
+				continue
+			}
+			if !containsString(lock.MCPServers, server) {
+				lock.MCPServers = append(lock.MCPServers, server)
+				if config, ok := old.MCPConfigs[server]; ok {
+					lock.MCPConfigs[server] = config
+				}
+				if owners, ok := old.MCPConfigProvenance[server]; ok {
+					if lock.MCPConfigProvenance == nil {
+						lock.MCPConfigProvenance = map[string]lockfile.MCPOwners{}
+					}
+					lock.MCPConfigProvenance[server] = owners
+				}
+			}
+			lock.MCPTargetServers[target] = append(lock.MCPTargetServers[target], server)
+			keepUnremovedMCPFields(lock, old, target, server, root)
+		}
+		sort.Strings(lock.MCPTargetServers[target])
+	}
+	sort.Strings(lock.MCPServers)
+}
+
+func keepMCPState(lock, old *lockfile.Lockfile) {
+	lock.MCPServers, lock.MCPConfigs, lock.MCPTargetServers, lock.MCPConfigProvenance = nil, nil, nil, nil
+	addMCPState(lock, old, "")
+}
+
+func addMCPState(lock, old *lockfile.Lockfile, root string) {
 	if old == nil {
 		return
 	}
@@ -193,7 +290,13 @@ func addMCPState(lock, old *lockfile.Lockfile) {
 	if old.MCPTargetServers != nil && lock.MCPTargetServers == nil {
 		lock.MCPTargetServers = make(map[string][]string, len(old.MCPTargetServers))
 	}
-	for target, servers := range old.MCPTargetServers {
+	for _, target := range slices.Sorted(maps.Keys(old.MCPTargetServers)) {
+		servers := old.MCPTargetServers[target]
+		for _, server := range servers {
+			if written[server] && !containsString(lock.MCPTargetServers[target], server) {
+				keepUnremovedMCPFields(lock, old, target, server, root)
+			}
+		}
 		lock.MCPTargetServers[target] = sortedStringSet(stringSet(slices.Concat(lock.MCPTargetServers[target], servers)))
 	}
 }
@@ -225,14 +328,7 @@ var mcpAdapterLines = map[string]mcpAdapterLine{
 	"antigravity": {true, "Configured MCP server '%s' for antigravity"},               // adapters/client/gemini.py:310-313
 }
 
-// printMCPBlock prints the MCP section of an install the way the Oracle's
-// console does (integration/mcp_integrator_install.py:825, :950-1081, :1175)
-// and returns how many servers this run configured or updated. A server is
-// already configured when the old lock holds the same config for it and
-// lists it for every target. targetOrder is the order deploy.ResolveTargets
-// gave: the Oracle lists targets in the order --target or targets: names
-// them (mcp_integrator_install.py:635-835), not sorted.
-func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, newLock, existingLock *lockfile.Lockfile, targetsByServer map[string]map[string]bool, targetOrder []string, explicitTarget, declaredTarget bool) int {
+func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, newLock, existingLock *lockfile.Lockfile, targetsByServer map[string]map[string]bool, written map[string]bool, failed bool, targetOrder []string, explicitTarget, declaredTarget bool) int {
 
 	targetSet := map[string]bool{}
 	for _, set := range targetsByServer {
@@ -257,6 +353,9 @@ func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, 
 			if !containsString(existingLock.MCPTargetServers[t], server) {
 				return false, false
 			}
+		}
+		if written[server] {
+			return false, false
 		}
 		return true, true
 	}
@@ -316,7 +415,9 @@ func printMCPBlock(order []string, declared map[string]*manifest.MCPDependency, 
 		parts = append(parts, "updated "+countNoun(updatedCount, "server"))
 	}
 	if len(parts) == 0 {
-		ux.Success(os.Stdout, "All servers up to date")
+		if !failed {
+			ux.Success(os.Stdout, "All servers up to date")
+		}
 		return 0
 	}
 	summary := strings.Join(parts, ", ")

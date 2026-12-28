@@ -7,7 +7,7 @@ import (
 func (a *copilotAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveTranslate }
 
 func (a *copilotAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
+	return buildMCPEntries("copilot", prims, manifest.ResolveTranslate, manifest.PosEnvDict, manifest.ResolveTranslate, copilotMCPEntry)
 }
 
 func (a *copilotAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string, []string, []string, error) {
@@ -16,7 +16,7 @@ func (a *copilotAdapter) WriteMCP(prims []Primitive, projectDir string) ([]strin
 		return nil, nil, diags, nil
 	}
 	relPath := ".github/mcp-config.json"
-	if err := writeMergedMCPJSON(projectDir, relPath, "mcpServers", entries, consideredNames(prims), 0644); err != nil {
+	if err := writeMergedMCPJSON(projectDir, relPath, "mcpServers", entries, consideredNames(prims, entries), 0644); err != nil {
 		return nil, nil, diags, err
 	}
 	return []string{relPath}, entryNames(entries), diags, nil

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -273,6 +274,8 @@ func writeTOMLValue(b *bytes.Buffer, v any) error {
 		b.WriteString(tomlString(x))
 	case bool:
 		b.WriteString(strconv.FormatBool(x))
+	case json.Number:
+		b.WriteString(x.String())
 	case int64:
 		b.WriteString(strconv.FormatInt(x, 10))
 	case float64:

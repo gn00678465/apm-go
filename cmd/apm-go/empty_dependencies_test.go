@@ -26,6 +26,7 @@ func emptyDepsProject(t *testing.T, sections string) *dryRunProject {
 }
 
 func TestEmptyDependencyKeys_CountAsNoDependencies(t *testing.T) {
+	t.Parallel()
 	commands := [][]string{
 		{"install"}, {"install", "--frozen"}, {"update", "--dry-run"}, {"update"}, {"compile"},
 		{"deps", "list"}, {"deps", "tree"}, {"audit"}, {"uninstall", "./lib"}, {"pack", "--dry-run"},
@@ -78,6 +79,7 @@ func TestEmptyDependencyKeys_OfADependencyCountAsNoDependencies(t *testing.T) {
 }
 
 func TestEmptyDependencyKeys_AreFilledInPlace(t *testing.T) {
+	t.Parallel()
 	pkg, dev := []string{"install", "./lib"}, []string{"install", "./lib", "--dev"}
 	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
 	mcpDev := append(append([]string{}, mcp...), "--dev")
@@ -142,6 +144,7 @@ func TestEmptyDependencyKeys_UninstallLeavesThemAsTheyAre(t *testing.T) {
 }
 
 func TestEmptyDependencyKeys_InBracesAreFilledInPlace(t *testing.T) {
+	t.Parallel()
 	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
 	const server = "[{name: srv, registry: false, transport: http, url: 'https://example.com/mcp'}]"
 	for _, tc := range []struct {
@@ -185,6 +188,7 @@ func TestEmptyDependencyKeys_InBracesAreFilledInPlace(t *testing.T) {
 }
 
 func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
+	t.Parallel()
 	stdio := func(name string) string {
 		return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + name + "\n"
 	}
@@ -233,6 +237,7 @@ func TestUninstall_RemovesTheWholeEntryAndNothingElse(t *testing.T) {
 }
 
 func TestInstall_AnUnusualLayoutGetsTheNewEntryAlone(t *testing.T) {
+	t.Parallel()
 	mcp := []string{"install", "--mcp", "srv", "--url", "https://example.com/mcp"}
 	const server = "- name: srv\n      registry: false\n      transport: http\n      url: https://example.com/mcp\n"
 	for name, tc := range map[string]struct {
@@ -297,6 +302,7 @@ func TestDependencyBlocks_AWrongTypeNamesItsField(t *testing.T) {
 }
 
 func TestInstall_ATagEndsAtAnyLineBreak(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ before, after string }{
 		"section": {"dependencies: !!map@  apm: []\n", "dependencies: !!map@  apm:\n    - ./lib\n"},
 		"list":    {"dependencies:\n  apm: !!seq@    - ./own\n", "dependencies:\n  apm: !!seq@    - ./own\n    - ./lib\n"},
@@ -319,6 +325,7 @@ func TestInstall_ATagEndsAtAnyLineBreak(t *testing.T) {
 }
 
 func TestInstall_AListWithATagChangesOnlyTheEntry(t *testing.T) {
+	t.Parallel()
 	const old = "{name: old, registry: false, transport: stdio, command: old}"
 	server := func(indent string) string {
 		return indent + "- name: srv\n" + indent + "  registry: false\n" + indent + "  transport: http\n" + indent + "  url: https://example.com/mcp\n"

@@ -8,6 +8,7 @@ import (
 )
 
 func TestBundleMCP_DeclaredServerStaysAndComesBack(t *testing.T) {
+	t.Parallel()
 	const (
 		manifest = "name: p\nversion: 1.0.0\ntargets: [claude]\n"
 		declared = "dependencies:\n  mcp:\n    - {name: db, registry: false, transport: stdio, command: declared-cmd}\n"
@@ -58,6 +59,7 @@ func TestBundleMCP_DeclaredServerStaysAndComesBack(t *testing.T) {
 }
 
 func TestBundleMCP_NoFileOfTheBundleReplacesAConfig(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ target, file, config string }{
 		{"codex", "config.toml", ".codex/config.toml"},
 		{"codex", "Config.TOML", ".codex/Config.TOML"},
@@ -95,6 +97,7 @@ func TestBundleMCP_NoFileOfTheBundleReplacesAConfig(t *testing.T) {
 }
 
 func TestBundleMCP_ConfigWithNoObjectOfServers(t *testing.T) {
+	t.Parallel()
 	for target, f := range map[string][2]string{
 		"claude": {".mcp.json", "mcpServers"}, "copilot": {".github/mcp-config.json", "mcpServers"},
 		"antigravity": {".agents/mcp_config.json", "mcpServers"}, "opencode": {"opencode.json", "mcp"},

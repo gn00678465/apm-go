@@ -436,28 +436,21 @@ func pyyamlQuoted(v *yaml.Node) *yaml.Node {
 	return &out
 }
 
-// MCPConfigEqual reports whether two mcp_configs values record the same
-// server. Only enabled is compared by type too, as the Oracle's
-// opencode_enabled_matches does (models/dependency/mcp.py:97-104): false,
-// 'false' and 0 are three values. Deviation: the Oracle's config comparison
-// still finds 0 == False, so changing enabled from false to 0 leaves its lock
-// as it was; apm-go records the 0 apm.yml declares. The other fields are not
-// compared by type, because apm-go reads args and env as strings where the
-// Oracle's lock keeps an integer.
 func MCPConfigEqual(a, b *yaml.Node) bool {
-	return NodesEqual(a, b) && tagsEqual(mappingValue(a, "enabled"), mappingValue(b, "enabled"))
-}
-
-func mappingValue(m *yaml.Node, key string) *yaml.Node {
-	if m == nil || m.Kind != yaml.MappingNode {
-		return nil
+	if !NodesEqual(a, b) {
+		return false
 	}
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
+	for i := 0; a != nil && a.Kind == yaml.MappingNode && i+1 < len(a.Content); i += 2 {
+		if !mcpTextFields[a.Content[i].Value] && !tagsEqual(a.Content[i+1], b.Content[i+1]) {
+			return false
 		}
 	}
-	return nil
+	return true
+}
+
+var mcpTextFields = map[string]bool{
+	"name": true, "transport": true, "env": true, "args": true, "version": true,
+	"registry": true, "headers": true, "url": true, "command": true,
 }
 
 // tagsEqual compares the resolved tags of two values NodesEqual found equal.

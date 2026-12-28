@@ -258,14 +258,15 @@ func (s Service) Reconcile(scope Scope, force bool) (rep ReconcileReport, err er
 }
 
 type InstallRequest struct {
-	Source  Source
-	Skills  SkillSelection
-	Name    string
-	Targets []projector.TargetKey
-	Group   GroupID
-	Tags    []string
-	Force   bool
-	Notes   func(root string) []string
+	Source   Source
+	Skills   SkillSelection
+	Name     string
+	Targets  []projector.TargetKey
+	Group    GroupID
+	Tags     []string
+	Force    bool
+	Notes    func(root string) []string
+	Declared func(root string) []string
 }
 
 type InstalledSkill struct {
@@ -326,7 +327,11 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	if err != nil {
 		return res, err
 	}
-	picked, notes, err := req.Skills.pick(DiscoverPackageSkills(pkg.res.Dir, req.Source))
+	var declared []string
+	if req.Declared != nil {
+		declared = req.Declared(pkg.res.Dir)
+	}
+	picked, notes, err := req.Skills.pick(DiscoverPackageSkills(pkg.res.Dir, req.Source, declared...))
 	if err != nil {
 		return res, err
 	}

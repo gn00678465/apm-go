@@ -732,5 +732,5 @@ func (h *uninstallHandover) printHooks(out *deploy.HookOutcome) {
 // the first names the error, since the trial covers every remaining package
 // at once.
 func warnReintegrationSkipped(err error) {
-	ux.Warn(os.Stderr, "Re-integration skipped: %v. Run 'apm-go install' to rebuild integrated files.", err)
+	ux.Warn(os.Stderr, "Re-integration skipped: %v. Run 'apm-go install' to rebuild integrated files.%s", err, lockfile.InstallNote("apm-go install"))
 }

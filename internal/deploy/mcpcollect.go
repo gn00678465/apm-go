@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
@@ -88,7 +89,23 @@ func resolveRegistryMCP(s *manifest.MCPDependency) (*manifest.MCPDependency, []s
 	// The registry knows nothing of enabled; the Oracle overlays the apm.yml
 	// value on the resolved server (integration/mcp_integrator.py:508).
 	dep.Enabled = s.Enabled
-	var diags []string
+	dep.Fields = s.Fields
+	dep.Headers, dep.HeaderOrder = s.Headers, s.HeaderOrder
+	requiredHeaders = slices.DeleteFunc(requiredHeaders, func(name string) bool {
+		return slices.ContainsFunc(s.HeaderOrder, func(have string) bool { return strings.EqualFold(have, name) })
+	})
+	var diags, unused []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{{"command", s.Command != ""}, {"args", s.Args != nil}, {"env", s.Env != nil}, {"url", s.URL != ""}} {
+		if f.set {
+			unused = append(unused, f.name)
+		}
+	}
+	if len(unused) > 0 {
+		diags = append(diags, fmt.Sprintf("mcp %q: %s not used: the MCP registry gives the server, and apm-go configures its remote endpoint; declare the server with registry: false to use them", s.Name, strings.Join(unused, ", ")))
+	}
 	if len(requiredHeaders) > 0 {
 		diags = append(diags, fmt.Sprintf(
 			"mcp %q requires header(s) %s which apm-go does not resolve automatically; declare it with registry:false and an explicit headers: map if the server needs authentication",

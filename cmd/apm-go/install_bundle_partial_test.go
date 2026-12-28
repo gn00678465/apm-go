@@ -28,6 +28,7 @@ func refuseWrites(t *testing.T, file string) (allow func()) {
 }
 
 func TestBundleInstall_FailureInTheMiddleIsRecorded(t *testing.T) {
+	t.Parallel()
 	const skill = ".claude/skills/sk/SKILL.md"
 	version := func(n string) map[string]string {
 		return map[string]string{
@@ -48,7 +49,7 @@ func TestBundleInstall_FailureInTheMiddleIsRecorded(t *testing.T) {
 		t.Fatalf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 	want := map[string]string{
-		".claude/agents/rev.agent.md": "---\nname: rev\ndescription: d\n---\nAGENT TWO\n", ".claude/commands/do.md": ownerBundleFiles[".claude/commands/do.md"],
+		".claude/agents/rev.md": "---\nname: rev\ndescription: d\n---\nAGENT TWO\n", ".claude/commands/do.md": ownerBundleFiles[".claude/commands/do.md"],
 		".claude/rules/ts.md": bundleClaudeRule, skill: ownerBundleFiles[skill], ".claude/skills/sk/ref/a.md": "REF\n",
 	}
 	b.checkBundle(t, "after the failure", want)
@@ -58,7 +59,7 @@ func TestBundleInstall_FailureInTheMiddleIsRecorded(t *testing.T) {
 	if out := b.run(t, "install", three); strings.Contains(out, "keeping") {
 		t.Errorf("the next version takes the files for the user's:\n%s", out)
 	}
-	want[".claude/agents/rev.agent.md"] = "---\nname: rev\ndescription: d\n---\nAGENT THREE\n"
+	want[".claude/agents/rev.md"] = "---\nname: rev\ndescription: d\n---\nAGENT THREE\n"
 	want[skill] = "---\nname: sk\ndescription: d\n---\nSK THREE\n"
 	b.checkBundle(t, "the next version", want)
 	b.run(t, "install", "--frozen")

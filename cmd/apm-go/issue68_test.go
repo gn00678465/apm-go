@@ -184,6 +184,10 @@ func TestInstall_Issue68_OracleIntegerArgsStayConfigured(t *testing.T) {
 	if err := os.WriteFile("apm.lock.yaml", []byte(oracleIntArgsEnvLock), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	const config = `{"mcpServers": {"s": {"type": "stdio", "command": "srv", "args": ["-p", "8080"], "env": {"PORT": "8080"}}}}`
+	if err := os.WriteFile(".mcp.json", []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	out := runIssue68Install(t)
 	if !strings.Contains(out, "|   + s (already configured)\n") || strings.Contains(out, "Updating") {

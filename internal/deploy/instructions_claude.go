@@ -8,9 +8,7 @@ import (
 	"strings"
 )
 
-// claudeFrontmatterRE mirrors the Python oracle's frontmatter regex
-// (instruction_integrator.py: `^---\s*\n(.*?)\n---\s*\n?` with DOTALL).
-var claudeFrontmatterRE = regexp.MustCompile(`(?s)^---\s*\n(.*?)\n---\s*\n?`)
+var claudeFrontmatterRE = regexp.MustCompile(`(?s)^\x{feff}?---\s*\n(.*?)\n---\s*\n?`)
 
 // convertToClaudeRules converts APM instruction content to Claude Code
 // rules .md format, mirroring the Python oracle _convert_to_claude_rules
@@ -56,11 +54,8 @@ func deployRule(p Primitive, projectDir, destPath string, render func(Primitive,
 	if !activeDeployMode.force {
 		noteAdopted(destPath, absDest, rule, false)
 	}
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, rule, 0644); err != nil {
-		return nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	if err := writeDeployed(projectDir, destPath, rule, 0o644); err != nil {
+		return nil, err
 	}
 	return []string{destPath}, nil
 }

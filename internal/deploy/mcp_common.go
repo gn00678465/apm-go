@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/apm-go/apm/internal/manifest"
 
 	"github.com/apm-go/apm/internal/rootfs"
+	"github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -26,6 +28,7 @@ type ResolvedMCPServer struct {
 	Env       map[string]string
 	Headers   map[string]string
 	Enabled   *yaml.Node // manifest.MCPDependency.Enabled, unresolved
+	Fields    []manifest.MCPField
 	Refused   bool
 	Diags     []string
 }
@@ -35,7 +38,7 @@ func envLookup(name string) (string, bool) {
 }
 
 func resolveMCPServer(s *manifest.MCPDependency, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode) *ResolvedMCPServer {
-	r := &ResolvedMCPServer{Name: s.Name, Transport: s.Transport, Command: s.Command, Enabled: s.Enabled}
+	r := &ResolvedMCPServer{Name: s.Name, Transport: s.Transport, Command: s.Command, Enabled: s.Enabled, Fields: s.Fields}
 
 	if s.Args != nil {
 		for _, a := range *s.Args {
@@ -112,12 +115,31 @@ func resolveMCPServer(s *manifest.MCPDependency, mode manifest.ResolveMode, envP
 
 // consideredNames returns the set of MCP server names evaluated in this
 // deploy run, for mergeMCPServers's redeploy-cleanup logic.
-func consideredNames(prims []Primitive) map[string]bool {
-	names := make(map[string]bool, len(prims))
+func consideredNames(prims []Primitive, entries map[string]map[string]any) map[string][]string {
+	names := make(map[string][]string, len(prims))
 	for _, p := range prims {
-		names[p.Name] = true
+		names[p.Name] = p.mcpFieldNames(entries[p.Name])
 	}
 	return names
+}
+
+func (p Primitive) mcpFieldNames(entry map[string]any) []string {
+	var names []string
+	for _, f := range p.writtenMCPFields(entry) {
+		names = append(names, f.Name)
+	}
+	return append(names, p.MCPFields...)
+}
+
+func (p Primitive) writtenMCPFields(entry map[string]any) []manifest.MCPField {
+	if p.MCP == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(p.MCP.Fields), func(f manifest.MCPField) bool {
+		_, reserved := manifest.MCPFieldAlias(f.Name)
+		_, written := entry[f.Name]
+		return reserved || !written
+	})
 }
 
 // entryNames returns the server names that buildMCPEntries actually
@@ -147,7 +169,7 @@ func sortedKeys(m map[string]string) []string {
 // caller already diagnosed it (used for the shared refuse/https checks).
 type mcpEntryBuilder func(r *ResolvedMCPServer) (entry map[string]any, ok bool, skipReason string)
 
-func buildMCPEntries(prims []Primitive, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode, build mcpEntryBuilder) (entries map[string]map[string]any, diags []string) {
+func buildMCPEntries(target string, prims []Primitive, mode manifest.ResolveMode, envPos manifest.FieldPos, headerMode manifest.ResolveMode, build mcpEntryBuilder) (entries map[string]map[string]any, diags []string) {
 	entries = map[string]map[string]any{}
 	for _, p := range prims {
 		s := p.MCP
@@ -175,6 +197,7 @@ func buildMCPEntries(prims []Primitive, mode manifest.ResolveMode, envPos manife
 			}
 			continue
 		}
+		diags = append(diags, addMCPFields(target, r, entry)...)
 		entries[s.Name] = entry
 	}
 	return entries, diags
@@ -225,14 +248,14 @@ var codexManagedMCPKeys = func() map[string]bool {
 // untouched: a server no longer declared is removed by install's stale-server
 // cleanup (RemoveStaleMCPServers), which knows from the old lock which names
 // apm-go wrote.
-func mergeMCPServers(existing map[string]any, entries map[string]map[string]any, considered map[string]bool) map[string]any {
+func mergeMCPServers(existing map[string]any, entries map[string]map[string]any, considered map[string][]string) map[string]any {
 	merged := map[string]any{}
 	for name, v := range existing {
-		if !considered[name] {
+		if _, now := considered[name]; !now {
 			merged[name] = v
 		}
 	}
-	for name := range considered {
+	for name, fields := range considered {
 		entry, written := entries[name]
 		if !written {
 			continue
@@ -240,7 +263,7 @@ func mergeMCPServers(existing map[string]any, entries map[string]map[string]any,
 		out := map[string]any{}
 		if prev, ok := existing[name].(map[string]any); ok {
 			for k, v := range prev {
-				if !managedMCPKeys[k] {
+				if !managedMCPKeys[k] && !slices.Contains(fields, k) {
 					out[k] = v
 				}
 			}
@@ -253,17 +276,7 @@ func mergeMCPServers(existing map[string]any, entries map[string]map[string]any,
 	return merged
 }
 
-// readExistingMCPRoot loads an existing merged-MCP-config root via unmarshal.
-// A missing file starts fresh (root=empty map). Any other read failure (e.g.
-// permission denied) or a file that exists but fails to parse is an error --
-// silently discarding either would destroy whatever the user had, possibly
-// including hand-authored foreign keys.
-// It reads through a directory handle on projectDir rather than a joined path
-// string: an MCP config can embed a resolved secret, and both the read that
-// decides what to preserve and the write that follows must land on the file
-// the project actually contains, not on whatever an ancestor swapped for a
-// link between them (external audit 2026-09-08).
-func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) error) (map[string]any, error) {
+func readExistingMCPRoot(projectDir, rel string, isTOML bool) (map[string]any, error) {
 	rw, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {
 		return nil, err
@@ -275,11 +288,15 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 		return map[string]any{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read existing %s: %w", rw.Path(rel), err)
+		return nil, mcpFileFailed(projectDir, rel, fmt.Errorf("read existing %s: %w", rw.Path(rel), err))
+	}
+	unmarshal := unmarshalJSON
+	if isTOML {
+		unmarshal = toml.Unmarshal
 	}
 	root := map[string]any{}
 	if err := unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("existing %s is not valid, refusing to overwrite: %w", rw.Path(rel), err)
+		return nil, &KeptMCPConfigError{fmt.Errorf("existing %s is not valid, refusing to overwrite: %w", rw.Path(rel), err)}
 	}
 	return root, nil
 }
@@ -287,8 +304,8 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 // writeMergedMCPJSON reads an existing JSON file at path (if any), merges
 // entries (keyed by server name) into the map at topKey per mergeMCPServers,
 // and writes the result with perm.
-func writeMergedMCPJSON(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string]bool, perm os.FileMode) error {
-	root, err := readExistingMCPRoot(projectDir, rel, json.Unmarshal)
+func writeMergedMCPJSON(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string][]string, perm os.FileMode) error {
+	root, err := readExistingMCPRoot(projectDir, rel, false)
 	if err != nil {
 		return err
 	}
@@ -322,5 +339,5 @@ func writeMCPFile(projectDir, rel string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	defer rw.Close()
-	return rw.WriteFileAtomicMode(rel, data, perm)
+	return writeMCPBytes(rw, rel, data, perm)
 }

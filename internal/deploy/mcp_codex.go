@@ -9,7 +9,7 @@ import (
 func (a *codexAdapter) MCPResolveMode() manifest.ResolveMode { return manifest.ResolveBake }
 
 func (a *codexAdapter) mcpEntries(prims []Primitive) (map[string]map[string]any, []string) {
-	return buildMCPEntries(prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, codexMCPEntry)
+	return buildMCPEntries("codex", prims, manifest.ResolveBake, manifest.PosEnvDict, manifest.ResolveTranslate, codexMCPEntry)
 }
 
 // WriteMCP writes .codex/config.toml table mcp_servers (url plus the header
@@ -22,7 +22,7 @@ func (a *codexAdapter) WriteMCP(prims []Primitive, projectDir string) ([]string,
 	}
 	keepPrimOrder(prims, entries, "env", "http_headers", "env_http_headers")
 	relPath := ".codex/config.toml"
-	if err := writeOrderedMCP(projectDir, relPath, "mcp_servers", entries, consideredNames(prims), primNames(prims), codexMCPFile); err != nil {
+	if err := writeOrderedMCP(projectDir, relPath, "mcp_servers", entries, consideredNames(prims, entries), primNames(prims), codexMCPFile); err != nil {
 		return nil, nil, diags, err
 	}
 	return []string{relPath}, entryNames(entries), diags, nil

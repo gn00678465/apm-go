@@ -36,53 +36,14 @@ type pluginManifest struct {
 	Hooks    json.RawMessage `json:"hooks"`
 }
 
-// collectPluginPrimitives returns the skills, agents and commands, as
-// prompts, that m, the plugin.json of t, a Claude plugin, declares: its
-// agents and commands are staged with its own .apm/agents/ and .apm/prompts/
-// (stagePluginFiles), and an agents or commands field that is neither a list
-// nor a string leaves the default directory. skillsDeclared reports whether the manifest's "skills"
-// key was present at all (even as an empty array) -- callers use this to
-// decide whether the plugin.json declaration is authoritative for skills
-// (skip the legacy skills/<name>/SKILL.md scan) or whether the manifest
-// simply has no opinion on skills (legacy scan still applies).
-//
-// A nil m (no plugin.json, invalid JSON, or no "name") results in (nil,
-// false), so callers fall back to whatever non-plugin.json discovery they
-// already do. The error is a symlink in a declared skill directory, or in
-// the package's .apm/agents/ or .apm/prompts/.
 func collectPluginPrimitives(t sourceTree, m *pluginManifest) (prims []Primitive, skillsDeclared bool, err error) {
 	if m == nil {
 		return nil, false, nil
 	}
 
-	depKey, modulePath := t.depKey, t.dir
-	source := t.source()
-
-	for _, rel := range decodeStringOrList(m.Skills) {
-		abs, ok := resolvePluginPath(modulePath, rel)
-		if !ok {
-			continue
-		}
-		info, err := os.Stat(abs)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		if ok, err := t.hasSkillMD(filepath.ToSlash(rel)); !ok {
-			if err != nil {
-				return nil, false, err
-			}
-			continue
-		}
-		if err := t.checkSkill(filepath.ToSlash(rel)); err != nil {
-			return nil, false, err
-		}
-		prims = append(prims, Primitive{
-			Name:    filepath.Base(abs),
-			Type:    TypeSkills,
-			Source:  source,
-			DepKey:  depKey,
-			SrcPath: abs,
-		})
+	prims, _, err = collectPluginSkills(t, m)
+	if err != nil {
+		return nil, false, err
 	}
 
 	staging, err := stagePluginFiles(t, m)

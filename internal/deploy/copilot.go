@@ -26,6 +26,13 @@ func (a *copilotAdapter) checkInstruction(p Primitive, deployDir string) error {
 	return checkFileDest(copilotInstructionPath(p), deployDir)
 }
 
+func (a *copilotAdapter) filePath(p Primitive) string {
+	if p.Type == TypeAgents {
+		return fmt.Sprintf(".github/agents/%s.agent.md", p.Name)
+	}
+	return fmt.Sprintf(".github/prompts/%s.prompt.md", p.Name)
+}
+
 func copilotInstructionPath(p Primitive) string {
 	return fmt.Sprintf(".github/instructions/%s.instructions.md", p.Name)
 }
@@ -37,9 +44,9 @@ func (a *copilotAdapter) DeployPrimitive(p Primitive, projectDir string) ([]stri
 	case TypeInstructions:
 		return deployFileToPath(p, copilotInstructionPath(p), projectDir)
 	case TypePrompts:
-		return deployFileToPath(p, fmt.Sprintf(".github/prompts/%s.prompt.md", p.Name), projectDir)
+		return deployFileToPath(p, a.filePath(p), projectDir)
 	case TypeAgents:
-		return deployFileToPath(p, fmt.Sprintf(".github/agents/%s.agent.md", p.Name), projectDir)
+		return deployFileToPath(p, a.filePath(p), projectDir)
 	case TypeHooks:
 		files, _, _, err := deployCopilotHook(p, projectDir)
 		return files, err

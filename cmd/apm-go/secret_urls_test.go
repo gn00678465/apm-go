@@ -187,6 +187,7 @@ var secretURLCheckout = func() func(*testing.T) map[string]string {
 }()
 
 func TestNoCommandPrintsASecretOfAURL(t *testing.T) {
+	t.Parallel()
 	rewrite := func(base string) []string {
 		return args("GIT_CONFIG_COUNT=2",
 			"GIT_CONFIG_KEY_0=url."+base+".insteadOf", "GIT_CONFIG_VALUE_0=https://127.0.0.1:2/",
@@ -301,6 +302,7 @@ func noSecretIn(t *testing.T, argv []string, text string) {
 }
 
 func TestNoArgumentPrintsAPasswordWithoutAScheme(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -361,6 +363,7 @@ func TestNoArgumentPrintsAPasswordWithoutAScheme(t *testing.T) {
 }
 
 func TestTextThatIsNoSourceStaysAsItIs(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

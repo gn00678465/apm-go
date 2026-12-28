@@ -16,9 +16,9 @@ work/b/agents/rev.agent.md 2451dd4d171eeaff
 work/b/plugin.json cae6d255e9811b92
 work/b/skills/a/SKILL.md 40d4e33241a5e8e8
 work/p/.apm/instructions/own.instructions.md f34465017213e2cd
-work/p/.claude/agents/rev.agent.md 2451dd4d171eeaff
+work/p/.claude/agents/rev.md 2451dd4d171eeaff
 work/p/.claude/rules/own.md f34465017213e2cd
 work/p/.claude/skills/a/SKILL.md 40d4e33241a5e8e8
 work/p/.gitignore 17ee12b053fc529e
-work/p/apm.lock.yaml a5eeee00d5803775
+work/p/apm.lock.yaml 87787c936853a445
 work/p/apm.yml 7c277f2f69edc7f7

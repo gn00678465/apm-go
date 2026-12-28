@@ -6,7 +6,7 @@ basis: PRODUCT.md「deps list and deps tree」（issue #82、#178）；逐字輸
 ┏━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━┓
 ┃ Package   ┃ Version ┃ Source ┃ Prompts ┃ Instructions ┃ Agents ┃ Skills ┃ Hooks ┃
 ┡━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━┩
-│ acme/plug │ unknown │ github │    -    │      -       │   -    │   -    │   -   │
+│ acme/plug │ unknown │ github │    -    │      -       │   -    │   2    │   -   │
 └───────────┴─────────┴────────┴─────────┴──────────────┴────────┴────────┴───────┘
 -- stderr --
 -- tree --

@@ -283,12 +283,16 @@ func TestRunInstall_LocalBundle_TargetMismatch_WarnsButStillDeploys(t *testing.T
 	if err := runInstall(deps, false, false, "codex", nil, []string{bundleDir}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// Verbatim deploy: the bundle's "agents/foo.md" is copied byte-for-byte
-	// under codex's default root, NOT re-derived into a deploy.Primitive and
-	// reformatted into codex's own TOML agent convention (that transform only
-	// applies to apm-go's REGULAR .apm/-source deploy pipeline).
-	if _, err := os.Stat(filepath.Join(".codex", "agents", "foo.md")); err != nil {
-		t.Errorf("expected .codex/agents/foo.md to be deployed verbatim despite the target mismatch: %v", err)
+	got, err := os.ReadFile(filepath.Join(".codex", "agents", "foo.toml"))
+	if err != nil {
+		t.Fatalf("the bundle's agent is not installed for codex despite the target mismatch: %v", err)
+	}
+	want := "name = \"foo\"\ndescription = \"\"\ndeveloper_instructions = \"# agent foo\"\n"
+	if string(got) != want {
+		t.Errorf(".codex/agents/foo.toml = %q, want %q", got, want)
+	}
+	if _, err := os.Lstat(filepath.Join(".codex", "agents", "foo.md")); !os.IsNotExist(err) {
+		t.Errorf("codex does not read .codex/agents/foo.md, so it must not be there: %v", err)
 	}
 }
 

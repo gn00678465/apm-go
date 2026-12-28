@@ -6,16 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-// copyPrimitiveFile copies p's source to dst, the absolute path of destRel,
-// as copiedBytes gives it.
-func copyPrimitiveFile(p Primitive, destRel, dst string) error {
-	data, err := os.ReadFile(p.SrcPath)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, copiedBytes(p, destRel, data), 0644)
-}
-
 func copiedBytes(p Primitive, destRel string, data []byte) []byte {
 	switch p.Type {
 	case TypeAgents, TypeInstructions, TypePrompts, TypeCommands:

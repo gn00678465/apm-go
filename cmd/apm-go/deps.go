@@ -14,6 +14,7 @@ import (
 
 	yamllib "go.yaml.in/yaml/v4"
 
+	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -74,12 +75,6 @@ func (c primitiveCounts) summary() string {
 	return strings.Join(parts, ", ")
 }
 
-// countPrimitives counts what the Oracle counts, which is not what deploy
-// deploys (a root skills/<name>/SKILL.md is not counted). A root SKILL.md is
-// the skill deploy names after the package's directory below apm_modules,
-// the last segment of rel, so --skills and the Skills column agree; for an
-// alias package that is the alias (measured: {git: .../skill.git, alias:
-// custom} deploys .claude/skills/custom).
 func countPrimitives(dir, rel string) primitiveCounts {
 	var c primitiveCounts
 	apmDir := filepath.Join(dir, ".apm")
@@ -100,6 +95,9 @@ func countPrimitives(dir, rel string) primitiveCounts {
 	c.prompts += countMatches(dir, "*.prompt.md")
 	if pathExists(filepath.Join(dir, "SKILL.md")) {
 		c.skills = append(c.skills, rel[strings.LastIndex(rel, "/")+1:])
+	}
+	if names, ok := deploy.PluginSkills(dir); ok {
+		c.skills = names
 	}
 	c.hooks += countMatches(filepath.Join(dir, "hooks"), "*.json")
 	if apmExists {
