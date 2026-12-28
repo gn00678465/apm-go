@@ -32,7 +32,7 @@ func checkFrozenCommitPins(rootName string, lock *lockfile.Lockfile) error {
 			"  %s (commit %s)\n"+
 			"Align the requested refs in the root or parent manifests to the same commit, "+
 			"then run 'apm-go install' without --frozen to regenerate apm.lock.yaml.%s",
-			key, key, dep.ResolvedRef, commit, frozenChain(rootName, lock, dep), ref, lockfile.InstallInCINote("apm-go install"))
+			key, key, dep.ResolvedRef, commit, frozenChain(rootName, lock, dep), ref, lockfile.InstallNote("apm-go install"))
 	}
 	return nil
 }

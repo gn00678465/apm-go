@@ -28,7 +28,7 @@ func CheckHooks(root string, recorded map[string]map[string]string) []HookViolat
 
 func checkHooks(store hookStore, recorded map[string]map[string]string) []HookViolation {
 	var out []HookViolation
-	adds := lockfile.EndWithInstallInCINote(repairAdds, "apm-go install")
+	adds := lockfile.EndWithInstallNote(repairAdds, "apm-go install")
 	for _, config := range slices.Sorted(maps.Keys(recorded)) {
 		target, ok := HookConfigTarget(config)
 		if !ok {

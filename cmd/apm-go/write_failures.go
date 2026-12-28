@@ -37,7 +37,7 @@ func othersInstalledBy(targetFlag string) string {
 	if targets, err := deploy.SplitTargetFlag(targetFlag); err == nil && len(targets) > 0 {
 		command += " --target " + strings.Join(targets, ",")
 	}
-	return fmt.Sprintf(othersInstalledOther, command) + lockfile.InstallInCINote(command)
+	return fmt.Sprintf(othersInstalledOther, command) + lockfile.InstallNote(command)
 }
 
 func writeFailuresError(files []*deploy.WriteError, after string) error {

@@ -231,7 +231,7 @@ func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.
 			if hash := planned[config][source]; hash != lock.HookConfigs[config][source] {
 				return nil, fmt.Errorf("frozen install: %s: the hooks of %s are not those apm.lock.yaml records (expected %s, observed %s); %s",
 					config, source, cmp.Or(lock.HookConfigs[config][source], notInLockfile), hash,
-					lockfile.EndWithInstallInCINote("an ordinary 'apm-go install' writes them and the lock again", "apm-go install"))
+					lockfile.EndWithInstallNote("an ordinary 'apm-go install' writes them and the lock again", "apm-go install"))
 			}
 		}
 	}

@@ -400,7 +400,7 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 			continue
 		}
 		if placed[i] = activeDeployMode.unmanaged.file(p.DepKey, f.Rel, f.Data); placed[i] == placeSkip {
-			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it.%s", f.Rel, lockfile.InstallInCINote("apm-go install --force")), nil
+			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it.%s", f.Rel, lockfile.InstallNote("apm-go install --force")), nil
 		}
 	}
 	for i, f := range files {

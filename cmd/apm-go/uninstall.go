@@ -815,7 +815,7 @@ func printUninstallArgument(plan *uninstallPlan, arg *uninstallResolution) {
 	for _, a := range arg.Ambiguous {
 		if a.Locked != nil {
 			ux.Success(os.Stdout, "%s - found in apm.yml", plan.moduleKey(*a.Locked))
-			ux.Error(os.Stderr, "apm.lock.yaml records %d packages for %s, so uninstall cannot tell which one to remove. Nothing was changed. Run 'apm-go install' to regenerate apm.lock.yaml, then retry.%s", a.Matches, a.Name, lockfile.InstallInCINote("apm-go install"))
+			ux.Error(os.Stderr, "apm.lock.yaml records %d packages for %s, so uninstall cannot tell which one to remove. Nothing was changed. Run 'apm-go install' to regenerate apm.lock.yaml, then retry.%s", a.Matches, a.Name, lockfile.InstallNote("apm-go install"))
 			continue
 		}
 		if a.Local != "" {

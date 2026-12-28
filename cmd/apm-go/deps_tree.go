@@ -85,7 +85,7 @@ func buildDepsTree(w io.Writer, dir string) ux.RichNode {
 			root.Children = append(root.Children, branch)
 		}
 		for _, d := range unresolved {
-			branch := ux.RichNode{Label: depDisplayName(d) + " (could not place in tree; run apm-go install to resolve)" + lockfile.InstallInCINote("apm-go install"), Style: treeWarnStyle}
+			branch := ux.RichNode{Label: depDisplayName(d) + " (could not place in tree; run apm-go install to resolve)" + lockfile.InstallNote("apm-go install"), Style: treeWarnStyle}
 			branch.Children = treeChildren(d.uniqueKey(), children)
 			root.Children = append(root.Children, branch)
 		}

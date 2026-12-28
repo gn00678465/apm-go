@@ -292,7 +292,7 @@ func parseLockedDep(node *yaml.Node, idx int) (*LockedDep, error) {
 			if err := validatePathComponent("dependency virtual_path", val.Value); err != nil {
 				if rel := strings.TrimLeft(val.Value, `/\`); rel != val.Value && validatePathComponent("dependency virtual_path", rel) == nil {
 					hint := fmt.Sprintf("change it to %q, or delete apm.lock.yaml, then run 'apm-go install'", rel)
-					return nil, fmt.Errorf("%w. An earlier apm-go wrote it for a 'path:' with a leading separator: %s", err, EndWithInstallInCINote(hint, "apm-go install"))
+					return nil, fmt.Errorf("%w. An earlier apm-go wrote it for a 'path:' with a leading separator: %s", err, EndWithInstallNote(hint, "apm-go install"))
 				}
 				return nil, err
 			}

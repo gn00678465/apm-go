@@ -225,7 +225,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 func warnFrozenDeploy(diags []string) {
 	for _, d := range diags {
 		if kept, ok := strings.CutSuffix(d, deploy.RunAgainWithForce); ok {
-			d = kept + "run 'apm-go install --force' to overwrite it." + lockfile.InstallInCINote("apm-go install --force")
+			d = kept + "run 'apm-go install --force' to overwrite it." + lockfile.InstallNote("apm-go install --force")
 		}
 		ux.Warn(os.Stderr, "%s", d)
 	}

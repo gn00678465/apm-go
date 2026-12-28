@@ -11,11 +11,17 @@ import (
 
 const notInCINote = "where the environment variable CI is not set: with CI set, it is a frozen install, which does not do this."
 
+const (
+	allowHTTP   = "MCP_REGISTRY_ALLOW_HTTP=1"
+	httpNote    = " Set the environment variable MCP_REGISTRY_ALLOW_HTTP to 1 first: "
+	httpNoteEnd = " asks an MCP registry whose URL is http://, which it refuses otherwise."
+)
+
 var hintedCommand = regexp.MustCompile(`then run 'apm-go ([^']+)'`)
 
 func (b staleBox) runWith(t *testing.T, env []string, args ...string) (int, string) {
 	t.Helper()
-	res := mustRunChild(t, filepath.Join(b.root, "proj"), filepath.Join(b.root, "home"), append([]string{"MCP_REGISTRY_ALLOW_HTTP=1"}, env...), args...)
+	res := mustRunChild(t, filepath.Join(b.root, "proj"), filepath.Join(b.root, "home"), env, args...)
 	return res.code, res.stdout + res.stderr
 }
 
@@ -49,13 +55,23 @@ func TestHintInCI_InstallMCPFromARegistry(t *testing.T) {
 				if strings.Contains(out, "Run 'apm-go "+strings.Join(finish, " ")+"' "+notInCINote) != needsNote {
 					t.Errorf("the note about CI: want %v in:\n%s", needsNote, out)
 				}
+				note := httpNote + "'apm-go " + strings.Join(finish, " ") + "'" + httpNoteEnd
+				if sameCommand := len(finish) == len(args); strings.Contains(out, note) == sameCommand {
+					t.Errorf("the note about http://: want %v in:\n%s", !sameCommand, out)
+				} else if !sameCommand {
+					release()
+					if code, out := b.runWith(t, []string{"CI="}, finish...); code != 1 || !strings.Contains(out, "Insecure MCP registry URL") {
+						t.Errorf("%v without the setting: exit %d, so the note is wrong:\n%s", finish, code, out)
+					}
+					env = append(env, allowHTTP)
+				}
 				release()
 				if needsNote {
 					b.runWith(t, env, finish...)
 					if b.mcpServers(t, "codex")["acme/server"] != nil {
 						t.Error("the frozen install wrote the server, so the note is wrong")
 					}
-					env = nil
+					env = []string{allowHTTP}
 				}
 				if code, out := b.runWith(t, env, finish...); code != 0 {
 					t.Errorf("%v: exit %d\n%s", finish, code, out)
@@ -372,4 +388,47 @@ func TestHintInCI_FrozenErrors(t *testing.T) {
 		t.Chdir(b.path("."))
 		inAndOutsideCI(t, "an ordinary 'apm-go install' writes them and the lock again", inProcess(t))
 	})
+}
+
+func TestHintNamesTheHTTPSetting_InAProjectThatHasSuchARegistry(t *testing.T) {
+	srv := mcpRegistryServer(t, map[string]mockMCPServer{"acme/server": {Name: "acme/server", Remotes: []map[string]any{{"type": "streamable-http", "url": "https://a.example/mcp"}}}})
+	const config = ".claude/settings.json"
+	b := newStaleBox(t, map[string]string{
+		"proj/apm.yml":          "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ../kit\n  mcp:\n    - {name: acme/server, registry: '" + srv.URL + "'}\n",
+		"kit/apm.yml":           "name: kit\nversion: 1.0.0\n",
+		"kit/.apm/hooks/h.json": `{"hooks":{"Stop":[{"type":"command","command":"echo one"}]}}`,
+	})
+	allow := []string{allowHTTP}
+	if code, out := b.runWith(t, allow, "install"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	const note = httpNote + "'apm-go install'" + httpNoteEnd
+	inBoth := func(t *testing.T, args ...string) {
+		t.Helper()
+		if _, out := b.runWith(t, allow, args...); strings.Contains(out, "MCP_REGISTRY_ALLOW_HTTP") {
+			t.Errorf("%v with the setting:\n%s", args, out)
+		}
+		if _, out := b.runWith(t, nil, args...); !strings.Contains(out, note) {
+			t.Errorf("%v without the setting:\n%s", args, out)
+		}
+	}
+	good, manifest, lock := b.read(t, config), b.read(t, "apm.yml"), b.read(t, "apm.lock.yaml")
+	b.write(t, map[string]string{"proj/" + config: "{}"})
+	inBoth(t, "audit")
+	inBoth(t, "install", "--frozen")
+	b.write(t, map[string]string{"proj/" + config: good, "proj/apm.yml": strings.Replace(manifest, "    - ../kit\n", "    - ../kit\n    - acme/unlocked\n", 1)})
+	inBoth(t, "install", "--frozen")
+	b.write(t, map[string]string{"proj/apm.yml": manifest, "proj/apm.lock.yaml": strings.Replace(lock, "  local_path: ", "  virtual_path: /x\n  local_path: ", 1)})
+	inBoth(t, "install", "--frozen")
+	b.write(t, map[string]string{"proj/apm.lock.yaml": lock, "proj/" + config: good + "}"})
+	if _, out := b.runWith(t, nil, "uninstall", "../kit"); !strings.Contains(out, note) {
+		t.Errorf("uninstall:\n%s", out)
+	}
+	b.write(t, map[string]string{"proj/" + config: good})
+	if code, out := b.runWith(t, nil, "install"); code != 1 || !strings.Contains(out, "Insecure MCP registry URL") {
+		t.Errorf("install without the setting: exit %d, so the note is wrong:\n%s", code, out)
+	}
+	if code, out := b.runWith(t, allow, "install"); code != 0 || pathExists(b.path(config)) {
+		t.Errorf("install with the setting: exit %d, and the hooks are still there:\n%s", code, out)
+	}
 }
