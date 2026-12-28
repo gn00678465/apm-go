@@ -2,11 +2,15 @@ package marketplace
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 func gitCatalog(url string) *MarketplaceSource {
@@ -123,6 +127,55 @@ func TestRefPinWarnsOfAnotherRefForTheSameVersionAlone(t *testing.T) {
 	}
 	if got := recordedPins(t); !maps.Equal(got, map[string]string{recorded.key: "v1.0.0"}) {
 		t.Errorf("a check changed the record: %v", got)
+	}
+}
+
+func TestRecordRefPins_InterruptedWhileItEncodes(t *testing.T) {
+	const old = `{"k": "v0"}`
+	for name, tc := range map[string]struct {
+		content string
+		writing bool
+	}{
+		"a record":                       {old, false},
+		"no record":                      {"", false},
+		"a record of a run that writes":  {old, true},
+		"no record of a run that writes": {"", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := pinsFile(t, tc.content)
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(gitops.UseContext(ctx))
+			if tc.writing {
+				if err := gitops.BeginWrite(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			encode := encodeRefPins
+			t.Cleanup(func() { encodeRefPins = encode })
+			encodeRefPins = func(pins map[string]string) ([]byte, error) {
+				cancel()
+				return encode(pins)
+			}
+			err := RecordRefPins([]*RefPin{{"k", "v1"}})
+			if tc.writing {
+				if got := recordedPins(t)["k"]; err != nil || got != "v1" {
+					t.Errorf("RecordRefPins = %v and the ref is %q, want nil and v1", err, got)
+				}
+				return
+			}
+			if !errors.Is(err, gitops.ErrInterrupted) {
+				t.Errorf("RecordRefPins = %v, want ErrInterrupted", err)
+			}
+			if tc.content == "" {
+				if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("an interrupted record made %s (%v)", filepath.Dir(path), err)
+				}
+				return
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != old {
+				t.Errorf("an interrupted record left %q (%v), want %q", data, err, old)
+			}
+		})
 	}
 }
 

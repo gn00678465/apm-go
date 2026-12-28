@@ -35,6 +35,7 @@ const (
 	childModuleStep   = "module step "
 	childIntrudeEnv   = "APM_GO_TEST_INTRUDE"
 	childWatchEnv     = "APM_GO_TEST_WATCH"
+	interruptedHere   = "--- interrupted here ---\n"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -152,6 +153,9 @@ func setUpInterrupt(at string) {
 			for !watch.opened() {
 			}
 			interrupt()
+			if _, err := os.Stderr.WriteString(interruptedHere); err != nil {
+				panic(err)
+			}
 			watch.release()
 		}()
 	case "write":

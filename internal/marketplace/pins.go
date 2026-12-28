@@ -84,11 +84,7 @@ func RecordRefPins(installed []*RefPin) error {
 	if maps.Equal(pins, before) {
 		return nil
 	}
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
-	saveRefPins(pins)
-	return nil
+	return saveRefPins(pins)
 }
 
 func loadRefPins() (map[string]string, error) {
@@ -107,22 +103,27 @@ func loadRefPins() (map[string]string, error) {
 	return pins, nil
 }
 
-// saveRefPins atomically overwrites the pin file with pins: write a temp
-// file in the same directory, then rename over the destination (mirrors
-// registry.go's SaveRegistry). Fail-open (version_pins.py's save_ref_pins,
-// :109-124): any error along the way is silently swallowed rather than
-// propagated -- this is an advisory cache, not a source of truth.
-func saveRefPins(pins map[string]string) {
+var encodeRefPins = func(pins map[string]string) ([]byte, error) { return json.MarshalIndent(pins, "", "  ") }
+
+func saveRefPins(pins map[string]string) error {
 	p, err := pinsPath()
 	if err != nil {
-		return
+		return nil
 	}
+	data, err := encodeRefPins(pins)
+	if err != nil {
+		return nil
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	replaceRefPins(p, data)
+	return nil
+}
+
+func replaceRefPins(p string, data []byte) {
 	dir := filepath.Dir(p)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
-	data, err := json.MarshalIndent(pins, "", "  ")
-	if err != nil {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, pinsFileName+".*.tmp")

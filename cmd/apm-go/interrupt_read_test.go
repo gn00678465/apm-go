@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,9 +158,21 @@ func interruptedReads() []interruptedRead {
 	}
 }
 
-func lastLine(text string) string {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	return lines[len(lines)-1]
+func withLinkedAndCopiedSkills(p *dryRunProject) {
+	p.write(map[string]string{"aa/SKILL.md": "---\nname: aa\ndescription: d\n---\nx\n", "zz/SKILL.md": "---\nname: zz\ndescription: d\n---\nx\n", "zz/ref/a.md": "a\n"})
+	p.must("global", "install", "./aa", "--link", "--target", "claude")
+	p.must("global", "install", "./zz", "--target", "claude")
+}
+
+func interruptedUpgrades() []interruptedRead {
+	args := func(a ...string) []string { return a }
+	last := args("proj/zz/ref/a.md")
+	return []interruptedRead{
+		{"global upgrade --all after a linked skill", withLinkedAndCopiedSkills, args("global", "upgrade", "--all"), last},
+		{"global upgrade of named skills after a linked one", withLinkedAndCopiedSkills, args("global", "upgrade", "aa", "zz"), last},
+		{"global upgrade --all --check after a linked skill", withLinkedAndCopiedSkills, args("global", "upgrade", "--all", "--check"), last},
+		{"update -g after a linked skill", withLinkedAndCopiedSkills, args("update", "-g"), last},
+	}
 }
 
 func TestInterrupt_WhileACommandReads(t *testing.T) {
@@ -167,15 +180,15 @@ func TestInterrupt_WhileACommandReads(t *testing.T) {
 	if !watchesOpens {
 		t.Skip("this system does not tell when a file is opened")
 	}
-	for _, tc := range interruptedReads() {
+	for _, tc := range slices.Concat(interruptedReads(), interruptedUpgrades()) {
 		for how := range interruptions {
 			t.Run(tc.name+"/"+how, func(t *testing.T) {
 				t.Parallel()
 				whole := newDryRunProject(t, nil)
 				tc.setup(whole)
 				res := whole.run(tc.args...)
-				if res.code != 0 {
-					t.Fatalf("exit = %d\n%s", res.code, res.text())
+				if res.code != 0 || res.text() == "" {
+					t.Fatalf("exit = %d, want 0 and a result\n%s", res.code, res.text())
 				}
 				p := newDryRunProject(t, nil)
 				tc.setup(p)
@@ -192,8 +205,8 @@ func TestInterrupt_WhileACommandReads(t *testing.T) {
 				}
 				sameResult(t, "a command that was interrupted while it read", withoutLock(p.result()), withoutLock(before))
 				p.noTemporaryFiles("a command that was interrupted while it read")
-				if end := lastLine(res.text()); strings.Contains(text, end) || strings.Contains(text, " x ") || strings.Contains(text, "Interrupted too late") {
-					t.Errorf("a command that stopped printed a result or an error, want no %q:\n%s", end, text)
+				if _, late, found := strings.Cut(text, interruptedHere); !found || late != "" {
+					t.Errorf("a command that was interrupted while it read printed this after the interrupt, want nothing:\n%s\nthe whole output:\n%s", late, text)
 				}
 			})
 		}

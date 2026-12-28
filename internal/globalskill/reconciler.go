@@ -651,15 +651,11 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 	var claimErr error
 	req := request(policy)
 	req.BeforeSwap = func(res projector.Result) error {
-		if claimErr = gitops.BeginWrite(); claimErr != nil {
-			return claimErr
+		if claimErr = save(claimOf(entry(res))); claimErr == nil {
+			claimErr = gitops.BeginWrite()
 		}
-		if err := save(claimOf(entry(res))); err != nil {
-			claimErr = err
-			return err
-		}
-		claimed = true
-		return nil
+		claimed = claimErr == nil
+		return claimErr
 	}
 	res, err := r.projector.Project(req)
 	out.Mode, out.Fallback = res.Mode, res.Fallback

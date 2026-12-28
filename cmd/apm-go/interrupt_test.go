@@ -564,6 +564,27 @@ func TestInterrupt_WhileACommandWrites(t *testing.T) {
 	}
 }
 
+func TestInterrupt_BetweenSkillsListsTheFinishedOnes(t *testing.T) {
+	t.Parallel()
+	for how := range interruptions {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			p := newDryRunProject(t, nil)
+			withLinkedAndCopiedSkills(p)
+			p.write(map[string]string{"yy/SKILL.md": "---\nname: yy\ndescription: d\n---\nx\n"})
+			p.must("global", "install", "./yy", "--target", "claude")
+			p.write(map[string]string{"yy/ref/a.md": "changed\n", "zz/ref/a.md": "changed\n"})
+			code, text := p.interruptedAt(finishLimit, "write", how, "global", "upgrade", "--all")
+			if code != 130 || !strings.Contains(text, " i aa: skipped") || !strings.Contains(text, " + yy: ") || strings.Contains(text, "zz") {
+				t.Errorf("exit = %d, want 130, the skipped aa, the finished yy and nothing of zz:\n%s", code, text)
+			}
+			if got := readTestFile(t, filepath.Join(p.home, ".claude", "skills", "zz", "ref", "a.md")); got != "a\n" {
+				t.Errorf("zz was upgraded after the interrupt: %q", got)
+			}
+		})
+	}
+}
+
 func TestInterrupt_WhenAFileCannotBeWritten(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
