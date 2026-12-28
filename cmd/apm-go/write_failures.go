@@ -34,8 +34,8 @@ const (
 
 func othersInstalledBy(targetFlag string) string {
 	command := "apm-go install"
-	if targetFlag != "" {
-		command += " --target " + targetFlag
+	if targets, err := deploy.SplitTargetFlag(targetFlag); err == nil && len(targets) > 0 {
+		command += " --target " + strings.Join(targets, ",")
 	}
 	return fmt.Sprintf(othersInstalledOther, command) + lockfile.InstallInCINote(command)
 }

@@ -4,11 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 const notInCINote = "where the environment variable CI is not set: with CI set, it is a frozen install, which does not do this."
+
+var hintedCommand = regexp.MustCompile(`then run 'apm-go ([^']+)'`)
 
 func (b staleBox) runWith(t *testing.T, env []string, args ...string) (int, string) {
 	t.Helper()
@@ -18,7 +21,7 @@ func (b staleBox) runWith(t *testing.T, env []string, args ...string) (int, stri
 
 func TestHintInCI_InstallMCPFromARegistry(t *testing.T) {
 	srv := mcpRegistryServer(t, map[string]mockMCPServer{"acme/server": {Name: "acme/server", Remotes: []map[string]any{{"type": "streamable-http", "url": "https://a.example/mcp"}}}})
-	for _, flags := range [][]string{nil, {"--target", "codex"}, {"--dev"}, {"--force"}} {
+	for _, flags := range [][]string{nil, {"--target", "codex"}, {"--target", " copilot,, codex "}, {"--dev"}, {"--force"}} {
 		for _, ci := range []string{"CI=1", "CI=true", "CI=0", "CI="} {
 			t.Run(ci+" "+strings.Join(flags, " "), func(t *testing.T) {
 				b := newStaleBox(t, map[string]string{
@@ -28,7 +31,7 @@ func TestHintInCI_InstallMCPFromARegistry(t *testing.T) {
 				inCI, env := ci == "CI=1" || ci == "CI=true", []string{ci}
 				args, finish := append([]string{"install", "--mcp", "acme/server", "--registry", srv.URL}, flags...), []string{"install"}
 				if len(flags) == 2 {
-					finish = append(finish, flags...)
+					finish = append(finish, "--target", strings.Trim(strings.ReplaceAll(strings.ReplaceAll(flags[1], " ", ""), ",,", ","), ","))
 				}
 				hint := "Fix the cause, then run 'apm-go " + strings.Join(finish, " ") + "'."
 				if len(flags) == 1 && flags[0] == "--force" {
@@ -38,6 +41,9 @@ func TestHintInCI_InstallMCPFromARegistry(t *testing.T) {
 				code, out := b.runWith(t, env, args...)
 				if code != 1 || !strings.Contains(out, hint) {
 					t.Errorf("exit %d, no %q in:\n%s", code, hint, out)
+				}
+				if hinted := hintedCommand.FindStringSubmatch(out); hinted != nil {
+					finish = strings.Fields(hinted[1])
 				}
 				needsNote := inCI && len(finish) != len(args)
 				if strings.Contains(out, "Run 'apm-go "+strings.Join(finish, " ")+"' "+notInCINote) != needsNote {
@@ -158,6 +164,7 @@ func TestHintInCI_FrozenInstall(t *testing.T) {
 	}{
 		{"a server of the user's", mine, false, 0, []string{"install", "--force"}, "a server with other content is there; run 'apm-go install --force' to overwrite it"},
 		{"a file that cannot be written", "{}", true, 1, []string{"install"}, "The other files are installed. Fix the cause, then run 'apm-go install'."},
+		{"a file that cannot be written, two targets", "{}", true, 1, []string{"install", "--target", "claude, codex"}, "The other files are installed. Fix the cause, then run 'apm-go install --target claude,codex'."},
 		{"a file that cannot be written, one target", "{}", true, 1, []string{"install", "--target", "claude"}, "The other files are installed. Fix the cause, then run 'apm-go install --target claude'."},
 	} {
 		for _, ci := range []bool{true, false} {
@@ -184,7 +191,11 @@ func TestHintInCI_FrozenInstall(t *testing.T) {
 					frozen = append(frozen, c.finish[1:]...)
 				}
 				code, out := b.runWith(t, env, frozen...)
-				note := "Run 'apm-go " + strings.Join(c.finish, " ") + "' " + notInCINote
+				finish := c.finish
+				if hinted := hintedCommand.FindStringSubmatch(out); hinted != nil {
+					finish = strings.Fields(hinted[1])
+				}
+				note := "Run 'apm-go " + strings.Join(finish, " ") + "' " + notInCINote
 				if code != c.code || !strings.Contains(out, c.hint) || strings.Contains(out, note) != ci {
 					t.Errorf("CI %v, exit %d:\n%s", ci, code, out)
 				}
@@ -193,9 +204,11 @@ func TestHintInCI_FrozenInstall(t *testing.T) {
 				if got := b.read(t, ".mcp.json"); got != c.config {
 					t.Errorf("the frozen install wrote the server, so the hint could name it:\n%s", got)
 				}
-				b.run(t, c.finish...)
+				if code, out := b.try(t, finish...); code != 0 {
+					t.Errorf("%v: exit %d\n%s", finish, code, out)
+				}
 				if got := b.read(t, ".mcp.json"); !strings.Contains(got, `"run"`) {
-					t.Errorf("%v left:\n%s", c.finish, got)
+					t.Errorf("%v left:\n%s", finish, got)
 				}
 			})
 		}
