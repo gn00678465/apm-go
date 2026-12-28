@@ -210,7 +210,7 @@ func (m projectMarketplace) addTo(content []byte, doc *yamllib.Node) (edited []b
 		edited = bytes.TrimSuffix(bytes.TrimSuffix(edited, []byte("\n")), []byte("\r"))
 	}
 	if !holdsMarketplaces(edited, want) {
-		return nil, false, errors.New("apm-go cannot edit 'marketplaces:' in this layout without changing other lines. Add the entry by hand.")
+		return nil, false, errors.New("this layout of 'marketplaces:' cannot be edited without changing other lines. Add the entry by hand.")
 	}
 	return edited, at >= 0, nil
 }
