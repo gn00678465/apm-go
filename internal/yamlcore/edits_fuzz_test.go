@@ -127,6 +127,10 @@ func brokenEdit(src []byte) (loaded bool, edits int, problem string) {
 			})
 			if len(path) > 0 {
 				try(fmt.Sprintf("patch %q", path), grow, func(changed *yaml.Node) ([]byte, bool, error) { return PatchMappingPath(src, changed, path) })
+				try(fmt.Sprintf("patch flow %q", path), grow, func(changed *yaml.Node) ([]byte, bool, error) {
+					out, ok := PatchFlowSequence(src, changed, path)
+					return out, ok, nil
+				})
 				try(fmt.Sprintf("rebuild %q", path), grow, func(changed *yaml.Node) ([]byte, bool, error) { return RebuildSequence(src, changed, path) })
 			}
 		}

@@ -202,6 +202,32 @@ step mk-remove 0 "$BIN" marketplace remove mk --yes
 step mk-list-empty 0 "$BIN" marketplace list
 must_grep mk-list-empty "No marketplaces registered"
 
+cp -r mk "$SB/home/mk" && cp "$HOME/.apm/marketplaces.json" "$SB/marketplaces.before"
+mkdir proj && cd proj
+printf '# ours\nname: proj\nversion: 1.0.0\ntargets: [claude]\nmarketplaces:\n  - name: zeta   # first\n    source: acme/zeta\n\n# deps\ndependencies:\n  apm: []\n' > apm.yml
+printf '# ours\nname: proj\nversion: 1.0.0\ntargets: [claude]\nmarketplaces:\n  - name: zeta   # first\n    source: acme/zeta\n  - name: mk\n    source: ~/mk\n\n# deps\ndependencies:\n  apm: []\n' > "$SB/proj-apm.yml.want"
+cp apm.yml "$SB/proj-apm.yml.before"
+step mk-project-relative 1 "$BIN" marketplace add ../mk --scope project
+must_grep mk-project-relative "must be an absolute path or start with '~/'"
+step mk-project-query 1 "$BIN" marketplace add 'https://git.example.invalid/o/mk?token=s3cret' --scope project
+must_grep mk-project-query "https://git.example.invalid/o/mk has a query string"
+step mk-project-scope 2 "$BIN" marketplace add '~/mk' --scope nope
+must_match_file mk-project-refused apm.yml "$SB/proj-apm.yml.before"
+step mk-project-add 0 "$BIN" marketplace add '~/mk' --scope project
+must_grep mk-project-add "Marketplace 'mk' added to apm.yml (1 plugins)"
+must_match_file mk-project-add apm.yml "$SB/proj-apm.yml.want"
+step mk-project-again 0 "$BIN" marketplace add '~/mk' --scope project
+must_match_file mk-project-again apm.yml "$SB/proj-apm.yml.want"
+step mk-project-install 0 env -u CI "$BIN" install demo@mk
+must_exist apm_modules/_local/demo/apm.yml
+must_match_file mk-project-registry "$HOME/.apm/marketplaces.json" "$SB/marketplaces.before"
+cd ..
+mkdir noproj && cd noproj
+step mk-project-no-manifest 1 "$BIN" marketplace add '~/mk' --scope project
+must_grep mk-project-no-manifest "there is no apm.yml in this directory"
+must_not_exist apm.yml
+cd ..
+
 # --- marketplace check / outdated: the network-free contract ------------------
 # SPEC specs/marketplace-check-outdated SC-D1..D3. No step here can reach the
 # network: a schema error and --offline both return before any git

@@ -113,6 +113,26 @@ func parseDeclaration(item *yaml.Node) (*declaration, error) {
 	return &declaration{name: name, written: written, source: source}, nil
 }
 
+func ParseDeclaration(entry *yaml.Node) (*MarketplaceSource, error) {
+	d, err := parseDeclaration(manifest.PyYAML11Value(entry))
+	if err != nil {
+		return nil, err
+	}
+	return d.source, nil
+}
+
+func SourceToDeclare(raw, host string) string {
+	raw = strings.TrimSpace(raw)
+	chosen, err := ParseMarketplaceSource(raw, host)
+	if err != nil || host == "" {
+		return raw
+	}
+	if plain, err := ParseMarketplaceSource(raw, ""); err == nil && strings.EqualFold(plain.URL, chosen.URL) {
+		return raw
+	}
+	return host + "/" + raw
+}
+
 func isFixedLocalPath(written string) bool {
 	path := LocalFilesystemPath(written)
 	return filepath.IsAbs(path) || strings.HasPrefix(path, "/") || path == "~" || strings.HasPrefix(path, "~/") ||

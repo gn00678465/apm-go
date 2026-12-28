@@ -324,5 +324,10 @@ var contractScenarios = map[string]contractScenario{
 	"added/declared-marketplace-by-dependency":  {argv: args("install"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./dep\n"), file("p/dep/apm.yml", manifestOf("dep")+"marketplaces:\n  - name: shop\n    source: a/b\n")), cd: "p"},
 	"added/declared-marketplace-changed":        {argv: args("install"), setup: declaredSourceChanged, cd: "p"},
 	"added/declared-marketplace-changed-frozen": {argv: args("install", "--frozen"), setup: declaredSourceChanged, cd: "p"},
+	"added/marketplace-add-project":             {argv: args("marketplace", "add", "~/mk", "--scope", "project"), setup: steps(homeMarketplace, bareProject), cd: "p"},
+	"added/marketplace-add-project-same-name":   {argv: args("marketplace", "add", "~/mk", "--scope", "project", "--name", "shop"), setup: steps(homeMarketplace, declaring("  # ours\n  - name: Shop\n    source: acme/shop\n    ref: v1 # pinned\n", "    []\n")), cd: "p"},
+	"added/marketplace-add-project-relative":    {argv: args("marketplace", "add", "./mk", "--scope", "project"), setup: bareProject, cd: "p"},
+	"added/marketplace-add-project-no-manifest": {argv: args("marketplace", "add", "~/mk", "--scope", "project"), setup: homeMarketplace},
+	"added/marketplace-add-project-query":       {argv: args("marketplace", "add", "https://git.example.invalid/acme/mk?token=s3cret", "--scope", "project"), setup: bareProject, cd: "p"},
 	"added/update-many-harnesses":               {argv: args("update"), setup: steps(file("p/apm.yml", "name: p\nversion: 1.0.0\n"), file("p/.apm/agents/a.agent.md", "a\n"), file("p/CLAUDE.md", "c\n"), file("p/.codex/x", "x\n")), cd: "p"},
 }

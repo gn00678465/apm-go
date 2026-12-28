@@ -1,0 +1,13 @@
+basis: PRODUCT.md「Declared marketplaces」：同名的項目換成新的來源，沒有給 ref 就拿掉舊的，註解留著
+-- exit --
+0
+-- stdout --
+ > Adding marketplace 'shop' to apm.yml...
+ + Marketplace 'shop' updated in apm.yml (1 plugins)
+-- stderr --
+-- tree --
+home/mk/marketplace.json 1a35926892800c91
+home/mk/one/.apm/agents/a.agent.md 3c3cf5ca902cf06a
+home/mk/one/apm.yml c30a7c08e1ca47a5
+tmp/
+work/p/apm.yml 4798af54ab176695

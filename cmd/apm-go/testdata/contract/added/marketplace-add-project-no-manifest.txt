@@ -1,0 +1,12 @@
+basis: PRODUCT.md「Declared marketplaces」：目錄沒有 apm.yml 時以結束碼 1 停下，不建立檔案
+-- exit --
+1
+-- stdout --
+ x Failed to add marketplace 'mk' to apm.yml: there is no apm.yml in this directory. Run 'apm-go init' to create one, or leave out --scope project to register the marketplace for you alone.
+-- stderr --
+-- tree --
+home/mk/marketplace.json 1a35926892800c91
+home/mk/one/.apm/agents/a.agent.md 3c3cf5ca902cf06a
+home/mk/one/apm.yml c30a7c08e1ca47a5
+tmp/
+work/

@@ -112,6 +112,8 @@ dependencies:
       marketplace: shop
 ```
 
+`apm-go marketplace add acme-org/agent-marketplace --scope project` writes that entry for you. Put a source that starts with `~/` in quotes (`"~/shop"`), or your shell replaces `~` with your own home directory. Without `--scope project` the marketplace is registered for you alone.
+
 <img src="./assets/readme/section-commands.svg" width="100%" alt="Commands — the full command surface">
 
 | Command | Description |

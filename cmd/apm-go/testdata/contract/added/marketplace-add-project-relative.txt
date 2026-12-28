@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Declared marketplaces」：相對的本機路徑在抓取前以結束碼 1 停下，apm.yml 不變
+-- exit --
+1
+-- stdout --
+ x Failed to add marketplace 'mk' to apm.yml: local source './mk' must be an absolute path or start with '~/'
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml 209e5d0c1d3efcbe

@@ -375,6 +375,11 @@ func withLocalMarketplace(p *dryRunProject) {
 	})
 }
 
+func withHomeMarketplace(p *dryRunProject) {
+	p.write(map[string]string{"apm.yml": interruptHead})
+	p.inHome("mk/marketplace.json", `{"name":"mk","owner":{"name":"o"},"plugins":[{"name":"pk","source":"./pk","version":"1.0.0"}]}`)
+}
+
 func withGlobalSkill(p *dryRunProject) {
 	p.write(map[string]string{"sk/SKILL.md": "---\nname: sk\ndescription: d\n---\nx\n", "sk/ref/a.md": "a\n"})
 }
@@ -457,6 +462,7 @@ func interruptedWrites() []interruptedWrite {
 			p.write(map[string]string{".apm/instructions/o.instructions.md": "changed\n"})
 		}, args("compile"), false},
 		{"marketplace add", withLocalMarketplace, args("marketplace", "add", "./mk", "--name", "mk"), false},
+		{"marketplace add to the project", withHomeMarketplace, args("marketplace", "add", "~/mk", "--scope", "project"), false},
 		{"marketplace remove", after(withLocalMarketplace, "marketplace", "add", "./mk", "--name", "mk"), args("marketplace", "remove", "mk", "-y"), false},
 		{"install from a marketplace", after(withLocalMarketplace, "marketplace", "add", "./mk", "--name", "mk"), args("install", "pk@mk"), false},
 		{"marketplace migrate", func(p *dryRunProject) {
