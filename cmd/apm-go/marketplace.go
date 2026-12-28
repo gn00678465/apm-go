@@ -156,15 +156,20 @@ func marketplaceCmd() *cobra.Command {
 // behavior layered on top, which belongs at the CLI layer, not the SOURCE
 // parser, since it needs the fetched manifest's name).
 func marketplaceAddCmd() *cobra.Command {
-	var name, ref, branch, host string
+	var name, ref, branch, host, scope string
 	var verbose bool
 
 	cmd := &cobra.Command{
 		Use:          "add SOURCE",
 		Short:        "Register a marketplace source",
+		Long:         marketplaceAddLong,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if scope != "user" && scope != "project" {
+				return usageErrorf("invalid scope %q: --scope takes user or project", scope)
+			}
+			inProject := scope == "project"
 			refGiven := cmd.Flags().Changed("ref") || cmd.Flags().Changed("branch")
 			flagRef := ref
 			if flagRef == "" {
@@ -180,9 +185,23 @@ func marketplaceAddCmd() *cobra.Command {
 				effectiveRef = flagRef
 			}
 
+			checkNames := func() error {
+				if host != "" && !isValidHostFQDN(host) {
+					return usageErrorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
+				}
+				if name != "" && !marketplace.IsAlias(name) {
+					return usageErrorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
+				}
+				return nil
+			}
+			if inProject {
+				if err := checkNames(); err != nil {
+					return err
+				}
+			}
 			src, err := marketplace.ParseMarketplaceSource(rawSource, host)
 			if page := (*marketplace.RepositoryPageError)(nil); errors.As(err, &page) {
-				return marketplaceAddPageError(page, effectiveRef, name)
+				return marketplaceAddPageError(page, effectiveRef, name, inProject)
 			}
 			if err != nil {
 				if _, plain := marketplace.ParseMarketplaceSource(rawSource, ""); plain == nil {
@@ -194,15 +213,23 @@ func marketplaceAddCmd() *cobra.Command {
 				src.Ref = effectiveRef
 			}
 
-			// C5: reject a malformed --host FQDN and an invalid --name
-			// before ever touching the network (mirrors Python
-			// __init__.py:565-570 and :621-628's placement -- both checks
-			// run before the slow probe + fetch).
-			if host != "" && !isValidHostFQDN(host) {
-				return usageErrorf("invalid host %q: expected a valid host FQDN, e.g. github.com", host)
+			if err := checkNames(); err != nil {
+				return err
 			}
-			if name != "" && !marketplace.IsAlias(name) {
-				return usageErrorf("invalid marketplace name %q: names may only contain letters, digits, '.', '_', and '-' (required for apm-go install's plugin@marketplace syntax)", name)
+
+			provisionalLabel := name
+			if provisionalLabel == "" {
+				provisionalLabel = fallbackMarketplaceAlias(src)
+			}
+			target := marketplaceAddTarget{inProject: inProject, label: provisionalLabel}
+			entry := projectMarketplace{source: marketplace.SourceToDeclare(rawSource, host), ref: effectiveRef}
+			if inProject {
+				read, err := entry.check(src)
+				if err != nil {
+					return target.refused(err)
+				}
+				read.HostIgnored = src.HostIgnored
+				src = read
 			}
 
 			w := cmd.OutOrStdout()
@@ -213,16 +240,12 @@ func marketplaceAddCmd() *cobra.Command {
 			// Mirrors upstream __init__.py:630-635: surface progress before
 			// the slow probe + fetch (5-30s for generic-git) so the user
 			// sees activity instead of staring at a blank terminal.
-			provisionalLabel := name
-			if provisionalLabel == "" {
-				provisionalLabel = fallbackMarketplaceAlias(src)
-			}
-			ux.Progress(w, "Registering marketplace '%s'...", provisionalLabel)
+			target.announce(w)
 
 			if src.Kind() == marketplace.KindLocal {
 				localPath := marketplace.LocalFilesystemPath(src.URL)
 				if _, statErr := os.Stat(localPath); os.IsNotExist(statErr) {
-					return fmt.Errorf("Failed to register marketplace '%s': cannot reach %s: local marketplace path does not exist. %s", provisionalLabel, localPath, marketplaceAddRetryHint)
+					return target.failed(fmt.Sprintf("cannot reach %s: local marketplace path does not exist", localPath), "Check the source")
 				}
 			}
 
@@ -233,7 +256,7 @@ func marketplaceAddCmd() *cobra.Command {
 
 			m, err := marketplace.Fetch(gitops.CommandContext(), src)
 			if err != nil {
-				return marketplaceAddFetchError(provisionalLabel, src, err)
+				return target.fetchFailed(src, err)
 			}
 
 			effectiveName, aliasWarning := resolveMarketplaceAlias(name, m.Name, src)
@@ -242,7 +265,13 @@ func marketplaceAddCmd() *cobra.Command {
 			}
 			src.Name = effectiveName
 
-			if err := marketplace.AddSource(*src); err != nil {
+			done := "registered"
+			if inProject {
+				entry.name = effectiveName
+				if done, err = entry.write(); err != nil {
+					return target.refused(err)
+				}
+			} else if err := marketplace.AddSource(*src); err != nil {
 				return fmt.Errorf("register marketplace: %w", err)
 			}
 
@@ -250,7 +279,7 @@ func marketplaceAddCmd() *cobra.Command {
 			// count on the default path, not only under --verbose.
 			// Oracle commands/marketplace/__init__.py:718-721 overrides the
 			// success symbol to "check", which renders "[+]".
-			ux.Check(w, "Marketplace '%s' registered (%d plugins)", effectiveName, len(m.Plugins))
+			ux.Check(w, "Marketplace '%s' %s (%d plugins)", effectiveName, done, len(m.Plugins))
 			if verbose {
 				items := []ux.Item{
 					{Text: fmt.Sprintf("source: %s", marketplace.SourceLabel(src))},
@@ -281,12 +310,13 @@ func marketplaceAddCmd() *cobra.Command {
 		panic(err)
 	}
 	cmd.Flags().StringVar(&host, "host", "", "override the host for an OWNER/REPO shorthand SOURCE")
+	cmd.Flags().StringVar(&scope, "scope", "user", "where to add it: user (~/.apm/marketplaces.json) or project (marketplaces: in ./apm.yml)")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print extra diagnostics after a successful add")
 	cmd.MarkFlagsMutuallyExclusive("ref", "branch")
 	return cmd
 }
 
-func marketplaceAddPageError(page *marketplace.RepositoryPageError, ref, name string) error {
+func marketplaceAddPageError(page *marketplace.RepositoryPageError, ref, name string, inProject bool) error {
 	if ref == "" {
 		ref = page.Ref
 	}
@@ -296,15 +326,20 @@ func marketplaceAddPageError(page *marketplace.RepositoryPageError, ref, name st
 			args = append(args, flag[0], flag[1])
 		}
 	}
+	general, done := "apm-go marketplace add <repository> --ref <branch>", "registered"
+	if inProject {
+		args = append(args, "--scope", "project")
+		general, done = general+" --scope project", "added"
+	}
 	command := pasteable(args)
 	if command == "" {
-		command = "apm-go marketplace add <repository> --ref <branch>"
+		command = general
 	}
 	hint := ""
 	if ref == page.Ref && strings.Contains(ref, "/") {
 		hint = "; when the end of that --ref is a directory of the branch, leave it out"
 	}
-	return fmt.Errorf("%s is a page of a repository, not a repository, so nothing was registered; add the repository with '%s'%s", page.Source, command, hint)
+	return fmt.Errorf("%s is a page of a repository, not a repository, so nothing was %s; add the repository with '%s'%s", page.Source, done, command, hint)
 }
 
 // needsUnpinnedGitRefWarning implements mkt-018's "Pin this git marketplace
@@ -358,17 +393,6 @@ func aliasSourceLabel(explicitName, effectiveName, manifestName string) string {
 	default:
 		return "derived name (manifest.name missing)"
 	}
-}
-
-const marketplaceAddRetryHint = "Check the source, then run 'apm-go marketplace add' again."
-
-func marketplaceAddFetchError(name string, src *marketplace.MarketplaceSource, err error) error {
-	hint := marketplaceAddRetryHint
-	var rejected *marketplace.RewriteRejectedError
-	if errors.As(err, &rejected) {
-		hint = "Correct the matching Git configuration, then run 'apm-go marketplace add' again."
-	}
-	return fmt.Errorf("Failed to register marketplace '%s': %s. %s", name, marketplace.FetchReason(src, err), hint)
 }
 
 func fallbackMarketplaceAlias(src *marketplace.MarketplaceSource) string {

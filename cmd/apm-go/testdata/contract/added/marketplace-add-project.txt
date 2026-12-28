@@ -1,0 +1,13 @@
+basis: PRODUCT.md「Declared marketplaces」：`--scope project` 把市集寫進 apm.yml，不寫 marketplaces.json
+-- exit --
+0
+-- stdout --
+ > Adding marketplace 'mk' to apm.yml...
+ + Marketplace 'mk' added to apm.yml (1 plugins)
+-- stderr --
+-- tree --
+home/mk/marketplace.json 1a35926892800c91
+home/mk/one/.apm/agents/a.agent.md 3c3cf5ca902cf06a
+home/mk/one/apm.yml c30a7c08e1ca47a5
+tmp/
+work/p/apm.yml 69ce7ba56123dc99

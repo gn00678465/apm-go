@@ -269,6 +269,11 @@ added added/global-list-json-usage
 added added/init-target-usage
 added added/install-missing-package
 added added/marketplace-add-page
+added added/marketplace-add-project
+added added/marketplace-add-project-no-manifest
+added added/marketplace-add-project-query
+added added/marketplace-add-project-relative
+added added/marketplace-add-project-same-name
 added added/marketplace-outdated-offline
 added added/normalize-stdout-flag
 added added/pack-json-failure

@@ -207,6 +207,7 @@ func interruptedReads() []interruptedRead {
 			withLocalMarketplace(p)
 			p.must("marketplace", "add", "./mk", "--name", "other")
 		}, args("marketplace", "add", "./mk", "--name", "mk"), args("home/.apm/marketplaces.json")},
+		{"marketplace add to the project", withHomeMarketplace, args("marketplace", "add", "~/mk", "--scope", "project"), args("proj/apm.yml", "home/mk/marketplace.json", "proj/apm.yml")},
 		{"marketplace remove", func(p *dryRunProject) {
 			withLocalMarketplace(p)
 			p.must("marketplace", "add", "./mk", "--name", "mk")
@@ -323,6 +324,10 @@ func interruptedLooks() []interruptedRead {
 		{"install of nothing", func(p *dryRunProject) { p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\n"}) }, args("install"), args("proj/apm.yml")},
 		{"plugin validate", func(p *dryRunProject) { p.write(map[string]string{"plugin.json": `{"name":"b","version":"1.0.0"}`}) }, args("plugin", "validate"), args("proj/plugin.json")},
 		{"marketplace list", withRegisteredMarketplace, args("marketplace", "list"), args("home/.apm/marketplaces.json")},
+		{"marketplace add of what the project has", func(p *dryRunProject) {
+			withHomeMarketplace(p)
+			p.must("marketplace", "add", "~/mk", "--scope", "project")
+		}, args("marketplace", "add", "~/mk", "--scope", "project"), args("proj/apm.yml", "home/mk/marketplace.json", "proj/apm.yml")},
 		{"marketplace browse", withRegisteredMarketplace, args("marketplace", "browse", "mk"), args(catalog)},
 		{"marketplace update of one", withRegisteredMarketplace, args("marketplace", "update", "mk"), args(catalog)},
 		{"marketplace update of all", withRegisteredMarketplace, args("marketplace", "update"), args(catalog)},

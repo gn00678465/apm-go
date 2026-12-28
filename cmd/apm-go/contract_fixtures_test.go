@@ -272,6 +272,8 @@ const (
 	oneFromShop    = "    - name: one\n      marketplace: shop\n"
 )
 
+var bareProject = file("p/apm.yml", "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm: []\n")
+
 var homeMarketplace = steps(
 	file("~/mk/marketplace.json", "{\"name\": \"mk\", \"owner\": {\"name\": \"me\"}, \"plugins\": [{\"name\": \"one\", \"source\": \"./one\"}]}\n"),
 	file("~/mk/one/apm.yml", manifestOf("one")),

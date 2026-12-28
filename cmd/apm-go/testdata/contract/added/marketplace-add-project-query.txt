@@ -1,0 +1,10 @@
+basis: PRODUCT.md「Declared marketplaces」：帶查詢字串的來源在抓取前以結束碼 1 停下，訊息不印出查詢字串
+-- exit --
+1
+-- stdout --
+ x Failed to add marketplace 'mk' to apm.yml: https://git.example.invalid/acme/mk has a query string, which may hold a secret and which --scope project does not write to apm.yml. To use this source, leave out --scope project; it is then registered for you alone.
+-- stderr --
+-- tree --
+home/
+tmp/
+work/p/apm.yml 209e5d0c1d3efcbe
