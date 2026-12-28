@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,8 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 // mcpRemoveTarget describes one MCP config file's removal shape: the target
@@ -108,11 +105,7 @@ func mcpServersIn(root, target string) (map[string]any, error) {
 	if !ok {
 		return nil, nil
 	}
-	unmarshal := json.Unmarshal
-	if t.isTOML {
-		unmarshal = toml.Unmarshal
-	}
-	doc, err := readExistingMCPRoot(root, t.relPath, unmarshal)
+	doc, err := readExistingMCPRoot(root, t.relPath, t.isTOML)
 	if err != nil {
 		return nil, err
 	}
@@ -183,11 +176,7 @@ func refuseSymlinkedMCPConfig(root string, t mcpRemoveTarget) error {
 // removeMCPServers writes t's config file without names and returns the
 // ones it had, sorted; a file with none of them is not written.
 func removeMCPServers(root string, t mcpRemoveTarget, names []string) ([]string, error) {
-	unmarshal := json.Unmarshal
-	if t.isTOML {
-		unmarshal = toml.Unmarshal
-	}
-	doc, err := readExistingMCPRoot(root, t.relPath, unmarshal)
+	doc, err := readExistingMCPRoot(root, t.relPath, t.isTOML)
 	if err != nil {
 		return nil, err
 	}

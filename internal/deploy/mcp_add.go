@@ -1,14 +1,11 @@
 package deploy
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/apm-go/apm/internal/manifest"
-	"github.com/pelletier/go-toml/v2"
 )
 
 type AddedMCP struct {
@@ -31,14 +28,11 @@ type mcpPlan struct {
 func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (mcpPlan, error) {
 	entries, diags := adapter.mcpEntries(prims)
 	plan := mcpPlan{same: map[string]bool{}, write: map[string]bool{}, refused: map[string]bool{}, diags: diags}
-	unmarshal, managed := json.Unmarshal, managedMCPKeys
-	if t.isTOML {
-		unmarshal = toml.Unmarshal
-	}
+	managed := managedMCPKeys
 	if t.ordered != nil {
 		managed = t.ordered.managed
 	}
-	doc, err := readExistingMCPRoot(root, t.relPath, unmarshal)
+	doc, err := readExistingMCPRoot(root, t.relPath, t.isTOML)
 	if err != nil {
 		return plan, err
 	}
@@ -141,20 +135,4 @@ func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fi
 		}
 	}
 	return true
-}
-
-func sameJSON(a, b any) bool {
-	x, errX := numbersAsFloats(a)
-	y, errY := numbersAsFloats(b)
-	return errX == nil && errY == nil && reflect.DeepEqual(x, y)
-}
-
-func numbersAsFloats(val any) (any, error) {
-	data, err := json.Marshal(val)
-	if err != nil {
-		return nil, err
-	}
-	var out any
-	err = json.Unmarshal(data, &out)
-	return out, err
 }

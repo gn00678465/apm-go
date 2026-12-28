@@ -12,6 +12,7 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 
 	"github.com/apm-go/apm/internal/rootfs"
+	"github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -275,7 +276,7 @@ func mergeMCPServers(existing map[string]any, entries map[string]map[string]any,
 	return merged
 }
 
-// readExistingMCPRoot loads an existing merged-MCP-config root via unmarshal.
+// readExistingMCPRoot loads an existing merged-MCP-config root.
 // A missing file starts fresh (root=empty map). Any other read failure (e.g.
 // permission denied) or a file that exists but fails to parse is an error --
 // silently discarding either would destroy whatever the user had, possibly
@@ -285,7 +286,7 @@ func mergeMCPServers(existing map[string]any, entries map[string]map[string]any,
 // decides what to preserve and the write that follows must land on the file
 // the project actually contains, not on whatever an ancestor swapped for a
 // link between them (external audit 2026-09-08).
-func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) error) (map[string]any, error) {
+func readExistingMCPRoot(projectDir, rel string, isTOML bool) (map[string]any, error) {
 	rw, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {
 		return nil, err
@@ -299,6 +300,10 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 	if err != nil {
 		return nil, mcpFileFailed(projectDir, rel, fmt.Errorf("read existing %s: %w", rw.Path(rel), err))
 	}
+	unmarshal := unmarshalJSON
+	if isTOML {
+		unmarshal = toml.Unmarshal
+	}
 	root := map[string]any{}
 	if err := unmarshal(data, &root); err != nil {
 		return nil, &KeptMCPConfigError{fmt.Errorf("existing %s is not valid, refusing to overwrite: %w", rw.Path(rel), err)}
@@ -310,7 +315,7 @@ func readExistingMCPRoot(projectDir, rel string, unmarshal func([]byte, any) err
 // entries (keyed by server name) into the map at topKey per mergeMCPServers,
 // and writes the result with perm.
 func writeMergedMCPJSON(projectDir, rel, topKey string, entries map[string]map[string]any, considered map[string][]string, perm os.FileMode) error {
-	root, err := readExistingMCPRoot(projectDir, rel, json.Unmarshal)
+	root, err := readExistingMCPRoot(projectDir, rel, false)
 	if err != nil {
 		return err
 	}
