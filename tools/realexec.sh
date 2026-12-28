@@ -218,7 +218,7 @@ must_grep mk-project-add "Marketplace 'mk' added to apm.yml (1 plugins)"
 must_match_file mk-project-add apm.yml "$SB/proj-apm.yml.want"
 step mk-project-again 0 "$BIN" marketplace add '~/mk' --scope project
 must_match_file mk-project-again apm.yml "$SB/proj-apm.yml.want"
-step mk-project-install 0 "$BIN" install demo@mk
+step mk-project-install 0 env -u CI "$BIN" install demo@mk
 must_exist apm_modules/_local/demo/apm.yml
 must_match_file mk-project-registry "$HOME/.apm/marketplaces.json" "$SB/marketplaces.before"
 cd ..
