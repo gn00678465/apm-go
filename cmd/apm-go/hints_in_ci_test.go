@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,5 +139,145 @@ func TestHintInCI_Uninstall(t *testing.T) {
 		}
 		t.Setenv("CI", "1")
 		wantIn(t, say(), "Run 'apm-go install' to rebuild integrated files.", notInCINote)
+	})
+}
+
+func TestHintInCI_FrozenInstall(t *testing.T) {
+	files := map[string]string{
+		"proj/apm.yml":                 "name: p\nversion: 1.0.0\ntargets: [claude, codex]\ndependencies:\n  apm:\n    - ../kit\n  mcp:\n    - {name: s, registry: false, transport: stdio, command: run}\n",
+		"kit/apm.yml":                  "name: kit\nversion: 1.0.0\n",
+		"kit/.apm/agents/one.agent.md": summaryAgentFile("one", "one"),
+	}
+	const mine = `{"mcpServers": {"s": {"command": "mine"}}}`
+	for _, c := range []struct {
+		name, config string
+		unwritable   bool
+		code         int
+		finish       []string
+		hint         string
+	}{
+		{"a server of the user's", mine, false, 0, []string{"install", "--force"}, "a server with other content is there; run 'apm-go install --force' to overwrite it"},
+		{"a file that cannot be written", "{}", true, 1, []string{"install"}, "The other files are installed. Fix the cause, then run 'apm-go install'."},
+		{"a file that cannot be written, one target", "{}", true, 1, []string{"install", "--target", "claude"}, "The other files are installed. Fix the cause, then run 'apm-go install --target claude'."},
+	} {
+		for _, ci := range []bool{true, false} {
+			t.Run(c.name, func(t *testing.T) {
+				b := newStaleBox(t, files)
+				if c.config == mine {
+					b.write(t, map[string]string{"proj/.mcp.json": mine})
+				}
+				b.run(t, "install")
+				if err := os.Remove(b.path(".claude/agents/one.md")); err != nil {
+					t.Fatal(err)
+				}
+				b.write(t, map[string]string{"proj/.mcp.json": c.config})
+				release := func() {}
+				if c.unwritable {
+					release = holdUnwritable(t, b.path(".mcp.json"), true)
+				}
+				frozen := []string{"install", "--frozen"}
+				var env []string
+				if ci {
+					frozen, env = []string{"install"}, []string{"CI=1"}
+				}
+				if len(c.finish) == 3 {
+					frozen = append(frozen, c.finish[1:]...)
+				}
+				code, out := b.runWith(t, env, frozen...)
+				note := "Run 'apm-go " + strings.Join(c.finish, " ") + "' " + notInCINote
+				if code != c.code || !strings.Contains(out, c.hint) || strings.Contains(out, note) != ci {
+					t.Errorf("CI %v, exit %d:\n%s", ci, code, out)
+				}
+				release()
+				b.runWith(t, env, frozen...)
+				if got := b.read(t, ".mcp.json"); got != c.config {
+					t.Errorf("the frozen install wrote the server, so the hint could name it:\n%s", got)
+				}
+				b.run(t, c.finish...)
+				if got := b.read(t, ".mcp.json"); !strings.Contains(got, `"run"`) {
+					t.Errorf("%v left:\n%s", c.finish, got)
+				}
+			})
+		}
+	}
+}
+
+func TestHintInCI_AScriptOfTheUsers(t *testing.T) {
+	const script = ".claude/hooks/kit/.apm/hooks/x.sh"
+	b := newStaleBox(t, map[string]string{
+		"proj/apm.yml":          "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ../kit\n",
+		"proj/" + script:        "mine\n",
+		"kit/apm.yml":           "name: kit\nversion: 1.0.0\n",
+		"kit/.apm/hooks/h.json": `{"hooks":{"Stop":[{"type":"command","command":"sh ${CLAUDE_PLUGIN_ROOT}/.apm/hooks/x.sh"}]}}`,
+		"kit/.apm/hooks/x.sh":   "kit\n",
+	})
+	ci := []string{"CI=1"}
+	_, out := b.runWith(t, ci, "update")
+	wantIn(t, out, "run 'apm-go install --force' to overwrite it", "Run 'apm-go install --force' "+notInCINote)
+	b.runWith(t, ci, "install", "--force")
+	if got := b.read(t, script); got != "mine\n" {
+		t.Errorf("the frozen install wrote the script, so the note is wrong: %s", got)
+	}
+	if out := b.run(t, "install"); strings.Contains(out, notInCINote) {
+		t.Errorf("the note about CI outside CI:\n%s", out)
+	}
+	b.run(t, "install", "--force")
+	if got := b.read(t, script); got != "kit\n" {
+		t.Errorf("--force left %s", got)
+	}
+}
+
+func TestHintInCI_LockThatOnlyAnOrdinaryInstallWrites(t *testing.T) {
+	project := func(t *testing.T) staleBox {
+		b := newStaleBox(t, map[string]string{
+			"proj/apm.yml":                 "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ../kit\n",
+			"kit/apm.yml":                  "name: kit\nversion: 1.0.0\n",
+			"kit/.apm/agents/one.agent.md": summaryAgentFile("one", "one"),
+		})
+		b.run(t, "install")
+		return b
+	}
+	ci := []string{"CI=1"}
+	t.Run("a row with no parent", func(t *testing.T) {
+		b := project(t)
+		b.write(t, map[string]string{"proj/apm.lock.yaml": strings.Replace(b.read(t, "apm.lock.yaml"), "deployments:", "- repo_url: _local/x\n  name: x\n  source: local\n  local_path: ../x\n  depth: 2\n  resolved_by: _local/gone\ndeployments:", 1)})
+		const label = "(could not place in tree; run apm-go install to resolve)"
+		if out := b.run(t, "deps", "tree"); !strings.Contains(out, label) || strings.Contains(out, notInCINote) {
+			t.Errorf("outside CI:\n%s", out)
+		}
+		b.runWith(t, ci, "install")
+		_, out := b.runWith(t, ci, "deps", "tree")
+		wantIn(t, out, label+" Run 'apm-go install' "+notInCINote)
+		b.run(t, "install")
+		if out := b.run(t, "deps", "tree"); strings.Contains(out, label) {
+			t.Errorf("after install:\n%s", out)
+		}
+	})
+	t.Run("a path an earlier release wrote", func(t *testing.T) {
+		b := project(t)
+		b.write(t, map[string]string{"proj/apm.lock.yaml": strings.Replace(b.read(t, "apm.lock.yaml"), "  local_path: ", "  virtual_path: /x\n  local_path: ", 1)})
+		const hint = "or delete apm.lock.yaml, then run 'apm-go install'"
+		if _, out := b.try(t, "install"); !strings.Contains(out, hint) || strings.Contains(out, notInCINote) {
+			t.Errorf("outside CI:\n%s", out)
+		}
+		_, out := b.runWith(t, ci, "install")
+		wantIn(t, out, hint+". Run 'apm-go install' "+notInCINote)
+		if err := os.Remove(b.path("apm.lock.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := b.runWith(t, ci, "install"); code != 1 {
+			t.Errorf("the frozen install wrote the lock, so the note is wrong:\n%s", out)
+		}
+		b.run(t, "install")
+	})
+	t.Run("a local package that cannot be copied", func(t *testing.T) {
+		sharedLocalProject(t, false)
+		for _, p := range []string{"b/dep/apm.yml", "b/dep/.apm/skills/sb/SKILL.md"} {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("CI", "1")
+		wantIn(t, wantRun(t, 1, "uninstall", "./a/dep"), "run 'apm-go install', and retry. Run 'apm-go install' "+notInCINote)
 	})
 }

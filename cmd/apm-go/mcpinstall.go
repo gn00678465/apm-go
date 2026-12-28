@@ -194,11 +194,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	after := othersInstalled
 	if opts.Registry != "" && !opts.Force {
-		command := "apm-go install"
-		if opts.TargetFlag != "" {
-			command += " --target " + opts.TargetFlag
-		}
-		after = fmt.Sprintf(othersInstalledRegistry, command) + lockfile.InstallInCINote(command)
+		after = othersInstalledBy(opts.TargetFlag)
 	}
 	failed := writeFailuresError(writes, after)
 	if len(deployed) == 0 {

@@ -68,7 +68,7 @@ func planHooks(target string, winners []Primitive, projectSource, deployDir stri
 			continue
 		}
 		if taken != "" {
-			note(p, fmt.Sprintf("Skipped %s hook %s: %s.", target, hookFileName(p), taken))
+			note(p, fmt.Sprintf("Skipped %s hook %s: %s", target, hookFileName(p), taken))
 			continue
 		}
 		out = append(out, entries...)

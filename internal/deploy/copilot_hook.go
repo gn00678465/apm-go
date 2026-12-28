@@ -67,7 +67,7 @@ func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, c
 		return files, notes, nil, err
 	}
 	if taken != "" {
-		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil, nil
+		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s", hookFileName(p), taken)), nil, nil
 	}
 	old, _ := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(destPath)))
 	if err := writeDeployed(projectDir, destPath, data, 0o644); err != nil {

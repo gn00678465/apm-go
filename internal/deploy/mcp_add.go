@@ -8,6 +8,8 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
+const RunAgainWithForce = "run again with --force to overwrite it"
+
 type AddedMCP struct {
 	File  string
 	Kept  []string
@@ -59,7 +61,7 @@ func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitiv
 			plan.same[p.Name] = true
 		case exists && !force && !recorded[p.Name]:
 			plan.kept = append(plan.kept, p.Name)
-			plan.diags = append(plan.diags, fmt.Sprintf("keeping MCP server %q in %s: a server with other content is there; run again with --force to overwrite it", p.Name, t.relPath))
+			plan.diags = append(plan.diags, fmt.Sprintf("keeping MCP server %q in %s: a server with other content is there; %s", p.Name, t.relPath, RunAgainWithForce))
 		default:
 			plan.write[p.Name] = true
 		}

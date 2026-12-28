@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 type writeFailures struct {
@@ -26,10 +27,18 @@ func (e *writeFailures) Error() string {
 }
 
 const (
-	othersInstalled         = "The other files are installed. Fix the cause, then run the same command again."
-	othersInstalledRegistry = "The other files are installed. Fix the cause, then run '%s'."
-	nothingWritten          = "'apm-go update' would install the other files and end with this error."
+	othersInstalled      = "The other files are installed. Fix the cause, then run the same command again."
+	othersInstalledOther = "The other files are installed. Fix the cause, then run '%s'."
+	nothingWritten       = "'apm-go update' would install the other files and end with this error."
 )
+
+func othersInstalledBy(targetFlag string) string {
+	command := "apm-go install"
+	if targetFlag != "" {
+		command += " --target " + targetFlag
+	}
+	return fmt.Sprintf(othersInstalledOther, command) + lockfile.InstallInCINote(command)
+}
 
 func writeFailuresError(files []*deploy.WriteError, after string) error {
 	if len(files) == 0 {

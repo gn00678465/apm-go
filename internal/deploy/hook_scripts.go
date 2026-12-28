@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 type HookFile struct {
@@ -393,13 +394,13 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 		}
 		if owner, ok := activeDeployMode.hookFiles[hookPlace(f.Rel)]; ok && owner.depKey != p.DepKey {
 			if owner.rel != f.Rel || !bytes.Equal(owner.data, f.Data) {
-				return nil, fmt.Sprintf("%s holds a script of %s, whose directory has the same name; give one of the packages an alias in apm.yml", f.Rel, cmp.Or(owner.depKey, "the project")), nil
+				return nil, fmt.Sprintf("%s holds a script of %s, whose directory has the same name; give one of the packages an alias in apm.yml.", f.Rel, cmp.Or(owner.depKey, "the project")), nil
 			}
 			placed[i] = placeSkip
 			continue
 		}
 		if placed[i] = activeDeployMode.unmanaged.file(p.DepKey, f.Rel, f.Data); placed[i] == placeSkip {
-			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it", f.Rel), nil
+			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it.%s", f.Rel, lockfile.InstallInCINote("apm-go install --force")), nil
 		}
 	}
 	for i, f := range files {

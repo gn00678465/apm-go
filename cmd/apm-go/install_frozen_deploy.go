@@ -131,7 +131,7 @@ func copyMissingLocal(loader resolver.PackageLoader, marketplaces *marketplaceRe
 // tried in a temporary directory first, so a deploy that would not reproduce
 // the lock fails with the deploy root as it was; the sources this run put in
 // apm_modules/ stay, as the source step leaves them.
-func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lockfile.Lockfile) error {
+func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lockfile.Lockfile, targetFlag string) error {
 	// deploy.Run finds the transitive dependencies in this list.
 	result := &resolver.ResolutionResult{}
 	for i := range lock.Dependencies {
@@ -172,9 +172,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	}
 	if err != nil {
 		if trial != nil {
-			for _, d := range trial.Diags {
-				ux.Warn(os.Stderr, "%s", d)
-			}
+			warnFrozenDeploy(trial.Diags)
 		}
 		return err
 	}
@@ -189,9 +187,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	if deployed.MCPFailure != nil {
 		return fmt.Errorf("frozen install: %w", deployed.MCPFailure)
 	}
-	for _, d := range deployed.Diags {
-		ux.Warn(os.Stderr, "%s", d)
-	}
+	warnFrozenDeploy(deployed.Diags)
 
 	if err := frozenDeployMatchesLock(deployed, lock); err != nil {
 		return err
@@ -210,7 +206,11 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	for _, d := range out.Diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
-	if err := writeFailuresError(append(deployed.WriteErrors, hookWrites...), othersInstalled); err != nil {
+	after := othersInstalled
+	if slices.ContainsFunc(deployed.WriteErrors, func(w *deploy.WriteError) bool { return deploy.NamesMCPConfig(w.Path) }) {
+		after = othersInstalledBy(targetFlag)
+	}
+	if err := writeFailuresError(append(deployed.WriteErrors, hookWrites...), after); err != nil {
 		return fmt.Errorf("frozen install: %w", err)
 	}
 	if hooks := deploy.CheckHooks(".", lock.HookConfigs); len(hooks) > 0 {
@@ -220,6 +220,15 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return frozenViolationError(viol[0].Path, viol[0].Expected, viol[0].Observed)
 	}
 	return nil
+}
+
+func warnFrozenDeploy(diags []string) {
+	for _, d := range diags {
+		if kept, ok := strings.CutSuffix(d, deploy.RunAgainWithForce); ok {
+			d = kept + "run 'apm-go install --force' to overwrite it." + lockfile.InstallInCINote("apm-go install --force")
+		}
+		ux.Warn(os.Stderr, "%s", d)
+	}
 }
 
 // missingDeployed reports the first locked path with nothing at it that the

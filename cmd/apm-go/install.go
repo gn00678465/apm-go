@@ -887,7 +887,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return marketplaces.removeCopies(err)
 		}
 		if deployPlan != nil {
-			if err := deployPlan.run(deps, m, existingLock); err != nil {
+			if err := deployPlan.run(deps, m, existingLock, targetFlag); err != nil {
 				return err
 			}
 		}
