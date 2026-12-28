@@ -192,7 +192,7 @@ func (m projectMarketplace) addTo(content []byte, doc *yamllib.Node) (edited []b
 		if yamlcore.SameValue(want, doc) {
 			return content, true, nil
 		}
-		if edited := m.replaceValues(content, marketplacesList(doc.Content[0]).Content[at]); holdsMarketplaces(edited, want) {
+		if edited := replaceValues(content, marketplacesList(doc.Content[0]).Content[at], entry); holdsMarketplaces(edited, want) {
 			return edited, true, nil
 		}
 	}
@@ -233,11 +233,18 @@ func marketplacesList(root *yamllib.Node) *yamllib.Node {
 	return list
 }
 
-func mappingField(mapping *yamllib.Node, key string) *yamllib.Node {
-	for i := 0; i < len(mapping.Content); i += 2 {
+func fieldIndex(mapping *yamllib.Node, key string) int {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == key {
-			return mapping.Content[i+1]
+			return i
 		}
+	}
+	return -1
+}
+
+func mappingField(mapping *yamllib.Node, key string) *yamllib.Node {
+	if at := fieldIndex(mapping, key); at >= 0 {
+		return mapping.Content[at+1]
 	}
 	return nil
 }
@@ -245,14 +252,19 @@ func mappingField(mapping *yamllib.Node, key string) *yamllib.Node {
 func (m projectMarketplace) update(entry *yamllib.Node) {
 	for _, field := range m.fields() {
 		key, value := field[0], field[1]
-		old := mappingField(entry, key)
+		at := fieldIndex(entry, key)
+		if at < 0 {
+			if value != "" {
+				entry.Content = append(entry.Content, textNode(key), textNode(value))
+			}
+			continue
+		}
+		old := entry.Content[at+1]
+		isNull := old.ShortTag() == "!!null"
 		switch {
-		case old == nil && value != "":
-			entry.Content = append(entry.Content, textNode(key), textNode(value))
-		case old == nil || old.Value == value || value == "" && old.ShortTag() == "!!null":
-		case value == "":
-			removeRef(entry)
-		default:
+		case value == "" && !isNull:
+			removeField(entry, at)
+		case value != "" && (isNull || old.Value != value):
 			style := old.Style & (yamllib.SingleQuotedStyle | yamllib.DoubleQuotedStyle)
 			if style == 0 {
 				style = textNode(value).Style
@@ -262,8 +274,7 @@ func (m projectMarketplace) update(entry *yamllib.Node) {
 	}
 }
 
-func removeRef(entry *yamllib.Node) {
-	at := slices.IndexFunc(entry.Content, func(n *yamllib.Node) bool { return n.Value == "ref" })
+func removeField(entry *yamllib.Node, at int) {
 	comments := []string{entry.HeadComment}
 	for _, n := range entry.Content[at : at+2] {
 		comments = append(comments, n.HeadComment, n.LineComment, n.FootComment)
@@ -272,13 +283,15 @@ func removeRef(entry *yamllib.Node) {
 	entry.Content = slices.Delete(entry.Content, at, at+2)
 }
 
-func (m projectMarketplace) replaceValues(content []byte, entry *yamllib.Node) []byte {
-	for _, field := range m.fields() {
-		old := mappingField(entry, field[0])
-		if old == nil || old.Value == field[1] {
+func replaceValues(content []byte, before, after *yamllib.Node) []byte {
+	if len(before.Content) != len(after.Content) {
+		return nil
+	}
+	for i := 1; i < len(before.Content); i += 2 {
+		if yamlcore.SameValue(before.Content[i], after.Content[i]) {
 			continue
 		}
-		edited, ok := yamlcore.ReplaceScalarValue(content, old, field[1])
+		edited, ok := yamlcore.ReplaceScalarValue(content, before.Content[i], after.Content[i].Value)
 		if !ok {
 			return nil
 		}

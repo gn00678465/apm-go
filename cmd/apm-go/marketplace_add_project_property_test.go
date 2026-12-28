@@ -8,8 +8,37 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/yamlcore"
+	yamllib "go.yaml.in/yaml/v4"
 )
+
+type declaredEntry struct{ Name, Source, Ref string }
+
+func declaredEntries(t *testing.T, content string) []declaredEntry {
+	t.Helper()
+	fatal := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, content)
+		}
+	}
+	var written struct{ Marketplaces []declaredEntry }
+	fatal(yamllib.Unmarshal([]byte(content), &written))
+	var raw struct{ Marketplaces yamllib.Node }
+	fatal(yamllib.Unmarshal([]byte(content), &raw))
+	declared, err := marketplace.ParseDeclarations(&raw.Marketplaces, nil)
+	fatal(err)
+	for i, e := range written.Marketplaces {
+		fatal(declared.RequireDeclared(e.Name))
+		source, err := marketplace.ParseDeclaration(raw.Marketplaces.Content[i])
+		fatal(err)
+		if source.Name != e.Name || e.Ref != "" && source.Kind() != marketplace.KindLocal && source.Ref != e.Ref {
+			t.Fatalf("entry %d is read as %+v, want %+v\n%s", i, source, e, content)
+		}
+	}
+	return written.Marketplaces
+}
 
 func editMarketplaces(t *testing.T, content string, m projectMarketplace) (string, bool) {
 	t.Helper()
@@ -71,6 +100,51 @@ func TestAddToMarketplaces_EveryLayout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAddToMarketplaces_ANameThatIsAFieldName(t *testing.T) {
+	for _, name := range []string{"ref", "REF", "name", "source"} {
+		for _, layout := range []struct{ before, after string }{
+			{"  - name: %s\n    source: o/a\n    ref: main\n", "  - name: %s\n    source: o/r\n"},
+			{"  - source: o/a\n    name: %s\n    ref: main\n", "  - source: o/r\n    name: %s\n"},
+			{"  - ref: main\n    source: o/a\n    name: %s\n", "  - source: o/r\n    name: %s\n"},
+			{"  - {name: %s, source: o/a, ref: main}\n", "  - {name: %s, source: o/r}\n"},
+			{"  - {source: o/a, name: %s, ref: main}\n", "  - {source: o/r, name: %s}\n"},
+			{"  [{name: %s, source: o/a, ref: main}]\n", "  [{name: %s, source: o/r}]\n"},
+			{"  [{source: o/a, name: %s, ref: main}]\n", "  [{source: o/r, name: %s}]\n"},
+		} {
+			for _, written := range []string{name, strings.ToUpper(name)} {
+				before, after := "marketplaces:\n"+fmt.Sprintf(layout.before, written), "marketplaces:\n"+fmt.Sprintf(layout.after, name)
+				doc, err := parseProjectMarketplaces([]byte(before))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, _, err := (projectMarketplace{name, "o/r", ""}).addTo([]byte(before), doc); err != nil || string(got) != after {
+					t.Errorf("from %q\n got %q, %v\nwant %q", before, got, err, after)
+				}
+			}
+		}
+	}
+}
+
+func TestAddToMarketplaces_ARefThatReadsAsNull(t *testing.T) {
+	for _, old := range []string{"null", "Null", "NULL", "~", "", "!!null null"} {
+		for _, ref := range []string{"null", "Null", "NULL"} {
+			for _, layout := range []string{"marketplaces:\n  - name: new\n    source: %s\n    ref: %s\n", "marketplaces:\n  - {name: new, source: %s, ref: %s}\n", "marketplaces: [{ref: %[2]s, name: new, source: %[1]s}]\n"} {
+				for _, source := range []string{"o/r", "o/a"} {
+					before := fmt.Sprintf(layout, source, old)
+					after, _ := editMarketplaces(t, before, projectMarketplace{"new", "o/r", ref})
+					if got, want := declaredEntries(t, after), []declaredEntry{{"new", "o/r", ref}}; !slices.Equal(got, want) {
+						t.Errorf("from %q\n  to %q\nread as %v, want %v", before, after, got, want)
+					}
+				}
+			}
+		}
+		before := fmt.Sprintf("marketplaces:\n  - name: new\n    source: o/r\n    ref: %s\n", old)
+		if after, _ := editMarketplaces(t, before, projectMarketplace{"new", "o/r", ""}); after != before {
+			t.Errorf("no ref given: %q becomes %q", before, after)
+		}
 	}
 }
 

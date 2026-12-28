@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,24 @@ func TestMarketplaceAddToProject_WritesTheSourceAsGiven(t *testing.T) {
 			}
 			wantNoRegistry(t)
 		})
+	}
+}
+
+func TestMarketplaceAddToProject_RefNullIsWritten(t *testing.T) {
+	for _, old := range []string{"null", "~", ""} {
+		for _, argv := range [][]string{{"acme/cat-a", "--ref", "null"}, {"acme/cat-a", "--branch", "null"}, {"acme/cat-a#null"}} {
+			t.Run(old+" "+strings.Join(argv, " "), func(t *testing.T) {
+				declaringProject(t)
+				writeTestFile(t, "apm.yml", projectHead+"marketplaces:\n  - name: shop\n    source: acme/cat-a\n    ref: "+old+"\n")
+				out := wantRun(t, 0, append([]string{"marketplace", "add", "--scope", "project"}, argv...)...)
+				if !strings.Contains(out, "Marketplace 'shop' updated in apm.yml") {
+					t.Errorf("output:\n%s", out)
+				}
+				if got, want := declaredEntries(t, readTestFile(t, "apm.yml")), []declaredEntry{{"shop", "acme/cat-a", "null"}}; !slices.Equal(got, want) {
+					t.Errorf("read as %v, want %v\n%s", got, want, readTestFile(t, "apm.yml"))
+				}
+			})
+		}
 	}
 }
 
