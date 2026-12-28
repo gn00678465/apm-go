@@ -112,7 +112,7 @@ dependencies:
       marketplace: shop
 ```
 
-`apm-go marketplace add acme-org/agent-marketplace --scope project` 會替你寫好這個項目。沒加 `--scope project` 時，marketplace 只登記給你自己用。
+`apm-go marketplace add acme-org/agent-marketplace --scope project` 會替你寫好這個項目。來源以 `~/` 開頭時要加引號（`"~/shop"`），不然 shell 會先把 `~` 換成你自己的家目錄。沒加 `--scope project` 時，marketplace 只登記給你自己用。
 
 <img src="./assets/readme/section-commands.zh-TW.svg" width="100%" alt="指令 — 完整指令面">
 

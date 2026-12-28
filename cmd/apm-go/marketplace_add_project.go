@@ -25,7 +25,8 @@ By default the marketplace is registered for you alone, in
 ~/.apm/marketplaces.json. With --scope project it is written to
 'marketplaces:' in the apm.yml of the current directory instead, so everyone
 who installs the project has it. SOURCE is then no relative path and no URL
-with a query string.
+with a query string. Put a path that starts with ~/ in quotes ("~/shop"), or
+your shell replaces ~ with your own home directory.
 
 Once apm.yml has 'marketplaces:', the dependencies of your dependencies can
 use only the marketplaces it lists, not the ones you registered.`
