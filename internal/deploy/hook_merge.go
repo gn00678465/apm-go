@@ -197,6 +197,7 @@ func (m *hookMerge) block(err error) {
 	} else {
 		text += " Fix the file, then run 'apm-go install' again."
 	}
+	text += lockfile.InstallInCINote("apm-go install")
 	m.out.Diags = append(m.out.Diags, text)
 }
 

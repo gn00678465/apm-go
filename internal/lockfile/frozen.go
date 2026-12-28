@@ -14,6 +14,13 @@ func IsCIEnvironment() bool {
 	return IsTruthyCI(val)
 }
 
+func InstallInCINote(command string) string {
+	if !IsCIEnvironment() {
+		return ""
+	}
+	return " Run '" + command + "' where the environment variable CI is not set: with CI set, it is a frozen install, which does not do this."
+}
+
 // IsTruthyCI returns true if the CI env var value is truthy.
 // Truthy = present AND NOT any of: "", "0", "false" (case-insensitive).
 func IsTruthyCI(val string) bool {

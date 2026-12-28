@@ -123,7 +123,7 @@ func (p *uninstallPlan) printKept() {
 	for _, k := range p.kept {
 		switch {
 		case k.unsure != "":
-			ux.Warn(os.Stderr, "Kept %s: apm.lock.yaml has no entry of its own for %s, which may be the same package. Run 'apm-go install' to settle it.", k.label, k.unsure)
+			ux.Warn(os.Stderr, "Kept %s: apm.lock.yaml has no entry of its own for %s, which may be the same package. Run 'apm-go install' to settle it.%s", k.label, k.unsure, lockfile.InstallInCINote("apm-go install"))
 		case k.neededBy != "":
 			ux.Info(os.Stdout, "Kept %s: %s needs it", k.label, k.neededBy)
 		default:

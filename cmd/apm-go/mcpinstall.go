@@ -198,7 +198,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		if opts.TargetFlag != "" {
 			command += " --target " + opts.TargetFlag
 		}
-		after = fmt.Sprintf(othersInstalledRegistry, command)
+		after = fmt.Sprintf(othersInstalledRegistry, command) + lockfile.InstallInCINote(command)
 	}
 	failed := writeFailuresError(writes, after)
 	if len(deployed) == 0 {
