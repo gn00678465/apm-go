@@ -201,31 +201,44 @@ func TestAddToMarketplacesKeepsEveryOtherByteProperty(t *testing.T) {
 		comments++
 		return fmt.Sprintf(" # note %d", comments)
 	}
+	fieldNames, refused := []string{"name", "source", "ref", "REF"}, 0
 	quoted := func(v string) string { return pick(v, "'"+v+"'", `"`+v+`"`, " "+v) }
-	type entry struct{ name, source, ref, text string }
+	type entry struct {
+		name, source, ref, text string
+		fields                  []string
+	}
 	for i := range 4000 {
 		comments = 0
 		indent := pick("", "  ", "    ")
 		var entries []entry
+		rng.Shuffle(len(fieldNames), func(a, b int) { fieldNames[a], fieldNames[b] = fieldNames[b], fieldNames[a] })
+		doubled := ""
 		for n := range rng.IntN(4) {
 			e := entry{name: fmt.Sprintf("m%d", n), source: fmt.Sprintf("o/r%d", n)}
-			inner := indent + "  "
-			fields := []string{"name: " + quoted(e.name) + trailing() + "\n", "source: " + quoted(e.source) + trailing() + "\n"}
-			if rng.IntN(2) == 0 {
-				e.ref = pick("v1", "main", "a/b")
-				fields = append(fields, "ref: "+quoted(e.ref)+trailing()+"\n")
+			if taken := func(o entry) bool { return strings.EqualFold(o.name, fieldNames[n]) }; rng.IntN(3) == 0 && !slices.ContainsFunc(entries, taken) {
+				e.name = fieldNames[n]
 			}
-			rng.Shuffle(len(fields), func(a, b int) { fields[a], fields[b] = fields[b], fields[a] })
+			inner := indent + "  "
+			e.fields = []string{"name: " + quoted(e.name), "source: " + quoted(e.source)}
+			switch rng.IntN(4) {
+			case 0, 1:
+				e.ref = pick("v1", "main", "a/b", "1e3")
+				e.fields = append(e.fields, "ref: "+quoted(e.ref))
+			case 2:
+				e.fields = append(e.fields, "ref: "+pick("null", "Null", "~", ""))
+			}
+			if doubled == "" && rng.IntN(20) == 0 {
+				again := e.fields[rng.IntN(len(e.fields))]
+				doubled, _, _ = strings.Cut(again, ":")
+				e.fields = append(e.fields, again)
+			}
+			rng.Shuffle(len(e.fields), func(a, b int) { e.fields[a], e.fields[b] = e.fields[b], e.fields[a] })
 			if rng.IntN(5) == 0 {
-				e.text = indent + "- {name: " + e.name + ", source: " + e.source
-				if e.ref != "" {
-					e.text += ", ref: " + e.ref
-				}
-				e.text += "}" + trailing() + "\n"
+				e.text = indent + "- {" + strings.Join(e.fields, ", ") + "}" + trailing() + "\n"
 			} else {
-				e.text = indent + "- " + fields[0]
-				for _, f := range fields[1:] {
-					e.text += comment(inner) + inner + f
+				e.text = indent + "- " + e.fields[0] + trailing() + "\n"
+				for _, f := range e.fields[1:] {
+					e.text += comment(inner) + inner + f + trailing() + "\n"
 				}
 			}
 			e.text = comment(indent) + e.text
@@ -235,11 +248,7 @@ func TestAddToMarketplacesKeepsEveryOtherByteProperty(t *testing.T) {
 		if flow {
 			for n := range entries {
 				e := &entries[n]
-				e.text = "{" + pick("", " ") + "name: " + quoted(e.name) + pick(",", " , ", ", ") + "source: " + quoted(e.source)
-				if e.ref != "" {
-					e.text += ", ref: " + quoted(e.ref)
-				}
-				e.text += "}"
+				e.text = "{" + pick("", " ") + strings.Join(e.fields, pick(",", " , ", ", ")) + "}"
 			}
 		}
 		head := pick("", "---\n", "\ufeff") + comment("") + "name:  'p'\n" + pick("", "\n") + "x: [1,2 ,3]" + trailing() + "\n"
@@ -267,16 +276,35 @@ func TestAddToMarketplacesKeepsEveryOtherByteProperty(t *testing.T) {
 		if crlf {
 			before = strings.ReplaceAll(before, "\n", "\r\n")
 		}
-		name := pick("new", "m0", "M0", "m1", "M2")
-		m := projectMarketplace{name, pick("o/r0", "https://git.example/o/x", "/srv/shop"), pick("", "", "v1", "017")}
+		name := pick("new", "m0", "M0", "m1", "M2", "ref", "Ref", "name", "source")
+		m := projectMarketplace{name, pick("o/r0", "https://git.example/o/x", "/srv/shop"), pick("", "", "v1", "017", "1e3", "null", "Null")}
 		at := slices.IndexFunc(entries, func(e entry) bool { return strings.EqualFold(e.name, name) })
 
+		if doubled != "" {
+			refused++
+			if _, err := parseProjectMarketplaces([]byte(before)); err == nil || !strings.Contains(err.Error(), "it has the key '"+doubled+"' more than once") {
+				t.Fatalf("case %d: %v, want a refusal of the second %s\n%s", i, err, doubled, before)
+			}
+			continue
+		}
 		after, replaced := editMarketplaces(t, before, m)
 		fail := func(why string) {
 			t.Fatalf("case %d: %s\nadd %q\nfrom %q\n  to %q", i, why, m, before, after)
 		}
 		if replaced != (at >= 0) {
 			fail("replaced is wrong")
+		}
+		var want []declaredEntry
+		for _, e := range entries {
+			want = append(want, declaredEntry{e.name, e.source, e.ref})
+		}
+		if entry := (declaredEntry{m.name, m.source, m.ref}); at >= 0 {
+			want[at] = entry
+		} else {
+			want = append(want, entry)
+		}
+		if got := declaredEntries(t, after); !slices.Equal(got, want) {
+			fail(fmt.Sprintf("read as %v, want %v", got, want))
 		}
 		if again, _ := editMarketplaces(t, after, m); again != after {
 			fail("the same entry again changes the file")
@@ -328,5 +356,8 @@ func TestAddToMarketplacesKeepsEveryOtherByteProperty(t *testing.T) {
 				fail("an added entry changed other bytes")
 			}
 		}
+	}
+	if refused < 100 {
+		t.Errorf("%d files with a field given twice, want 100 or more", refused)
 	}
 }

@@ -129,18 +129,31 @@ func parseProjectMarketplaces(content []byte) (*yamllib.Node, error) {
 	if root.Kind != yamllib.MappingNode {
 		return nil, invalid("expected a mapping")
 	}
-	var list *yamllib.Node
-	for i := 0; i < len(root.Content); i += 2 {
-		if root.Content[i].Value != "marketplaces" {
-			continue
+	if err := refuseRepeated(root, "marketplaces"); err != nil {
+		return nil, invalid(err)
+	}
+	list := mappingField(root, "marketplaces")
+	if list != nil && list.Kind == yamllib.SequenceNode {
+		for i, entry := range list.Content {
+			if err := refuseRepeated(entry, "name", "source", "ref"); err != nil {
+				return nil, invalid(fmt.Sprintf("Invalid marketplaces[%d] in apm.yml: %v", i, err))
+			}
 		}
-		if list != nil {
-			return nil, invalid("it has the key 'marketplaces' more than once")
-		}
-		list = root.Content[i+1]
 	}
 	_, err = marketplace.ParseDeclarations(list, nil)
 	return doc, err
+}
+
+func refuseRepeated(mapping *yamllib.Node, keys ...string) error {
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		key := mapping.Content[i].Value
+		if seen[key] && slices.Contains(keys, key) {
+			return fmt.Errorf("it has the key '%s' more than once", key)
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func (m projectMarketplace) write() (done string, err error) {

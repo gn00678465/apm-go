@@ -76,6 +76,13 @@ func TestMarketplaceAddToProject_RefNullIsWritten(t *testing.T) {
 	}
 }
 
+func TestMarketplaceAddToProject_InstallStillTakesTheLastOfAFieldGivenTwice(t *testing.T) {
+	declaringProject(t)
+	writeTestFile(t, "apm.yml", projectHead+"marketplaces:\n  - name: other\n    name: shop\n    source: acme/none\n    source: acme/cat-a\n")
+	wantRun(t, 0, "install", "demo@shop")
+	wantDemoText(t, "from a")
+}
+
 func TestMarketplaceAddToProject_Host(t *testing.T) {
 	branchedCatalog(t)
 	writeTestFile(t, "apm.yml", projectHead)
@@ -138,7 +145,11 @@ func TestMarketplaceAddToProject_RefusesBeforeItConnects(t *testing.T) {
 		{"no apm.yml", "", []string{"acme/cat-a"}, 1, "Failed to add marketplace 'shop' to apm.yml: there is no apm.yml in this directory. Run 'apm-go init' to create one, or leave out --scope project to register the marketplace for you alone."},
 		{"invalid list", bad, []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: 'name' and 'source' are required"},
 		{"list that is no list", projectHead + "marketplaces: shop\n", []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: Invalid 'marketplaces' in apm.yml"},
-		{"key given twice", projectHead + "marketplaces: []\nmarketplaces: []\n", []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: "},
+		{"key given twice", projectHead + "marketplaces: []\nmarketplaces: []\n", []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: it has the key 'marketplaces' more than once"},
+		{"name given twice", projectHead + "marketplaces:\n  - name: shop\n    name: other\n    source: acme/cat-a\n", []string{"acme/cat-b"}, 1, "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: it has the key 'name' more than once"},
+		{"source given twice", projectHead + "marketplaces:\n  - name: shop\n    source: acme/cat-a\n    source: ~/missing\n", []string{"acme/cat-b"}, 1, "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: it has the key 'source' more than once"},
+		{"ref given twice", projectHead + "marketplaces: [{name: a, source: acme/a}, {name: shop, source: acme/cat-a, ref: v1, ref: v2}]\n", []string{"acme/cat-b"}, 1, "Failed to parse apm.yml: Invalid marketplaces[1] in apm.yml: it has the key 'ref' more than once"},
+		{"field given twice, the last one empty", projectHead + "marketplaces:\n  - name: other\n    source: acme/cat-a\n    source:\n", []string{"acme/cat-b"}, 1, "Failed to parse apm.yml: Invalid marketplaces[0] in apm.yml: it has the key 'source' more than once"},
 		{"not YAML", "a: [\n", []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: "},
 		{"not a mapping", "- a\n", []string{"acme/cat-a"}, 1, "Failed to parse apm.yml: "},
 		{"invalid ref", projectHead, []string{"acme/cat-a", "--ref", "a..b"}, 1, "Failed to add marketplace 'shop' to apm.yml: source 'acme/cat-a' is not valid: Catalog ref 'a..b' is not a valid branch, tag or commit."},
