@@ -3,13 +3,17 @@ package deploy
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"math/big"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
+
+const maxFloatDigits = 766
 
 func unmarshalJSON(data []byte, out any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -20,26 +24,33 @@ func unmarshalJSON(data []byte, out any) error {
 	return json.Unmarshal(data, out)
 }
 
-func sameJSON(a, b any) bool {
-	return reflect.DeepEqual(exactValue(a), exactValue(b))
+func sameValue(a, b any, isTOML bool) bool {
+	return reflect.DeepEqual(exactValue(a, isTOML), exactValue(b, isTOML))
 }
 
-func exactValue(val any) any {
+func exactValue(val any, isTOML bool) any {
 	switch v := val.(type) {
 	case nil, bool, string, time.Time, toml.LocalDate, toml.LocalDateTime, toml.LocalTime:
 		return v
 	case json.Number:
+		if f, err := v.Float64(); isTOML && err == nil && strings.ContainsAny(v.String(), ".eE") {
+			return exactFloat(f)
+		}
 		return exactNumber(v)
+	case float64:
+		if isTOML && !math.IsInf(v, 0) && !math.IsNaN(v) {
+			return exactFloat(v)
+		}
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			out[i] = exactValue(item)
+			out[i] = exactValue(item, isTOML)
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = exactValue(item)
+			out[key] = exactValue(item, isTOML)
 		}
 		return out
 	}
@@ -51,10 +62,14 @@ func exactValue(val any) any {
 	if err := unmarshalJSON(data, &out); err != nil {
 		return val
 	}
-	return exactValue(out)
+	return exactValue(out, isTOML)
 }
 
 type decimal struct{ digits, exponent string }
+
+func exactFloat(f float64) decimal {
+	return exactNumber(json.Number(strconv.FormatFloat(f, 'e', maxFloatDigits, 64)))
+}
 
 func exactNumber(n json.Number) decimal {
 	text, negative := strings.CutPrefix(n.String(), "-")

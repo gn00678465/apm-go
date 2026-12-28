@@ -84,7 +84,7 @@ func TestDeployMCPServers_TheSecondRunChangesNoServer(t *testing.T) {
 	}
 }
 
-func TestSameJSON_NumbersCompareByValue(t *testing.T) {
+func TestSameValue_NumbersCompareByValue(t *testing.T) {
 	for _, tc := range []struct {
 		a, b any
 		want bool
@@ -100,8 +100,10 @@ func TestSameJSON_NumbersCompareByValue(t *testing.T) {
 		{[]any{5.0}, []any{json.Number("6")}, false},
 		{map[string]any{"t": 5.0}, map[string]any{}, false},
 	} {
-		if got := sameJSON(tc.a, tc.b); got != tc.want {
-			t.Errorf("sameJSON(%#v, %#v) = %v", tc.a, tc.b, got)
+		for _, isTOML := range []bool{false, true} {
+			if got, back := sameValue(tc.a, tc.b, isTOML), sameValue(tc.b, tc.a, isTOML); got != tc.want || back != tc.want {
+				t.Errorf("sameValue(%#v, %#v, %v) = %v, the other way %v", tc.a, tc.b, isTOML, got, back)
+			}
 		}
 	}
 }

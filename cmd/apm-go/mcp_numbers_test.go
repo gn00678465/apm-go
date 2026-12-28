@@ -49,6 +49,48 @@ func TestMCPUserServer_ALargeNumberIsComparedExactly(t *testing.T) {
 	}
 }
 
+func TestMCPUserServer_ATOMLFloatIsComparedExactly(t *testing.T) {
+	t.Parallel()
+	const float = "1000000000000000128.0"
+	for declared, same := range map[string]bool{"1000000000000000100": false, "1000000000000000128": true} {
+		t.Run(declared, func(t *testing.T) {
+			t.Parallel()
+			b := newStaleBox(t, map[string]string{
+				"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [codex]\n" +
+					oneMCP("dependencies", "{name: s, registry: false, transport: stdio, command: run, startup_timeout_ms: "+declared+"}"),
+				"proj/.codex/config.toml": "[mcp_servers.s]\ncommand = \"run\"\nargs = []\nstartup_timeout_ms = " + float + "\n\n[mcp_servers.s.env]\n",
+			})
+			before := b.read(t, ".codex/config.toml")
+			if out := b.run(t, "install"); strings.Contains(out, mcpKeptLine("codex", "s")) == same {
+				t.Errorf("same %v:\n%s", same, out)
+			}
+			if got := b.read(t, ".codex/config.toml"); !same && got != before {
+				t.Errorf("a server of the user's was changed:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestInstall_TheSecondRunLeavesTheFloatsOfEveryTool(t *testing.T) {
+	t.Parallel()
+	const floats = "[0.1, 1.0, 1.0e+300, 1000000000000000128.0]"
+	b := newStaleBox(t, map[string]string{"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [claude, codex, copilot, antigravity, opencode]\ndependencies:\n  mcp:\n" +
+		"    - {name: l, registry: false, transport: stdio, command: run, timeout: 1.5, startup_timeout_ms: 1000000000000000128.0, tools: {t: {n: " + floats + "}}}\n" +
+		"    - {name: r, registry: false, transport: http, url: \"https://a.example/mcp\", oauth: {n: " + floats + "}}\n"})
+	b.run(t, "install")
+	first := map[string]string{}
+	for target, f := range mcpUserFiles {
+		first[target] = b.read(t, f.path)
+	}
+	wantOutput(t, "the second install", b.run(t, "install"), []string{"already configured", "No changes"}, []string{"(configured)", "(updated)"})
+	b.run(t, "update")
+	for target, f := range mcpUserFiles {
+		if got := b.read(t, f.path); got != first[target] {
+			t.Errorf("%s:\n%s\nwant\n%s", f.path, got, first[target])
+		}
+	}
+}
+
 func TestMCPUserServer_NumbersOfAnotherServerStay(t *testing.T) {
 	t.Parallel()
 	const number = "9007199254740993"

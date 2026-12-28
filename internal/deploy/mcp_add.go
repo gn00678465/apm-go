@@ -57,7 +57,7 @@ func planMCP(root string, adapter MCPTarget, t mcpRemoveTarget, prims []Primitiv
 		switch {
 		case !usable:
 			plan.refused[p.Name] = recorded[p.Name] && exists
-		case exists && sameMCPEntry(current, entry, managed, p.mcpFieldNames(entry)):
+		case exists && sameMCPEntry(current, entry, managed, p.mcpFieldNames(entry), t.isTOML):
 			plan.same[p.Name] = true
 		case exists && !force && !recorded[p.Name]:
 			plan.kept = append(plan.kept, p.Name)
@@ -124,7 +124,7 @@ func DeployMCPServers(root, target string, prims []Primitive, recorded map[strin
 	return files, written, plan.write, plan.diags, err
 }
 
-func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fields []string) bool {
+func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fields []string, isTOML bool) bool {
 	existing, ok := current.(map[string]any)
 	if !ok {
 		return false
@@ -132,7 +132,7 @@ func sameMCPEntry(current any, entry map[string]any, managed map[string]bool, fi
 	for _, key := range slices.Concat(slices.Collect(maps.Keys(managed)), fields) {
 		have, inFile := existing[key]
 		want, inEntry := entry[key]
-		if inFile != inEntry || inFile && !sameJSON(have, want) {
+		if inFile != inEntry || inFile && !sameValue(have, want, isTOML) {
 			return false
 		}
 	}

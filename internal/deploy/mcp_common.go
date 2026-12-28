@@ -276,16 +276,6 @@ func mergeMCPServers(existing map[string]any, entries map[string]map[string]any,
 	return merged
 }
 
-// readExistingMCPRoot loads an existing merged-MCP-config root.
-// A missing file starts fresh (root=empty map). Any other read failure (e.g.
-// permission denied) or a file that exists but fails to parse is an error --
-// silently discarding either would destroy whatever the user had, possibly
-// including hand-authored foreign keys.
-// It reads through a directory handle on projectDir rather than a joined path
-// string: an MCP config can embed a resolved secret, and both the read that
-// decides what to preserve and the write that follows must land on the file
-// the project actually contains, not on whatever an ancestor swapped for a
-// link between them (external audit 2026-09-08).
 func readExistingMCPRoot(projectDir, rel string, isTOML bool) (map[string]any, error) {
 	rw, err := rootfs.OpenRootWriter(projectDir)
 	if err != nil {

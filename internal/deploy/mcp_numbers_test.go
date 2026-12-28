@@ -95,6 +95,22 @@ func TestDeployMCPServers_ComparesTheExactNumber(t *testing.T) {
 		{"07:32:00", "'07:32:00'", tomlOnly, false},
 		{"inf", "1", tomlOnly, false},
 		{"0x10", "16", tomlOnly, true},
+		{"1000000000000000128.0", "1000000000000000100", tomlOnly, false},
+		{"1000000000000000128.0", "1000000000000000128", tomlOnly, true},
+		{"1000000000000000100", "1000000000000000128.0", tomlOnly, false},
+		{"1000000000000000128", "1000000000000000128.0", tomlOnly, true},
+		{"1000000000000000128.0", "1000000000000000128.0", tomlOnly, true},
+		{"9007199254740993.0", "9007199254740993", tomlOnly, false},
+		{"9007199254740993.0", "9007199254740992", tomlOnly, true},
+		{"-1000000000000000128.0", "-1000000000000000100", tomlOnly, false},
+		{"1e18", "1000000000000000000", tomlOnly, true},
+		{"0.1000000000000000055511151231257827", "0.1", tomlOnly, true},
+		{"0.1", "0.10000000000000002", both, false},
+		{"0.1", "0.1", both, true},
+		{"1.0", "1.0", both, true},
+		{"1e300", "1.0e+300", both, true},
+		{"5e-324", "5.0e-324", both, true},
+		{"1.7976931348623157e308", "1.7976931348623157e+308", both, true},
 	} {
 		for target, f := range mcpNumberFiles {
 			if tc.only == jsonOnly && target == "codex" || tc.only == tomlOnly && target != "codex" {
@@ -124,6 +140,31 @@ func TestDeployMCPServers_ComparesTheExactNumber(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDeployMCPServers_AFloatIsNotWrittenAgain(t *testing.T) {
+	const floats = "0.1, 1.0, 1.0e+300, 1.0e+22, 1000000000000000128.0, 9007199254740993.0, 123456789012345680.0, 5.0e-324, 1.7976931348623157e+308, -0.0, 0.30000000000000004"
+	for target, f := range mcpNumberFiles {
+		t.Run(target, func(t *testing.T) {
+			dir, prims := t.TempDir(), numberServer(t, target, "["+floats+", {n: ["+floats+"]}]")
+			if target == "copilot" {
+				prims = numberServer(t, target, floats+", {n: ["+floats+"]}")
+			}
+			if _, _, _, _, err := DeployMCPServers(dir, target, prims, nil, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			written := fileText(t, dir, f.rel)
+			for _, recorded := range []map[string]bool{nil, {"s": true}} {
+				_, _, changed, diags, err := DeployMCPServers(dir, target, prims, recorded, nil, false)
+				if err != nil || len(changed) != 0 || len(diags) != 0 {
+					t.Errorf("recorded %v: changed %v, %q, %v", recorded, changed, diags, err)
+				}
+				if got := fileText(t, dir, f.rel); got != written {
+					t.Errorf("recorded %v:\n%s\nwant\n%s", recorded, got, written)
+				}
+			}
+		})
 	}
 }
 
