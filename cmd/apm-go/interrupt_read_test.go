@@ -378,6 +378,9 @@ func TestInterrupt_WhileACommandReads(t *testing.T) {
 		for how := range interruptions {
 			t.Run(tc.name+"/"+how, func(t *testing.T) {
 				t.Parallel()
+				if tc.name == "plugin validate" && runtime.GOOS != "windows" {
+					t.Skip("plugin validate opens its manifest with O_NONBLOCK, so a lease does not hold it")
+				}
 				whole := newDryRunProject(t, nil)
 				tc.setup(whole)
 				res := whole.run(tc.args...)
