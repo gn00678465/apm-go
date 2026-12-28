@@ -26,7 +26,7 @@ var (
 	beforeReplace = func(path string) {}
 )
 
-func defaultAtomicWrite(path, content string, judged []byte) (*PrivateFile, error) {
+func defaultAtomicWrite(path, content string, judged []byte, begin func() error) (*PrivateFile, error) {
 	old, err := os.Lstat(path)
 	replacing := err == nil && old.Mode().IsRegular()
 	mode := os.FileMode(rootFileMode)
@@ -45,6 +45,9 @@ func defaultAtomicWrite(path, content string, judged []byte) (*PrivateFile, erro
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil {
+		err = begin()
 	}
 	if err == nil {
 		err = replaceJudged(tmp.Name(), path, judged)
@@ -119,20 +122,23 @@ func createRootFileTemp(dir string, mode os.FileMode) (*os.File, error) {
 	return nil, fmt.Errorf("could not find an unused temp name in %s", dir)
 }
 
-func openToOthers(path string) *PrivateFile {
+func openToOthers(path string, begin func() error) (*PrivateFile, error) {
 	old, err := os.Lstat(path)
 	if err != nil || !old.Mode().IsRegular() || old.Mode().Perm() != oldFileMode {
-		return nil
+		return nil, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return &PrivateFile{filepath.Base(path), rootFileMode, err}
+		return &PrivateFile{filepath.Base(path), rootFileMode, err}, nil
 	}
 	defer f.Close()
-	return setFinalMode(f, path, old)
+	if err := begin(); err != nil {
+		return nil, err
+	}
+	return setFinalMode(f, path, old), nil
 }
 
-func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, private *PrivateFile, err error) {
+func WriteAGENTSMD(projectDir, content string, begin func() error) (wrote bool, kept *KeptFile, private *PrivateFile, err error) {
 	path := filepath.Join(projectDir, agentsMDName)
 	existing, exists, kept := readRootFile(projectDir, agentsMDName)
 	if kept != nil {
@@ -140,12 +146,13 @@ func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, priv
 	}
 	if exists {
 		if string(existing) == content {
-			return false, nil, openToOthers(path), nil
+			private, err = openToOthers(path, begin)
+			return false, nil, private, err
 		}
 		if !hasGeneratedMarker(existing) {
 			return false, &KeptFile{Name: agentsMDName, Reason: KeptNoMarker}, nil, nil
 		}
 	}
-	private, err = atomicWrite(path, content, existing)
+	private, err = atomicWrite(path, content, existing, begin)
 	return err == nil, nil, private, err
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -339,7 +340,11 @@ func removeEntry(p string) error {
 		return nil
 	case err != nil:
 		return err
-	case info.Mode()&fs.ModeSymlink == 0 && info.IsDir():
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink == 0 && info.IsDir() {
 		if err := os.RemoveAll(p); err != nil {
 			return fmt.Errorf("remove %s: %w", p, err)
 		}

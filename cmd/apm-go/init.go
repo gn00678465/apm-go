@@ -401,9 +401,6 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 		return fmt.Errorf("generated manifest fails validation: %w", err)
 	}
 
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
 	if !mode.plugin {
 		if err := writeProjectManifest(out); err != nil {
 			return err
@@ -594,6 +591,9 @@ func writePluginScaffold(cwd string, mode initMode, apmYML []byte, name, version
 		scaffold = pluginjson.ScaffoldAgent
 	}
 	if err := scaffold(stage.Dir(), name, version, description, author); err != nil {
+		return err
+	}
+	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
 	return stage.Commit()

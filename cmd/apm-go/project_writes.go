@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/ux"
@@ -18,6 +19,13 @@ import (
 var beforeProjectWrite = func(path string) error { return nil }
 
 func writeProjectManifest(content []byte) error {
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	return putProjectManifest(content)
+}
+
+func putProjectManifest(content []byte) error {
 	err := beforeProjectWrite("apm.yml")
 	if err == nil {
 		err = replaceManifestFile(content)

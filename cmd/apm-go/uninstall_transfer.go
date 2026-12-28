@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -336,6 +337,9 @@ func (h *uninstallHandover) restore(root string) {
 		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 			continue
 		}
+		if gitops.BeginWrite() != nil {
+			return
+		}
 		err := os.MkdirAll(filepath.Dir(dst), 0o755)
 		if err == nil {
 			err = os.Symlink(h.parentLinks[rel], dst)
@@ -353,7 +357,9 @@ func (h *uninstallHandover) restore(root string) {
 			if _, kept := h.owner[p]; kept || atOrBelowAny(brokenLinks, p) {
 				continue
 			}
-			if err := h.clearForRefresh(root, p); err != nil {
+			if err := h.clearForRefresh(root, p); errors.Is(err, gitops.ErrInterrupted) {
+				return
+			} else if err != nil {
 				warnReintegrationSkipped(fmt.Errorf("remove %s: %w", p, err))
 			}
 		}
@@ -370,7 +376,9 @@ func (h *uninstallHandover) restore(root string) {
 			continue
 		}
 		if h.refreshing[p] && h.wasRecorded(p) {
-			if err := h.clearForRefresh(root, p); err != nil {
+			if err := h.clearForRefresh(root, p); errors.Is(err, gitops.ErrInterrupted) {
+				return
+			} else if err != nil {
 				warnReintegrationSkipped(fmt.Errorf("restore %s: %w", p, err))
 				delete(h.owner, p)
 				delete(h.hashes, p)
@@ -378,7 +386,9 @@ func (h *uninstallHandover) restore(root string) {
 			}
 		}
 		_, statErr := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
-		if err := restoreFromTrial(h.trialDir, root, p); err != nil {
+		if err := restoreFromTrial(h.trialDir, root, p); errors.Is(err, gitops.ErrInterrupted) {
+			return
+		} else if err != nil {
 			warnReintegrationSkipped(fmt.Errorf("restore %s: %w", p, err))
 			delete(h.owner, p)
 			delete(h.hashes, p)
@@ -412,7 +422,7 @@ func (h *uninstallHandover) clearForRefresh(root, p string) error {
 				if err := deploy.CheckDeployPath(root, p); err != nil {
 					return err
 				}
-				return os.Remove(full)
+				return removeOnceWriting(full, os.Remove)
 			case last:
 				return nil
 			case !last:
@@ -426,12 +436,19 @@ func (h *uninstallHandover) clearForRefresh(root, p string) error {
 		}
 		switch {
 		case info.Mode()&os.ModeSymlink != 0, info.Mode().IsRegular():
-			return os.Remove(full)
+			return removeOnceWriting(full, os.Remove)
 		case info.IsDir() && deploy.SkillDirOf(p) == p:
-			return os.RemoveAll(full)
+			return removeOnceWriting(full, os.RemoveAll)
 		}
 	}
 	return nil
+}
+
+func removeOnceWriting(path string, remove func(string) error) error {
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	return remove(path)
 }
 
 func restoreFromTrial(trialDir, root, p string) error {
@@ -460,6 +477,9 @@ func restoreFromTrial(trialDir, root, p string) error {
 			check = deploy.CheckDeployPath
 		}
 		if err := check(root, filepath.ToSlash(rel)); err != nil {
+			return err
+		}
+		if err := gitops.BeginWrite(); err != nil {
 			return err
 		}
 		switch {

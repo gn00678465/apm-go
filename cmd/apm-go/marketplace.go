@@ -242,9 +242,6 @@ func marketplaceAddCmd() *cobra.Command {
 			}
 			src.Name = effectiveName
 
-			if err := gitops.BeginWrite(); err != nil {
-				return err
-			}
 			if err := marketplace.AddSource(*src); err != nil {
 				return fmt.Errorf("register marketplace: %w", err)
 			}
@@ -649,9 +646,6 @@ func marketplaceRemoveCmd() *cobra.Command {
 					ux.Info(cmd.ErrOrStderr(), "Cancelled")
 					return nil
 				}
-			}
-			if err := gitops.BeginWrite(); err != nil {
-				return err
 			}
 			if err := marketplace.RemoveSource(name); err != nil {
 				return err

@@ -43,7 +43,7 @@ func TestWriteClaudeMD(t *testing.T) {
 				}
 			}
 
-			got, err := WriteClaudeMD(dir)
+			got, err := WriteClaudeMD(dir, writes)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestWriteClaudeMD_Links(t *testing.T) {
 				t.Skipf("no symlink here: %v", err)
 			}
 
-			got, err := WriteClaudeMD(dir)
+			got, err := WriteClaudeMD(dir, writes)
 			if err != nil {
 				t.Fatal(err)
 			}

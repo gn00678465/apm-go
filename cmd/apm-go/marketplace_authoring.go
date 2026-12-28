@@ -58,17 +58,11 @@ func marketplaceInitCmd() *cobra.Command {
 			w := cmd.OutOrStdout()
 			scaffoldedApmYML := false
 
-			if _, statErr := os.Stat("apm.yml"); os.IsNotExist(statErr) {
-				shell := authoring.RenderMinimalApmYMLShell(name)
-				if err := os.WriteFile("apm.yml", []byte(shell), 0o644); err != nil {
-					return fmt.Errorf("write apm.yml: %w", err)
-				}
-				scaffoldedApmYML = true
-			} else if statErr != nil {
-				return fmt.Errorf("stat apm.yml: %w", statErr)
-			}
-
 			src, err := os.ReadFile("apm.yml")
+			if os.IsNotExist(err) {
+				src, err = []byte(authoring.RenderMinimalApmYMLShell(name)), nil
+				scaffoldedApmYML = true
+			}
 			if err != nil {
 				return fmt.Errorf("read apm.yml: %w", err)
 			}
@@ -90,9 +84,6 @@ func marketplaceInitCmd() *cobra.Command {
 				return err
 			}
 
-			if err := gitops.BeginWrite(); err != nil {
-				return err
-			}
 			if err := writeProjectManifest(out); err != nil {
 				return err
 			}

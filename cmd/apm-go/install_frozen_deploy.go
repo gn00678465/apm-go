@@ -178,7 +178,10 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return err
 	}
 
-	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed, deploy.WithStop(gitops.BeginWrite))
+	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
+	if err == nil {
+		err = gitops.Stopped()
+	}
 	if err == nil {
 		err = deployed.Unfinished
 	}
@@ -200,6 +203,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		}
 	}
 	out := deploy.ReconcileHooks(".", deploy.HookRequest{Entries: entries, Recorded: lock.HookConfigs, Keep: func(string, string) bool { return true }})
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	hookWrites, err := deploy.SplitWriteErrors(out.Err)
 	if err != nil {
 		return fmt.Errorf("frozen install: deploy: %w", err)

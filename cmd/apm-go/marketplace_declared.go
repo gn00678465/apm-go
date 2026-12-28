@@ -243,7 +243,7 @@ func (r *marketplaceResolver) lookup(plugin, name, spec string) (*manifest.Depen
 	return resolved, res.Provenance, nil
 }
 
-func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
+func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) error {
 	var pins []*marketplace.RefPin
 	for _, res := range r.resolved {
 		rows := marketplaceRows(lock, res.Provenance.DiscoveredVia, res.Provenance.MarketplacePluginName)
@@ -251,7 +251,7 @@ func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
 			pins = append(pins, res.Pin)
 		}
 	}
-	marketplace.RecordRefPins(pins)
+	return marketplace.RecordRefPins(pins)
 }
 
 func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.DependencyReference, *marketplace.Resolution, error) {

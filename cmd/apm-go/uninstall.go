@@ -363,7 +363,7 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	whole := takeWholeHookFiles(lock, allRemovalKeys, plan.refreshedKeys(lock))
 	handover, err := planUninstallHandover(lock, left, allRemovalKeys, plan.refreshedKeys(lock), whole.configs())
 	defer handover.close()
-	if serr := gitops.BeginWrite(); serr != nil {
+	if serr := gitops.Interrupted(); serr != nil {
 		refreshes.rollback()
 		return serr
 	}
@@ -375,7 +375,15 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		return uninstallFilesError(err)
 	}
 	removedFiles, keptFiles, unremoved, diags := removeUninstallDeployed(lock, allRemovalKeys)
+	if err := gitops.Stopped(); err != nil {
+		refreshes.rollback()
+		return err
+	}
 	handover.restore(removeRoot)
+	if err := gitops.Stopped(); err != nil {
+		refreshes.rollback()
+		return err
+	}
 	removedFiles = handover.notHandedOver(removedFiles)
 	cleaned := uninstallCleanedByOwner(lock, allRemovalKeys, removedFiles)
 
@@ -388,6 +396,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		return uninstallFilesError(fmt.Errorf("could not remove %s", strings.Join(unremoved, ", ")))
 	}
 	hooks, err := removeUninstallHooks(lock, allRemovalKeys, plan.refreshedKeys(lock), whole, handover)
+	if err := gitops.Stopped(); err != nil {
+		refreshes.rollback()
+		return err
+	}
 	if err != nil {
 		refreshes.rollback()
 		handover.printHooks(hooks)
@@ -403,6 +415,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 
 	recorded := recordedMCP(lock)
 	mcpFailed := removeUninstallStandaloneMCP(plan.mcpNames, recorded, lock)
+	if err := gitops.Stopped(); err != nil {
+		refreshes.rollback()
+		return err
+	}
 
 	// un-061: transitive MCP stale-diff. removeUninstallStandaloneMCP above
 	// only reverse-removes MCP servers the user named directly on the
@@ -426,6 +442,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		if len(stale) > 0 {
 			sort.Strings(stale)
 			diags, err := deploy.RemoveMCPServersFromTargets(removeRoot, stale, recorded)
+			if err := gitops.Stopped(); err != nil {
+				refreshes.rollback()
+				return err
+			}
 			for _, d := range diags {
 				ux.Warn(os.Stderr, "%s", d)
 			}
@@ -444,11 +464,20 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	removals := plan.moduleRemovals(lock, allRemovalKeys)
 	if err := writeUninstallLockfile(lock, lockNode, allRemovalKeys); err != nil {
 		refreshes.rollback()
+		if errors.Is(err, gitops.ErrInterrupted) {
+			return err
+		}
 		handover.printHooks(hooks)
 		return uninstallLockError(err)
 	}
-	refreshes.commit()
+	if err := refreshes.commit(); err != nil {
+		refreshes.rollback()
+		return err
+	}
 	if err := writeProjectManifest(manifestBytes); err != nil {
+		if errors.Is(err, gitops.ErrInterrupted) {
+			return err
+		}
 		handover.printHooks(hooks)
 		return plan.manifestError(err)
 	}
@@ -682,6 +711,9 @@ func removeUninstallStandaloneMCP(mcpNames map[string]bool, recorded map[string]
 	}
 	names := sortedStringSet(mcpNames)
 	diags, failed := deploy.RemoveMCPServersFromTargets(".", names, recorded)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}

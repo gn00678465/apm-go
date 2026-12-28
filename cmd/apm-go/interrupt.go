@@ -10,12 +10,15 @@ import (
 	"syscall"
 
 	"charm.land/huh/v2"
+	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
 )
 
 const interruptedExitCode = 130
+
+func init() { deploy.SetBeforeWrite(gitops.BeginWrite) }
 
 func runUntilInterrupted(run func() (*cobra.Command, error)) int {
 	ctx, cancel := context.WithCancel(context.Background())

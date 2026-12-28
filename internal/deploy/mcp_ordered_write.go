@@ -41,7 +41,10 @@ var (
 const mcpPermKeep os.FileMode = 0
 
 func writeMCPBytes(rw *rootfs.RootWriter, rel string, data []byte, perm os.FileMode) error {
-	var err error
+	err := BeforeWrite()
+	if err != nil {
+		return err
+	}
 	if perm == mcpPermKeep {
 		err = rw.WriteFileAtomic(rel, data)
 	} else {

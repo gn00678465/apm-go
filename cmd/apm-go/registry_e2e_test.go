@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/experimental"
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // enableRegistries turns on the experimental registries flag in an isolated,
@@ -24,7 +25,7 @@ import (
 func enableRegistries(t *testing.T) {
 	t.Helper()
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
-	if err := experimental.Enable("registries"); err != nil {
+	if err := experimental.Enable("registries", gitops.BeginWrite); err != nil {
 		t.Fatal(err)
 	}
 }

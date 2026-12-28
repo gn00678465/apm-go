@@ -93,8 +93,9 @@ func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 			rep.Deleted = append(rep.Deleted, ref)
 			deleted[id] = append(deleted[id], rev)
 		}
-		if !dryRun {
-			os.Remove(ss.svc.Paths.SkillObjectsDir(id))
+		dir := ss.svc.Paths.SkillObjectsDir(id)
+		if left, err := os.ReadDir(dir); !dryRun && err == nil && len(left) == 0 && gitops.BeginWrite() == nil {
+			os.Remove(dir)
 		}
 	}
 	if len(deleted) == 0 {
@@ -157,6 +158,9 @@ func (ss *session) deleteObject(store ObjectStore, dir string) (string, error) {
 	}
 	if removeAll == nil {
 		removeAll = gitops.RemoveTemp
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return "", err
 	}
 	stage, err := store.CreateStaging()
 	if err != nil {

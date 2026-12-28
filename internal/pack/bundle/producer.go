@@ -269,6 +269,9 @@ func (b *Bundle) Write(w io.Writer, batch *rootfs.Batch) (*ProduceResult, error)
 	if err := errors.Join(err, s.Built(staged)); err != nil {
 		return nil, err
 	}
+	if err := batch.Begin(); err != nil {
+		return nil, err
+	}
 	if err := b.replace(s); err != nil {
 		return nil, err
 	}

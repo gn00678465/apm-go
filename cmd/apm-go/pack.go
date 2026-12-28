@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -421,6 +422,7 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		return err
 	}
 	defer batch.Close()
+	batch.BeforeReplace = gitops.BeginWrite
 	if !doPluginManifest {
 		targets = nil
 	}
@@ -429,10 +431,6 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		return err
 	}
 	stopWarnings = append(stopWarnings, blockedWarnings...)
-
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
 
 	var bundleResult *bundle.ProduceResult
 	var mkt marketplaceResult
@@ -448,10 +446,18 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 				return err
 			}
 		}
+		if err = gitops.Stopped(); err != nil {
+			return err
+		}
 		manifests, err = pluginmanifest.Produce(packLogWriter(cmd, opts), batch, apmYMLRoot, targets, opts.force, opts.dryRun)
-		return err
+		return cmp.Or(err, gitops.Stopped())
 	}
-	if err := write(); err != nil {
+	if err := write(); errors.Is(err, gitops.ErrInterrupted) {
+		if left := batch.Undo(); left != nil {
+			ux.Warn(cmd.ErrOrStderr(), "%v", left)
+		}
+		return err
+	} else if err != nil {
 		return bundle.AfterUndo(err, batch.Undo())
 	}
 	for _, err := range batch.Finish() {
@@ -460,6 +466,9 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 
 	gates, err := runReleaseGates(cmd, plan, opts)
 	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
 		return err
 	}
 	// The gate judged the metadata; pack.py:662-668 then drops the

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // pinsFileName is the ref-pin cache's filename inside the apm cache
@@ -70,18 +72,23 @@ func (p *RefPin) changeWarning(plugin, mktName string) string {
 	return fmt.Sprintf("Plugin %s@%s ref changed: was %q, now %q. This may indicate a ref swap attack.", plugin, mktName, previous, p.Ref)
 }
 
-func RecordRefPins(installed []*RefPin) {
+func RecordRefPins(installed []*RefPin) error {
 	pins, err := loadRefPins()
 	if err != nil {
-		return
+		return nil
 	}
 	before := maps.Clone(pins)
 	for _, p := range installed {
 		pins[p.key] = p.Ref
 	}
-	if !maps.Equal(pins, before) {
-		saveRefPins(pins)
+	if maps.Equal(pins, before) {
+		return nil
 	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
+	}
+	saveRefPins(pins)
+	return nil
 }
 
 func loadRefPins() (map[string]string, error) {

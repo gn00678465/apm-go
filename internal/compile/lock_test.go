@@ -9,6 +9,8 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
+func writes() error { return nil }
+
 func lockOf(dir string) *lockfile.Lockfile {
 	lock, _ := ReadLockfile(dir)
 	return lock
@@ -26,7 +28,7 @@ func TestCompileUsesTheLockItIsGivenAndReadsNoOther(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "apm.lock.yaml"), []byte("dependencies: ["), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Run(dir, &manifest.Manifest{}, lock)
+	result, err := Run(dir, &manifest.Manifest{}, lock, writes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,11 @@ func writeModules(t *testing.T, files map[string]string) {
 
 func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 	before := map[string]string{"apm_modules/acme/a/old.md": "old\n", "apm_modules/acme/keep/k.md": "k\n"}
+	commit := func(r *replacedModules) {
+		if err := r.commit(); err != nil {
+			t.Error(err)
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		files  map[string]string
@@ -31,7 +36,7 @@ func TestReplacedModules_RollbackAndCommit(t *testing.T) {
 	}{
 		{"rollback", before, (*replacedModules).rollback, before},
 		{"rollback with no apm_modules before", nil, (*replacedModules).rollback, map[string]string{}},
-		{"commit", before, (*replacedModules).commit, map[string]string{"apm_modules/acme/a/new.md": "new\n", "apm_modules/acme/keep/k.md": "k\n", "apm_modules/other/b/new.md": "new\n"}},
+		{"commit", before, commit, map[string]string{"apm_modules/acme/a/new.md": "new\n", "apm_modules/acme/keep/k.md": "k\n", "apm_modules/other/b/new.md": "new\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := chdirTemp(t)

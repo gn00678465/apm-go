@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
@@ -68,15 +69,29 @@ func (e *StagingCleanupError) Error() string {
 func (e *StagingCleanupError) Unwrap() error { return e.Err }
 
 func (s ObjectStore) CreateStaging() (string, error) {
-	staging, _, _, err := s.realDir(true, "staging")
+	dir, _, err := s.createStaging()
+	return dir, err
+}
+
+func (s ObjectStore) createStaging() (dir string, made []string, err error) {
+	staging, made, _, err := s.realDir(true, "staging")
 	if err != nil {
-		return "", err
+		return "", made, err
 	}
-	dir, err := os.MkdirTemp(staging, "stage-")
+	dir, err = os.MkdirTemp(staging, "stage-")
 	if err != nil {
-		return "", fmt.Errorf("create staging directory: %w", err)
+		return "", made, fmt.Errorf("create staging directory: %w", err)
 	}
-	return dir, nil
+	return dir, made, nil
+}
+
+func removeWhenStopped(made []string) {
+	if gitops.Stopped() == nil {
+		return
+	}
+	for _, dir := range slices.Backward(made) {
+		_ = os.Remove(dir)
+	}
 }
 
 func (s ObjectStore) realDir(create bool, parts ...string) (dir string, made []string, ok bool, err error) {
@@ -123,7 +138,7 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, did S
 	if err != nil {
 		return "", did, fmt.Errorf("read skill source %s: %w", src, err)
 	}
-	stage, err := s.CreateStaging()
+	stage, made, err := s.createStaging()
 	if err != nil {
 		return "", did, err
 	}
@@ -135,6 +150,7 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, did S
 		if rmErr := s.removeAll(stage); rmErr != nil {
 			err = errors.Join(err, &StagingCleanupError{Dir: stage, Err: rmErr})
 		}
+		removeWhenStopped(made)
 	}()
 	tree := filepath.Join(stage, "tree")
 	if err := os.Mkdir(tree, 0o755); err != nil {
@@ -154,28 +170,35 @@ func (s ObjectStore) Ingest(id SkillID, src string) (rev projector.Digest, did S
 }
 
 func (s ObjectStore) commit(id SkillID, rev projector.Digest, tree string) (did Stored, err error) {
+	if _, _, _, err := s.realDir(false, "objects", string(id)); err != nil {
+		return did, err
+	}
+	err = s.Check(id, rev)
+	fault := objectFault(err)
+	if fault != ObjectMissing && fault != ObjectModified {
+		return did, err
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return did, err
+	}
 	parent, made, _, err := s.realDir(true, "objects", string(id))
 	did.Dirs = made
 	if err != nil {
 		return did, err
 	}
 	dest := filepath.Join(parent, string(rev))
-	err = s.Check(id, rev)
-	switch objectFault(err) {
-	case ObjectMissing:
+	if fault == ObjectMissing {
 		if err := s.rename(tree, dest); err != nil {
 			return did, fmt.Errorf("store %s: %w", dest, err)
 		}
 		did.New = true
 		return did, nil
-	case ObjectModified:
-		if err := s.replace(dest, tree); err != nil {
-			return did, err
-		}
-		did.Replaced = true
-		return did, nil
 	}
-	return did, err
+	if err := s.replace(dest, tree); err != nil {
+		return did, err
+	}
+	did.Replaced = true
+	return did, nil
 }
 
 func (s ObjectStore) replace(dest, tree string) error {

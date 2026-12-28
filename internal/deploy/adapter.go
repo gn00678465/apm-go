@@ -24,6 +24,8 @@ var activeDeployMode struct {
 	links     *linkRun
 	force     bool
 	hookFiles map[string]hookFileOwner
+	stop      func() error
+	stopped   error
 }
 
 type TargetAdapter interface {
@@ -267,6 +269,9 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 
 	info, err := os.Lstat(absDestDir)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := BeforeWrite(); err != nil {
+			return nil, err
+		}
 		if err := os.Remove(absDestDir); err != nil {
 			return nil, &WriteError{destDir, err}
 		}
@@ -286,7 +291,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 			}
 		}
 	}
-	if err := os.MkdirAll(absDestDir, 0755); err != nil {
+	if err := makeDir(absDestDir); err != nil {
 		return nil, mkdirFailed(projectDir, destDir, err)
 	}
 	var deployed []string
@@ -294,21 +299,24 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	err = walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
 		dst := filepath.Join(absDestDir, filepath.FromSlash(rel))
 		if isDir {
-			if err := os.MkdirAll(dst, 0755); err != nil {
+			if err := makeDir(dst); err != nil {
 				failed = append(failed, mkdirFailed(projectDir, path.Join(destDir, rel), err))
 				return fs.SkipDir
 			}
 			return nil
+		}
+		data, err := skillFileBytes(p, destDir, rel, src)
+		if err != nil {
+			return err
+		}
+		if err := BeforeWrite(); err != nil {
+			return err
 		}
 		if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(dst); err != nil {
 				failed = append(failed, &WriteError{path.Join(destDir, rel), err})
 				return nil
 			}
-		}
-		data, err := skillFileBytes(p, destDir, rel, src)
-		if err != nil {
-			return err
 		}
 		if err := writeDeployed(projectDir, path.Join(destDir, rel), data, 0o644); err != nil {
 			failed = append(failed, err)

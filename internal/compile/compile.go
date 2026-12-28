@@ -274,12 +274,12 @@ func generate(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile) 
 	return content, &Result{InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
 }
 
-func Run(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile) (*Result, error) {
+func Run(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile, begin func() error) (*Result, error) {
 	content, result, err := generate(projectDir, m, lock)
 	if err != nil {
 		return nil, err
 	}
-	if result.Wrote, result.Kept, result.Private, err = WriteAGENTSMD(projectDir, content); err != nil {
+	if result.Wrote, result.Kept, result.Private, err = WriteAGENTSMD(projectDir, content, begin); err != nil {
 		return nil, err
 	}
 	return result, nil

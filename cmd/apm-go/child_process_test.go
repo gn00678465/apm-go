@@ -34,6 +34,7 @@ const (
 	childAsShipped    = "as-shipped"
 	childModuleStep   = "module step "
 	childIntrudeEnv   = "APM_GO_TEST_INTRUDE"
+	childWatchEnv     = "APM_GO_TEST_WATCH"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -87,6 +88,9 @@ func runAsAPM() {
 		panic(childProcessEnv + "=" + mode)
 	}
 	setUpInterrupt(os.Getenv(childInterruptEnv))
+	if report := os.Getenv(childWatchEnv); report != "" {
+		gitops.SetBeginWriteHookForTest(func() { reportReadsBeforeAChange(report) })
+	}
 	if api := os.Getenv(childReleasesEnv); api != "" {
 		version.Version = "0.1.0"
 		selfupdate.SetReleasesForTest(api, filepath.Join(os.Getenv("HOME"), "bin", "apm-go"))
@@ -133,6 +137,22 @@ func setUpInterrupt(at string) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
+		}()
+	case "read":
+		files := filepath.SplitList(os.Getenv(childInterruptEnv + "_FILES"))
+		watch := mustWatchOpens(files[0])
+		go func() {
+			for _, next := range files[1:] {
+				for !watch.opened() {
+				}
+				opened := watch
+				watch = mustWatchOpens(next)
+				opened.release()
+			}
+			for !watch.opened() {
+			}
+			interrupt()
+			watch.release()
 		}()
 	case "write":
 		gitops.SetBeginWriteHookForTest(interrupt)

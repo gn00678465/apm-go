@@ -404,12 +404,7 @@ func interruptedWrites() []interruptedWrite {
 			withInstalled(p)
 			p.write(map[string]string{"apm.yml": interruptHead + "dependencies:\n  apm: []\n"})
 		}, args("install"), false},
-		{"frozen install", func(p *dryRunProject) {
-			withInstalled(p)
-			if err := os.RemoveAll(filepath.Join(p.dir, ".claude")); err != nil {
-				p.t.Fatal(err)
-			}
-		}, args("install", "--frozen"), false},
+		{"frozen install", withoutClaudeFiles, args("install", "--frozen"), false},
 		{"install of changed MCP servers beside the user's", func(p *dryRunProject) {
 			server := func(name, command string) string {
 				return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + command + "\n"
@@ -448,7 +443,7 @@ func interruptedWrites() []interruptedWrite {
 		{"global upgrade", func(p *dryRunProject) {
 			after(withGlobalSkill, "global", "install", "./sk", "--target", "claude,codex")(p)
 			p.write(map[string]string{"sk/ref/a.md": "changed\n"})
-		}, args("global", "upgrade", "sk"), true},
+		}, args("global", "upgrade", "sk"), false},
 		{"global disable", after(withGlobalSkill, "global", "install", "./sk", "--target", "claude,codex"), args("global", "disable", "sk", "--target", "codex"), false},
 		{"global uninstall", after(withGlobalSkill, "global", "install", "./sk", "--target", "claude,codex"), args("global", "uninstall", "sk"), false},
 		{"compile", func(p *dryRunProject) {

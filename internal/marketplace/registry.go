@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/apm-go/apm/internal/gitops"
 )
 
 // registryFileName is the marketplace registry's filename inside the apm
@@ -168,13 +170,21 @@ func readRegistry() ([]MarketplaceSource, error) {
 // best-effort, since Windows ignores this permission bit and that is not
 // treated as a failure.
 func SaveRegistry(sources []MarketplaceSource) error {
+	return saveRegistry(sources, func() error { return nil })
+}
+
+func registeredSources() ([]MarketplaceSource, error) {
+	sources, err := readRegistry()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return sources, err
+}
+
+func saveRegistry(sources []MarketplaceSource, begin func() error) error {
 	p, err := RegistryPath()
 	if err != nil {
 		return err
-	}
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create marketplace registry directory: %w", err)
 	}
 	if sources == nil {
 		sources = []MarketplaceSource{}
@@ -182,6 +192,13 @@ func SaveRegistry(sources []MarketplaceSource) error {
 	data, err := json.MarshalIndent(registryDocument{Marketplaces: sources}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal marketplace registry: %w", err)
+	}
+	if err := begin(); err != nil {
+		return err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create marketplace registry directory: %w", err)
 	}
 
 	tmp, err := os.CreateTemp(dir, registryFileName+".*.tmp")
@@ -217,10 +234,7 @@ func FindByName(name string) (*MarketplaceSource, error) {
 }
 
 func registeredSource(name string) (*MarketplaceSource, error) {
-	sources, err := readRegistry()
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	sources, err := registeredSources()
 	return sourceNamed(sources, name), err
 }
 
@@ -240,7 +254,7 @@ func sourceNamed(sources []MarketplaceSource, name string) *MarketplaceSource {
 // of the list, not swapped in place (registry.py add_marketplace,
 // :104-108), so a re-added marketplace always sorts last.
 func AddSource(s MarketplaceSource) error {
-	sources, err := LoadRegistry()
+	sources, err := registeredSources()
 	if err != nil {
 		return err
 	}
@@ -251,7 +265,7 @@ func AddSource(s MarketplaceSource) error {
 		}
 	}
 	filtered = append(filtered, s)
-	return SaveRegistry(filtered)
+	return saveRegistry(filtered, gitops.BeginWrite)
 }
 
 // RemoveSource unregisters a marketplace by name, matching
@@ -284,5 +298,5 @@ func RemoveSource(name string) error {
 		return fmt.Errorf("marketplace %q is not registered\nRun `apm-go marketplace list` to see registered marketplaces, or `apm-go marketplace add SOURCE` to register a new one.", name)
 	}
 	sources = append(sources[:idx], sources[idx+1:]...)
-	return SaveRegistry(sources)
+	return saveRegistry(sources, gitops.BeginWrite)
 }

@@ -122,6 +122,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if host, local := mcpregistry.LocalHost(effectiveRegistryURL(opts)); local {
 		ux.Warn(os.Stdout, "--registry host '%s' is loopback/private/link-local; only registry-resolved installs will reach it. Confirm this is intentional (local dev / private mirror).", host)
 	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if status == "skipped" {
 		// The user declined the replacement: the operation is cancelled
 		// and no file changes, the lock included.
@@ -145,9 +148,6 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		ux.Warn(os.Stderr, "%s", d)
 	}
 
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
 	if status != "unchanged" {
 		// A list apm-go starts gets the Oracle's layout; a list the user
 		// already indented keeps theirs.
@@ -189,6 +189,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
 	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
 		return err
 	}
 	if len(skipped) > 0 {
@@ -247,6 +250,9 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		}
 	}
 	ensureClaudeDir(deployRoot, targetSet)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	printMCPBlock([]string{opts.Name}, map[string]*manifest.MCPDependency{opts.Name: declared}, lock, oldLock,
 		map[string]map[string]bool{opts.Name: targetSet}, map[string]bool{opts.Name: wrote}, failed != nil, deployed, opts.TargetFlag != "", len(m.Target) > 0)
 

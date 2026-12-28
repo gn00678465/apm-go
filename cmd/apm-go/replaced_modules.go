@@ -203,12 +203,16 @@ func (r *replacedModules) record(step moduleStep) error {
 	return nil
 }
 
-func (r *replacedModules) commit() {
-	if r == nil {
-		return
+func (r *replacedModules) commit() error {
+	if r == nil || r.store == "" {
+		return nil
+	}
+	if err := gitops.BeginWrite(); err != nil {
+		return err
 	}
 	r.steps = nil
 	r.dropStore()
+	return nil
 }
 
 func (r *replacedModules) rollback() {

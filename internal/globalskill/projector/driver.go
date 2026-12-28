@@ -80,7 +80,7 @@ func (d Driver) Project(req Request) (Result, error) {
 			return res, nil
 		}
 	}
-	stage, err := d.stageDir(dst)
+	stage, made, err := d.stageDir(dst)
 	if err != nil {
 		return res, err
 	}
@@ -92,7 +92,11 @@ func (d Driver) Project(req Request) (Result, error) {
 	res.Fallback = b.fallback
 	if req.BeforeSwap != nil {
 		if err := req.BeforeSwap(Result{Path: dst, Mode: b.mode, SourceHash: b.hash, Fallback: b.fallback}); err != nil {
-			return res, errors.Join(err, d.discard(fresh), d.dropStage(stage))
+			err = errors.Join(err, d.discard(fresh), d.dropStage(stage))
+			for _, dir := range slices.Backward(made) {
+				_ = os.Remove(dir)
+			}
+			return res, err
 		}
 	}
 	old := filepath.Join(stage, "old")
@@ -145,9 +149,15 @@ func (d Driver) Remove(req Request) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	switch c.State {
-	case Absent:
+	if c.State == Absent {
 		return res, nil
+	}
+	if req.BeforeSwap != nil {
+		if err := req.BeforeSwap(res); err != nil {
+			return res, err
+		}
+	}
+	switch c.State {
 	case LinkToSource, ForeignLink, RealFile:
 		if err := d.remove(dst); err != nil {
 			return res, err
@@ -155,7 +165,7 @@ func (d Driver) Remove(req Request) (Result, error) {
 		res.Changed = true
 		return res, nil
 	}
-	stage, err := d.stageDir(dst)
+	stage, _, err := d.stageDir(dst)
 	if err != nil {
 		return res, err
 	}
@@ -224,19 +234,25 @@ func (d Driver) dest(req Request) (string, TargetProfile, error) {
 	return filepath.Join(dir, req.Name), profile, nil
 }
 
-func (d Driver) stageDir(dst string) (string, error) {
+func (d Driver) stageDir(dst string) (stage string, made []string, err error) {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", dir, err)
+	for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		made = append([]string{p}, made...)
 	}
-	stage, err := os.MkdirTemp(dir, StagePrefix)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", made, fmt.Errorf("create %s: %w", dir, err)
+	}
+	stage, err = os.MkdirTemp(dir, StagePrefix)
 	if err != nil {
-		return "", fmt.Errorf("create a staging directory in %s: %w", dir, err)
+		return "", made, fmt.Errorf("create a staging directory in %s: %w", dir, err)
 	}
 	if err := writeStageMarker(stage); err != nil {
-		return "", errors.Join(err, os.Remove(stage))
+		return "", made, errors.Join(err, os.Remove(stage))
 	}
-	return stage, nil
+	return stage, made, nil
 }
 
 func writeStageMarker(stage string) error {

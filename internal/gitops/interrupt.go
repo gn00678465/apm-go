@@ -48,6 +48,13 @@ func Interrupted() error {
 	return nil
 }
 
+func Stopped() error {
+	if Writing() {
+		return nil
+	}
+	return Interrupted()
+}
+
 func BeginWrite() error {
 	run := currentRun.Load()
 	if run == nil || run.writing.Load() {

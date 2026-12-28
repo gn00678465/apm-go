@@ -336,7 +336,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 
 	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
 	if err == nil {
-		marketplaces.recordInstalledRefs(newLock)
+		err = marketplaces.recordInstalledRefs(newLock)
 	}
 	return err
 }

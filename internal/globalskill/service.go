@@ -1,6 +1,7 @@
 package globalskill
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -74,9 +75,6 @@ func (s Service) locked(fn func(*session) error) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Release()) }()
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
 	cfg, err := NewConfigStore(s.Paths).Load()
 	if err != nil {
 		return err
@@ -85,7 +83,8 @@ func (s Service) locked(fn func(*session) error) (err error) {
 	if err != nil {
 		return err
 	}
-	return fn(&session{svc: s, cfg: cfg, st: st})
+	err = fn(&session{svc: s, cfg: cfg, st: st})
+	return cmp.Or(gitops.Stopped(), err)
 }
 
 func (s Service) saveState(st State) error {
@@ -784,7 +783,7 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 	if !ok || f == nil {
 		return got, res, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
-	scratch, err := NewObjectStore(ss.svc.Paths).CreateStaging()
+	scratch, made, err := NewObjectStore(ss.svc.Paths).createStaging()
 	if err != nil {
 		return got, res, err
 	}
@@ -792,6 +791,7 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 		if rmErr := gitops.RemoveTemp(scratch); rmErr != nil {
 			got.warnings = append(got.warnings, &StagingCleanupError{Dir: scratch, Err: rmErr})
 		}
+		removeWhenStopped(made)
 	}()
 	res, err = f.Fetch(src, scratch)
 	if ierr := gitops.Interrupted(); ierr != nil {
@@ -1094,7 +1094,7 @@ func (ss *session) upgrade(id SkillID) (SkillUpgrade, []error, error) {
 	}
 	got, res, err := ss.fetch(id, src)
 	warnings := got.warnings
-	if err != nil && gitops.Interrupted() != nil {
+	if errors.Is(err, gitops.ErrInterrupted) || gitops.Stopped() != nil {
 		return u, warnings, gitops.ErrInterrupted
 	}
 	var unmatched *NoMatchingVersionError

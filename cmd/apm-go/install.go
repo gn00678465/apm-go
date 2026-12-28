@@ -885,6 +885,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}
 
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		ux.Success(os.Stdout, "Frozen install: all dependencies pinned and verified")
 		// R12d (prd.md/design.md §3): existingLock.Dependencies is already
 		// the exact set (A)/(B) above just re-verified -- --verbose just
@@ -1101,7 +1104,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
 			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
 	if err == nil {
-		marketplaces.recordInstalledRefs(newLock)
+		err = marketplaces.recordInstalledRefs(newLock)
 	}
 	return err
 }
@@ -1226,10 +1229,10 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	earlier := localbundle.EarlierFiles(info.SourceDir, packMeta, targets)
 	claimEarlierBundleFiles(lock, earlier)
 	opts := bundleOptions(lock, m, force)
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
 	result, err := localbundle.IntegrateLocalBundle(info.SourceDir, packMeta, targets, ".", opts)
+	if err == nil {
+		err = gitops.Stopped()
+	}
 	if err != nil {
 		return fmt.Errorf("deploy local bundle: %w", err)
 	}
@@ -1267,6 +1270,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 		}
 		cleaned = cleaned || len(hooks.Written) > 0 || !lockfile.IsSemanticEqual(before, lock)
 		cleaned = dropMissingBundleRecords(lock, localbundle.DeployPaths(info.SourceDir, packMeta, ".", opts)) || cleaned
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	if written == 0 && len(result.Hooks) == 0 && !cleaned {
 		ux.Info(os.Stdout, "No files deployed from local bundle%s", skippedSuffix(result.Kept))
@@ -2070,11 +2076,14 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 
 		beforeDeploy := hashesOnDisk(existingLock, detectRoot)
-		runOpts := []deploy.RunOption{deploy.WithOnly(only), deploy.WithStop(gitops.BeginWrite)}
+		runOpts := []deploy.RunOption{deploy.WithOnly(only)}
 		if force {
 			runOpts = append(runOpts, deploy.WithForce())
 		}
 		deployResult, err := deploy.Run(targets, ".", m, result, skillFilter, "", lockManaged(existingLock, detectRoot), runOpts...)
+		if err == nil {
+			err = gitops.Stopped()
+		}
 		var rejected *deploy.RejectedInstructionError
 		if run != nil && errors.As(err, &rejected) {
 			printTargets()
@@ -2097,6 +2106,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
 			if oldPrev != nil {
 				orphans = orphanDeps(oldPrev, newLock)
+			}
+			if err := gitops.Stopped(); err != nil {
+				return err
 			}
 		}
 		apmPhase = len(result.Deps) > 0 || len(deployResult.Hooks) > 0 || len(deployResult.PerDep) > 0 || len(deployResult.Unmanaged) > 0
@@ -2207,6 +2219,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					}
 				}
 				ensureClaudeDir(detectRoot, mcpTargets)
+				if err := gitops.Stopped(); err != nil {
+					return err
+				}
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
 				mcpConfigured = printMCPBlock(manifestMCPOrder(m, newLock.MCPServers, targetsByServer), mcpBlockDeclared(declaredMCP, deployResult.DependencyMCP),
 					newLock, existingLock, targetsByServer, mcpWritten, slices.ContainsFunc(writeErrors, func(w *deploy.WriteError) bool { return deploy.IsMCPConfigPath(w.Path) }),
@@ -2233,6 +2248,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		// dependency has since taken over, or a file that's already gone are
 		// all left untouched and reported via a warning instead.
 		cleanup := cleanStaleDeployments(m, oldPrev, oldLock, newLock, orphans, deployResult, targets, only, ".")
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		for _, d := range cleanup.skillDiags {
 			run.noteDiagnostic()
 			ux.Warn(os.Stderr, "%s", d)
@@ -2299,7 +2317,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 	}
 
-	if err := gitops.BeginWrite(); err != nil {
+	if err := gitops.Stopped(); err != nil {
 		return err
 	}
 
@@ -2336,11 +2354,16 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	failure := cmp.Or(mcpFailure, unfinished)
 	unchanged := existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock)
 	if unchanged && len(mcpWritten) == 0 {
-		modules.commit()
+		if err := modules.commit(); err != nil {
+			return err
+		}
 		if failure != nil {
 			return failure
 		}
 		warnStaleAgentsMD()
+		if err := gitops.Stopped(); err != nil {
+			return err
+		}
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
 		} else {
@@ -2360,7 +2383,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 			return err
 		}
 	}
-	modules.commit()
+	if err := modules.commit(); err != nil {
+		return err
+	}
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
@@ -2480,6 +2505,9 @@ func updateGitignoreForApmModulesWithWrite(write func(io.Writer, string) (int, e
 		}
 	}
 
+	if gitops.BeginWrite() != nil {
+		return
+	}
 	f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		ux.Warn(os.Stdout, "Could not update .gitignore: %v", err)

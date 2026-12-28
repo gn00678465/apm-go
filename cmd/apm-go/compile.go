@@ -59,17 +59,17 @@ func runCompile(targetFlag, projectDir string) error {
 
 	manifest.PrintWarnings(diags)
 	warnUnreadableLock(os.Stdout, projectDir, lockErr)
-	if err := gitops.BeginWrite(); err != nil {
-		return err
-	}
-	result, err := compile.Run(projectDir, m, lock)
+	result, err := compile.Run(projectDir, m, lock, gitops.BeginWrite)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}
 	var claude compile.ClaudeMD
 	var claudeErr error
 	if slices.Contains(targets, "claude") {
-		claude, claudeErr = compile.WriteClaudeMD(projectDir)
+		claude, claudeErr = compile.WriteClaudeMD(projectDir, gitops.BeginWrite)
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
 	}
 	for _, s := range result.Skipped {
 		ux.Warn(os.Stdout, "Skipping %s: %v", s.RelPath, s.Err)

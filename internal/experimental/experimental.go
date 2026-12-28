@@ -81,17 +81,20 @@ func load() config {
 	return c
 }
 
-func save(c config) error {
+func save(c config, begin func() error) error {
 	p, err := configPath()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
+	}
+	if err := begin(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
 	}
 	return os.WriteFile(p, data, 0o644)
 }
@@ -102,7 +105,7 @@ func IsEnabled(name string) bool {
 }
 
 // Enable turns on a known experimental flag and persists it.
-func Enable(name string) error {
+func Enable(name string, begin func() error) error {
 	if _, ok := flags[name]; !ok {
 		return unknownFlag(name)
 	}
@@ -111,17 +114,17 @@ func Enable(name string) error {
 		c.Experimental = map[string]bool{}
 	}
 	c.Experimental[name] = true
-	return save(c)
+	return save(c, begin)
 }
 
 // Disable turns off a known experimental flag and persists it.
-func Disable(name string) error {
+func Disable(name string, begin func() error) error {
 	if _, ok := flags[name]; !ok {
 		return unknownFlag(name)
 	}
 	c := load()
 	delete(c.Experimental, name)
-	return save(c)
+	return save(c, begin)
 }
 
 // RequireEnabled returns a remediation error when the feature is off.

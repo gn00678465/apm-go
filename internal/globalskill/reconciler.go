@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 )
 
@@ -307,7 +308,8 @@ func (r Reconciler) unproject(st State, cfg Config, rec SkillProjection, force b
 	if err != nil {
 		return false, projector.Result{}, err
 	}
-	req := projector.Request{Target: rec.Target, Name: filepath.Base(rec.TargetPath), Source: rec.SourcePath, Policy: recordedPolicy(rec, force), Fence: r.fence(st, cfg, rec.Key(), rec.TargetPath)}
+	req := projector.Request{Target: rec.Target, Name: filepath.Base(rec.TargetPath), Source: rec.SourcePath, Policy: recordedPolicy(rec, force), Fence: r.fence(st, cfg, rec.Key(), rec.TargetPath),
+		BeforeSwap: func(projector.Result) error { return gitops.BeginWrite() }}
 	res, err := driver.Remove(req)
 	var conflict *projector.ConflictError
 	switch {
@@ -649,6 +651,9 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 	var claimErr error
 	req := request(policy)
 	req.BeforeSwap = func(res projector.Result) error {
+		if claimErr = gitops.BeginWrite(); claimErr != nil {
+			return claimErr
+		}
 		if err := save(claimOf(entry(res))); err != nil {
 			claimErr = err
 			return err

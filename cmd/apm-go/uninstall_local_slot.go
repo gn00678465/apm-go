@@ -200,12 +200,15 @@ func (r *localRefreshes) rollback() {
 	r.discard()
 }
 
-func (r *localRefreshes) commit() {
+func (r *localRefreshes) commit() error {
 	if r.modules.store != "" {
 		_ = beforeProjectWrite("backup of apm_modules")
 	}
-	r.modules.commit()
+	if err := r.modules.commit(); err != nil {
+		return err
+	}
 	r.discard()
+	return nil
 }
 
 func (r *localRefreshes) discard() {
