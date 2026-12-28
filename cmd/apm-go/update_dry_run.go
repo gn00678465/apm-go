@@ -210,6 +210,7 @@ type dryRunOutcome struct {
 }
 
 func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLock *lockfile.Lockfile, subsets map[string][]string, targets []string) (*dryRunOutcome, error) {
+	defer deploy.SetBeforeWrite(gitops.Interrupted)()
 	out := &dryRunOutcome{targets: targets}
 	for i := range result.Deps {
 		out.moduleDirs = append(out.moduleDirs, result.Deps[i].ModuleDir())

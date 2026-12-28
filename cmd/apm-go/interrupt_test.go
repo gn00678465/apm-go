@@ -405,6 +405,8 @@ func interruptedWrites() []interruptedWrite {
 			p.write(map[string]string{"apm.yml": interruptHead + "dependencies:\n  apm: []\n"})
 		}, args("install"), false},
 		{"frozen install", withoutClaudeFiles, args("install", "--frozen"), false},
+		{"frozen install of hooks and MCP servers", withoutDeployedHooksAndServers, args("install", "--frozen"), false},
+		{"uninstall of hooks", withHooksAndServers, args("uninstall", "./lib/a"), false},
 		{"install of changed MCP servers beside the user's", func(p *dryRunProject) {
 			server := func(name, command string) string {
 				return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + command + "\n"

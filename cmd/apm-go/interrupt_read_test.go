@@ -88,6 +88,74 @@ func withoutClaudeFiles(p *dryRunProject) {
 	}
 }
 
+const interruptStdio = "      registry: false\n      transport: stdio\n      command: run\n"
+
+func withHooksAndServers(p *dryRunProject) {
+	interruptPackage(p, "lib/a", "a")
+	p.write(map[string]string{
+		"apm.yml":                  interruptHead + "dependencies:\n  apm:\n    - ./lib/a\n  mcp:\n    - name: s\n" + interruptStdio,
+		"lib/a/.apm/hooks/h.json":  hookSourceText("Stop", "echo a"),
+		".apm/hooks/own.json":      hookSourceText("Stop", "echo own"),
+		".apm/agents/own.agent.md": "---\nname: own\ndescription: d\n---\nbody\n",
+	})
+	p.must("install")
+}
+
+func withoutDeployedHooksAndServers(p *dryRunProject) {
+	withHooksAndServers(p)
+	for _, gone := range []string{".claude", ".codex", ".mcp.json"} {
+		if err := os.RemoveAll(filepath.Join(p.dir, gone)); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+}
+
+func trialWrites() map[string]func(p *dryRunProject) {
+	return map[string]func(p *dryRunProject){
+		"a changed hook": func(p *dryRunProject) {
+			withHooksAndServers(p)
+			p.write(map[string]string{".apm/hooks/own.json": hookSourceText("Stop", "echo changed")})
+		},
+		"a file that is gone": func(p *dryRunProject) {
+			withHooksAndServers(p)
+			if err := os.Remove(filepath.Join(p.dir, ".apm", "agents", "own.agent.md")); err != nil {
+				p.t.Fatal(err)
+			}
+		},
+		"an MCP server that is gone": func(p *dryRunProject) {
+			withHooksAndServers(p)
+			p.write(map[string]string{"apm.yml": strings.Replace(p.file("apm.yml"), "- name: s\n", "- name: other\n", 1)})
+		},
+	}
+}
+
+func interruptedTrials() (reads []interruptedRead) {
+	for name, setup := range trialWrites() {
+		reads = append(reads, interruptedRead{"update --dry-run with " + name, setup, []string{"update", "--dry-run"}, []string{"proj/apm_modules/_local/a/apm.yml"}})
+	}
+	return reads
+}
+
+func TestUpdateDryRun_NeverBeginsToWrite(t *testing.T) {
+	t.Parallel()
+	for name, setup := range trialWrites() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newDryRunProject(t, nil)
+			setup(p)
+			want := p.run("update", "--dry-run")
+			if want.code != 0 || !strings.Contains(want.stdout, "Update plan") {
+				t.Fatalf("exit = %d, want 0 and a plan\n%s", want.code, want.text())
+			}
+			for how := range interruptions {
+				if code, text := p.interruptedAt(finishLimit, "write", how, "update", "--dry-run"); code != 0 || text != want.text() {
+					t.Errorf("exit = %d, want 0 and the plan, because nothing is written in the project:\n%s", code, text)
+				}
+			}
+		})
+	}
+}
+
 func interruptedReads() []interruptedRead {
 	args := func(a ...string) []string { return a }
 	const global = "home/.apm/global/"
@@ -128,10 +196,13 @@ func interruptedReads() []interruptedRead {
 		{"install --mcp of a server that apm.yml has", withMCPServer, args("install", "--mcp", "added", "--", "run"), args("proj/.mcp.json")},
 		{"frozen install", withoutClaudeFiles, args("install", "--frozen"), args(
 			"proj/apm_modules/_local/a/.apm/instructions/a.instructions.md", "proj/apm.yml", "proj/apm_modules/_local/a/.apm/instructions/a.instructions.md")},
+		{"frozen install of hooks and MCP servers", withoutDeployedHooksAndServers, args("install", "--frozen"), args(
+			"proj/.apm/agents/own.agent.md", "proj/apm.yml", "proj/.apm/agents/own.agent.md")},
 		{"install of a bundle", withBundle(map[string]string{"b/agents/a.md": "agent\n"}), args("install", "./b", "--target", "claude"), args("proj/b/.mcp.json")},
 		{"install of a bundle that has MCP servers alone", withBundle(nil), args("install", "./b", "--target", "claude"), args("proj/.mcp.json")},
 		{"install of a bundle archive", withBundleArchive, args("install", "./b.zip", "--target", "claude"), args("proj/.mcp.json")},
 		{"uninstall", withInstalled, args("uninstall", "./lib/a"), args("proj/.agents/skills/a/SKILL.md")},
+		{"uninstall of hooks", withHooksAndServers, args("uninstall", "./lib/a"), args("proj/.apm/agents/own.agent.md", "proj/.agents/skills/a/SKILL.md")},
 		{"marketplace add", func(p *dryRunProject) {
 			withLocalMarketplace(p)
 			p.must("marketplace", "add", "./mk", "--name", "other")
@@ -376,7 +447,7 @@ func TestInterrupt_WhileACommandReads(t *testing.T) {
 	if !watchesOpens {
 		t.Skip("this system does not tell when a file is opened")
 	}
-	for _, tc := range slices.Concat(interruptedReads(), interruptedUpgrades(), interruptedLooks()) {
+	for _, tc := range slices.Concat(interruptedReads(), interruptedUpgrades(), interruptedLooks(), interruptedTrials()) {
 		for how := range interruptions {
 			t.Run(tc.name+"/"+how, func(t *testing.T) {
 				t.Parallel()

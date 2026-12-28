@@ -4,7 +4,11 @@ import "os"
 
 var beforeWrite = func() error { return nil }
 
-func SetBeforeWrite(ask func() error) { beforeWrite = ask }
+func SetBeforeWrite(ask func() error) (restore func()) {
+	prev := beforeWrite
+	beforeWrite = ask
+	return func() { beforeWrite = prev }
+}
 
 func BeforeWrite() error {
 	ask := beforeWrite
