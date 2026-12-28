@@ -228,6 +228,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 			return pkg, err
 		})
 	}
+	if err := recoverDecided(m, existingLock); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
 	if err := resolveDirect(); err != nil {
 		return err
 	}

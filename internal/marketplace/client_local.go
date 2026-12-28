@@ -22,6 +22,21 @@ var localManifestProbeOrder = []string{
 
 var errNoLocalManifest = errors.New("no marketplace manifest found")
 
+var errNoLocalPath = fmt.Errorf("%w", errNoLocalManifest)
+
+type readLocalFrom struct{}
+
+func ReadLocalFrom(ctx context.Context, from func(path string) string) context.Context {
+	return context.WithValue(ctx, readLocalFrom{}, from)
+}
+
+func localReadPath(ctx context.Context, path string) string {
+	if from, ok := ctx.Value(readLocalFrom{}).(func(string) string); ok {
+		return from(path)
+	}
+	return path
+}
+
 // mkt B5: when the resolved path itself names a file rather than a
 // directory (e.g. a SOURCE that pointed straight at a marketplace.json),
 // that file is read directly with no mkt-003 candidate probing underneath
@@ -33,27 +48,37 @@ func fetchLocal(ctx context.Context, s *MarketplaceSource) (*MarketplaceManifest
 	}
 
 	root := LocalFilesystemPath(s.URL)
-	if info, statErr := os.Stat(root); statErr == nil && !info.IsDir() {
-		return readLocalManifestFile(root)
+	info, statErr := os.Stat(localReadPath(ctx, root))
+	if statErr == nil && !info.IsDir() {
+		s.Path = ""
+		return readLocalManifestFile(ctx, root)
 	}
 
 	candidates := localManifestCandidates(s.Path)
 	for _, rel := range candidates {
 		p := filepath.Join(root, filepath.FromSlash(rel))
-		manifest, err := readLocalManifestFile(p)
+		manifest, err := readLocalManifestFile(ctx, p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		return manifest, err
 	}
-	return nil, fmt.Errorf("%w under %q (tried %s)", errNoLocalManifest, root, strings.Join(candidates, ", "))
+	missing := errNoLocalManifest
+	if os.IsNotExist(statErr) {
+		missing = errNoLocalPath
+	}
+	return nil, fmt.Errorf("%w under %q (tried %s)", missing, root, strings.Join(candidates, ", "))
 }
 
 // readLocalManifestFile reads and parses a single manifest file named
 // directly by path (mkt B5's direct-file fetch mode).
-func readLocalManifestFile(path string) (*MarketplaceManifest, error) {
-	data, err := os.ReadFile(path)
+func readLocalManifestFile(ctx context.Context, path string) (*MarketplaceManifest, error) {
+	data, err := os.ReadFile(localReadPath(ctx, path))
 	if err != nil {
+		var at *os.PathError
+		if errors.As(err, &at) {
+			at.Path = path
+		}
 		return nil, fmt.Errorf("read local marketplace manifest %q: %w", path, err)
 	}
 	var manifest MarketplaceManifest

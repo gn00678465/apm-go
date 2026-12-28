@@ -338,6 +338,14 @@ func (r *replacedModules) dropStore() {
 	r.store = ""
 }
 
+func recoverDecided(m *manifest.Manifest, lock *lockfile.Lockfile) error {
+	left, err := decidedByStopped(m, lock)
+	if err != nil {
+		return err
+	}
+	return left.recover()
+}
+
 func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) error {
 	left, err := leftByStopped(m, lock, commands...)
 	if err != nil {
@@ -348,6 +356,10 @@ func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...s
 			ux.Warn(os.Stderr, "%s", message)
 		}
 	}()
+	return left.recover()
+}
+
+func (left *leftModules) recover() error {
 	for _, step := range left.undone {
 		if err := step.undo(); err != nil {
 			return restoreError(step, err)
@@ -381,7 +393,15 @@ type leftModules struct {
 	kept    []string
 }
 
-func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) (left leftModules, err error) {
+func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) (leftModules, error) {
+	return judgeStopped(m, lock, true, commands...)
+}
+
+func decidedByStopped(m *manifest.Manifest, lock *lockfile.Lockfile) (leftModules, error) {
+	return judgeStopped(m, lock, false)
+}
+
+func judgeStopped(m *manifest.Manifest, lock *lockfile.Lockfile, allDeclared bool, commands ...string) (left leftModules, err error) {
 	declared := declaredModuleDirs(m, lock)
 	stores, err := leftScratch("apm_modules", declared)
 	if err != nil {
@@ -398,6 +418,11 @@ func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...st
 			paths[dir] = append(paths[dir], ref.LocalSourcePath)
 		}
 	}
+	undecided := func(step moduleStep) bool {
+		sources, isPackage := paths[step.dir]
+		locked := lockedAt(lock, step.dir)
+		return !allDeclared && (!isPackage || len(sources) == 0 && locked != nil && locked.Source == "local")
+	}
 	remotes := declaredRemotes(m, lock)
 	for _, store := range stores {
 		if len(commands) > 0 && !slices.Contains(commands, stoppedCommand(filepath.Base(store))) {
@@ -407,9 +432,13 @@ func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...st
 		if err != nil {
 			return leftModules{}, leftError(store, err)
 		}
-		var settled []moduleStep
+		var settled, waiting []moduleStep
 		setsAside := false
 		for _, step := range slices.Backward(steps) {
+			if undecided(step) {
+				waiting = append(waiting, step)
+				continue
+			}
 			current := left.at(step.dir)
 			sources, isPackage := paths[step.dir]
 			if !isPackage {
@@ -435,11 +464,18 @@ func leftByStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...st
 			if undoes {
 				left.undone = append(left.undone, step)
 				setsAside = setsAside || step.setsAside
+				inside := func(s moduleStep) bool { return archive.Within(step.dir, s.dir) }
+				for _, s := range waiting {
+					if inside(s) {
+						settled = append(settled, s)
+					}
+				}
+				waiting = slices.DeleteFunc(waiting, inside)
 			} else {
 				settled = append(settled, step)
 			}
 		}
-		if len(kept) > 0 || setsAside {
+		if len(kept)+len(waiting) > 0 || setsAside {
 			left.kept = append(left.kept, kept...)
 			left.settled = append(left.settled, settled...)
 		} else {
@@ -474,7 +510,7 @@ func (s *moduleStep) keepUnlessWritten(current string) error {
 		return nil
 	}
 	dir := filepath.ToSlash(s.dir)
-	reason := fmt.Sprintf("%s is not what the stopped %s wrote, so nothing was changed. Move what you need out of it, delete %s, and run the same command again.", dir, s.command(), dir)
+	reason := fmt.Sprintf("%s is not what the stopped %s wrote, so it was left as it is. Move what you need out of it, delete %s, and run the same command again.", dir, s.command(), dir)
 	if there, err := present(s.content()); s.replaced && there && err == nil {
 		reason += " What it held before is in " + filepath.ToSlash(s.content()) + "."
 	}
@@ -592,17 +628,48 @@ func treeDigest(root string) (string, error) {
 }
 
 func (l leftModules) at(dir string) string {
+	if at, stays := l.moved(dir); stays {
+		return at
+	}
+	return ""
+}
+
+func (l leftModules) readFrom(path string) string {
+	if len(l.undone) == 0 {
+		return path
+	}
+	modules, err := archive.RealPath("apm_modules")
+	if err != nil {
+		return path
+	}
+	real, err := archive.RealPath(path)
+	if err != nil {
+		return path
+	}
+	rel, err := filepath.Rel(modules, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return path
+	}
+	dir := filepath.Join("apm_modules", rel)
+	at, _ := l.moved(dir)
+	if at == dir {
+		return path
+	}
+	if at, err = filepath.Abs(at); err != nil {
+		return path
+	}
+	return at
+}
+
+func (l leftModules) moved(dir string) (at string, stays bool) {
 	for _, step := range slices.Backward(l.undone) {
 		rel, err := filepath.Rel(step.dir, dir)
 		switch {
-		case err != nil || !filepath.IsLocal(rel):
-		case step.replaced:
-			return filepath.Join(step.content(), rel)
-		default:
-			return ""
+		case err == nil && filepath.IsLocal(rel):
+			return filepath.Join(step.content(), rel), step.replaced
 		}
 	}
-	return dir
+	return dir, true
 }
 
 func leftSteps(store string) (steps []moduleStep, kept []string, err error) {

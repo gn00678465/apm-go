@@ -88,12 +88,17 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		oldLock = r.existingLock
 	}
 	var err error
+	if r.left, err = decidedByStopped(r.m, r.existingLock); err != nil {
+		return fmt.Errorf("update --dry-run: %w", err)
+	}
+	marketplaces.left = r.left
 	if r.pkg, err = r.resolveDirect(); err != nil {
 		return err
 	}
 	if r.left, err = leftByStopped(r.m, r.existingLock); err != nil {
 		return fmt.Errorf("update --dry-run: %w", err)
 	}
+	marketplaces.left = r.left
 	gitLoader := newGitPackageLoader(r.modulesDir)
 	regLoader := &registry.Loader{
 		Registries:      r.m.Registries,
@@ -546,8 +551,14 @@ func (l checkoutCopyLoader) pinCheckout(dir string, pin gitops.Pin) {
 }
 
 func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	if source := ref.LocalSourcePath; source != "" {
+		moved := *ref
+		moved.LocalSourcePath = l.run.left.readFrom(source)
+		m, err := l.next.LoadPackage(&moved, resolvedRef)
+		return m, atPath(err, moved.LocalSourcePath, source)
+	}
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && ref.LocalSourcePath == "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
+	if dir != "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
 		l.run.clones[dir] = ref.VirtualPath == ""
 		if l.pin != nil && !slices.Contains(l.cleared, dir) {
 			if err := l.offerCheckout(dir, ref.Alias); err != nil {
@@ -640,6 +651,13 @@ func packagePathsError(err error, incoming, dir string) error {
 		text = strings.ReplaceAll(text, spell(incoming), spell(dir))
 	}
 	return &projectPathError{text: text, err: err}
+}
+
+func atPath(err error, from, path string) error {
+	if err == nil || from == path {
+		return err
+	}
+	return packagePathsError(err, from, path)
 }
 
 func projectPathsError(err error, scratch string) error {

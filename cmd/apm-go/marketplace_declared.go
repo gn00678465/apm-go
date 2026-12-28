@@ -36,6 +36,7 @@ type marketplaceResolver struct {
 	copies   map[string]*manifest.DependencyReference
 	absent   []string
 	parents  []string
+	left     leftModules
 }
 
 func newMarketplaceResolver(m *manifest.Manifest) (*marketplaceResolver, error) {
@@ -123,15 +124,16 @@ func (r *marketplaceResolver) admitLocal(dep *manifest.DependencyReference) erro
 }
 
 func (r *marketplaceResolver) checkLocalSource(dep *manifest.DependencyReference) error {
-	if info, err := os.Stat(dep.LocalSourcePath); err != nil || !info.IsDir() {
+	source := r.left.readFrom(dep.LocalSourcePath)
+	if info, err := os.Stat(source); err != nil || !info.IsDir() {
 		return nil
 	}
-	m, err := packageManifest(dep.LocalSourcePath)
+	m, err := packageManifest(source)
 	var link *archive.SymlinkError
 	if errors.As(err, &link) {
-		err = cmp.Or(gitops.CheckLocalLink(dep.LocalSourcePath, "apm.yml"), err)
+		err = cmp.Or(gitops.CheckLocalLink(source, "apm.yml"), err)
 	}
-	if err != nil {
+	if err = atPath(err, source, dep.LocalSourcePath); err != nil {
 		return fmt.Errorf("read apm.yml of local package %s: %w", manifest.SafeSource(dep.LocalDeclaredPath), err)
 	}
 	if m == nil {
@@ -248,7 +250,7 @@ func (r *marketplaceResolver) recordInstalledRefs(lock *lockfile.Lockfile) {
 }
 
 func (r *marketplaceResolver) selection(plugin, name, spec string) (*manifest.DependencyReference, *marketplace.Resolution, error) {
-	res, err := marketplace.ResolvePlugin(gitops.CommandContext(), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
+	res, err := marketplace.ResolvePlugin(marketplace.ReadLocalFrom(gitops.CommandContext(), r.left.readFrom), plugin, name, marketplace.ResolveOptions{VersionSpec: spec, Declared: r.declared})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -43,15 +43,22 @@ func newRefPin(src *MarketplaceSource, plugin, version, ref string) *RefPin {
 func catalogIdentity(src *MarketplaceSource) string {
 	switch src.Kind() {
 	case KindLocal:
-		dir := LocalFilesystemPath(src.URL)
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
-		}
-		return "local:" + dir + ":" + src.Path
+		return "local:" + resolvedPath(LocalFilesystemPath(src.URL)) + ":" + src.Path
 	case KindURL:
 		return "url:" + originKey(src.URL)
 	}
 	return originKey(src.URL) + ":" + src.Path
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolvedPath(parent), filepath.Base(path))
 }
 
 func (p *RefPin) changeWarning(plugin, mktName string) string {

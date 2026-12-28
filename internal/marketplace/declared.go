@@ -287,10 +287,9 @@ func FetchReason(source *MarketplaceSource, err error) string {
 		return fmt.Sprintf("cannot reach %s: %s", shown, unreachable.Reason)
 	case errors.As(err, &rejected):
 		return rejected.Reason
-	case source.Kind() == KindLocal && errors.Is(err, errNoLocalManifest):
-		if _, statErr := os.Stat(shown); os.IsNotExist(statErr) {
-			return fmt.Sprintf("cannot reach %s: local marketplace path does not exist", shown)
-		}
+	case errors.Is(err, errNoLocalPath):
+		return fmt.Sprintf("cannot reach %s: local marketplace path does not exist", shown)
+	case errors.Is(err, errNoLocalManifest):
 		return fmt.Sprintf("no marketplace.json found in '%s' (checked %s)", shown, strings.Join(localManifestProbeOrder, ", "))
 	}
 	return err.Error()

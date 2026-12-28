@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -174,5 +175,48 @@ func TestRecordingNothingWritesNoFile(t *testing.T) {
 	RecordRefPins(nil)
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Errorf("the directory is there: %v", err)
+	}
+}
+
+func TestCatalogIdentity_FileThatIsPutBackAfterTheSourceWasRead(t *testing.T) {
+	catalog := filepath.Join(t.TempDir(), "pkg", "catalog.json")
+	parse := func() *MarketplaceSource {
+		src, err := ParseMarketplaceSource(catalog, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	early := parse()
+	if err := os.Mkdir(filepath.Dir(catalog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog, []byte(`{"name":"mk","plugins":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchLocal(context.Background(), early); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := catalogIdentity(early), catalogIdentity(parse()); got != want {
+		t.Errorf("identity %q, want %q", got, want)
+	}
+}
+
+func TestCatalogIdentity_DirectoryThatIsNotThereBelowALink(t *testing.T) {
+	root := t.TempDir()
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	src := &MarketplaceSource{URL: filepath.Join(link, "pkg", "mk"), Path: defaultManifestPath}
+	absent := catalogIdentity(src)
+	if err := os.MkdirAll(filepath.Join(real, "pkg", "mk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogIdentity(src); got != absent {
+		t.Errorf("identity %q while the directory is not there, want %q", absent, got)
 	}
 }

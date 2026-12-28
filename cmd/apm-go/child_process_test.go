@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,7 @@ const (
 	childInterruptEnv = "APM_GO_TEST_INTERRUPT_AT"
 	childReleasesEnv  = "APM_GO_TEST_RELEASES"
 	childAsShipped    = "as-shipped"
+	childModuleStep   = "module step "
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -45,6 +47,17 @@ func runAsAPM() {
 				os.Exit(9)
 			}
 			return beforeWrite(step)
+		}
+		if step, ok := strings.CutPrefix(stopAt, childModuleStep); ok {
+			left, err := strconv.Atoi(step)
+			if err != nil {
+				panic(err)
+			}
+			afterModuleStep = func() {
+				if left--; left == 0 {
+					os.Exit(9)
+				}
+			}
 		}
 		newGitPackageLoader = func(modulesDir string) resolver.PackageLoader {
 			loader := subdirPathLoader{&gitops.RealPackageLoader{ModulesDir: modulesDir}}

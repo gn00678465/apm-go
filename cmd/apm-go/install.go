@@ -306,7 +306,8 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		return err
 	}
 	marketplaces.frozen = frozen
-	if lock, _, err := readUninstallLockfile(); err == nil && len(packages) > 0 {
+	lock, _, lockRead := readUninstallLockfile()
+	if lockRead == nil && len(packages) > 0 {
 		marketplaces.lock = lock
 	}
 
@@ -422,6 +423,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	invalid := 0
 	if announce {
 		ux.Success(os.Stdout, "Validating %d %s...", len(packages), pluralWord(len(packages), "package", "packages"))
+	}
+	if !frozen && lockRead == nil && slices.ContainsFunc(packages, readsFiles) {
+		if err := recoverDecided(m, marketplaces.lock); err != nil {
+			return err
+		}
 	}
 	if len(packages) > 0 {
 		// mi-fix (MI2): key by deploy.DepRefKey (RepoURL, or
@@ -949,6 +955,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 		marketplaces.lock = existingLock
 		marketplaces.say = func(line func()) { heldLines = append(heldLines, line) }
+		if err := recoverDecided(m, existingLock); err != nil {
+			return err
+		}
 		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
 			printHeldLines(heldLines)
 			return withoutPrefixOfMarketplaces("resolve", err)
@@ -3125,6 +3134,14 @@ func resolvePositionalPackage(pkg string, r *marketplaceResolver) (*manifest.Dep
 	}
 
 	return r.lookup(plugin, mkt, ref)
+}
+
+func readsFiles(pkg string) bool {
+	if _, _, _, ok, err := marketplace.ParseRef(pkg); ok && err == nil {
+		return true
+	}
+	ref, err := manifest.ParseDepString(pkg)
+	return err == nil && ref.IsLocal
 }
 
 // depRefFromMarketplaceCanonical parses a marketplace.Resolution's Canonical
