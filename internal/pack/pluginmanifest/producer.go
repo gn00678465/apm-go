@@ -47,6 +47,9 @@ func Produce(w io.Writer, batch *rootfs.Batch, root *yaml.Node, targets []string
 				return out, err
 			}
 			sanitized, dropped := bundle.SanitizeServers(servers)
+			if err := batch.Halted(); err != nil {
+				return out, err
+			}
 			bundle.PrintSecretWarning(w, dropped)
 			m.MCPServers = &sanitized
 		}

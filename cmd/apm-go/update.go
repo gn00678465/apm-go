@@ -323,7 +323,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if existingLock != nil {
 		planBase = lockUnderCurrentKeys(existingLock, m)
 	}
-	printUpdatePlan(updatePlan(planBase, plannedDeps(newLock, result, pkg), nil))
+	plan := updatePlan(planBase, plannedDeps(newLock, result, pkg), nil)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	printUpdatePlan(plan)
 
 	chosen := resolveInstallTargets("", m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags

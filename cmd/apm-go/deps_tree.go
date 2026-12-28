@@ -13,6 +13,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/ux"
@@ -50,7 +51,11 @@ func runDepsTree(w io.Writer, global bool) error {
 		}
 		scope = g
 	}
-	ux.RenderRichTree(w, buildDepsTree(w, scope.dir))
+	tree := buildDepsTree(w, scope.dir)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	ux.RenderRichTree(w, tree)
 	return nil
 }
 

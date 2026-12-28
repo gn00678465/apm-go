@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
@@ -54,6 +55,9 @@ unimplemented subsystems.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, err := os.ReadFile("apm.lock.yaml")
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if err != nil {
 				if os.IsNotExist(err) {
 					if content {
@@ -90,6 +94,9 @@ unimplemented subsystems.`,
 			ux.Running(cmd.OutOrStdout(), "Scanning installed packages and deployed files...")
 			viol := lockfile.VerifyDeployedState(lock, ".")
 			hooks := deploy.CheckHooks(".", lock.HookConfigs)
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			for _, v := range hooks {
 				ux.Error(cmd.ErrOrStderr(), "hook violation: %s; %s", v, v.Repair)
 			}

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/globalskill"
 	"github.com/apm-go/apm/internal/globalskill/projector"
 	"github.com/apm-go/apm/internal/manifest"
@@ -239,5 +241,5 @@ func readGlobalLedger(svc globalskill.Service) (globalskill.Config, globalskill.
 		return globalskill.Config{}, globalskill.State{}, err
 	}
 	st, err := globalskill.NewStateStore(svc.Paths).Load()
-	return cfg, st, err
+	return cfg, st, cmp.Or(gitops.Stopped(), err)
 }

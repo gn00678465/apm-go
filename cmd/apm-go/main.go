@@ -145,6 +145,9 @@ func validateCmd() *cobra.Command {
 			if err := checkMarketplaceDeclarations(m); err != nil {
 				return err
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if len(diags) > 0 {
 				ux.Warn(os.Stderr, "%d diagnostic(s) found in %s", len(diags), args[0])
 				items := make([]ux.Item, len(diags))
@@ -176,6 +179,9 @@ func normalizeCmd() *cobra.Command {
 			out, err := yamlcore.SafeDump(node)
 			if err != nil {
 				return fmt.Errorf("dump: %w", err)
+			}
+			if err := gitops.Stopped(); err != nil {
+				return err
 			}
 			_, err = os.Stdout.Write(out)
 			return err

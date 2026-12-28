@@ -422,7 +422,7 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 		return err
 	}
 	defer batch.Close()
-	batch.BeforeReplace = gitops.BeginWrite
+	batch.BeforeReplace, batch.Stopped = gitops.BeginWrite, gitops.Stopped
 	if !doPluginManifest {
 		targets = nil
 	}
@@ -706,6 +706,7 @@ func prepareBundle(cmd *cobra.Command, m *manifest.Manifest, apmYMLNode *yamllib
 		Format:                        opts.bundleFormat,
 		Archive:                       opts.archive,
 		ArchiveFormat:                 opts.archiveFormat,
+		Stopped:                       gitops.Stopped,
 	})
 }
 
@@ -742,6 +743,9 @@ func stopForBlocked(cmd *cobra.Command, batch *rootfs.Batch, plan *marketplacePl
 func stopOrWarn(cmd *cobra.Command, reason error, opts packOptions) ([]string, error) {
 	if !opts.dryRun {
 		return nil, reason
+	}
+	if err := gitops.Stopped(); err != nil {
+		return nil, err
 	}
 	ux.Warn(cmd.ErrOrStderr(), "%s", reason)
 	return []string{reason.Error()}, nil
@@ -1053,6 +1057,9 @@ func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, batch *ro
 		result.warnings = append(result.warnings, warnings...)
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return result, err
+	}
 	if plan.src == authoring.ConfigSourceLegacy {
 		warn(legacyMarketplaceDeprecation)
 	}
@@ -1170,6 +1177,9 @@ func (p *marketplacePlan) occupied() []bundle.Occupied {
 }
 
 func packOneOutput(batch *rootfs.Batch, o composedOutput, opts packOptions, warn, line func(...string)) (marketplaceRender, error) {
+	if err := gitops.Stopped(); err != nil {
+		return marketplaceRender{}, err
+	}
 	line(o.diagnostics...)
 	if len(o.existing.Removed) > 0 {
 		warn(fmt.Sprintf("%s: plugins that apm.yml no longer lists are removed: %s", filepath.FromSlash(o.outputPath), strings.Join(o.existing.Removed, ", ")))
@@ -1363,6 +1373,9 @@ func runReleaseGates(cmd *cobra.Command, plan *marketplacePlan, opts packOptions
 	w := packLogWriter(cmd, opts)
 
 	cfg, src, loadErr := authoring.LoadAuthoringConfig(".")
+	if err := gitops.Stopped(); err != nil {
+		return gates, err
+	}
 	if loadErr != nil {
 		if !authoring.IsNoConfigError(loadErr) {
 			return gates, loadErr
@@ -1381,6 +1394,9 @@ func runReleaseGates(cmd *cobra.Command, plan *marketplacePlan, opts packOptions
 	}
 	if opts.checkVersions {
 		report := build.CheckVersionAlignment(cfg, ".")
+		if err := gitops.Stopped(); err != nil {
+			return gates, err
+		}
 		gates.version = &report
 		renderVersionAlignment(w, report)
 		if !report.OK {
@@ -1424,6 +1440,9 @@ func runReleaseGates(cmd *cobra.Command, plan *marketplacePlan, opts packOptions
 		})
 		if derr != nil {
 			return gates, derr
+		}
+		if err := gitops.Stopped(); err != nil {
+			return gates, err
 		}
 		gates.drift = &report
 		renderDrift(w, report, cliOverrides)
@@ -1644,7 +1663,7 @@ func warnIfLicenseUndeclared(w io.Writer, jsonOutput bool) {
 		declared = v.Kind == yamllib.ScalarNode && v.Tag != "!!null" && strings.TrimSpace(v.Value) != ""
 		break
 	}
-	if declared {
+	if declared || gitops.Stopped() != nil {
 		return
 	}
 	ux.Warn(w, "%s", licenseUndeclaredWarning)

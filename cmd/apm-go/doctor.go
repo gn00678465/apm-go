@@ -136,15 +136,15 @@ func runDoctor(deps doctorDeps, verbose bool) error {
 		checkNetwork(deps),
 		checkAuth(deps),
 	}
-	if err := gitops.Interrupted(); err != nil {
-		return err
-	}
 	cfgCheck, cfg := checkMarketplaceConfig()
 	checks = append(checks, cfgCheck)
 	if cfg != nil {
 		checks = append(checks, checkDuplicateNames(cfg))
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	renderDoctorTable(checks)
 
 	for _, c := range checks {

@@ -28,6 +28,9 @@ func experimentalCmd() *cobra.Command {
 				}
 				rows[i] = []string{f.Name, status, f.Description}
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			ux.Table(cmd.OutOrStdout(), []string{"FEATURE", "STATUS", "DESCRIPTION"}, rows)
 			return nil
 		},

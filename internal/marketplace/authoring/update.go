@@ -186,7 +186,7 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 		return fmt.Errorf("edit of %s did not produce exactly the planned values, aborting without writing", path)
 	}
 	if dryRun {
-		return nil
+		return gitops.Stopped()
 	}
 	if err := gitops.BeginWrite(); err != nil {
 		return err

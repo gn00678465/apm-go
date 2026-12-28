@@ -139,6 +139,9 @@ func RegistryPath() (string, error) {
 // CLI can share ~/.apm).
 func LoadRegistry() ([]MarketplaceSource, error) {
 	sources, err := readRegistry()
+	if err := gitops.Stopped(); err != nil {
+		return nil, err
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return []MarketplaceSource{}, SaveRegistry(nil)
 	}

@@ -421,6 +421,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	updatedEntries := 0
 	var heldLines []func()
 	invalid := 0
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if announce {
 		ux.Success(os.Stdout, "Validating %d %s...", len(packages), pluralWord(len(packages), "package", "packages"))
 	}
@@ -1187,12 +1190,19 @@ func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, a
 }
 
 func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag string, force bool) error {
+	var errs []string
+	if info.HasPackMeta {
+		errs = localbundle.VerifyBundleIntegrity(info.SourceDir, info.PackMeta)
+	}
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	if !info.HasLockfile {
 		ux.Warn(os.Stderr, "Bundle has no apm.lock.yaml -- skipping integrity check. "+
 			"This bundle may have been produced by an older or non-apm-go tool.")
 	} else if !info.HasPackMeta {
 		ux.Warn(os.Stderr, "Bundle has an apm.lock.yaml but no 'pack:' metadata section -- skipping integrity check.")
-	} else if errs := localbundle.VerifyBundleIntegrity(info.SourceDir, info.PackMeta); len(errs) > 0 {
+	} else if len(errs) > 0 {
 		ux.Error(os.Stderr, "Bundle integrity check failed:")
 		items := make([]ux.Item, len(errs))
 		for i, e := range errs {
@@ -1204,6 +1214,9 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 
 	targets, targetDiags, m, err := resolveBundleTargets(targetFlag)
 	if err != nil {
+		return err
+	}
+	if err := gitops.Stopped(); err != nil {
 		return err
 	}
 	for _, d := range targetDiags {

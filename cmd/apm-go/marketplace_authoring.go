@@ -265,6 +265,9 @@ func marketplaceCheckCmd() *cobra.Command {
 			if err != nil {
 				return configLoadError(err)
 			}
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			if src == authoring.ConfigSourceLegacy {
 				ux.Warn(cmd.ErrOrStderr(), "reading legacy marketplace.yml; run 'apm-go marketplace migrate' to fold it into apm.yml")
 			}
@@ -403,6 +406,9 @@ func marketplaceOutdatedCmd() *cobra.Command {
 			cfg, src, err := authoring.LoadAuthoringConfig(".")
 			if err != nil {
 				return configLoadError(err)
+			}
+			if err := gitops.Stopped(); err != nil {
+				return err
 			}
 			if src == authoring.ConfigSourceLegacy {
 				ux.Warn(cmd.ErrOrStderr(), "reading legacy marketplace.yml; run 'apm-go marketplace migrate' to fold it into apm.yml")

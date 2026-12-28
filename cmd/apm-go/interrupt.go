@@ -70,7 +70,7 @@ func runUntilInterrupted(run func() (*cobra.Command, error)) int {
 	<-done
 	gitops.StopChildren()
 	switch {
-	case err == nil:
+	case err == nil && gitops.Writing():
 		ux.SetConsoleStderr(jsonRequested(cmd))
 		ux.Warn(os.Stderr, "Interrupted too late to stop: the command has finished, and nothing is left half done")
 	case gitops.Writing() && !errors.Is(err, gitops.ErrInterrupted):

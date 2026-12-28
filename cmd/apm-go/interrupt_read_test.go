@@ -175,20 +175,214 @@ func interruptedUpgrades() []interruptedRead {
 	}
 }
 
+func withBundleSources(p *dryRunProject) {
+	p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\ndescription: d\nlicense: MIT\ndependencies:\n  apm: []\n", ".apm/agents/own.agent.md": "---\nname: own\ndescription: d\n---\nbody\n"})
+}
+
+func withSkillGroup(p *dryRunProject) {
+	withGlobalSkillOn("claude")(p)
+	p.write(map[string]string{"s2/SKILL.md": "---\nname: s2\ndescription: d\n---\nx\n"})
+	p.must("global", "install", "./s2", "--target", "claude")
+	p.must("global", "group", "create", "g", "sk")
+	p.must("global", "group", "create", "e")
+	p.must("global", "enable", "--group", "g", "--target", "codex")
+}
+
+func withLegacyMarketplace(p *dryRunProject) {
+	interruptPackage(p, "lib/a", "a")
+	p.write(map[string]string{"apm.yml": interruptHead, "marketplace.yml": "name: mk\nowner:\n  name: o\npackages:\n  - name: a\n    source: ./lib/a\n    version: 1.0.0\n"})
+}
+
+func withRegisteredMarketplace(p *dryRunProject) {
+	withLocalMarketplace(p)
+	p.must("marketplace", "add", "./mk", "--name", "mk")
+}
+
+func interruptedLooks() []interruptedRead {
+	args := func(a ...string) []string { return a }
+	const global, catalog = "home/.apm/global/", "proj/mk/.claude-plugin/marketplace.json"
+	twoOutputs := args("proj/.claude-plugin/marketplace.json", "proj/.agents/plugins/marketplace.json", "proj/.claude-plugin/marketplace.json")
+	if runtime.GOOS == "windows" {
+		twoOutputs = append(twoOutputs, "proj/.agents/plugins/marketplace.json", "proj/.claude-plugin/marketplace.json")
+	}
+	withFlag := func(p *dryRunProject) { p.inHome(".apm/config.json", `{"experimental":{"registries":true}}`) }
+	return []interruptedRead{
+		{"validate", func(p *dryRunProject) { p.write(map[string]string{"apm.yml": "name: p\nversion: one\n"}) }, args("validate", "apm.yml"), args("proj/apm.yml")},
+		{"normalize", withInstalled, args("normalize", "apm.yml"), args("proj/apm.yml")},
+		{"deps list", withInstalled, args("deps", "list"), args("proj/apm_modules/_local/a/apm.yml")},
+		{"deps list --all", withInstalled, args("deps", "list", "--all"), args("proj/apm_modules/_local/a/apm.yml")},
+		{"deps list of a broken lock", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{"apm.lock.yaml": "a: [\n"})
+		}, args("deps", "list"), args("proj/apm.lock.yaml")},
+		{"deps list of a broken package", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{"apm_modules/_local/a/apm.yml": "a: [\n"})
+		}, args("deps", "list"), args("proj/apm_modules/_local/a/apm.yml")},
+		{"deps tree", withInstalled, args("deps", "tree"), args("proj/apm.lock.yaml")},
+		{"audit", withInstalled, args("audit"), args("proj/.claude/rules/a.md")},
+		{"audit of a changed file", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{".claude/rules/a.md": "changed\n"})
+		}, args("audit"), args("proj/.claude/rules/a.md")},
+		{"audit from its lock", withInstalled, args("audit"), args("proj/apm.lock.yaml")},
+		{"audit --content", withInstalled, args("audit", "--content"), args("proj/.claude/rules/a.md")},
+		{"experimental list", withFlag, args("experimental", "list"), args("home/.apm/config.json")},
+		{"compile without instructions", func(p *dryRunProject) { p.write(map[string]string{"apm.yml": interruptHead}) }, args("compile"), args("proj/apm.yml")},
+		{"install of nothing with a lock", func(p *dryRunProject) {
+			p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\n", "apm.lock.yaml": "lockfile_version: '1'\ndependencies: []\n"})
+		}, args("install"), args("proj/apm.lock.yaml")},
+		{"install of a package that apm.yml has", withInstalled, args("install", "./lib/a"), args("proj/apm.yml")},
+		{"install without a target", func(p *dryRunProject) {
+			interruptPackage(p, "lib/a", "a")
+			p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\ndependencies:\n  apm:\n    - ./lib/a\n", "apm.lock.yaml": "lockfile_version: '1'\ndependencies: []\n"})
+		}, args("install"), args("proj/apm.lock.yaml")},
+		{"install of a bundle without a lock", withBundle(nil), args("install", "./b", "--target", "claude"), args("proj/b/plugin.json")},
+		{"install of a bundle without a target", func(p *dryRunProject) {
+			withBundle(nil)(p)
+			p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\n"})
+		}, args("install", "./b"), args("proj/apm.yml")},
+		{"install of a changed bundle", func(p *dryRunProject) {
+			withBundleSources(p)
+			p.must("pack")
+			p.write(map[string]string{"build/p-1.0.0/agents/own.agent.md": "changed\n"})
+		}, args("install", "./build/p-1.0.0", "--target", "claude"), args("proj/build/p-1.0.0/agents/own.agent.md")},
+		{"install of nothing", func(p *dryRunProject) { p.write(map[string]string{"apm.yml": "name: p\nversion: 1.0.0\n"}) }, args("install"), args("proj/apm.yml")},
+		{"plugin validate", func(p *dryRunProject) { p.write(map[string]string{"plugin.json": `{"name":"b","version":"1.0.0"}`}) }, args("plugin", "validate"), args("proj/plugin.json")},
+		{"marketplace list", withRegisteredMarketplace, args("marketplace", "list"), args("home/.apm/marketplaces.json")},
+		{"marketplace browse", withRegisteredMarketplace, args("marketplace", "browse", "mk"), args(catalog)},
+		{"marketplace update of one", withRegisteredMarketplace, args("marketplace", "update", "mk"), args(catalog)},
+		{"marketplace update of all", withRegisteredMarketplace, args("marketplace", "update"), args(catalog)},
+		{"marketplace update from its registry", withRegisteredMarketplace, args("marketplace", "update"), args("home/.apm/marketplaces.json")},
+		{"marketplace validate", withRegisteredMarketplace, args("marketplace", "validate", "mk"), args(catalog)},
+		{"marketplace audit", withRegisteredMarketplace, args("marketplace", "audit", "mk", "--verbose"), args("proj/mk/pk/apm.yml")},
+		{"marketplace audit of the catalog", withRegisteredMarketplace, args("marketplace", "audit", "mk", "--verbose"), args(catalog)},
+		{"search", withRegisteredMarketplace, args("search", "pk@mk"), args(catalog)},
+		{"marketplace check", withPack, args("marketplace", "check", "--verbose"), args("proj/apm.yml")},
+		{"marketplace package add", withPack, args("marketplace", "package", "add", "./lib/b", "--name", "b", "--version", "1.0.0"), args("proj/apm.yml")},
+		{"marketplace package remove", withPack, args("marketplace", "package", "remove", "a", "-y"), args("proj/apm.yml")},
+		{"marketplace check of a marketplace.yml", withLegacyMarketplace, args("marketplace", "check"), args("proj/marketplace.yml")},
+		{"marketplace outdated of a marketplace.yml", withLegacyMarketplace, args("marketplace", "outdated"), args("proj/marketplace.yml")},
+		{"marketplace package update of a marketplace.yml", withLegacyMarketplace, args("marketplace", "package", "update"), args("proj/marketplace.yml")},
+		{"pack --dry-run of a marketplace.yml", func(p *dryRunProject) {
+			withLegacyMarketplace(p)
+			p.must("pack")
+		}, args("pack", "--dry-run"), args("proj/.claude-plugin/marketplace.json")},
+		{"marketplace outdated", withPack, args("marketplace", "outdated"), args("proj/apm.yml")},
+		{"marketplace package update", withPack, args("marketplace", "package", "update", "a"), args("proj/apm.yml")},
+		{"marketplace migrate --dry-run", withLegacyMarketplace, args("marketplace", "migrate", "--dry-run"), args("proj/marketplace.yml")},
+		{"doctor", func(p *dryRunProject) {
+			withPack(p)
+			p.env = append(p.env, "PATH="+p.tmp)
+		}, args("doctor"), args("proj/apm.yml")},
+		{"pack --dry-run", withPack, args("pack", "--dry-run"), args("proj/lib/a/apm.yml")},
+		{"pack --dry-run of a plugin manifest", func(p *dryRunProject) {
+			p.write(map[string]string{"apm.yml": interruptHead, ".mcp.json": `{"mcpServers":{"mine":{"command":"own","env":{"API_TOKEN":"secret-value"}}}}`})
+		}, args("pack", "--dry-run"), args("proj/.mcp.json")},
+		{"pack without a license", func(p *dryRunProject) { p.write(map[string]string{"apm.yml": interruptHead}) }, args("pack"), args("proj/apm.yml")},
+		{"pack of a bundle without a plugin.json", withBundleSources, args("pack"), args("proj/.apm/agents/own.agent.md")},
+		{"pack of a bundle with a broken plugin.json", func(p *dryRunProject) {
+			withBundleSources(p)
+			p.write(map[string]string{"plugin.json": "{"})
+		}, args("pack"), args("proj/plugin.json")},
+		{"pack of a bundle with hidden characters", func(p *dryRunProject) {
+			withBundleSources(p)
+			p.write(map[string]string{".apm/agents/own.agent.md": "---\nname: own\ndescription: d\n---\nbo\u200bdy\n"})
+		}, args("pack"), args("proj/.apm/agents/own.agent.md")},
+		{"install with no ref to record", func(p *dryRunProject) {
+			p.write(map[string]string{"apm.yml": interruptHead + "dependencies:\n  apm: []\n"})
+			p.must("install")
+			p.inHome(".apm/cache/marketplace/version-pins.json", "{}")
+		}, args("install"), args("home/.apm/cache/marketplace/version-pins.json")},
+		{"pack of a bundle with a secret", func(p *dryRunProject) {
+			withBundleSources(p)
+			p.write(map[string]string{".mcp.json": `{"mcpServers":{"mine":{"command":"own","env":{"API_TOKEN":"secret-value"}}}}`})
+		}, args("pack"), args("proj/.mcp.json")},
+		{"pack --dry-run over a file of the user", func(p *dryRunProject) {
+			withPack(p)
+			p.write(map[string]string{".claude-plugin/marketplace.json": "{"})
+		}, args("pack", "--dry-run"), args("proj/.claude-plugin/marketplace.json")},
+		{"pack --check-clean without a marketplace", func(p *dryRunProject) {
+			withBundleSources(p)
+			p.write(map[string]string{".mcp.json": ownMCPConfig})
+		}, args("pack", "--check-clean"), args("proj/.mcp.json", "proj/apm.yml")},
+		{"pack --check-versions of the packages", withPack, args("pack", "--dry-run", "--check-versions"), args("proj/lib/a/apm.yml", "proj/apm.yml", "proj/lib/a/apm.yml")},
+		{"pack --check-clean of the outputs", func(p *dryRunProject) {
+			withPack(p)
+			p.must("pack")
+		}, args("pack", "--check-clean"), args("proj/.claude-plugin/marketplace.json", "proj/apm.yml", "proj/.claude-plugin/marketplace.json")},
+		{"pack --dry-run of two outputs", func(p *dryRunProject) {
+			withPack(p)
+			p.write(map[string]string{"apm.yml": strings.Replace(p.file("apm.yml"), "  packages:\n", "  outputs: [claude, codex]\n  packages:\n    - name: b\n      source: ./lib/a\n      version: 1.0.0\n      category: c\n", 1) + "      category: c\n"})
+			p.must("pack")
+			p.write(map[string]string{"apm.yml": strings.Replace(p.file("apm.yml"), "    - name: b\n      source: ./lib/a\n      version: 1.0.0\n      category: c\n", "", 1)})
+		}, args("pack", "--dry-run"), twoOutputs},
+		{"pack --json", withPack, args("pack", "--json"), args("proj/.apm/agents/own.agent.md")},
+		{"pack --check-clean", func(p *dryRunProject) {
+			withPack(p)
+			p.must("pack")
+		}, args("pack", "--check-clean", "--check-versions"), args("proj/.claude-plugin/marketplace.json")},
+		{"update of a package that changed", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{"lib/a/.apm/instructions/a.instructions.md": "changed\n"})
+		}, args("update"), args("proj/lib/a/.apm/instructions/a.instructions.md")},
+		{"update --dry-run", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{"lib/a/.apm/instructions/a.instructions.md": "changed\n"})
+		}, args("update", "--dry-run"), args("proj/lib/a/.apm/instructions/a.instructions.md")},
+		{"update --dry-run without a target", func(p *dryRunProject) {
+			withInstalled(p)
+			p.write(map[string]string{"apm.yml": strings.Replace(p.file("apm.yml"), "targets: [claude, codex]\n", "", 1), "lib/a/.apm/instructions/a.instructions.md": "changed\n"})
+			for _, dir := range []string{".claude", ".codex", ".agents"} {
+				if err := os.RemoveAll(filepath.Join(p.dir, dir)); err != nil {
+					p.t.Fatal(err)
+				}
+			}
+		}, args("update", "--dry-run"), args("proj/lib/a/.apm/instructions/a.instructions.md")},
+		{"update --dry-run that compares the files", withInstalled, args("update", "--dry-run"), args("proj/apm_modules/_local/a/apm.yml")},
+		{"update --dry-run of MCP servers alone", withMCPServer, args("update", "--dry-run"), args("proj/.mcp.json")},
+		{"uninstall --dry-run", withInstalled, args("uninstall", "./lib/a", "--dry-run"), args("proj/apm.lock.yaml")},
+		{"global install of a package with notes", func(p *dryRunProject) {
+			withGlobalSkillOn("codex")(p)
+			p.write(map[string]string{"sk/.apm/agents/x.agent.md": "---\nname: x\ndescription: d\n---\nx\n"})
+		}, args("global", "install", "./sk", "--target", "claude"), args(global + "state.json")},
+		{"update -g of a named skill", withGlobalSkillOn("claude"), args("update", "-g", "sk"), args(global + "state.json")},
+		{"uninstall -g", withGlobalSkillOn("claude"), args("uninstall", "-g", "sk"), args(global + "state.json")},
+		{"global list", withGlobalSkillOn("claude"), args("global", "list"), args(global + "state.json")},
+		{"global list --json", withGlobalSkillOn("claude"), args("global", "list", "--json"), args(global + "state.json")},
+		{"global group list", withGlobalSkillOn("claude"), args("global", "group", "list"), args(global + "config.yaml")},
+		{"global group list --json", withSkillGroup, args("global", "group", "list", "--json"), args(global + "config.yaml")},
+		{"global group add", withSkillGroup, args("global", "group", "add", "g", "s2"), args(global + "config.yaml")},
+		{"global group remove", withSkillGroup, args("global", "group", "remove", "g", "sk"), args(global + "config.yaml")},
+		{"global group delete", withSkillGroup, args("global", "group", "delete", "e"), args(global + "config.yaml")},
+		{"global enable --group", withSkillGroup, args("global", "enable", "--group", "g", "--target", "claude"), args(global + "config.yaml")},
+		{"global disable --group", withSkillGroup, args("global", "disable", "--group", "g", "--target", "codex"), args(global + "config.yaml")},
+		{"global group create", withGlobalSkillOn("claude"), args("global", "group", "create", "g", "sk"), args(global + "config.yaml")},
+		{"global rollback", func(p *dryRunProject) {
+			withGlobalSkillOn("claude")(p)
+			p.write(map[string]string{"sk/ref/a.md": "changed\n"})
+			p.must("global", "upgrade", "sk")
+		}, args("global", "rollback", "sk"), args(global + "state.json")},
+		{"global gc", withGlobalSkillOn("claude"), args("global", "gc"), args(global + "state.json")},
+		{"global doctor", withGlobalSkillOn("claude"), args("global", "doctor"), args(global + "state.json")},
+		{"global doctor --json", withGlobalSkillOn("claude"), args("global", "doctor", "--json"), args(global + "state.json")},
+	}
+}
+
 func TestInterrupt_WhileACommandReads(t *testing.T) {
 	t.Parallel()
 	if !watchesOpens {
 		t.Skip("this system does not tell when a file is opened")
 	}
-	for _, tc := range slices.Concat(interruptedReads(), interruptedUpgrades()) {
+	for _, tc := range slices.Concat(interruptedReads(), interruptedUpgrades(), interruptedLooks()) {
 		for how := range interruptions {
 			t.Run(tc.name+"/"+how, func(t *testing.T) {
 				t.Parallel()
 				whole := newDryRunProject(t, nil)
 				tc.setup(whole)
 				res := whole.run(tc.args...)
-				if res.code != 0 || res.text() == "" {
-					t.Fatalf("exit = %d, want 0 and a result\n%s", res.code, res.text())
+				if res.text() == "" {
+					t.Fatalf("exit = %d, and it printed nothing", res.code)
 				}
 				p := newDryRunProject(t, nil)
 				tc.setup(p)
@@ -207,6 +401,21 @@ func TestInterrupt_WhileACommandReads(t *testing.T) {
 				p.noTemporaryFiles("a command that was interrupted while it read")
 				if _, late, found := strings.Cut(text, interruptedHere); !found || late != "" {
 					t.Errorf("a command that was interrupted while it read printed this after the interrupt, want nothing:\n%s\nthe whole output:\n%s", late, text)
+				}
+			})
+		}
+	}
+}
+
+func TestInterrupt_BeforeTheCommandRuns(t *testing.T) {
+	t.Parallel()
+	for how := range interruptions {
+		for _, args := range [][]string{{"--help"}, {"--version"}, {"completion", "bash"}, {"plugin", "validate"}, {"install"}, {"no-such-command"}, {"marketplace", "add", "./mk"}, {"init", "-y"}, {"plugin", "init", "-y"}} {
+			t.Run(strings.Join(args, " ")+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				p := newDryRunProject(t, nil)
+				if code, text := p.interruptedAt(stopLimit, "start", how, args...); code != 130 || text != "" {
+					t.Errorf("exit = %d, want 130 and no output:\n%s", code, text)
 				}
 			})
 		}

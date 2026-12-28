@@ -55,9 +55,10 @@ type ProgressFunc func(bytesRead, total int64)
 
 // Updater checks for and applies self-updates from GitHub Releases.
 type Updater struct {
-	Repo       string
-	HTTPClient *http.Client
-	OnProgress ProgressFunc
+	Repo          string
+	HTTPClient    *http.Client
+	OnProgress    ProgressFunc
+	BeforeReplace func() error
 }
 
 // CheckLatest queries GitHub for the latest stable release and compares
@@ -130,6 +131,11 @@ func (u *Updater) Apply(ctx context.Context, rel *Release) (string, error) {
 		return "", fmt.Errorf("SHA256 checksum mismatch: expected %s, got %s", expectedHash, actualHash)
 	}
 
+	if u.BeforeReplace != nil {
+		if err := u.BeforeReplace(); err != nil {
+			return "", err
+		}
+	}
 	if err := replaceBinary(currentBinary, tmpBinary); err != nil {
 		return "", err
 	}

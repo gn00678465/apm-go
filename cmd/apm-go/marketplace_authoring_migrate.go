@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -28,6 +29,9 @@ func marketplaceMigrateCmd() *cobra.Command {
 				return err
 			}
 
+			if err := gitops.Stopped(); err != nil {
+				return err
+			}
 			w := cmd.OutOrStdout()
 			if dryRun {
 				ux.Section(w, "Dry run -- the following changes would be applied to apm.yml:")

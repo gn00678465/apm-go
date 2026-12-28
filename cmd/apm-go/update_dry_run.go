@@ -148,6 +148,9 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return err
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	prevLock := oldLock
 	if r.existingLock != nil {
 		prevLock = lockUnderCurrentKeys(r.existingLock, r.m)
@@ -182,6 +185,9 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return err
 	}
 	rows := r.rows(prevLock, newLock, planned, outcome)
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	printUpdatePlan(rows)
 	if err := errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten)); err != nil {
 		return err

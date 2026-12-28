@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -48,13 +47,14 @@ func runSelfUpdate(checkOnly bool) error {
 	spin := ux.Spinner(os.Stderr, "Checking for updates...")
 
 	u := &selfupdate.Updater{
-		HTTPClient: &http.Client{Timeout: selfUpdateAPITimeout},
+		HTTPClient:    &http.Client{Timeout: selfUpdateAPITimeout},
+		BeforeReplace: gitops.BeginWrite,
 	}
 
 	result, rel, err := u.CheckLatest(apiCtx)
-	if ierr := gitops.Interrupted(); err != nil && ierr != nil {
+	if serr := gitops.Stopped(); serr != nil {
 		spin.Stop()
-		return ierr
+		return serr
 	}
 	if err != nil {
 		spin.Fail(fmt.Sprintf("Update check failed: %s", err))
@@ -95,9 +95,9 @@ func runSelfUpdate(checkOnly bool) error {
 	}
 
 	binaryPath, err := u.Apply(dlCtx, rel)
-	if errors.Is(err, context.Canceled) {
+	if serr := gitops.Stopped(); serr != nil {
 		spin.Stop()
-		return gitops.ErrInterrupted
+		return serr
 	}
 	if err != nil {
 		spin.Fail(fmt.Sprintf("Update failed: %s", err))

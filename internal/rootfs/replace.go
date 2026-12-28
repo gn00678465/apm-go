@@ -102,6 +102,7 @@ func (rw *RootWriter) CheckWritable(rel string) error {
 
 type Batch struct {
 	BeforeReplace func() error
+	Stopped       func() error
 	rw            *RootWriter
 	steps         []batchStep
 	wrote         map[string][]byte
@@ -112,6 +113,13 @@ func (b *Batch) Begin() error {
 		return nil
 	}
 	return b.BeforeReplace()
+}
+
+func (b *Batch) Halted() error {
+	if b.Stopped == nil {
+		return nil
+	}
+	return b.Stopped()
 }
 
 type batchStep struct{ undo, finish func() error }

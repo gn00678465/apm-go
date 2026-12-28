@@ -80,6 +80,9 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 		}
 	}
 
+	if err := gitops.Stopped(); err != nil {
+		return err
+	}
 	// The transcript of the Oracle (commands/uninstall/cli.py:285-288,
 	// engine.py:676-681), issue #50 ruling R10.
 	ux.Progress(os.Stdout, "Uninstalling %d package(s)...", len(args))

@@ -179,6 +179,20 @@ func TestRecordRefPins_InterruptedWhileItEncodes(t *testing.T) {
 	}
 }
 
+func TestLoadRegistry_InterruptedMakesNoFile(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config")
+	t.Setenv("APM_CONFIG_DIR", config)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(gitops.UseContext(ctx))
+	cancel()
+	if _, err := LoadRegistry(); !errors.Is(err, gitops.ErrInterrupted) {
+		t.Errorf("LoadRegistry = %v, want ErrInterrupted", err)
+	}
+	if _, err := os.Stat(config); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an interrupted LoadRegistry made %s (%v)", config, err)
+	}
+}
+
 func TestRecordRefPinsKeepsTheOtherRecords(t *testing.T) {
 	path := pinsFile(t, `{"acme/demo": "old", "github.com/acme/mk:marketplace.json#other": "v3"}`)
 	pin := newRefPin(gitCatalog("https://github.com/acme/mk"), "demo", "", "v1")
