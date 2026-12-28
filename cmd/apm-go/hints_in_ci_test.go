@@ -294,3 +294,82 @@ func TestHintInCI_LockThatOnlyAnOrdinaryInstallWrites(t *testing.T) {
 		wantIn(t, wantRun(t, 1, "uninstall", "./a/dep"), "run 'apm-go install', and retry. Run 'apm-go install' "+notInCINote)
 	})
 }
+
+func TestHintInCI_FrozenErrors(t *testing.T) {
+	const run = "Run 'apm-go install' "
+	inAndOutsideCI := func(t *testing.T, hint string, frozen func(args ...string) string) {
+		t.Helper()
+		if out := frozen("install", "--frozen"); !strings.Contains(out, hint) || strings.Contains(out, notInCINote) {
+			t.Errorf("outside CI:\n%s", out)
+		}
+		t.Setenv("CI", "1")
+		if out := frozen("install"); !strings.Contains(out, hint) || !strings.Contains(out, run+notInCINote) {
+			t.Errorf("in CI:\n%s", out)
+		}
+		t.Setenv("CI", "")
+	}
+	inProcess := func(t *testing.T) func(args ...string) string {
+		return func(args ...string) string { t.Helper(); return wantRun(t, 1, args...) }
+	}
+	kit := map[string]string{
+		"proj/apm.yml":          "name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ../kit\n",
+		"kit/apm.yml":           "name: kit\nversion: 1.0.0\n",
+		"kit/.apm/hooks/h.json": `{"hooks":{"Stop":[{"type":"command","command":"echo one"}]}}`,
+	}
+	t.Run("apm.yml and the lock differ", func(t *testing.T) {
+		b := newStaleBox(t, kit)
+		b.run(t, "install")
+		t.Chdir(b.path("."))
+		b.write(t, map[string]string{"proj/apm.yml": b.read(t, "apm.yml") + "    - acme/unlocked\n"})
+		inAndOutsideCI(t, "Tip: rerun 'apm-go install' without --frozen", inProcess(t))
+	})
+	t.Run("a tag named like a commit", func(t *testing.T) {
+		b := newStaleBox(t, map[string]string{
+			"proj/apm.yml":       "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - git: https://127.0.0.1/o/tag.git\n      ref: 6dd92d3\n",
+			"proj/apm.lock.yaml": "lockfile_version: '1'\ndependencies:\n" + frozenTagDep,
+		})
+		t.Chdir(b.path("."))
+		inAndOutsideCI(t, "then run 'apm-go install' without --frozen to regenerate apm.lock.yaml.", inProcess(t))
+	})
+	t.Run("a catalog that names another package", func(t *testing.T) {
+		declaringProject(t)
+		catalog := localCatalogDir(t, "from a")
+		for rel, content := range demoPackage("from b") {
+			writeTestFile(t, filepath.Join(catalog, "newer", filepath.FromSlash(rel)), content)
+		}
+		writeDeclaring(t, declareShop(catalog), demoObjectEntry)
+		wantRun(t, 0, "install")
+		writeTestFile(t, filepath.Join(catalog, "marketplace.json"), strings.Replace(demoFromLocal, "./demo", "./newer", 1))
+		inAndOutsideCI(t, "Run 'apm-go install' without --frozen to lock the catalog's selection", inProcess(t))
+	})
+	t.Run("a marketplace that moved", func(t *testing.T) {
+		declaringProject(t)
+		writeDeclaring(t, declareShop("acme/cat-a"), demoObjectEntry)
+		wantRun(t, 0, "install")
+		writeDeclaring(t, declareShop("acme/cat-b"), demoObjectEntry)
+		inAndOutsideCI(t, "Run 'apm-go install' without --frozen to re-resolve it", inProcess(t))
+	})
+	t.Run("a hook that is gone", func(t *testing.T) {
+		b := newStaleBox(t, kit)
+		b.run(t, "install")
+		b.write(t, map[string]string{"proj/.claude/settings.json": "{}"})
+		t.Chdir(b.path("."))
+		const hint = "an ordinary 'apm-go install' adds the package's own hooks again and keeps a changed one as yours"
+		inAndOutsideCI(t, hint, inProcess(t))
+		if out := wantRun(t, 1, "audit"); strings.Contains(out, notInCINote) {
+			t.Errorf("audit outside CI:\n%s", out)
+		}
+		t.Setenv("CI", "1")
+		wantIn(t, wantRun(t, 1, "audit"), hint+". "+run+notInCINote)
+	})
+	t.Run("hooks the lock does not have", func(t *testing.T) {
+		b := newStaleBox(t, kit)
+		b.run(t, "install")
+		if err := os.RemoveAll(b.path(".claude")); err != nil {
+			t.Fatal(err)
+		}
+		b.write(t, map[string]string{"proj/apm_modules/_local/kit/.apm/hooks/h.json": strings.Replace(kit["kit/.apm/hooks/h.json"], "one", "two", 1)})
+		t.Chdir(b.path("."))
+		inAndOutsideCI(t, "an ordinary 'apm-go install' writes them and the lock again", inProcess(t))
+	})
+}

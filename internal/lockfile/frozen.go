@@ -21,6 +21,13 @@ func InstallInCINote(command string) string {
 	return " Run '" + command + "' where the environment variable CI is not set: with CI set, it is a frozen install, which does not do this."
 }
 
+func EndWithInstallInCINote(text, command string) string {
+	if note := InstallInCINote(command); note != "" {
+		return text + "." + note
+	}
+	return text
+}
+
 // IsTruthyCI returns true if the CI env var value is truthy.
 // Truthy = present AND NOT any of: "", "0", "false" (case-insensitive).
 func IsTruthyCI(val string) bool {
