@@ -60,6 +60,7 @@ func (p *dryRunProject) stopAt(step string, args ...string) {
 }
 
 func TestStopped_MarketplacePluginsAndHooksConverge(t *testing.T) {
+	t.Parallel()
 	const lock = "apm.lock.yaml"
 	for _, tc := range []struct {
 		stopped []string

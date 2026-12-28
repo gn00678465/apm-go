@@ -89,6 +89,7 @@ func (p *nestedProject) goesOnAs(whole *nestedProject, runs ...[]string) {
 }
 
 func TestStopped_MarketplaceInsideAReplacedPackage(t *testing.T) {
+	t.Parallel()
 	for _, renamed := range []bool{false, true} {
 		for _, at := range []string{"new apm_modules/acme/remote", "new apm_modules/_local/one", "apm.lock.yaml"} {
 			for _, next := range []string{"install", "update"} {
@@ -136,6 +137,7 @@ func TestStopped_RestoreIsStoppedAgain(t *testing.T) {
 }
 
 func TestStopped_MarketplaceThatCannotBeResolved(t *testing.T) {
+	t.Parallel()
 	for name, broken := range map[string][2]string{"no marketplace": {"missing", "demo"}, "no plugin": {nestedCatalog, "nothing"}} {
 		for _, command := range []string{"install", "update"} {
 			t.Run(name+"/"+command, func(t *testing.T) {
@@ -199,6 +201,7 @@ func below(files map[string]string, dir string) map[string]string {
 }
 
 func TestStopped_PathsReadBeforeTheRestore(t *testing.T) {
+	t.Parallel()
 	const kit = "./apm_modules/acme/remote/mk/one"
 	for name, tc := range map[string]struct {
 		deps string

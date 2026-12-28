@@ -87,6 +87,7 @@ func (p sharedSlotProject) sameTree(when string, want map[string]string) {
 }
 
 func TestUninstall_KilledWhileItReplacesASharedDirectory(t *testing.T) {
+	t.Parallel()
 	for _, slot := range []string{"_local/dep", "shared"} {
 		commands := [][]string{{"uninstall", "./a/dep"}, {"install"}, {"update"}}
 		want := map[string]map[string]string{}
@@ -134,6 +135,7 @@ func TestUninstall_KilledWhileItReplacesASharedDirectory(t *testing.T) {
 }
 
 func TestUninstall_OfAnotherPackageSettlesAStoppedOne(t *testing.T) {
+	t.Parallel()
 	const slot = "apm_modules/_local/dep/.apm/agents/rb.agent.md"
 	for _, tc := range []struct{ step, holds string }{
 		{"apm_modules/_local/dep", ""},
@@ -189,6 +191,7 @@ func (p sharedSlotProject) readOnlyCommandsLeaveIt() {
 }
 
 func TestUninstall_OldBackupOfASharedDirectoryStays(t *testing.T) {
+	t.Parallel()
 	const old = "apm_modules/_local/.dep.apm-uninstall-backup"
 	for name, tc := range map[string]struct {
 		missing bool

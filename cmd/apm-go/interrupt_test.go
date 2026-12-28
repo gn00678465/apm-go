@@ -219,6 +219,7 @@ func endsWithin(t *testing.T, limit time.Duration, what string, stopped chan str
 }
 
 func TestInterrupt_WhileACommandWaits(t *testing.T) {
+	t.Parallel()
 	for _, tc := range interruptedWaits() {
 		for how, interrupt := range interruptions {
 			t.Run(tc.name+"/"+how, func(t *testing.T) {
@@ -262,6 +263,7 @@ func TestInterrupt_WhileACommandWaits(t *testing.T) {
 }
 
 func TestInterrupt_WhileSelfUpdateDownloads(t *testing.T) {
+	t.Parallel()
 	for how, interrupt := range interruptions {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
@@ -408,6 +410,18 @@ func interruptedWrites() []interruptedWrite {
 				p.t.Fatal(err)
 			}
 		}, args("install", "--frozen"), false},
+		{"install of changed MCP servers beside the user's", func(p *dryRunProject) {
+			server := func(name, command string) string {
+				return "    - name: " + name + "\n      registry: false\n      transport: stdio\n      command: " + command + "\n"
+			}
+			p.write(map[string]string{
+				".mcp.json":          `{"mcpServers":{"mine":{"command":"own"},"taken":{"command":"own"}}}`,
+				".codex/config.toml": "[mcp_servers.mine]\ncommand = \"own\"\n",
+				"apm.yml":            interruptHead + "dependencies:\n  mcp:\n" + server("changed", "run") + server("dropped", "run"),
+			})
+			p.must("install")
+			p.write(map[string]string{"apm.yml": interruptHead + "dependencies:\n  mcp:\n" + server("changed", "other") + server("taken", "run")})
+		}, args("install"), false},
 		{"install --mcp", bare, args("install", "--mcp", "s", "--", "run"), false},
 		{"install of a bundle", after(withPack, "pack"), args("install", "./build/p-1.0.0"), false},
 		{"install of a bundle archive", after(withPack, "pack", "--archive"), args("install", "./build/p-1.0.0.zip"), false},
@@ -439,6 +453,11 @@ func interruptedWrites() []interruptedWrite {
 		{"global uninstall", after(withGlobalSkill, "global", "install", "./sk", "--target", "claude,codex"), args("global", "uninstall", "sk"), false},
 		{"compile", func(p *dryRunProject) {
 			p.write(map[string]string{"apm.yml": interruptHead, ".apm/instructions/o.instructions.md": "rule\n"})
+		}, args("compile"), false},
+		{"compile over its own output", func(p *dryRunProject) {
+			p.write(map[string]string{"apm.yml": interruptHead, ".apm/instructions/o.instructions.md": "rule\n"})
+			p.must("compile")
+			p.write(map[string]string{".apm/instructions/o.instructions.md": "changed\n"})
 		}, args("compile"), false},
 		{"marketplace add", withLocalMarketplace, args("marketplace", "add", "./mk", "--name", "mk"), false},
 		{"marketplace remove", after(withLocalMarketplace, "marketplace", "add", "./mk", "--name", "mk"), args("marketplace", "remove", "mk", "-y"), false},
@@ -505,6 +524,7 @@ func sameResult(t *testing.T, what string, got, want map[string]string) {
 }
 
 func TestInterrupt_WhileACommandWrites(t *testing.T) {
+	t.Parallel()
 	const late = "Interrupted too late to stop: the command has finished, and nothing is left half done"
 	for _, tc := range interruptedWrites() {
 		for how := range interruptions {
@@ -549,6 +569,49 @@ func TestInterrupt_WhileACommandWrites(t *testing.T) {
 	}
 }
 
+func TestInterrupt_WhenAFileCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes read-only files")
+	}
+	const failed = "1 file could not be written:\n  - .claude/agents/a.md: "
+	setup := func(p *dryRunProject) {
+		withInstalled(p)
+		p.write(map[string]string{"lib/a/.apm/agents/a.agent.md": "---\nname: a\ndescription: d\n---\nchanged\n"})
+		if err := os.Chmod(filepath.Join(p.dir, ".claude", "agents", "a.md"), 0o444); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"install"}, {"update"}, {"update", "--dry-run"}} {
+		for how := range interruptions {
+			t.Run(strings.Join(args, " ")+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				whole, p := newDryRunProject(t, nil), newDryRunProject(t, nil)
+				setup(whole)
+				setup(p)
+				if res := whole.run(args...); res.code != 1 || !strings.Contains(res.text(), failed) {
+					t.Fatalf("exit = %d, want 1 and the file\n%s", res.code, res.text())
+				}
+				before := p.result()
+				code, text := p.interruptedAt(stopLimit, "start", how, args...)
+				if code != 130 || strings.Contains(text, "could not be written") {
+					t.Errorf("an interrupt at the start: exit = %d, want 130 and no file that could not be written\n%s", code, text)
+				}
+				sameResult(t, "an interrupt before the first write", p.result(), before)
+				if len(args) > 1 {
+					return
+				}
+				code, text = p.interruptedAt(finishLimit, "write", how, args...)
+				if code != 130 || !strings.Contains(text, failed) || strings.Contains(text, "Interrupted too late") {
+					t.Errorf("an interrupt while it writes: exit = %d, want 130 and the file that could not be written\n%s", code, text)
+				}
+				sameResult(t, "a command that was interrupted while it wrote", p.result(), whole.result())
+				p.noTemporaryFiles("an interrupt while it writes")
+			})
+		}
+	}
+}
+
 func withoutLock(files map[string]string) map[string]string {
 	files = maps.Clone(files)
 	for _, path := range []string{"home/.apm/global/state.lock", "home/.apm/global", "home/.apm"} {
@@ -558,6 +621,7 @@ func withoutLock(files map[string]string) map[string]string {
 }
 
 func TestInterrupt_SecondEndsAtOnce(t *testing.T) {
+	t.Parallel()
 	for how := range interruptions {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
@@ -573,6 +637,7 @@ func TestInterrupt_SecondEndsAtOnce(t *testing.T) {
 }
 
 func TestInterrupt_JSONKeepsStdoutWhole(t *testing.T) {
+	t.Parallel()
 	how := "ctrl-break"
 	if runtime.GOOS != "windows" {
 		how = "interrupt"
@@ -596,6 +661,7 @@ func TestInterrupt_JSONKeepsStdoutWhole(t *testing.T) {
 }
 
 func TestInterrupt_AfterARegistryPackageWasExtracted(t *testing.T) {
+	t.Parallel()
 	archive := buildRegistryFixture(t)
 	for how, interrupt := range interruptions {
 		for _, command := range []string{"install", "update"} {
@@ -676,6 +742,7 @@ func (p *dryRunProject) recordRef(marketplace, plugin, ref string) {
 }
 
 func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
+	t.Parallel()
 	const dep = "dependencies:\n  apm:\n    - name: pk\n      marketplace: mk\n"
 	for name, tc := range map[string]struct {
 		manifest string
@@ -724,6 +791,7 @@ func TestInterrupt_BeforeTheFirstWriteKeepsTheMarketplacePins(t *testing.T) {
 }
 
 func TestInterrupt_InAPrompt(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("no terminal runner")
 	}

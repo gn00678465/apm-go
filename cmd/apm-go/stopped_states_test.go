@@ -301,6 +301,7 @@ func TestStopped_EveryStateKeepsWhatIsNotApmGos(t *testing.T) {
 		runStoppedStates(t, name, format)
 		return
 	}
+	t.Parallel()
 	for _, name := range stoppedPackageNames {
 		for format := range stoppedFormats {
 			if format == "before digests" && strings.HasSuffix(name, "local") {
