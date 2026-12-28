@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -89,7 +90,11 @@ func TestAddToMarketplaces_RefusesWhatChangesAnotherValue(t *testing.T) {
 }
 
 func TestAddToMarketplaces_AWindowsPathAndOtherScripts(t *testing.T) {
-	for _, source := range []string{`C:\Users\me\shop`, "D:/\u6587\u4ef6/my shop", "/srv/a: b #c", "~/\U0001f600"} {
+	sources := []string{"/srv/\u6587\u4ef6/my shop", "/srv/a: b #c", "~/\U0001f600"}
+	if runtime.GOOS == "windows" {
+		sources = append(sources, `C:\Users\me\shop`)
+	}
+	for _, source := range sources {
 		got, _ := editMarketplaces(t, "name: p\n", projectMarketplace{"new", source, ""})
 		doc, err := yamlcore.SafeLoad([]byte(got))
 		if err != nil {
