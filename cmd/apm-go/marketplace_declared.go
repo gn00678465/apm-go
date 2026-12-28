@@ -214,7 +214,12 @@ func (r *marketplaceResolver) addProvenance(provenance map[string]*marketplace.P
 func (r *marketplaceResolver) checkOrigins(name, plugin string) error {
 	for _, row := range marketplaceRows(r.lock, name, plugin) {
 		if r.frozen && r.declared.OriginChanged(name, row.SourceURL) {
-			return r.declared.FrozenOriginError(name, row.MarketplacePluginName, row.SourceURL)
+			err := r.declared.FrozenOriginError(name, row.MarketplacePluginName, row.SourceURL)
+			var declared *manifest.MarketplacesError
+			if errors.As(err, &declared) {
+				declared.Text += lockfile.InstallNote("apm-go install")
+			}
+			return err
 		}
 		r.declared.NoteOriginChange(name, row.SourceURL)
 	}
@@ -352,8 +357,8 @@ func errSharedPackage(first, second, resolved *manifest.DependencyReference) err
 
 func errFrozenSelection(dep *manifest.DependencyReference, requiredBy string, selected *manifest.DependencyReference, pinned string) error {
 	now := cmp.Or(selected.LocalDeclaredPath, withRef(withPort(refUniqueKey(selected), selected.Host, selected.Port), selected.Reference))
-	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.",
-		manifest.SafeSource(now), pinned)})
+	return dependencyError(dep, requiredBy, &manifest.MarketplacesError{Text: fmt.Sprintf("declared source differs from apm.lock.yaml: the catalog now selects %s, but apm.lock.yaml pins %s. apm.yml, apm.lock.yaml and the deployed files were not changed. Run 'apm-go install' without --frozen to lock the catalog's selection, then commit apm.lock.yaml.%s",
+		manifest.SafeSource(now), pinned, lockfile.InstallNote("apm-go install"))})
 }
 
 func lockedLabel(row *lockfile.LockedDep) string {

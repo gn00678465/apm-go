@@ -43,7 +43,7 @@ func reconcileHooks(m *manifest.Manifest, existingLock, newLock *lockfile.Lockfi
 		LinkRoot: ".",
 		Entries:  deployed.Hooks, Keep: keep, Recorded: hookRecords(existingLock), Whole: writtenHookFiles(existingLock, deployed.HookSource),
 	})
-	newLock.HookConfigs = out.Recorded
+	newLock.HookConfigs, deployed.BlockedHooks = out.Recorded, out.Blocked
 	deployed.Diags = append(deployed.Diags, out.Diags...)
 	return out
 }
@@ -218,15 +218,20 @@ func frozenHookError(v deploy.HookViolation) error {
 	return fmt.Errorf("frozen install: %s: %s; %s", v.Config, v.Reason, v.Repair)
 }
 
-func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) ([]deploy.HookEntry, error) {
+func mergedHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) []deploy.HookEntry {
 	whole := writtenHookFiles(lock, "")
-	entries = slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return len(whole[h.Config]) > 0 })
+	return slices.DeleteFunc(slices.Clone(entries), func(h deploy.HookEntry) bool { return len(whole[h.Config]) > 0 })
+}
+
+func (p *frozenDeployPlan) planHooks(entries []deploy.HookEntry, lock *lockfile.Lockfile) ([]deploy.HookEntry, error) {
+	entries = mergedHooks(entries, lock)
 	planned := deploy.HookHashes(entries)
 	for _, config := range slices.Sorted(maps.Keys(planned)) {
 		for _, source := range slices.Sorted(maps.Keys(planned[config])) {
 			if hash := planned[config][source]; hash != lock.HookConfigs[config][source] {
-				return nil, fmt.Errorf("frozen install: %s: the hooks of %s are not those apm.lock.yaml records (expected %s, observed %s); an ordinary 'apm-go install' writes them and the lock again",
-					config, source, cmp.Or(lock.HookConfigs[config][source], notInLockfile), hash)
+				return nil, fmt.Errorf("frozen install: %s: the hooks of %s are not those apm.lock.yaml records (expected %s, observed %s); %s",
+					config, source, cmp.Or(lock.HookConfigs[config][source], notInLockfile), hash,
+					lockfile.EndWithInstallNote("an ordinary 'apm-go install' writes them and the lock again", "apm-go install"))
 			}
 		}
 	}

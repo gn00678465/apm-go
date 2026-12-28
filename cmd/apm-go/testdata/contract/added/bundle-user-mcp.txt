@@ -14,7 +14,7 @@ tmp/
 work/b/.mcp.json df972eea7b845442
 work/b/commands/do.md 0410550520f7455a
 work/b/plugin.json cae6d255e9811b92
-work/p/.claude/commands/do.md 0410550520f7455a
+work/p/.claude/commands/do.md cf775137c8c372d7
 work/p/.mcp.json aa8eb1fcecb1a3c7
-work/p/apm.lock.yaml f2fdfffb730a0c62
+work/p/apm.lock.yaml 8a5908daba3abee1
 work/p/apm.yml 7c277f2f69edc7f7

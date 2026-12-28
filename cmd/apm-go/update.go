@@ -182,10 +182,6 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		(len(m.MCPServers)+len(m.MCPDevServers) > 0 || existingLock != nil && len(existingLock.MCPServers) > 0) &&
 		len(deploy.CollectLocalPrimitives(".")) == 0
 	if serviceOnly {
-		if dryRun {
-			ux.Info(os.Stdout, "[dry-run] would reconcile MCP/LSP configuration; no files written")
-			return nil
-		}
 		pkg = ""
 	}
 	oldLock := existingLock
@@ -226,7 +222,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return runUpdateDryRun(m, existingLock, deps, marketplaces, marketplaceProvenance, func() (string, error) {
 			err := resolveDirect()
 			return pkg, err
-		})
+		}, serviceOnly)
 	}
 	if err := recoverDecided(m, existingLock); err != nil {
 		return fmt.Errorf("update: %w", err)

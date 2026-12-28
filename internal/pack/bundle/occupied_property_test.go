@@ -81,3 +81,40 @@ func TestProduceNeverReplacesContentItDidNotWriteProperty(t *testing.T) {
 		t.Fatalf("stopped %d, replaced %d: both outcomes must occur", stopped, replaced)
 	}
 }
+
+func TestArchiveWithBytesPutIntoItIsNotOneItWroteProperty(t *testing.T) {
+	rng := rand.New(rand.NewPCG(27, 12))
+	for _, format := range []string{"zip", "tar.gz"} {
+		root := t.TempDir()
+		for _, name := range []string{"a", "b"} {
+			mustWriteFile(t, filepath.Join(root, ".apm", "agents", name+".md"), "agent "+name)
+		}
+		opts := baseOpts(t, root, filepath.Join(root, "build"))
+		opts.Archive, opts.ArchiveFormat = true, format
+		b, err := Prepare(&bytes.Buffer{}, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Produce(&bytes.Buffer{}, opts); err != nil {
+			t.Fatal(err)
+		}
+		archive := filepath.Join(root, "build", "demo-1.0.0."+format)
+		written, err := os.ReadFile(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if occupied, err := b.Occupied(); err != nil || len(occupied) != 0 {
+			t.Fatalf("%s: %v, %v, want pack to know its own archive", format, occupied, err)
+		}
+		for range 400 {
+			at, extra := rng.IntN(len(written)+1), make([]byte, 1+rng.IntN(8))
+			for i := range extra {
+				extra[i] = byte(rng.Uint32())
+			}
+			mustWriteFile(t, archive, string(slices.Concat(written[:at], extra, written[at:])))
+			if occupied, err := b.Occupied(); err != nil || len(occupied) != 1 {
+				t.Fatalf("%s with %x at %d of %d: %v, %v, want it named", format, extra, at, len(written), occupied, err)
+			}
+		}
+	}
+}

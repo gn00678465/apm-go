@@ -22,7 +22,9 @@ import (
 	"github.com/apm-go/apm/internal/ux"
 )
 
-func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error)) error {
+const serviceOnlyPreview = "[dry-run] would reconcile MCP/LSP configuration; no files written"
+
+func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps *installDeps, marketplaces *marketplaceResolver, provenance map[string]*marketplace.Provenance, resolveDirect func() (string, error), serviceOnly bool) error {
 	scratch, err := os.MkdirTemp("", "apm-go-update-dry-run-*")
 	if err != nil {
 		return fmt.Errorf("update --dry-run: create scratch directory: %w", err)
@@ -35,7 +37,7 @@ func runUpdateDryRun(m *manifest.Manifest, existingLock *lockfile.Lockfile, deps
 		}
 	}()
 	run := &updateDryRun{
-		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force,
+		m: m, existingLock: existingLock, provenance: provenance, resolveDirect: resolveDirect, force: deps.force, serviceOnly: serviceOnly,
 		modulesDir: filepath.Join(scratch, "apm_modules"), root: filepath.Join(scratch, "project"),
 		clones: map[string]bool{}, copied: map[string]bool{}, reused: map[string]bool{},
 	}
@@ -75,6 +77,7 @@ type updateDryRun struct {
 	resolveDirect    func() (string, error)
 	pkg              string
 	force            bool
+	serviceOnly      bool
 	modulesDir, root string
 
 	clones, copied, reused map[string]bool
@@ -151,6 +154,10 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	}
 	planned := slices.Clone(plannedDeps(newLock, result, r.pkg))
 	chosen := resolveInstallTargets("", r.m.Target)
+	if r.serviceOnly && len(chosen.targets) == 0 {
+		ux.Info(os.Stdout, serviceOnlyPreview)
+		return nil
+	}
 	if (len(result.Deps) > 0 || len(r.m.MCPServers)+len(r.m.MCPDevServers) > 0) && len(chosen.targets) == 0 {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
 		for _, d := range chosen.diags {
@@ -163,14 +170,21 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	if ierr := gitops.Interrupted(); ierr != nil {
 		return ierr
 	}
+	if r.serviceOnly {
+		ux.Info(os.Stdout, serviceOnlyPreview)
+		if err != nil {
+			return err
+		}
+		return errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten))
+	}
 	if err != nil {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
 		return err
 	}
 	rows := r.rows(prevLock, newLock, planned, outcome)
 	printUpdatePlan(rows)
-	if outcome.mcpFailure != nil {
-		return outcome.mcpFailure
+	if err := errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten)); err != nil {
+		return err
 	}
 	if len(rows) == 0 {
 		ux.Info(os.Stdout, upToDate)
@@ -185,6 +199,8 @@ type dryRunOutcome struct {
 	moduleDirs []string
 	rewritten  []string
 	mcpFailure error
+
+	writeErrors []*deploy.WriteError
 }
 
 func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLock *lockfile.Lockfile, subsets map[string][]string, targets []string) (*dryRunOutcome, error) {
@@ -227,11 +243,13 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if err := refuseLinkedPaths(deployed); err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
-		failed, refused = deployed.FailedBuckets, rejectedSet(deployed.RejectedPaths)
 		hooks := reconcileHooks(r.m, prevLock, newLock, deployed, targets, only, r.root)
-		if hooks.Err != nil {
-			return nil, fmt.Errorf("deploy: %w", hooks.Err)
+		hookWrites, err := deploy.SplitWriteErrors(hooks.Err)
+		if err != nil {
+			return nil, fmt.Errorf("deploy: %w", err)
 		}
+		deployed.WriteErrors = append(deployed.WriteErrors, hookWrites...)
+		failed, refused = deployed.FailedBuckets, keptPaths(deployed)
 		out.hookSource = deployed.HookSource
 		oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(r.existingLock, hooks.Blocked)
 		if r.existingLock != nil {
@@ -241,8 +259,8 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if deployed.MCPFailure != nil {
 			out.mcpFailure = deployed.MCPFailure
 			keepMCPState(newLock, r.existingLock)
-		} else if len(deployed.MCPProvenance) > 0 {
-			recordDeployedMCP(newLock, r.m, deployed)
+		} else {
+			recordDeployedMCP(newLock, r.existingLock, r.m, deployed, targets, r.root)
 		}
 		cleanup := cleanStaleDeployments(r.m, oldPrev, oldLock, newLock, kept, deployed, targets, only, r.root)
 		if only == nil {
@@ -251,12 +269,16 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if out.mcpFailure == nil {
 			if err := removeStaleMCPServers(".", r.root, targets, deployed.DeclaredMCPServers, r.existingLock, func(string, string) {}); err != nil {
 				out.mcpFailure = err
-				addMCPState(newLock, r.existingLock)
+				addMCPState(newLock, r.existingLock, r.root)
 			}
 		}
 		if out.rewritten, err = r.rewritten(refused); err != nil {
 			return nil, err
 		}
+		if out.writeErrors, err = r.unwritable(refused); err != nil {
+			return nil, err
+		}
+		out.writeErrors = append(out.writeErrors, deployed.WriteErrors...)
 	}
 	mergeOldRecords(newLock, oldPrev, oldLock, kept, failed, refused, targets, r.root)
 	newLock.PathTargets = pathTargets(newLock, r.existingLock, targets)
@@ -490,6 +512,26 @@ func (r *updateDryRun) rewritten(refused map[string]bool) ([]string, error) {
 		return nil
 	})
 	return paths, err
+}
+
+func (r *updateDryRun) unwritable(refused map[string]bool) ([]*deploy.WriteError, error) {
+	var out []*deploy.WriteError
+	err := filepath.WalkDir(r.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(r.root, p)
+		if err != nil {
+			return err
+		}
+		if f := filepath.ToSlash(rel); !refused[f] && !sameBytes(p, rel) && !isSymlink(deploy.SkillDirOf(f)) {
+			writes, rest := deploy.SplitWriteErrors(deploy.CheckWritable(".", f))
+			out = append(out, writes...)
+			return rest
+		}
+		return nil
+	})
+	return out, err
 }
 
 func isSymlink(rel string) bool {

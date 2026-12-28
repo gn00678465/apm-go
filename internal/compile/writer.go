@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -13,40 +14,104 @@ const (
 	oldFileMode  = 0o600
 )
 
-var atomicWrite = defaultAtomicWrite
+type PrivateFile struct {
+	Name string
+	Mode os.FileMode
+	Err  error
+}
 
-func defaultAtomicWrite(path, content string) error {
-	tmp, err := createRootFileTemp(filepath.Dir(path))
-	if err != nil {
-		return err
+var (
+	atomicWrite   = defaultAtomicWrite
+	chmod         = (*os.File).Chmod
+	beforeReplace = func(path string) {}
+)
+
+func defaultAtomicWrite(path, content string, judged []byte) (*PrivateFile, error) {
+	old, err := os.Lstat(path)
+	replacing := err == nil && old.Mode().IsRegular()
+	mode := os.FileMode(rootFileMode)
+	if replacing {
+		mode = oldFileMode
 	}
+	tmp, err := createRootFileTemp(filepath.Dir(path), mode)
+	if err != nil {
+		return nil, err
+	}
+	var private *PrivateFile
 	_, err = tmp.WriteString(content)
-	if old, statErr := os.Lstat(path); err == nil && statErr == nil && old.Mode().IsRegular() {
+	if err == nil && replacing {
 		keepOwner(tmp, old)
-		if old.Mode().Perm() != oldFileMode {
-			err = tmp.Chmod(old.Mode().Perm())
-		}
+		private = setFinalMode(tmp, path, old)
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = replaceJudged(tmp.Name(), path, judged)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
+		return nil, err
 	}
-	return err
+	return private, nil
 }
 
-func createRootFileTemp(dir string) (*os.File, error) {
+func replaceJudged(tmp, path string, judged []byte) error {
+	beforeReplace(path)
+	now, err := os.ReadFile(path)
+	switch {
+	case os.IsNotExist(err):
+		if err = os.Link(tmp, path); err == nil {
+			return os.Remove(tmp)
+		}
+		if !os.IsExist(err) {
+			return os.Rename(tmp, path)
+		}
+	case err != nil:
+		return err
+	case judged != nil && bytes.Equal(now, judged):
+		return os.Rename(tmp, path)
+	}
+	return fmt.Errorf("%s changed while compile was running, so it is kept; run 'apm-go compile' again", filepath.Base(path))
+}
+
+func setFinalMode(f *os.File, path string, old os.FileInfo) *PrivateFile {
+	mode := old.Mode().Perm()
+	var err error
+	if mode == oldFileMode {
+		mode, err = newFileMode(filepath.Dir(path))
+	}
+	if err == nil && mode != oldFileMode {
+		err = chmod(f, mode)
+	}
+	if err != nil {
+		return &PrivateFile{filepath.Base(path), mode, err}
+	}
+	return nil
+}
+
+func newFileMode(dir string) (os.FileMode, error) {
+	probe, err := createRootFileTemp(dir, rootFileMode)
+	if err != nil {
+		return rootFileMode, err
+	}
+	defer os.Remove(probe.Name())
+	defer probe.Close()
+	info, err := probe.Stat()
+	if err != nil {
+		return rootFileMode, err
+	}
+	return info.Mode().Perm(), nil
+}
+
+func createRootFileTemp(dir string, mode os.FileMode) (*os.File, error) {
 	for range 1000 {
 		var random [8]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return nil, err
 		}
 		name := filepath.Join(dir, ".agents-md-"+hex.EncodeToString(random[:])+".tmp")
-		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, rootFileMode)
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 		if !os.IsExist(err) {
 			return f, err
 		}
@@ -54,39 +119,33 @@ func createRootFileTemp(dir string) (*os.File, error) {
 	return nil, fmt.Errorf("could not find an unused temp name in %s", dir)
 }
 
-func openToOthers(path string) {
+func openToOthers(path string) *PrivateFile {
 	old, err := os.Lstat(path)
 	if err != nil || !old.Mode().IsRegular() || old.Mode().Perm() != oldFileMode {
-		return
+		return nil
 	}
-	tmp, err := createRootFileTemp(filepath.Dir(path))
+	f, err := os.Open(path)
 	if err != nil {
-		return
+		return &PrivateFile{filepath.Base(path), rootFileMode, err}
 	}
-	defer os.Remove(tmp.Name())
-	fresh, err := tmp.Stat()
-	tmp.Close()
-	if err == nil && fresh.Mode().Perm() != oldFileMode {
-		_ = os.Chmod(path, fresh.Mode().Perm())
-	}
+	defer f.Close()
+	return setFinalMode(f, path, old)
 }
 
-func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, err error) {
+func WriteAGENTSMD(projectDir, content string) (wrote bool, kept *KeptFile, private *PrivateFile, err error) {
+	path := filepath.Join(projectDir, agentsMDName)
 	existing, exists, kept := readRootFile(projectDir, agentsMDName)
 	if kept != nil {
-		return false, kept, nil
+		return false, kept, nil, nil
 	}
 	if exists {
 		if string(existing) == content {
-			openToOthers(filepath.Join(projectDir, agentsMDName))
-			return false, nil, nil
+			return false, nil, openToOthers(path), nil
 		}
 		if !hasGeneratedMarker(existing) {
-			return false, &KeptFile{Name: agentsMDName, Reason: KeptNoMarker}, nil
+			return false, &KeptFile{Name: agentsMDName, Reason: KeptNoMarker}, nil, nil
 		}
 	}
-	if err := atomicWrite(filepath.Join(projectDir, agentsMDName), content); err != nil {
-		return false, nil, err
-	}
-	return true, nil, nil
+	private, err = atomicWrite(path, content, existing)
+	return err == nil, nil, private, err
 }

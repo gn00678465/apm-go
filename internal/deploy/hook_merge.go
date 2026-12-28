@@ -160,6 +160,11 @@ func (m *hookMerge) run() {
 	}
 	if err != nil {
 		m.keepRecords()
+		m.out.Blocked[m.c.path] = err.Error()
+		if !slices.Contains(m.out.Written, m.c.path) {
+			m.out.Added = slices.DeleteFunc(m.out.Added, func(h HookEntry) bool { return h.Config == m.c.path })
+			delete(m.out.Removed, m.c.path)
+		}
 		m.out.Err = errors.Join(m.out.Err, fmt.Errorf("write hooks to %s: %w", m.c.path, err))
 	}
 }
@@ -192,6 +197,7 @@ func (m *hookMerge) block(err error) {
 	} else {
 		text += " Fix the file, then run 'apm-go install' again."
 	}
+	text += lockfile.InstallNote("apm-go install")
 	m.out.Diags = append(m.out.Diags, text)
 }
 
@@ -254,19 +260,22 @@ func (d diskHooks) read(rel string) (data []byte, exists bool, err error) {
 func (d diskHooks) write(rel string, data []byte) error {
 	dir := filepath.Dir(d.abs(rel))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return &WriteError{rel, err}
 	}
 	rw, err := rootfs.OpenRootWriter(dir)
 	if err != nil {
-		return err
+		return &WriteError{rel, err}
 	}
 	defer rw.Close()
-	return rw.WriteFileAtomic(path.Base(rel), data)
+	if err := rw.WriteFileAtomic(path.Base(rel), data); err != nil {
+		return &WriteError{rel, err}
+	}
+	return nil
 }
 
 func (d diskHooks) remove(rel string) error {
 	if err := os.Remove(d.abs(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return &WriteError{rel, err}
 	}
 	cleanupEmptyParents(d.root, filepath.Dir(d.abs(rel)))
 	return nil

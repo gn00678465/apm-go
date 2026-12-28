@@ -22,7 +22,7 @@ func TestProduce_BothEcosystems_TwoFilesWritten(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	got, err := Produce(&buf, dir, doc.Content[0], []string{"claude", "copilot"}, false, false)
+	got, err := produceAt(&buf, dir, doc.Content[0], []string{"claude", "copilot"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestProduce_OnlyClaudeTarget_WritesOnlyClaude(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	got, err := Produce(&buf, dir, doc.Content[0], []string{"claude"}, false, false)
+	got, err := produceAt(&buf, dir, doc.Content[0], []string{"claude"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestProduce_ClaudeGetsSanitizedMCPServers_CopilotDoesNot(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if _, err := Produce(&buf, dir, doc.Content[0], []string{"claude", "copilot"}, false, false); err != nil {
+	if _, err := produceAt(&buf, dir, doc.Content[0], []string{"claude", "copilot"}, false, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,7 +106,7 @@ func TestProduce_JSONLayout_IndentAndTrailingNewline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if _, err := Produce(&buf, dir, doc.Content[0], []string{"claude"}, false, false); err != nil {
+	if _, err := produceAt(&buf, dir, doc.Content[0], []string{"claude"}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	out, err := os.ReadFile(filepath.Join(dir, ".claude-plugin", "plugin.json"))
@@ -130,7 +130,7 @@ func TestProduce_MissingName_ReturnsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if _, err := Produce(&buf, dir, doc.Content[0], []string{"claude"}, false, false); err == nil {
+	if _, err := produceAt(&buf, dir, doc.Content[0], []string{"claude"}, false, false); err == nil {
 		t.Fatal("expected an error for a manifest with no name")
 	}
 }
@@ -165,7 +165,7 @@ func TestProduce_FollowsTargetsOrder(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	got, err := Produce(&buf, dir, doc.Content[0], []string{"copilot", "claude", "copilot"}, false, true)
+	got, err := produceAt(&buf, dir, doc.Content[0], []string{"copilot", "claude", "copilot"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

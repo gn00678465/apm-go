@@ -427,6 +427,7 @@ func contractRecordPath(id string) string {
 }
 
 func TestContract(t *testing.T) {
+	t.Parallel()
 	for _, id := range slices.Sorted(maps.Keys(contractScenarios)) {
 		s := contractScenarios[id]
 		t.Run(id, func(t *testing.T) {

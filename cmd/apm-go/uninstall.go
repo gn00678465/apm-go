@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -400,7 +401,8 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		ux.List(os.Stdout, items)
 	}
 
-	removeUninstallStandaloneMCP(plan.mcpNames, lock)
+	recorded := recordedMCP(lock)
+	mcpFailed := removeUninstallStandaloneMCP(plan.mcpNames, recorded, lock)
 
 	// un-061: transitive MCP stale-diff. removeUninstallStandaloneMCP above
 	// only reverse-removes MCP servers the user named directly on the
@@ -413,19 +415,29 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 	// touched.
 	if len(oldMCP) > 0 {
 		newMCP := computeUninstallStaleMCP(m, lock, plan.mcpNames, allRemovalKeys, remainingRootKeys)
-		var stale []string
+		var stale, remaining []string
 		for _, name := range oldMCP {
-			if !newMCP[name] {
+			if newMCP[name] {
+				remaining = append(remaining, name)
+			} else {
 				stale = append(stale, name)
 			}
 		}
 		if len(stale) > 0 {
 			sort.Strings(stale)
-			for _, d := range deploy.RemoveMCPServersFromTargets(removeRoot, stale) {
+			diags, err := deploy.RemoveMCPServersFromTargets(removeRoot, stale, recorded)
+			for _, d := range diags {
 				ux.Warn(os.Stderr, "%s", d)
 			}
+			mcpFailed = errors.Join(mcpFailed, err)
 		}
-		lock.MCPServers = sortedStringSet(newMCP)
+		lock.MCPServers = remaining
+	}
+	if mcpFailed != nil {
+		refreshes.rollback()
+		handover.printHooks(hooks)
+		reasons := slices.Compact(slices.Sorted(strings.SplitSeq(mcpFailed.Error(), "\n")))
+		return uninstallFilesError(errors.New(strings.Join(reasons, "; ")))
 	}
 
 	handover.record(lock)
@@ -664,17 +676,17 @@ type uninstallCleaned struct {
 // file, and drops its name from lock.MCPServers so a later uninstall's
 // transitive-stale diff (un-061, deferred to 8b) doesn't see a stale name
 // that's already gone from every target.
-func removeUninstallStandaloneMCP(mcpNames map[string]bool, lock *lockfile.Lockfile) {
+func removeUninstallStandaloneMCP(mcpNames map[string]bool, recorded map[string]map[string]bool, lock *lockfile.Lockfile) error {
 	if len(mcpNames) == 0 {
-		return
+		return nil
 	}
 	names := sortedStringSet(mcpNames)
-	diags := deploy.RemoveMCPServersFromTargets(".", names)
+	diags, failed := deploy.RemoveMCPServersFromTargets(".", names, recorded)
 	for _, d := range diags {
 		ux.Warn(os.Stderr, "%s", d)
 	}
 	if lock == nil || len(lock.MCPServers) == 0 {
-		return
+		return failed
 	}
 	kept := lock.MCPServers[:0]
 	for _, s := range lock.MCPServers {
@@ -683,6 +695,7 @@ func removeUninstallStandaloneMCP(mcpNames map[string]bool, lock *lockfile.Lockf
 		}
 	}
 	lock.MCPServers = kept
+	return failed
 }
 
 // lockModeledTopKeys are the top-level keys of apm.lock.yaml that hold only
@@ -816,7 +829,7 @@ func printUninstallArgument(plan *uninstallPlan, arg *uninstallResolution) {
 	for _, a := range arg.Ambiguous {
 		if a.Locked != nil {
 			ux.Success(os.Stdout, "%s - found in apm.yml", plan.moduleKey(*a.Locked))
-			ux.Error(os.Stderr, "apm.lock.yaml records %d packages for %s, so uninstall cannot tell which one to remove. Nothing was changed. Run 'apm-go install' to regenerate apm.lock.yaml, then retry.", a.Matches, a.Name)
+			ux.Error(os.Stderr, "apm.lock.yaml records %d packages for %s, so uninstall cannot tell which one to remove. Nothing was changed. Run 'apm-go install' to regenerate apm.lock.yaml, then retry.%s", a.Matches, a.Name, lockfile.InstallNote("apm-go install"))
 			continue
 		}
 		if a.Local != "" {

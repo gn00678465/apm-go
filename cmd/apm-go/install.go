@@ -880,7 +880,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return marketplaces.removeCopies(err)
 		}
 		if deployPlan != nil {
-			if err := deployPlan.run(deps, m, existingLock); err != nil {
+			if err := deployPlan.run(deps, m, existingLock, targetFlag); err != nil {
 				return err
 			}
 		}
@@ -1223,6 +1223,8 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	if err != nil {
 		return err
 	}
+	earlier := localbundle.EarlierFiles(info.SourceDir, packMeta, targets)
+	claimEarlierBundleFiles(lock, earlier)
 	opts := bundleOptions(lock, m, force)
 	if err := gitops.BeginWrite(); err != nil {
 		return err
@@ -1234,6 +1236,13 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	useBundleNames(lock, result)
 	for _, d := range result.Diags {
 		ux.Warn(os.Stderr, "%s", d)
+	}
+	for _, n := range result.Notes {
+		if n.Info {
+			ux.Info(os.Stdout, "%s", commandNoteText(n))
+		} else {
+			ux.Warn(os.Stderr, "%s", commandNoteText(n))
+		}
 	}
 	written := len(result.Files) + len(result.Staged)
 	var unfinished error
@@ -1250,6 +1259,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 	} else {
 		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
 		cleaned = cleanRetiredFiles(lock, "hook", retiredHookFiles(result, targets, lock)) || cleaned
+		cleaned = cleanRetiredFiles(lock, "agent and command", result.RetiredPrimitiveFiles(earlier, lock.LocalDeployedFiles)) || cleaned
 		before := lock
 		lock, hooks = installBundleHooks(lock, result, targets)
 		if hooks.Err != nil {
@@ -1997,7 +2007,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// mcpFailure: the MCP registry refused or did not answer, so no MCP
 	// config was written and the install ends with exit 1 once the lock is.
 	var mcpFailure error
+	var mcpWritten map[string]bool
 	var unfinished error
+	var writeErrors []*deploy.WriteError
 	// apmPhase: a dependency or the project's own content was deployed.
 	var apmPhase bool
 	var failedBuckets, refused map[string]bool
@@ -2074,12 +2086,13 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if deployResult.Unfinished != nil {
 			unfinished = fmt.Errorf("deploy: %w", deployResult.Unfinished)
 		}
-		// A path left to the user is content the Oracle integrated too.
 		hooks := &deploy.HookOutcome{}
 		if unfinished == nil {
 			hooks = reconcileHooks(m, prevLock, newLock, deployResult, targets, only, ".")
-			if hooks.Err != nil {
-				unfinished = fmt.Errorf("deploy: %w", hooks.Err)
+			hookWrites, err := deploy.SplitWriteErrors(hooks.Err)
+			deployResult.WriteErrors = append(deployResult.WriteErrors, hookWrites...)
+			if err != nil {
+				unfinished = fmt.Errorf("deploy: %w", err)
 			}
 			oldPrev, oldLock = withoutHookFiles(prevLock, hooks.Blocked), withoutHookFiles(existingLock, hooks.Blocked)
 			if oldPrev != nil {
@@ -2116,7 +2129,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				}
 			}
 		}
-		failedBuckets, refused = deployResult.FailedBuckets, rejectedSet(deployResult.RejectedPaths)
+		failedBuckets, refused = deployResult.FailedBuckets, keptPaths(deployResult)
 		skippedDeps, shadowed, unmanaged = deployResult.SkippedDeps, deployResult.Shadowed, deployResult.Unmanaged
 		skipped := make(map[string]bool, len(skippedDeps))
 		for _, sd := range skippedDeps {
@@ -2160,6 +2173,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 
 		printRemovedHooks(hooks, deployResult.HookSource)
+		writeErrors = deployResult.WriteErrors
+		mcpWritten = writtenMCP(deployResult)
 
 		recordDeployed(newLock, prevLock, deployResult, only)
 		if dr, ok := deployResult.PerDep[""]; ok {
@@ -2179,12 +2194,9 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 					targetFlag != "", len(m.Target) > 0)
 			}
 		} else if unfinished != nil {
-			if len(deployResult.MCPProvenance) > 0 {
-				recordDeployedMCP(newLock, m, deployResult)
-			}
-			addMCPState(newLock, existingLock)
-		} else if len(deployResult.MCPProvenance) > 0 {
-			targetsByServer := recordDeployedMCP(newLock, m, deployResult)
+			recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot)
+			addMCPState(newLock, existingLock, detectRoot)
+		} else if targetsByServer := recordDeployedMCP(newLock, existingLock, m, deployResult, targets, detectRoot); len(targetsByServer) > 0 {
 			declaredMCP := manifestMCPByName(m)
 
 			if run != nil || serviceOnly {
@@ -2197,7 +2209,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 				ensureClaudeDir(detectRoot, mcpTargets)
 				printTrustedMCP(newLock, deployResult.TrustedMCP)
 				mcpConfigured = printMCPBlock(manifestMCPOrder(m, newLock.MCPServers, targetsByServer), mcpBlockDeclared(declaredMCP, deployResult.DependencyMCP),
-					newLock, existingLock, targetsByServer, targets, targetFlag != "", len(m.Target) > 0)
+					newLock, existingLock, targetsByServer, mcpWritten, slices.ContainsFunc(writeErrors, func(w *deploy.WriteError) bool { return deploy.IsMCPConfigPath(w.Path) }),
+					targets, targetFlag != "", len(m.Target) > 0)
 			} else {
 				mcpItems := make([]ux.Item, 0, len(newLock.MCPServers))
 				for _, server := range newLock.MCPServers {
@@ -2280,7 +2293,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 		if mcpFailure == nil && unfinished == nil {
 			if err := cleanStaleMCPServers(detectRoot, targets, deployResult.DeclaredMCPServers, existingLock); err != nil {
-				addMCPState(newLock, existingLock)
+				addMCPState(newLock, existingLock, detectRoot)
 				unfinished = err
 			}
 		}
@@ -2304,6 +2317,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 
 	newLock.PathTargets = pathTargets(newLock, existingLock, targets)
 	warnMissingBundleFiles(run, newLock)
+	if failed := writeFailuresError(writeErrors, othersInstalled); failed != nil && mcpFailure != nil {
+		mcpFailure = errors.Join(mcpFailure, failed)
+	} else {
+		unfinished = errors.Join(unfinished, failed)
+	}
 	if run != nil {
 		return run.finish(installOutcome{
 			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
@@ -2316,7 +2334,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	}
 
 	failure := cmp.Or(mcpFailure, unfinished)
-	if existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock) {
+	unchanged := existingLock != nil && lockfile.IsSemanticEqual(existingLock, newLock)
+	if unchanged && len(mcpWritten) == 0 {
 		modules.commit()
 		if failure != nil {
 			return failure
@@ -2331,13 +2350,15 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	}
 
 	// 8. Write lockfile
-	outBytes, err := lockfile.WriteLockfile(newLock, existingNode)
-	if err != nil {
-		return fmt.Errorf("serialize lockfile: %w", err)
-	}
+	if !unchanged {
+		outBytes, err := lockfile.WriteLockfile(newLock, existingNode)
+		if err != nil {
+			return fmt.Errorf("serialize lockfile: %w", err)
+		}
 
-	if err := writeLockfileBytes(outBytes); err != nil {
-		return err
+		if err := writeLockfileBytes(outBytes); err != nil {
+			return err
+		}
 	}
 	modules.commit()
 	// update rewrites a lock from before issue #50 too; the directories that

@@ -32,7 +32,7 @@ func TestCollectInstructions_LinkedAPMOfAnotherCase(t *testing.T) {
 				} else if err := os.Symlink(target, link); err != nil {
 					t.Skipf("symlink creation unsupported/unprivileged: %v", err)
 				}
-				if !HasCompilableContent(dir) {
+				if !HasCompilableContent(dir, lockOf(dir)) {
 					t.Error("HasCompilableContent = false, want true")
 				}
 				bodiesInOrder(t, renderLocal(t, dir), []string{"Linked top."}, []string{"Linked deep."})

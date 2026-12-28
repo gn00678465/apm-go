@@ -65,6 +65,7 @@ func (b staleBox) run(t *testing.T, args ...string) string {
 }
 
 func TestStaleAgentsMD_InstallUpdateUninstall(t *testing.T) {
+	t.Parallel()
 	const uninstalled = " + Uninstall complete: Removed 1 package(s) from apm.yml, Removed 1 package(s) from apm_modules/\n"
 	depV2 := map[string]string{"dep/.apm/instructions/d.instructions.md": "DEP-V2\n"}
 	docs := map[string]string{"proj/docs/x.instructions.md": "DOCS\n"}
@@ -118,6 +119,7 @@ func TestStaleAgentsMD_InstallUpdateUninstall(t *testing.T) {
 }
 
 func TestStaleAgentsMD_NothingToCompare(t *testing.T) {
+	t.Parallel()
 	for name, prepare := range map[string]func(t *testing.T, b staleBox){
 		"none": func(t *testing.T, b staleBox) { mustRemove(t, b.path("AGENTS.md")) },
 		"the user's own": func(t *testing.T, b staleBox) {
@@ -158,6 +160,7 @@ func TestStaleAgentsMD_NoAdviceCompileCannotFollow(t *testing.T) {
 }
 
 func TestStaleAgentsMD_NoTargetCompileTakes(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		manifest string
 		install  []string

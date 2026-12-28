@@ -42,7 +42,7 @@ func (r hookRun) rewrite(handler *orderedObject) (*orderedObject, rewrittenHook)
 		r.t.Fatalf("%v %v", hook.skipped, hook.err)
 	}
 	for _, f := range hook.files {
-		if err := writeHookFile(filepath.Join(r.project, filepath.FromSlash(f.Rel)), f); err != nil {
+		if err := writeHookFile(r.project, f); err != nil {
 			r.t.Fatal(err)
 		}
 	}

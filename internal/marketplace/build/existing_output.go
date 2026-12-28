@@ -3,30 +3,39 @@ package build
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/apm-go/apm/internal/rootfs"
 )
 
 type ExistingOutput struct {
 	Reason  string
 	Lost    []string
 	Removed []string
+
+	raw    []byte
+	exists bool
+}
+
+func (o ExistingOutput) Same(raw []byte, exists bool) bool {
+	return exists == o.exists && bytes.Equal(raw, o.raw)
 }
 
 func JudgeExistingOutput(path string, newDoc any) ExistingOutput {
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if rootfs.IsAbsent(err) {
 		return ExistingOutput{}
 	}
 	if err != nil {
 		return ExistingOutput{Reason: "it cannot be read: " + err.Error()}
 	}
-	return judgeExisting(raw, newDoc)
+	judged := judgeExisting(raw, newDoc)
+	judged.raw, judged.exists = raw, true
+	return judged
 }
 
 func judgeExisting(raw []byte, newDoc any) ExistingOutput {
@@ -72,7 +81,7 @@ func (c *comparison) object(at string, old any, next map[string]any, t reflect.T
 		case !isKnown:
 			c.lose(path)
 		case key == "source":
-			c.source(path, value)
+			c.source(path, value, newValue)
 		case field.Kind() == reflect.Slice && field.Elem().Kind() == reflect.Struct:
 			c.plugins(path, value, newValue, field.Elem())
 		case !stays:
@@ -101,14 +110,16 @@ func (c *comparison) freeObject(at string, old, next any) {
 	}
 }
 
-func (c *comparison) source(at string, value any) {
+func (c *comparison) source(at string, value, next any) {
 	fields, ok := value.(map[string]any)
 	if !ok {
 		return
 	}
 	remote, local := jsonFields(reflect.TypeFor[RemoteSource]()), jsonFields(reflect.TypeFor[CodexLocalSource]())
+	kept, _ := next.(map[string]any)
 	for _, key := range sortedKeys(fields) {
-		if remote[key] == nil && local[key] == nil && key != "commit" {
+		_, stays := kept[key]
+		if remote[key] == nil && local[key] == nil || !stays && !c.ownFormat {
 			c.lose(at + "." + key)
 		}
 	}

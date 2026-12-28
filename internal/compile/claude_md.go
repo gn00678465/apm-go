@@ -19,6 +19,7 @@ const (
 type ClaudeMD struct {
 	Wrote         bool
 	Kept          *KeptFile
+	Private       *PrivateFile
 	MissingImport bool
 }
 
@@ -29,7 +30,7 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 	}
 	path := filepath.Join(projectDir, claudeMDName)
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		if err := atomicWrite(path, claudeMDContent); err != nil {
+		if _, err := atomicWrite(path, claudeMDContent, nil); err != nil {
 			return ClaudeMD{}, err
 		}
 		return ClaudeMD{Wrote: true}, nil
@@ -49,7 +50,7 @@ func WriteClaudeMD(projectDir string) (ClaudeMD, error) {
 		return ClaudeMD{Kept: &KeptFile{claudeMDName, KeptUnreadable, err}}, nil
 	}
 	if string(data) == claudeMDContent {
-		openToOthers(path)
+		return ClaudeMD{Private: openToOthers(path)}, nil
 	}
 	return ClaudeMD{MissingImport: !importsAgentsMD(string(data))}, nil
 }

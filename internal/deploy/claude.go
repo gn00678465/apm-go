@@ -18,6 +18,13 @@ func (a *claudeAdapter) checkInstruction(p Primitive, deployDir string) error {
 
 func claudeRulePath(p Primitive) string { return fmt.Sprintf(".claude/rules/%s.md", p.Name) }
 
+func (a *claudeAdapter) filePath(p Primitive) string {
+	if p.Type == TypeAgents {
+		return fmt.Sprintf(".claude/agents/%s.md", p.Name)
+	}
+	return a.commandPath(p.Name)
+}
+
 func (a *claudeAdapter) commandPath(name string) string {
 	return fmt.Sprintf(".claude/commands/%s.md", name)
 }
@@ -39,11 +46,11 @@ func (a *claudeAdapter) DeployPrimitive(p Primitive, projectDir string) ([]strin
 	case TypeInstructions:
 		return deployRule(p, projectDir, claudeRulePath(p), claudeRule)
 	case TypeAgents:
-		return deployFileToPath(p, fmt.Sprintf(".claude/agents/%s.md", p.Name), projectDir)
+		return deployFileToPath(p, a.filePath(p), projectDir)
 	case TypeCommands:
-		return deployFileToPath(p, a.commandPath(p.Name), projectDir)
+		return deployFileToPath(p, a.filePath(p), projectDir)
 	case TypePrompts:
-		files, _, err := deployPromptCommand(p, projectDir, a.commandPath(p.Name), a.Name())
+		files, _, err := deployPromptCommand(p, projectDir, a.filePath(p), a.Name())
 		return files, err
 	default:
 		return nil, nil

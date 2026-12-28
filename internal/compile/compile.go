@@ -29,18 +29,17 @@ func FilterTargets(targets []string) []string {
 	return out
 }
 
-func HasCompilableContent(projectDir string) bool {
+func HasCompilableContent(projectDir string, lock *lockfile.Lockfile) bool {
 	if info, err := os.Stat(filepath.Join(projectDir, "apm_modules")); err == nil && info.IsDir() {
 		return true
 	}
 	if apmHasInstruction(projectDir) || len(linkedAPMInstructions(projectDir)) > 0 {
 		return true
 	}
-	lock, _ := ReadLockfile(projectDir)
 	return slices.ContainsFunc(lock.LocalStagedFiles, deploy.IsStagedInstruction)
 }
 
-func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInstruction, []SkippedInstruction, error) {
+func CollectInstructions(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile) ([]SourcedInstruction, []SkippedInstruction, error) {
 	var ordered []deploy.Primitive
 	ordered = append(ordered, collectLocalInstructions(projectDir)...)
 
@@ -62,7 +61,6 @@ func CollectInstructions(projectDir string, m *manifest.Manifest) ([]SourcedInst
 		ordered = append(ordered, prims...)
 	}
 
-	lock, _ := ReadLockfile(projectDir)
 	for _, dep := range sortedTransitiveDeps(lock.Dependencies, directKeys) {
 		key := dep.UniqueKey()
 		prims, err := deploy.CollectDependencyPrimitives(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(dep.ModuleDir())))
@@ -254,6 +252,7 @@ type Result struct {
 	Sources []string
 	Skipped []SkippedInstruction
 	Kept    *KeptFile
+	Private *PrivateFile
 }
 
 // sourcePaths projects the compiled instructions down to their
@@ -266,8 +265,8 @@ func sourcePaths(instructions []SourcedInstruction) []string {
 	return paths
 }
 
-func generate(projectDir string, m *manifest.Manifest) (string, *Result, error) {
-	instructions, skipped, err := CollectInstructions(projectDir, m)
+func generate(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile) (string, *Result, error) {
+	instructions, skipped, err := CollectInstructions(projectDir, m, lock)
 	if err != nil {
 		return "", nil, err
 	}
@@ -275,12 +274,12 @@ func generate(projectDir string, m *manifest.Manifest) (string, *Result, error) 
 	return content, &Result{InstructionCount: len(instructions), Path: agentsMDName, Sources: sourcePaths(instructions), Skipped: skipped}, nil
 }
 
-func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
-	content, result, err := generate(projectDir, m)
+func Run(projectDir string, m *manifest.Manifest, lock *lockfile.Lockfile) (*Result, error) {
+	content, result, err := generate(projectDir, m, lock)
 	if err != nil {
 		return nil, err
 	}
-	if result.Wrote, result.Kept, err = WriteAGENTSMD(projectDir, content); err != nil {
+	if result.Wrote, result.Kept, result.Private, err = WriteAGENTSMD(projectDir, content); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -288,10 +287,14 @@ func Run(projectDir string, m *manifest.Manifest) (*Result, error) {
 
 func AgentsMDOutOfDate(projectDir string, m *manifest.Manifest) bool {
 	existing, exists, kept := readRootFile(projectDir, agentsMDName)
-	if !exists || kept != nil || !hasGeneratedMarker(existing) || !HasCompilableContent(projectDir) {
+	if !exists || kept != nil || !hasGeneratedMarker(existing) {
 		return false
 	}
-	content, result, err := generate(projectDir, m)
+	lock, _ := ReadLockfile(projectDir)
+	if !HasCompilableContent(projectDir, lock) {
+		return false
+	}
+	content, result, err := generate(projectDir, m, lock)
 	if err != nil || slices.ContainsFunc(result.Skipped, func(s SkippedInstruction) bool { return errors.Is(s.Err, deploy.ErrStagedMissing) }) {
 		return false
 	}

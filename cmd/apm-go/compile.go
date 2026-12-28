@@ -41,8 +41,8 @@ func runCompile(targetFlag, projectDir string) error {
 		return err
 	}
 
-	_, lockErr := compile.ReadLockfile(projectDir)
-	if !compile.HasCompilableContent(projectDir) {
+	lock, lockErr := compile.ReadLockfile(projectDir)
+	if !compile.HasCompilableContent(projectDir, lock) {
 		manifest.PrintWarnings(diags)
 		warnUnreadableLock(os.Stdout, projectDir, lockErr)
 		return withExitCode(1, errors.New("No instruction files found in .apm/ directory"))
@@ -62,7 +62,7 @@ func runCompile(targetFlag, projectDir string) error {
 	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
-	result, err := compile.Run(projectDir, m)
+	result, err := compile.Run(projectDir, m, lock)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}
@@ -95,6 +95,7 @@ func runCompile(targetFlag, projectDir string) error {
 	case !claude.Wrote && claudeErr == nil:
 		ux.Info(os.Stdout, "No changes detected; preserving existing AGENTS.md for idempotency")
 	}
+	warnPrivateRootFile(result.Private)
 	switch {
 	case claudeErr != nil:
 		return fmt.Errorf("compile: %w", claudeErr)
@@ -105,6 +106,7 @@ func runCompile(targetFlag, projectDir string) error {
 	case claude.MissingImport:
 		ux.Warn(os.Stdout, "CLAUDE.md is your own file and does not import AGENTS.md, so Claude Code does not read AGENTS.md. Add a line '@AGENTS.md' to CLAUDE.md.")
 	}
+	warnPrivateRootFile(claude.Private)
 	return nil
 }
 
@@ -125,6 +127,12 @@ func compileTargets(targetFlag string, manifestTargets []string, projectDir stri
 		return nil, withExitCode(2, fmt.Errorf("compile writes nothing for target(s) %s; it compiles for %s", named, available))
 	}
 	return nil, withExitCode(2, fmt.Errorf("no target to compile for; pass --target <name> or add a targets: field to apm.yml, with one of %s", available))
+}
+
+func warnPrivateRootFile(private *compile.PrivateFile) {
+	if private != nil {
+		ux.Warn(os.Stdout, "%s can be read by its owner alone, and its permissions could not be changed: %v. To let others read it, run 'chmod %o %s'.", private.Name, private.Err, private.Mode, private.Name)
+	}
 }
 
 func warnKeptRootFile(kept *compile.KeptFile) {

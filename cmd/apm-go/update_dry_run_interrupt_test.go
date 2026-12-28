@@ -88,6 +88,7 @@ func (p *dryRunProject) installedFrom(addr string) {
 }
 
 func TestUpdate_InterruptedPutsBackWhatItReplaced(t *testing.T) {
+	t.Parallel()
 	for how, interrupt := range interruptions {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
@@ -127,6 +128,7 @@ func TestUpdate_InterruptedPutsBackWhatItReplaced(t *testing.T) {
 }
 
 func TestUpdateDryRun_InterruptedLeavesNoTemporaryDirectory(t *testing.T) {
+	t.Parallel()
 	const head = "name: proj\nversion: 1.0.0\ntargets: [claude]\n"
 	for _, waiting := range []struct {
 		name, mode string

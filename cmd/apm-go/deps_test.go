@@ -460,7 +460,7 @@ func TestDepsList_DeclaredPackageWithoutManifest(t *testing.T) {
 	want := [][]string{
 		{"acme/bundle", "unknown", "github", "-", "-", "-", "-", "-"},
 		{"acme/mono/skills/foo", "unknown", "github", "-", "-", "-", "1", "-"},
-		{"acme/plug", "1.3.2", "github", "-", "-", "-", "-", "-"},
+		{"acme/plug", "1.3.2", "github", "-", "-", "-", "2", "-"},
 	}
 	if !slices.EqualFunc(got, want, slices.Equal) || strings.Contains(out, "orphaned") {
 		t.Errorf("rows %q, stdout:\n%s", got, out)

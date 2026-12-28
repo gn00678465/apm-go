@@ -20,6 +20,10 @@ func antigravityAgentNotes(deployed, file, pkg string) []CommandNote {
 	if err != nil || !utf8.Valid(content) {
 		return nil
 	}
+	return antigravityNotesOf(content, file, pkg)
+}
+
+func antigravityNotesOf(content []byte, file, pkg string) []CommandNote {
 	id := printableASCII(file)
 	if pkg != "" {
 		id = printableASCII(pkg) + "/" + id

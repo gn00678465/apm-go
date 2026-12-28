@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 type HookFile struct {
@@ -393,13 +394,13 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 		}
 		if owner, ok := activeDeployMode.hookFiles[hookPlace(f.Rel)]; ok && owner.depKey != p.DepKey {
 			if owner.rel != f.Rel || !bytes.Equal(owner.data, f.Data) {
-				return nil, fmt.Sprintf("%s holds a script of %s, whose directory has the same name; give one of the packages an alias in apm.yml", f.Rel, cmp.Or(owner.depKey, "the project")), nil
+				return nil, fmt.Sprintf("%s holds a script of %s, whose directory has the same name; give one of the packages an alias in apm.yml.", f.Rel, cmp.Or(owner.depKey, "the project")), nil
 			}
 			placed[i] = placeSkip
 			continue
 		}
 		if placed[i] = activeDeployMode.unmanaged.file(p.DepKey, f.Rel, f.Data); placed[i] == placeSkip {
-			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it", f.Rel), nil
+			return nil, fmt.Sprintf("%s is a file of yours with other content; run 'apm-go install --force' to overwrite it.%s", f.Rel, lockfile.InstallNote("apm-go install --force")), nil
 		}
 	}
 	for i, f := range files {
@@ -407,7 +408,7 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 			continue
 		}
 		if placed[i] != placeAdopt {
-			if err := writeHookFile(filepath.Join(deployDir, filepath.FromSlash(f.Rel)), f); err != nil {
+			if err := writeHookFile(deployDir, f); err != nil {
 				return nil, "", err
 			}
 		}
@@ -422,14 +423,17 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 	return written, "", nil
 }
 
-func writeHookFile(abs string, f HookFile) error {
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+func writeHookFile(root string, f HookFile) error {
+	if err := writeDeployed(root, f.Rel, f.Data, f.Mode); err != nil {
 		return err
 	}
-	if err := os.WriteFile(abs, f.Data, f.Mode); err != nil {
-		return err
+	abs := filepath.Join(root, filepath.FromSlash(f.Rel))
+	if err := os.Chmod(abs, f.Mode); err != nil {
+		if info, statErr := os.Stat(abs); statErr != nil || info.Mode().Perm() != f.Mode.Perm() {
+			return &WriteError{f.Rel, err}
+		}
 	}
-	return os.Chmod(abs, f.Mode)
+	return nil
 }
 
 func (p Primitive) hookSource() ([]byte, error) {

@@ -1,6 +1,8 @@
 package bundle
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -18,35 +20,43 @@ type Component struct {
 	OutputRel string
 }
 
-// CollectAPMComponents walks apmDir's convention subdirectories, mirroring
-// _collect_apm_components (plugin_exporter.py:86-117): agents/ -> agents/
-// (flat), skills/ -> skills/ (recursive), prompts/ -> commands/ (recursive,
-// renaming *.prompt.md -> *.md), instructions/ -> instructions/
-// (recursive), commands/ -> commands/ (recursive), extensions/ ->
-// extensions/ (recursive, verbatim).
-func CollectAPMComponents(apmDir string) []Component {
-	if !isDir(apmDir) {
-		return nil
-	}
-	var out []Component
-	out = append(out, collectFlat(filepath.Join(apmDir, "agents"), "agents", nil)...)
-	out = append(out, collectRecursive(filepath.Join(apmDir, "skills"), "skills", nil)...)
-	out = append(out, collectRecursive(filepath.Join(apmDir, "prompts"), "commands", renamePrompt)...)
-	out = append(out, collectRecursive(filepath.Join(apmDir, "instructions"), "instructions", nil)...)
-	out = append(out, collectRecursive(filepath.Join(apmDir, "commands"), "commands", nil)...)
-	out = append(out, collectRecursive(filepath.Join(apmDir, "extensions"), "extensions", nil)...)
-	return out
+type collection struct {
+	dir, prefix string
+	flat        bool
+	rename      func(string) string
 }
 
-// CollectRootPluginComponents collects plugin-native convention directories
-// authored at a package's root (as opposed to under .apm/), mirroring
-// _collect_root_plugin_components (plugin_exporter.py:120-129).
-func CollectRootPluginComponents(root string) []Component {
+func collectAll(root string, collections []collection) ([]Component, error) {
 	var out []Component
-	for _, dir := range []string{"agents", "skills", "commands", "instructions", "extensions"} {
-		out = append(out, collectRecursive(filepath.Join(root, dir), dir, nil)...)
+	for _, c := range collections {
+		found, err := c.collect(filepath.Join(root, c.dir))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
 	}
-	return out
+	return out, nil
+}
+
+func CollectAPMComponents(apmDir string) ([]Component, error) {
+	return collectAll(apmDir, []collection{
+		{dir: "agents", prefix: "agents", flat: true},
+		{dir: "skills", prefix: "skills"},
+		{dir: "prompts", prefix: "commands", rename: renamePrompt},
+		{dir: "instructions", prefix: "instructions"},
+		{dir: "commands", prefix: "commands"},
+		{dir: "extensions", prefix: "extensions"},
+	})
+}
+
+func CollectRootPluginComponents(root string) ([]Component, error) {
+	return collectAll(root, []collection{
+		{dir: "agents", prefix: "agents"},
+		{dir: "skills", prefix: "skills"},
+		{dir: "commands", prefix: "commands"},
+		{dir: "instructions", prefix: "instructions"},
+		{dir: "extensions", prefix: "extensions"},
+	})
 }
 
 // CollectBareSkill detects a bare Claude skill (a SKILL.md at installPath's
@@ -56,15 +66,15 @@ func CollectRootPluginComponents(root string) []Component {
 // virtualPath (normalized), falling back to repoURL's last path segment,
 // then the literal "skill". apm.yml/apm.lock.yaml/plugin.json are excluded;
 // symlinked entries are skipped.
-func CollectBareSkill(installPath, virtualPath, repoURL string, existing []Component) []Component {
+func CollectBareSkill(installPath, virtualPath, repoURL string, existing []Component) ([]Component, error) {
 	skillMD := filepath.Join(installPath, "SKILL.md")
 	info, err := os.Stat(skillMD)
 	if err != nil || info.IsDir() {
-		return nil
+		return nil, denied(err)
 	}
 	for _, c := range existing {
 		if strings.HasPrefix(c.OutputRel, "skills/") {
-			return nil
+			return nil, nil
 		}
 	}
 
@@ -79,9 +89,9 @@ func CollectBareSkill(installPath, virtualPath, repoURL string, existing []Compo
 	}
 
 	excluded := map[string]bool{"apm.yml": true, "apm.lock.yaml": true, "plugin.json": true}
-	entries, err := os.ReadDir(installPath) // already sorted by name
+	entries, err := os.ReadDir(installPath)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read %s: %w", installPath, err)
 	}
 	var out []Component
 	for _, e := range entries {
@@ -93,7 +103,7 @@ func CollectBareSkill(installPath, virtualPath, repoURL string, existing []Compo
 			OutputRel: "skills/" + slug + "/" + e.Name(),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // normalizeBareSkillSlug mirrors _normalize_bare_skill_slug
@@ -118,54 +128,45 @@ func renamePrompt(name string) string {
 	return name
 }
 
-// collectFlat adds every regular non-symlink file directly inside srcDir,
-// mirroring _collect_flat (plugin_exporter.py:172-185). os.ReadDir already
-// returns entries sorted by filename, matching Python's sorted(iterdir()).
-func collectFlat(srcDir, outputPrefix string, rename func(string) string) []Component {
-	entries, err := os.ReadDir(srcDir)
-	if err != nil {
-		return nil
+func (c collection) collect(srcDir string) ([]Component, error) {
+	if ok, err := readableDir(srcDir); !ok {
+		return nil, err
 	}
 	var out []Component
-	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
+	err := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("read %s: %w", p, err)
 		}
-		name := e.Name()
-		if rename != nil {
-			name = rename(name)
+		if c.flat && d.IsDir() && p != srcDir {
+			return fs.SkipDir
 		}
-		out = append(out, Component{Source: filepath.Join(srcDir, e.Name()), OutputRel: outputPrefix + "/" + name})
-	}
-	return out
-}
-
-// collectRecursive adds every regular non-symlink file under srcDir,
-// preserving its subdirectory hierarchy, mirroring _collect_recursive
-// (plugin_exporter.py:188-204). filepath.WalkDir visits each directory's
-// entries in os.ReadDir's sorted order.
-func collectRecursive(srcDir, outputPrefix string, rename func(string) string) []Component {
-	if !isDir(srcDir) {
-		return nil
-	}
-	var out []Component
-	_ = filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || p == srcDir || !d.Type().IsRegular() {
+		if !d.Type().IsRegular() {
 			return nil
 		}
-		rel, rerr := filepath.Rel(srcDir, p)
-		if rerr != nil {
-			return nil
+		rel, err := filepath.Rel(srcDir, p)
+		if err != nil {
+			return err
 		}
-		relSlash := filepath.ToSlash(rel)
-		dir, base := path.Split(relSlash)
-		if rename != nil {
-			base = rename(base)
+		dir, base := path.Split(filepath.ToSlash(rel))
+		if c.rename != nil {
+			base = c.rename(base)
 		}
-		out = append(out, Component{Source: p, OutputRel: outputPrefix + "/" + dir + base})
+		out = append(out, Component{Source: p, OutputRel: c.prefix + "/" + dir + base})
 		return nil
 	})
-	return out
+	return out, err
+}
+
+func denied(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return nil
+}
+
+func readableDir(p string) (bool, error) {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir(), denied(err)
 }
 
 func isDir(p string) bool {

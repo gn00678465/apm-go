@@ -26,6 +26,16 @@ func antigravityRulePath(p Primitive) string {
 	return path.Join(antigravityBundleDir(p.DepKey), "rules", p.Name+".md")
 }
 
+func (a *antigravityAdapter) filePath(p Primitive) string {
+	switch {
+	case p.Type != TypeAgents:
+		return ""
+	case p.DepKey == "":
+		return fmt.Sprintf(".agents/agents/%s/agent.md", p.Name)
+	}
+	return path.Join(antigravityBundleDir(p.DepKey), "agents", p.Name, "agent.md")
+}
+
 func (a *antigravityAdapter) skillRoot(p Primitive) string {
 	if p.DepKey == "" {
 		return sharedSkillRoot
@@ -40,17 +50,7 @@ func (a *antigravityAdapter) DeployPrimitive(p Primitive, projectDir string) ([]
 	case TypeInstructions:
 		return deployRule(p, projectDir, antigravityRulePath(p), antigravityRule)
 	case TypeAgents:
-		// Static custom-agent format of Antigravity CLI >=1.0.16
-		// (research/cli-subagents.md): one directory per agent, named after
-		// the agent, containing a file always called agent.md -- unlike
-		// claude's flat .claude/agents/<name>.md. Byte-copy, no frontmatter
-		// transform (adapter-wide convention). This mapping is an apm-go
-		// documented extension: the Python upstream has no antigravity
-		// agents mapping (prd.md decision 2026-07-10).
-		if p.DepKey == "" {
-			return deployFileToPath(p, fmt.Sprintf(".agents/agents/%s/agent.md", p.Name), projectDir)
-		}
-		return deployFileToPath(p, path.Join(antigravityBundleDir(p.DepKey), "agents", p.Name, "agent.md"), projectDir)
+		return deployFileToPath(p, a.filePath(p), projectDir)
 	default:
 		return nil, nil
 	}

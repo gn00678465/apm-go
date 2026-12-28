@@ -38,7 +38,7 @@ func recordDeployed(newLock, prevLock *lockfile.Lockfile, deployed *deploy.Deplo
 	}
 }
 
-func recordDeployedMCP(newLock *lockfile.Lockfile, m *manifest.Manifest, deployed *deploy.DeployResult) map[string]map[string]bool {
+func recordDeployedMCP(newLock, prevLock *lockfile.Lockfile, m *manifest.Manifest, deployed *deploy.DeployResult, targets []string, root string) map[string]map[string]bool {
 	targetsByServer := make(map[string]map[string]bool, len(deployed.MCPProvenance))
 	for _, p := range deployed.MCPProvenance {
 		set, ok := targetsByServer[p.Server]
@@ -53,7 +53,21 @@ func recordDeployedMCP(newLock *lockfile.Lockfile, m *manifest.Manifest, deploye
 	}
 	sort.Strings(newLock.MCPServers)
 	recordMCPState(newLock, manifestMCPByName(m), deployed.DependencyMCP, targetsByServer)
+	keepUnwrittenMCP(newLock, prevLock, deployed.DeclaredMCPServers, targets, root)
+	if len(newLock.MCPServers) == 0 {
+		newLock.MCPConfigs, newLock.MCPTargetServers = nil, nil
+	}
 	return targetsByServer
+}
+
+func writtenMCP(deployed *deploy.DeployResult) map[string]bool {
+	written := map[string]bool{}
+	for _, p := range deployed.MCPProvenance {
+		if p.Changed {
+			written[p.Server] = true
+		}
+	}
+	return written
 }
 
 type staleDeployments struct {
@@ -69,7 +83,7 @@ func cleanStaleDeployments(m *manifest.Manifest, prevLock, existingLock, newLock
 	if existingLock == nil {
 		return out
 	}
-	refused := rejectedSet(deployed.RejectedPaths)
+	refused := keptPaths(deployed)
 	if only == nil {
 		out.orphans = cleanOrphanedDeployedFiles(orphans, newLock, refused, root)
 	}

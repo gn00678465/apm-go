@@ -150,8 +150,14 @@ func pluginSourceReadFailure(modulePath string) (skillsDeclared bool, failure *s
 		if !info.IsDir() {
 			continue
 		}
-		if f := statFailure(filepath.Join(abs, "SKILL.md")); f != nil {
+		skillMD := filepath.Join(abs, "SKILL.md")
+		if f := statFailure(skillMD); f != nil {
 			return skillsDeclared, f
+		}
+		if _, err := os.Stat(skillMD); err != nil {
+			if f := skillsDirReadFailure(abs); f != nil {
+				return skillsDeclared, f
+			}
 		}
 	}
 

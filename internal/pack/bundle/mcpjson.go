@@ -2,7 +2,6 @@ package bundle
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -159,32 +158,19 @@ func SanitizeServers(servers JSONValue) (cleaned JSONValue, dropped []string) {
 	return cleaned, dropped
 }
 
-// ReadMCPServers reads <rootDir>/.mcp.json's "mcpServers" object,
-// mirroring collect_mcp_servers's file-reading half (plugin_manifest.py:
-// 222-255, MINUS the sanitization call -- callers that need the sanitized
-// form call SanitizeServers separately, since PluginManifestProducer and
-// BundleProducer apply it at different points). Returns an empty object
-// (never an error) when the file is absent, is a symlink, or cannot be
-// parsed as a JSON object with an object-valued "mcpServers" key --
-// matching Python's fail-open behavior.
-func ReadMCPServers(rootDir string) JSONValue {
+func ReadMCPServers(rootDir string) (JSONValue, error) {
 	empty := JSONValue{Kind: KindObject}
-	path := filepath.Join(rootDir, ".mcp.json")
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-		return empty
-	}
-	data, err := os.ReadFile(path)
+	data, err := readRegularFile(filepath.Join(rootDir, ".mcp.json"))
 	if err != nil {
-		return empty
+		return empty, err
 	}
 	root, err := DecodeJSONValue(data)
 	if err != nil || root.Kind != KindObject {
-		return empty
+		return empty, nil
 	}
 	servers, ok := root.Get("mcpServers")
 	if !ok || servers.Kind != KindObject {
-		return empty
+		return empty, nil
 	}
-	return servers
+	return servers, nil
 }

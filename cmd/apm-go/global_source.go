@@ -92,10 +92,11 @@ func parseRegistrySource(arg, version string) (globalskill.Source, error) {
 }
 
 func nonSkillNotes(root string) []string {
+	_, notes := deploy.DeclaredPluginSkills(root)
 	if skipped := nonSkillPrimitives(root); len(skipped) > 0 {
-		return []string{fmt.Sprintf("skipped what is not a skill: %s; %s", strings.Join(skipped, ", "), globalskill.Phase2Hint)}
+		notes = append(notes, fmt.Sprintf("skipped what is not a skill: %s; %s", strings.Join(skipped, ", "), globalskill.Phase2Hint))
 	}
-	return nil
+	return notes
 }
 
 func nonSkillPrimitives(root string) []string {

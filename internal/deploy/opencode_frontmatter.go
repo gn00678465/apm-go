@@ -10,9 +10,7 @@ import (
 	"github.com/apm-go/apm/internal/yamlcore"
 )
 
-// agentFrontmatterRE is AgentIntegrator._FRONTMATTER_RE
-// (integration/agent_integrator.py:417-420).
-var agentFrontmatterRE = regexp.MustCompile(`(?s)\A---` + pyWhitespace + `*\n(.*?)\n---` + pyWhitespace + `*\n?`)
+var agentFrontmatterRE = regexp.MustCompile(`(?s)\A\x{feff}?---` + pyWhitespace + `*\n(.*?)\n---` + pyWhitespace + `*\n?`)
 
 var opencodeHexColorRE = regexp.MustCompile(`\A#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\n?\z`)
 
@@ -36,6 +34,10 @@ func opencodeAgentNotes(src, file, pkg string) []CommandNote {
 	if err != nil || !utf8.Valid(content) {
 		return nil
 	}
+	return opencodeNotesOf(content, file, pkg)
+}
+
+func opencodeNotesOf(content []byte, file, pkg string) []CommandNote {
 	m := agentFrontmatterRE.FindSubmatch(oracleText(content))
 	if m == nil {
 		return nil

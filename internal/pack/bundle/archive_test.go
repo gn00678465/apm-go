@@ -53,7 +53,7 @@ func TestWriteZipArchive_EntriesPrefixedWithBundleName(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -95,7 +95,7 @@ func TestWriteZipArchive_SkipsSymlinks(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -123,7 +123,7 @@ func TestWriteZipArchive_PreservesPermissionBits(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.zip")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestWriteTarGzArchive_EntriesAndSymlinkExclusion(t *testing.T) {
 
 	archivePath := filepath.Join(dir, "demo-1.0.0.tar.gz")
 	bundleRW, outRW := archiveHandles(t, dir, filepath.Base(bundleDir))
-	if err := writeTarGzArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath)); err != nil {
+	if err := writeTarGzArchive(bundleRW, outRW, filepath.Base(bundleDir), filepath.Base(archivePath), ""); err != nil {
 		t.Fatalf("writeTarGzArchive: %v", err)
 	}
 
@@ -238,7 +238,7 @@ func TestWriteArchive_DoesNotWriteThroughAHardLink(t *testing.T) {
 	}
 
 	bundleRW, outRW := archiveHandles(t, outDir, "demo-1.0.0")
-	if err := writeZipArchive(bundleRW, outRW, "demo-1.0.0", "demo-1.0.0.zip"); err != nil {
+	if err := writeZipArchive(bundleRW, outRW, "demo-1.0.0", "demo-1.0.0.zip", ""); err != nil {
 		t.Fatalf("writeZipArchive: %v", err)
 	}
 

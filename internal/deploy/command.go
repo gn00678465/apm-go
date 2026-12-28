@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -90,9 +89,10 @@ func readPromptDoc(content []byte) (promptDoc, error) {
 // not one.
 func isWorkflowPrompt(path string) bool {
 	content, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
+	return err == nil && isWorkflow(content)
+}
+
+func isWorkflow(content []byte) bool {
 	doc, err := readPromptDoc(content)
 	if err != nil || doc.meta == nil {
 		return false
@@ -350,12 +350,8 @@ func deployPromptCommand(p Primitive, deployDir, destPath, target string) ([]str
 	case placeAdopt:
 		return []string{destPath}, nil, nil
 	}
-	absDest := filepath.Join(deployDir, filepath.FromSlash(destPath))
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return nil, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, command, 0644); err != nil {
-		return nil, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	if err := writeDeployed(deployDir, destPath, command, 0o644); err != nil {
+		return nil, nil, err
 	}
 	return []string{destPath}, notes, nil
 }

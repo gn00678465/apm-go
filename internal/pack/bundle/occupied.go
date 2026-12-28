@@ -1,18 +1,15 @@
 package bundle
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -23,11 +20,41 @@ import (
 
 const lockName = "apm.lock.yaml"
 
+const (
+	ReasonAppeared = "it was not there when pack looked, and appeared while pack was running"
+	ReasonChanged  = "it changed while pack was running"
+)
+
 type Occupied struct {
 	Path    string
 	Reason  string
 	Entries []string
 }
+
+type OccupiedError struct {
+	Places []Occupied
+	DryRun bool
+	Kept   bool
+}
+
+func (e *OccupiedError) Error() string {
+	text := "pack wrote nothing, because it would replace content it did not write:"
+	switch {
+	case e.Kept:
+		text = "pack stopped, because it would replace content it did not write:"
+	case e.DryRun:
+		text = "a pack that writes would stop here and write nothing, because it would replace content it did not write:"
+	}
+	for _, o := range e.Places {
+		text += fmt.Sprintf("\n  %s: %s", o.Path, o.Reason)
+		for _, entry := range o.Entries {
+			text += "\n    - " + entry
+		}
+	}
+	return text + "\nMove that content elsewhere, or add --force to replace it."
+}
+
+type judge func(rw *rootfs.RootWriter, rel string, info os.FileInfo) (reason string, entries []string, err error)
 
 func (b *Bundle) Occupied() ([]Occupied, error) {
 	rw, err := rootfs.OpenRootWriter(b.opts.ProjectRoot)
@@ -42,10 +69,12 @@ func (b *Bundle) Occupied() ([]Occupied, error) {
 	outRel = filepath.ToSlash(outRel)
 
 	var occupied []Occupied
-	check := func(rel string, judge func(*rootfs.RootWriter, string, os.FileInfo) (string, []string, error)) error {
+	b.absent = map[string]bool{}
+	check := func(rel string, judge judge) error {
 		full := path.Join(outRel, rel)
 		info, err := rw.Lstat(full)
-		if errors.Is(err, fs.ErrNotExist) {
+		if rootfs.IsAbsent(err) {
+			b.absent[rel] = true
 			return nil
 		}
 		if err != nil {
@@ -101,9 +130,20 @@ func (c *content) recorded() (map[string]string, bool) {
 	if err != nil || len(doc.Content) == 0 {
 		return nil, false
 	}
-	meta, ok := ParsePackMetadata(doc.Content[0])
-	return meta.BundleFiles, ok && len(meta.BundleFiles) > 0
+	meta, _ := ParsePackMetadata(doc.Content[0])
+	present := false
+	for name, hash := range meta.BundleFiles {
+		if !validOutputRel(name) || !sha256Hex.MatchString(hash) {
+			return nil, false
+		}
+		if _, ok := c.files[name]; ok {
+			present = true
+		}
+	}
+	return meta.BundleFiles, present
 }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 func (c *content) notIn(want map[string]string) []string {
 	entries := append([]string{}, c.foreign...)
@@ -184,10 +224,10 @@ func (b *Bundle) judgeDirectory(rw *rootfs.RootWriter, dir string, info os.FileI
 
 func (b *Bundle) planned() (map[string]string, error) {
 	planned := map[string]string{}
-	for name, src := range bundleSources(b.fileMap) {
-		data, err := os.ReadFile(src)
+	for _, name := range b.fileMap.Keys() {
+		data, _, err := b.fileMap.read(name)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", src, err)
+			return nil, err
 		}
 		planned[name] = contentHashes(data)[0]
 	}
@@ -205,18 +245,18 @@ func (b *Bundle) judgeArchive(rw *rootfs.RootWriter, rel string, info os.FileInf
 	if !info.Mode().IsRegular() {
 		return "it is not a file pack wrote", nil, nil
 	}
-	f, err := rw.FS().Open(rel)
+	data, err := rw.ReadFile(rel)
 	if err != nil {
 		return "it cannot be read: " + err.Error(), nil, nil
 	}
-	defer f.Close()
+	b.archiveSum = sha256.Sum256(data)
 
 	found := content{files: map[string][]string{}}
 	read := readZipEntries
-	if strings.HasSuffix(rel, ".tar.gz") {
+	if effectiveArchiveFormat(b.opts.ArchiveFormat) == "tar.gz" {
 		read = readTarGzEntries
 	}
-	err = read(f, info.Size(), func(name string, r io.Reader) error {
+	err = read(data, func(name string, r io.Reader) error {
 		inner, inRoot := strings.CutPrefix(name, b.rel+"/")
 		if !inRoot {
 			found.foreign = append(found.foreign, name)
@@ -245,51 +285,13 @@ func (b *Bundle) judgeArchive(rw *rootfs.RootWriter, rel string, info os.FileInf
 	return "", nil, nil
 }
 
-func readZipEntries(f fs.File, size int64, each func(name string, r io.Reader) error) error {
-	at, ok := f.(io.ReaderAt)
-	if !ok {
-		return errors.ErrUnsupported
-	}
-	zr, err := zip.NewReader(at, size)
+func (b *Bundle) sameArchive(rw *rootfs.RootWriter, rel string, _ os.FileInfo) (string, []string, error) {
+	data, err := rw.ReadFile(rel)
 	if err != nil {
-		return err
+		return "it cannot be read: " + err.Error(), nil, nil
 	}
-	for _, e := range zr.File {
-		if e.FileInfo().IsDir() {
-			continue
-		}
-		r, err := e.Open()
-		if err != nil {
-			return err
-		}
-		err = each(e.Name, r)
-		r.Close()
-		if err != nil {
-			return err
-		}
+	if sha256.Sum256(data) != b.archiveSum {
+		return ReasonChanged, nil, nil
 	}
-	return nil
-}
-
-func readTarGzEntries(f fs.File, _ int64, each func(name string, r io.Reader) error) error {
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
-		}
-		if err := each(hdr.Name, tr); err != nil {
-			return err
-		}
-	}
+	return "", nil, nil
 }

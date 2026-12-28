@@ -22,6 +22,8 @@ var ciDetectionEnv = []string{
 	"JENKINS_URL",
 }
 
+var raiseParallel = func() {}
+
 func setTestHome(t *testing.T, home string) {
 	t.Helper()
 	t.Setenv("HOME", home)
@@ -52,6 +54,7 @@ func TestMain(m *testing.M) {
 	if isChildProcess() {
 		runAsAPM()
 	}
+	raiseParallel()
 	for _, key := range ciDetectionEnv {
 		os.Unsetenv(key)
 	}

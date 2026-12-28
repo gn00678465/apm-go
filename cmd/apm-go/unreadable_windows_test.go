@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"testing"
 
@@ -46,4 +47,34 @@ func linkDirectory(t *testing.T, target, link string) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Fatalf("mklink: %v\n%s", err, out)
 	}
+}
+
+func holdUncreatable(t *testing.T, dir string) (release func()) {
+	t.Helper()
+	icacls := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("icacls", append([]string{dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("icacls %v: %v\n%s", args, err, out)
+		}
+	}
+	icacls("/deny", "*S-1-1-0:(WD,AD)")
+	held := true
+	release = func() {
+		if held {
+			held = false
+			icacls("/remove:d", "*S-1-1-0")
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func holdUnwritable(t *testing.T, path string, _ bool) (release func()) {
+	t.Helper()
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	release = func() { _ = os.Chmod(path, 0o644) }
+	t.Cleanup(release)
+	return release
 }

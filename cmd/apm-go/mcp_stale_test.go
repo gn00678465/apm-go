@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -397,10 +398,6 @@ func TestInstall_StaleMCP_SymlinkedConfigIsRefused(t *testing.T) {
 	}
 }
 
-// A server that is still declared but that a target fails to write is not
-// stale. The expected output and lock are what apm-go printed and wrote
-// before issue #71 for the same steps
-// (~/.cache/apm-go-verify/issue71/writefail/run-XYBb/old-*).
 func staleMCPWriteFailure(t *testing.T, targets, breakFile, broken string) (string, error) {
 	t.Helper()
 	t.Setenv("APM_CONFIG_DIR", t.TempDir())
@@ -424,8 +421,8 @@ func TestInstall_StaleMCP_DeclaredServerWhoseOnlyWriteFailsIsKept(t *testing.T) 
 	if out != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
 	}
-	if got := readStaleMCPFile(t, "apm.lock.yaml"); got != "lockfile_version: '1'\napm_version: dev\ndependencies: []\ndeployments: []\n" {
-		t.Errorf("apm.lock.yaml:\n%s", got)
+	if got := readLockfile(t).MCPTargetServers; !reflect.DeepEqual(got, map[string][]string{"claude": {"keep"}}) {
+		t.Errorf("the lock records %v", got)
 	}
 	if got := readStaleMCPFile(t, ".mcp.json"); got != "{bad" {
 		t.Errorf(".mcp.json changed: %s", got)
@@ -461,6 +458,15 @@ deployments:
   - .
   active_owner: .
   content_hash: null
+- kind: uri
+  target: mcp
+  value: keep
+  runtime: codex
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
 mcp_servers:
 - keep
 mcp_configs:
@@ -475,6 +481,8 @@ mcp_configs:
 mcp_target_servers:
   claude:
   - keep
+  codex:
+  - keep
 `
 	if got := readStaleMCPFile(t, "apm.lock.yaml"); got != lock {
 		t.Errorf("apm.lock.yaml:\n%s", got)
@@ -483,15 +491,6 @@ mcp_target_servers:
 		t.Error(".mcp.json lost keep")
 	}
 }
-
-// A declared server is not stale whatever became of it later in the run. A
-// registry that does not have it is what apm-go printed and wrote before
-// issue #71 for the same steps
-// (~/.cache/apm-go-verify/issue71/regold-step16/run-o4i5jyhd/old-*); a
-// registry that does not answer ends the install as Oracle 0.33.0 does
-// (issue #123, run h56_503), with every file as the first install left it.
-
-const staleMCPRegistryOnlyHeaderLock = "lockfile_version: '1'\napm_version: dev\ndependencies: []\ndeployments: []\n"
 
 func staleMCPRegistryRerun(t *testing.T, mode string) {
 	t.Helper()
@@ -530,7 +529,6 @@ func staleMCPRegistryRerun(t *testing.T, mode string) {
 		" ! mcp \"example\": MCP server \"example\" not found in registry; skipped\n" +
 		"\n" +
 		" i No changes -- install state already up to date in Ns.\n"
-	wantLock := staleMCPRegistryOnlyHeaderLock
 	if mode == "503" {
 		if code := exitCodeOf(err); code != 1 {
 			t.Errorf("exit = %d (%v), want 1", code, err)
@@ -541,7 +539,6 @@ func staleMCPRegistryRerun(t *testing.T, mode string) {
 			" x Error installing dependencies: Could not reach MCP registry at " + srv.URL + " while validating server 'example'. Check the --registry value or the dependency's registry: URL.\n" +
 			" i Run with --verbose for detailed diagnostics\n" +
 			" x Install failed after Ns.\n"
-		wantLock = lockBefore
 	} else if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
@@ -551,8 +548,8 @@ func staleMCPRegistryRerun(t *testing.T, mode string) {
 	if got := readStaleMCPFile(t, ".mcp.json"); got != "{\n  \"mcpServers\": {\n    \"example\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/mcp\"\n    }\n  }\n}\n" {
 		t.Errorf(".mcp.json:\n%s", got)
 	}
-	if got := readStaleMCPFile(t, "apm.lock.yaml"); got != wantLock {
-		t.Errorf("apm.lock.yaml:\n%s\nwant:\n%s", got, wantLock)
+	if got := readStaleMCPFile(t, "apm.lock.yaml"); got != lockBefore {
+		t.Errorf("apm.lock.yaml:\n%s\nwant:\n%s", got, lockBefore)
 	}
 }
 

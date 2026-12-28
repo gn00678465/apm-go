@@ -30,6 +30,7 @@ type MCPDependency struct {
 	// Only OpenCode's config and the lock carry it, as in the Oracle
 	// (models/dependency/mcp.py:144).
 	Enabled *yaml.Node
+	Fields  []MCPField
 }
 
 func ParseMCPEntry(entry *yaml.Node) (*MCPDependency, error) {
@@ -40,58 +41,71 @@ func ParseMCPEntry(entry *yaml.Node) (*MCPDependency, error) {
 		return nil, fmt.Errorf("MCP entry must be a string or mapping")
 	}
 
-	m := &MCPDependency{}
+	m := &MCPDependency{Name: mcpEntryLabel(entry)}
+	fail := func(err error) (*MCPDependency, error) {
+		return nil, fmt.Errorf("MCP server %q: %w", m.Name, err)
+	}
+	texts := map[string]*string{"name": &m.Name, "transport": &m.Transport, "command": &m.Command, "url": &m.URL, "version": &m.Version}
+	legacyType := ""
 	for i := 0; i < len(entry.Content)-1; i += 2 {
-		k := entry.Content[i].Value
-		v := entry.Content[i+1]
+		k, v := entry.Content[i].Value, entry.Content[i+1]
+		if text, ok := texts[k]; ok || k == "type" {
+			if v.Kind != yaml.ScalarNode {
+				return fail(fmt.Errorf("'%s' must be a string, not %s", k, NodeKind(v)))
+			}
+			if k == "type" {
+				text = &legacyType
+			}
+			*text = v.Value
+			continue
+		}
+		absent := v.ShortTag() == "!!null"
+		var err error
 		switch k {
-		case "name":
-			m.Name = v.Value
-		case "transport":
-			m.Transport = v.Value
-		case "command":
-			m.Command = v.Value
-		case "url":
-			m.URL = v.Value
-		case "version":
-			m.Version = v.Value
 		case "enabled":
 			m.Enabled = pyyaml11Value(v)
 		case "registry":
 			if v.Tag == "!!bool" || v.Value == "false" || v.Value == "true" {
-				if strings.EqualFold(v.Value, "false") {
-					m.Registry = false
-				} else {
-					m.Registry = true
-				}
+				m.Registry = !strings.EqualFold(v.Value, "false")
 			} else if v.Kind == yaml.ScalarNode {
 				m.Registry = v.Value
 			}
 		case "args":
-			args := []string{}
-			if v.Kind == yaml.SequenceNode {
-				for _, a := range v.Content {
-					args = append(args, a.Value)
+			var args []string
+			if !absent {
+				if args, err = stringList(k, v); err == nil {
+					m.Args = &args
 				}
 			}
-			m.Args = &args
 		case "env":
-			if v.Kind == yaml.MappingNode {
-				m.Env = make(map[string]string)
-				for j := 0; j < len(v.Content)-1; j += 2 {
-					m.Env[v.Content[j].Value] = v.Content[j+1].Value
-					m.EnvOrder = append(m.EnvOrder, v.Content[j].Value)
-				}
+			if !absent {
+				m.Env, m.EnvOrder, err = stringMap(k, v)
 			}
 		case "headers":
-			if v.Kind == yaml.MappingNode {
-				m.Headers = make(map[string]string)
-				for j := 0; j < len(v.Content)-1; j += 2 {
-					m.Headers[v.Content[j].Value] = v.Content[j+1].Value
-					m.HeaderOrder = append(m.HeaderOrder, v.Content[j].Value)
-				}
+			if !absent {
+				m.Headers, m.HeaderOrder, err = stringMap(k, v)
+			}
+		case "extra":
+			if !absent && v.Kind != yaml.MappingNode {
+				err = fmt.Errorf("'extra' must be a mapping, not %s", NodeKind(v))
+			}
+			for j := 0; j+1 < len(v.Content) && err == nil; j += 2 {
+				m.setField(v.Content[j].Value, v.Content[j+1])
+			}
+		default:
+			if !absent {
+				m.setField(k, v)
 			}
 		}
+		if err != nil {
+			return fail(err)
+		}
+	}
+	if m.Transport == "" {
+		m.Transport = legacyType
+	}
+	if err := m.checkFields(); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

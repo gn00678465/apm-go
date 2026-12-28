@@ -17,6 +17,7 @@ import (
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
+	"github.com/apm-go/apm/internal/rootfs"
 	"github.com/apm-go/apm/internal/selfupdate"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/version"
@@ -32,6 +33,7 @@ const (
 	childReleasesEnv  = "APM_GO_TEST_RELEASES"
 	childAsShipped    = "as-shipped"
 	childModuleStep   = "module step "
+	childIntrudeEnv   = "APM_GO_TEST_INTRUDE"
 )
 
 func isChildProcess() bool { return os.Getenv(childProcessEnv) != "" }
@@ -67,6 +69,17 @@ func runAsAPM() {
 			return loader
 		}
 		newTagLister = func() resolver.TagLister { return subdirPathTagLister{} }
+		if at := os.Getenv(childIntrudeEnv); at != "" {
+			var hooks []func(step, path string)
+			for one := range strings.SplitSeq(at, "\x1f") {
+				hooks = append(hooks, intruder(strings.SplitN(one, "|", 4)))
+			}
+			rootfs.SetReplaceHookForTest(func(step, path string) {
+				for _, hook := range hooks {
+					hook(step, path)
+				}
+			})
+		}
 	case childContract:
 		setUpContractChild()
 	case childAsShipped:
@@ -131,6 +144,39 @@ func setUpInterrupt(at string) {
 		})
 	default:
 		panic(childInterruptEnv + "=" + at)
+	}
+}
+
+func intruder(at []string) func(step, path string) {
+	step, place, file, content := at[0], at[1], at[2], at[3]
+	return func(now, path string) {
+		if now != step || !strings.HasSuffix("/"+filepath.ToSlash(path), "/"+place) {
+			return
+		}
+		log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), childIntrudeEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			panic(err)
+		}
+		defer log.Close()
+		if _, err := log.WriteString(step + " " + place + "\n"); err != nil {
+			panic(err)
+		}
+		step = ""
+		data := []byte(content)
+		if from, ok := strings.CutPrefix(content, "@"); ok {
+			if data, err = os.ReadFile(from); err != nil {
+				panic(err)
+			}
+		}
+		if inside, ok := strings.CutPrefix(file, "@"); ok {
+			file = path + inside
+		}
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(file, data, 0o644); err != nil {
+			panic(err)
+		}
 	}
 }
 

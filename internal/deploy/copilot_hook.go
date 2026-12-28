@@ -67,15 +67,11 @@ func deployCopilotHook(p Primitive, projectDir string) (files, notes []string, c
 		return files, notes, nil, err
 	}
 	if taken != "" {
-		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s.", hookFileName(p), taken)), nil, nil
+		return files, append(notes, fmt.Sprintf("Skipped copilot hook %s: %s", hookFileName(p), taken)), nil, nil
 	}
-	absDest := filepath.Join(projectDir, filepath.FromSlash(destPath))
-	old, _ := os.ReadFile(absDest)
-	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
-		return files, notes, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
-	}
-	if err := os.WriteFile(absDest, data, 0644); err != nil {
-		return files, notes, nil, fmt.Errorf("deploy %s %s: %w", p.Type, p.Name, err)
+	old, _ := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(destPath)))
+	if err := writeDeployed(projectDir, destPath, data, 0o644); err != nil {
+		return files, notes, nil, err
 	}
 	return append(files, destPath), notes, ChangedCopilotHooks(HookEntry{Config: destPath, DepKey: p.DepKey, Source: p.DepKey, File: hookFileName(p)}, data, old), nil
 }
@@ -127,7 +123,7 @@ func copilotHookDocument(src []byte) (*orderedObject, error) {
 	if err != nil {
 		return nil, errors.New("not valid JSON")
 	}
-	doc, ok := pythonNumbers(val).(*orderedObject)
+	doc, ok := pythonNumbers(val, false).(*orderedObject)
 	if !ok {
 		return nil, errors.New("the top level is not an object")
 	}
@@ -222,15 +218,15 @@ func equalsOne(val any) bool {
 	return false
 }
 
-func pythonNumbers(val any) any {
+func pythonNumbers(val any, keepValue bool) any {
 	switch v := val.(type) {
 	case *orderedObject:
 		for _, key := range v.keys {
-			v.vals[key] = pythonNumbers(v.vals[key])
+			v.vals[key] = pythonNumbers(v.vals[key], keepValue)
 		}
 	case []any:
 		for i := range v {
-			v[i] = pythonNumbers(v[i])
+			v[i] = pythonNumbers(v[i], keepValue)
 		}
 	case json.Number:
 		if v == "-0" {
@@ -240,7 +236,9 @@ func pythonNumbers(val any) any {
 			return v
 		}
 		if f, _ := strconv.ParseFloat(string(v), 64); !math.IsInf(f, 0) {
-			return json.Number(manifest.PyFloatRepr(f))
+			if n := json.Number(manifest.PyFloatRepr(f)); !keepValue || exactNumber(n) == exactNumber(v) {
+				return n
+			}
 		}
 	}
 	return val

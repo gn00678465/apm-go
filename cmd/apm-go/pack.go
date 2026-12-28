@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -415,32 +416,46 @@ func runPack(cmd *cobra.Command, opts packOptions) error {
 	if err != nil {
 		return err
 	}
+	batch, err := rootfs.OpenBatch(".")
+	if err != nil {
+		return err
+	}
+	defer batch.Close()
+	if !doPluginManifest {
+		targets = nil
+	}
+	blockedWarnings, err := stopForBlocked(cmd, batch, plan, targets, opts)
+	if err != nil {
+		return err
+	}
+	stopWarnings = append(stopWarnings, blockedWarnings...)
 
 	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
 
 	var bundleResult *bundle.ProduceResult
-	if doBundle {
-		bundleResult, err = prepared.Write(packLogWriter(cmd, opts))
-		if err != nil {
-			return err
-		}
-	}
 	var mkt marketplaceResult
-	if doMarketplace {
-		mkt, err = runMarketplaceProducer(cmd, plan, opts)
-		if err != nil {
-			return err
-		}
-	}
 	var manifests pluginmanifest.Manifests
-	if doPluginManifest {
-		w := packLogWriter(cmd, opts)
-		manifests, err = pluginmanifest.Produce(w, ".", apmYMLRoot, targets, opts.force, opts.dryRun)
-		if err != nil {
-			return err
+	write := func() error {
+		if doBundle {
+			if bundleResult, err = prepared.Write(packLogWriter(cmd, opts), batch); err != nil {
+				return err
+			}
 		}
+		if doMarketplace {
+			if mkt, err = runMarketplaceProducer(cmd, plan, batch, opts); err != nil {
+				return err
+			}
+		}
+		manifests, err = pluginmanifest.Produce(packLogWriter(cmd, opts), batch, apmYMLRoot, targets, opts.force, opts.dryRun)
+		return err
+	}
+	if err := write(); err != nil {
+		return bundle.AfterUndo(err, batch.Undo())
+	}
+	for _, err := range batch.Finish() {
+		ux.Warn(cmd.ErrOrStderr(), "The new output is written, but the old output it replaced could not be deleted: %v.", err)
 	}
 
 	gates, err := runReleaseGates(cmd, plan, opts)
@@ -689,22 +704,38 @@ func stopForOccupied(cmd *cobra.Command, occupied []bundle.Occupied, opts packOp
 	if len(occupied) == 0 || opts.force {
 		return nil, nil
 	}
-	reason := "pack wrote nothing, because it would replace content it did not write:"
-	if opts.dryRun {
-		reason = "a pack that writes would stop here and write nothing, because it would replace content it did not write:"
-	}
-	for _, o := range occupied {
-		reason += fmt.Sprintf("\n  %s: %s", o.Path, o.Reason)
-		for _, entry := range o.Entries {
-			reason += "\n    - " + entry
+	return stopOrWarn(cmd, &bundle.OccupiedError{Places: occupied, DryRun: opts.dryRun}, opts)
+}
+
+func stopForBlocked(cmd *cobra.Command, batch *rootfs.Batch, plan *marketplacePlan, targets []string, opts packOptions) ([]string, error) {
+	var blocked []string
+	if plan != nil {
+		for _, o := range plan.outputs {
+			if err := batch.Root().CheckWritable(o.outputPath); err != nil {
+				blocked = append(blocked, fmt.Sprintf("%s: %v", filepath.FromSlash(o.outputPath), err))
+			}
 		}
 	}
-	reason += "\nMove that content elsewhere, or add --force to replace it."
+	manifests, err := pluginmanifest.Blocked(batch, targets)
+	if err != nil {
+		return nil, err
+	}
+	if blocked = append(blocked, manifests...); len(blocked) == 0 {
+		return nil, nil
+	}
+	reason := "pack wrote nothing, because it cannot write every output:"
+	if opts.dryRun {
+		reason = "a pack that writes would stop here and write nothing, because it cannot write every output:"
+	}
+	return stopOrWarn(cmd, errors.New(reason+"\n  "+strings.Join(blocked, "\n  ")), opts)
+}
+
+func stopOrWarn(cmd *cobra.Command, reason error, opts packOptions) ([]string, error) {
 	if !opts.dryRun {
-		return nil, errors.New(reason)
+		return nil, reason
 	}
 	ux.Warn(cmd.ErrOrStderr(), "%s", reason)
-	return []string{reason}, nil
+	return []string{reason.Error()}, nil
 }
 
 func renderBundleResult(w io.Writer, result *bundle.ProduceResult, opts packOptions) {
@@ -993,7 +1024,7 @@ const legacyMarketplaceDeprecation = "marketplace.yml is deprecated. Run 'apm-go
 // A text-mode --check-clean run is the exception and holds the lines for
 // renderMarketplaceResult, because there the Oracle may drop the whole
 // marketplace result, warnings included (pack.py:642-647, :663-668).
-func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, opts packOptions) (marketplaceResult, error) {
+func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, batch *rootfs.Batch, opts packOptions) (marketplaceResult, error) {
 	w := packLogWriter(cmd, opts)
 	var result marketplaceResult
 	hold := opts.checkClean && !opts.jsonOutput
@@ -1030,18 +1061,9 @@ func runMarketplaceProducer(cmd *cobra.Command, plan *marketplacePlan, opts pack
 		ux.List(w, items)
 	}
 
-	// One directory handle for the whole run: every output is written
-	// through it, so an ancestor swapped for a junction mid-run cannot
-	// redirect a write the way a re-walked path string could.
-	rw, err := rootfs.OpenRootWriter(".")
-	if err != nil {
-		return marketplaceResult{}, err
-	}
-	defer rw.Close()
-
 	result.renders = make([]marketplaceRender, 0, len(plan.outputs))
 	for _, output := range plan.outputs {
-		r, err := packOneOutput(rw, output, opts, warn, line)
+		r, err := packOneOutput(batch, output, opts, warn, line)
 		if err != nil {
 			return marketplaceResult{}, err
 		}
@@ -1138,7 +1160,7 @@ func (p *marketplacePlan) occupied() []bundle.Occupied {
 	return occupied
 }
 
-func packOneOutput(rw *rootfs.RootWriter, o composedOutput, opts packOptions, warn, line func(...string)) (marketplaceRender, error) {
+func packOneOutput(batch *rootfs.Batch, o composedOutput, opts packOptions, warn, line func(...string)) (marketplaceRender, error) {
 	line(o.diagnostics...)
 	if len(o.existing.Removed) > 0 {
 		warn(fmt.Sprintf("%s: plugins that apm.yml no longer lists are removed: %s", filepath.FromSlash(o.outputPath), strings.Join(o.existing.Removed, ", ")))
@@ -1156,7 +1178,26 @@ func packOneOutput(rw *rootfs.RootWriter, o composedOutput, opts packOptions, wa
 	if opts.dryRun {
 		return render, nil
 	}
-	if err := build.WriteOutput(rw, o.outputPath, o.doc); err != nil {
+	occupied := func(reason string) error {
+		return &bundle.OccupiedError{Places: []bundle.Occupied{{Path: filepath.FromSlash(o.outputPath), Reason: reason}}}
+	}
+	var check func([]byte, bool) error
+	if !opts.force {
+		check = func(old []byte, exists bool) error {
+			switch {
+			case !exists || o.existing.Same(old, exists):
+				return nil
+			case o.existing.Same(nil, false):
+				return occupied(bundle.ReasonAppeared)
+			}
+			return occupied(bundle.ReasonChanged)
+		}
+	}
+	err := build.WriteOutput(batch, o.outputPath, o.doc, check)
+	if errors.Is(err, fs.ErrExist) {
+		return marketplaceRender{}, occupied(bundle.ReasonAppeared)
+	}
+	if err != nil {
 		return marketplaceRender{}, err
 	}
 	return render, nil

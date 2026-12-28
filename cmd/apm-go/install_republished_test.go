@@ -133,6 +133,7 @@ func (p *dryRunProject) likeAFreshClone() {
 }
 
 func TestRegistryPackage_RepublishedVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	const agent = ".claude/agents/lib.md"
 	for _, kind := range []string{"direct", "transitive"} {
 		for _, state := range []string{"fresh clone", "edited cache", "in place"} {
@@ -179,6 +180,7 @@ func TestRegistryPackage_RepublishedVersionIsRefused(t *testing.T) {
 }
 
 func TestRegistryPackage_RepublishedVersionIsTakenOnceTheHashIsDeleted(t *testing.T) {
+	t.Parallel()
 	line := regexp.MustCompile(`(?m)(- repo_url: acme/lib\n(?:  .*\n)*?)  resolved_hash: .*\n`)
 	for _, kind := range []string{"direct", "transitive"} {
 		for _, command := range []string{"install", "update"} {
@@ -216,6 +218,7 @@ func TestRegistryPackage_RepublishedVersionIsTakenOnceTheHashIsDeleted(t *testin
 }
 
 func TestRegistryPackage_ADeclaredVersionOrAnotherRegistryIsTaken(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"install", "update"} {
 		t.Run("another version/"+command, func(t *testing.T) {
 			t.Parallel()

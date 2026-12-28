@@ -91,6 +91,7 @@ func (b staleBox) bundleWith(t *testing.T, dir, rel, content string) string {
 }
 
 func TestBundleCase_NewVersionOfTheBundle(t *testing.T) {
+	t.Parallel()
 	folds := foldsCase(t)
 	for kind, f := range caseFiles {
 		t.Run(kind, func(t *testing.T) {
@@ -116,6 +117,7 @@ func TestBundleCase_NewVersionOfTheBundle(t *testing.T) {
 }
 
 func TestBundleCase_StagedInstructions(t *testing.T) {
+	t.Parallel()
 	const staged = "apm_modules/bun/.apm/instructions/ts.instructions.md"
 	folds := foldsCase(t)
 	for name, tt := range map[string]struct {
@@ -154,6 +156,7 @@ func TestBundleCase_StagedInstructions(t *testing.T) {
 }
 
 func TestBundleCase_ProjectOrPackageTakesTheFile(t *testing.T) {
+	t.Parallel()
 	folds := foldsCase(t)
 	for kind, f := range caseFiles {
 		for _, src := range []string{"proj", "dep"} {
@@ -207,6 +210,7 @@ func TestBundleCase_ProjectOrPackageTakesTheFile(t *testing.T) {
 }
 
 func TestBundleCase_ForceTakesTheFileOfTheProjectOrPackage(t *testing.T) {
+	t.Parallel()
 	if !foldsCase(t) {
 		t.Skip("the file system tells the two names apart")
 	}
@@ -245,6 +249,7 @@ func TestBundleCase_ForceTakesTheFileOfTheProjectOrPackage(t *testing.T) {
 }
 
 func TestBundleCase_TwoFilesOfTheBundle(t *testing.T) {
+	t.Parallel()
 	folds := foldsCase(t)
 	b := newStaleBox(t, map[string]string{"proj/apm.yml": "name: p\nversion: 1.0.0\ntargets: [claude]\n"})
 	b.write(t, map[string]string{
@@ -290,8 +295,8 @@ func TestBundleCase_LockTakesTheNewNames(t *testing.T) {
 	if !foldsCase(t) {
 		t.Skip("the file system tells the two names apart")
 	}
-	const agent, staged = ".claude/agents/rev.agent.md", "apm_modules/bun/.apm/instructions/ts.instructions.md"
-	oldAgent, oldStaged := ".claude/agents/REV.agent.md", "apm_modules/bun/.apm/instructions/TS.instructions.md"
+	const agent, staged = ".claude/agents/rev.md", "apm_modules/bun/.apm/instructions/ts.instructions.md"
+	oldAgent, oldStaged := ".claude/agents/REV.md", "apm_modules/bun/.apm/instructions/TS.instructions.md"
 	t.Chdir(t.TempDir())
 	for _, f := range []string{agent, staged} {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o755), os.WriteFile(f, []byte("x\n"), 0o644)); err != nil {
@@ -313,6 +318,7 @@ func TestBundleCase_LockTakesTheNewNames(t *testing.T) {
 }
 
 func TestBundleCase_SkillsDirectoryInUpperCase(t *testing.T) {
+	t.Parallel()
 	const dir = ".claude/skills/sk/"
 	folds := foldsCase(t)
 	for _, owned := range []bool{false, true} {
