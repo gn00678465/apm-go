@@ -148,6 +148,20 @@ func (l *layout) fillInline(pair element, old, value *yaml.Node, dump dumpFunc) 
 	return replace(replace(l.src, content, text), tag, ""), true
 }
 
+func PatchFlowSequence(src []byte, doc *yaml.Node, path []string) (out []byte, ok bool) {
+	before, err := SafeLoad(src)
+	if err != nil {
+		return nil, false
+	}
+	old, ok := locateSequence(before, path)
+	value, found := locateSequence(doc, path)
+	if !ok || !found || !isFlow(old) || len(old.Content) == 0 {
+		return nil, false
+	}
+	out, ok = (&layout{src: src}).patchFlowSequence(old, value, SafeDump)
+	return out, ok && holds(out, doc)
+}
+
 func (l *layout) patchFlowSequence(old, value *yaml.Node, dump dumpFunc) ([]byte, bool) {
 	old = l.untagged(old)
 	open, ok := nodeOffset(l.src, old)
