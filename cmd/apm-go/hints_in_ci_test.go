@@ -217,8 +217,12 @@ func TestHintInCI_FrozenInstall(t *testing.T) {
 				}
 				release()
 				b.runWith(t, env, frozen...)
-				if got := b.read(t, ".mcp.json"); got != c.config {
-					t.Errorf("the frozen install wrote the server, so the hint could name it:\n%s", got)
+				if got := b.read(t, ".mcp.json"); c.unwritable {
+					if !strings.Contains(got, `"run"`) {
+						t.Errorf("the frozen install did not restore the missing server:\n%s", got)
+					}
+				} else if got != c.config {
+					t.Errorf("the frozen install overwrote the user's server:\n%s", got)
 				}
 				if code, out := b.try(t, finish...); code != 0 {
 					t.Errorf("%v: exit %d\n%s", finish, code, out)
