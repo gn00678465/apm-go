@@ -1147,6 +1147,10 @@ func tryLocalBundleInstall(bundleArg, targetFlag string, skillSubset []string, a
 
 	info, detectErr := localbundle.DetectLocalBundle(bundleArg)
 	if detectErr != nil {
+		var lockErr *localbundle.LockfileError
+		if errors.As(detectErr, &lockErr) {
+			return true, lockErr
+		}
 		return true, fmt.Errorf("bundle security check failed: %w", detectErr)
 	}
 	if info == nil {
@@ -1273,7 +1277,7 @@ func runLocalBundleInstall(info *localbundle.BundleInfo, bundleArg, targetFlag s
 			return unfinished
 		}
 	} else {
-		cleaned = cleanRetiredFiles(lock, "instruction", localbundle.RetiredInstructionFiles(targets, lock.LocalDeployedFiles))
+		cleaned = cleanRetiredFiles(lock, "instruction", retiredInstructionFiles(result, info.SourceDir, packMeta, targets, lock))
 		cleaned = cleanRetiredFiles(lock, "hook", retiredHookFiles(result, targets, lock)) || cleaned
 		cleaned = cleanRetiredFiles(lock, "agent and command", result.RetiredPrimitiveFiles(earlier, lock.LocalDeployedFiles)) || cleaned
 		before := lock

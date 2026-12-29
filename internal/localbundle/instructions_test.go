@@ -300,20 +300,56 @@ func TestBundleInstructions_StagingDirectoryName(t *testing.T) {
 }
 
 func TestRetiredInstructionFiles(t *testing.T) {
+	bundleDir := instructionBundle(t, map[string]string{
+		"instructions/a.instructions.md":    allSource,
+		"instructions/sub/b.md":             "SUB\n",
+		"instructions/kept.instructions.md": allSource,
+	})
 	recorded := []string{
-		".agents/instructions/a.instructions.md", ".claude/agents/x.md", ".claude/instructions/a.instructions.md",
-		".claude/instructions/sub/b.md", ".claude/instructions-mine/c.md", ".github/instructions/a.instructions.md",
+		".agents/instructions/a.instructions.md",
+		".agents/instructions/other.instructions.md",
+		".claude/agents/x.md",
+		".claude/instructions/a.instructions.md",
+		".claude/instructions/kept.instructions.md",
+		".claude/instructions/other.instructions.md",
+		".claude/instructions/sub/b.md",
+		".claude/instructions-mine/c.md",
+		".github/instructions/a.instructions.md",
+	}
+	res := &IntegrateResult{
+		Hashes: map[string]string{
+			".claude/rules/a.md":     "sha256:1",
+			".claude/rules/sub/b.md": "sha256:2",
+			".agents/rules/a.md":     "sha256:3",
+		},
 	}
 	tests := []struct {
-		targets, want []string
+		targets, wantRetired, wantOther []string
 	}{
-		{[]string{"claude"}, []string{".claude/instructions/a.instructions.md", ".claude/instructions/sub/b.md"}},
-		{[]string{"antigravity"}, []string{".agents/instructions/a.instructions.md"}},
-		{[]string{"copilot", "codex", "opencode", "agent-skills"}, nil},
+		{
+			[]string{"claude"},
+			[]string{".claude/instructions/a.instructions.md", ".claude/instructions/sub/b.md"},
+			[]string{".claude/instructions/other.instructions.md"},
+		},
+		{
+			[]string{"antigravity"},
+			[]string{".agents/instructions/a.instructions.md"},
+			[]string{".agents/instructions/other.instructions.md"},
+		},
+		{
+			[]string{"claude", "antigravity"},
+			[]string{".agents/instructions/a.instructions.md", ".claude/instructions/a.instructions.md", ".claude/instructions/sub/b.md"},
+			[]string{".agents/instructions/other.instructions.md", ".claude/instructions/other.instructions.md"},
+		},
+		{[]string{"copilot", "codex", "opencode", "agent-skills"}, nil, nil},
 	}
 	for _, tt := range tests {
-		if got := RetiredInstructionFiles(tt.targets, recorded); !slices.Equal(got, tt.want) {
-			t.Errorf("%v: %v, want %v", tt.targets, got, tt.want)
+		gotRetired, gotOther := res.RetiredInstructionFiles(bundleDir, nil, tt.targets, recorded)
+		if !slices.Equal(gotRetired, tt.wantRetired) {
+			t.Errorf("%v retired: %v, want %v", tt.targets, gotRetired, tt.wantRetired)
+		}
+		if !slices.Equal(gotOther, tt.wantOther) {
+			t.Errorf("%v other: %v, want %v", tt.targets, gotOther, tt.wantOther)
 		}
 	}
 }

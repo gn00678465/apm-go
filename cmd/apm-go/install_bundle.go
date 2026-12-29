@@ -14,6 +14,7 @@ import (
 	"github.com/apm-go/apm/internal/localbundle"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/pack/bundle"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/apm-go/apm/internal/yamlcore"
 	yamllib "go.yaml.in/yaml/v4"
@@ -237,6 +238,18 @@ func retiredHookFiles(result *localbundle.IntegrateResult, targets []string, loc
 			continue
 		}
 		ux.Warn(os.Stderr, "keeping %q: an earlier bundle install left this hook file, and apm.lock.yaml does not say which bundle it is from; if you no longer use that bundle, delete the file and run this command again", f)
+	}
+	return retired
+}
+
+func retiredInstructionFiles(result *localbundle.IntegrateResult, bundleDir string, meta *bundle.PackMetadata, targets []string, lock *lockfile.Lockfile) []string {
+	retired, other := result.RetiredInstructionFiles(bundleDir, meta, targets, lock.LocalDeployedFiles)
+	for _, f := range other {
+		if _, err := os.Lstat(f); deploy.IsAbsent(err) {
+			retired = append(retired, f)
+			continue
+		}
+		ux.Warn(os.Stderr, "keeping %q: an earlier bundle install left this instruction file, and it may belong to another bundle; reinstall that bundle to migrate it to the new path", f)
 	}
 	return retired
 }

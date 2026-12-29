@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/apm-go/apm/internal/archive"
@@ -79,20 +80,39 @@ func instructionDest(target, root, slug, rel string) (dest bundleDest, refusal s
 	return dest, ""
 }
 
-func RetiredInstructionFiles(targets, recorded []string) []string {
-	var files []string
+func (r *IntegrateResult) RetiredInstructionFiles(bundleDir string, meta *bundle.PackMetadata, targets, recorded []string) (retired, other []string) {
+	rels := bundleDeployFileRels(bundleDir, meta)
 	for _, target := range targets {
-		retired := instructionRoutes[target].retired
-		if retired == "" {
+		route := instructionRoutes[target]
+		if route.retired == "" {
 			continue
 		}
-		for _, f := range recorded {
-			if strings.HasPrefix(f, retired+"/") {
-				files = append(files, f)
+		root := targetRoutingTable[target].RootDir
+		inBundle := map[string]string{}
+		for _, rel := range rels {
+			if !strings.HasPrefix(rel, bundleInstructionsDir) || !safeBundleRelPath(rel) {
+				continue
+			}
+			if dest, refusal := instructionDest(target, root, "", rel); refusal == "" {
+				inBundle[path.Join(root, rel)] = path.Join(dest.root, dest.rel)
 			}
 		}
+		for _, f := range recorded {
+			if !strings.HasPrefix(f, route.retired+"/") {
+				continue
+			}
+			if newPath, ok := inBundle[f]; ok {
+				if _, installed := r.Hashes[newPath]; installed {
+					retired = append(retired, f)
+				}
+				continue
+			}
+			other = append(other, f)
+		}
 	}
-	return files
+	slices.Sort(retired)
+	slices.Sort(other)
+	return slices.Compact(retired), slices.Compact(other)
 }
 
 func CompilableStaged(staged []string) int {

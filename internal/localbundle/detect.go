@@ -7,6 +7,7 @@
 package localbundle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,21 @@ import (
 	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/pack/bundle"
 	"github.com/apm-go/apm/internal/yamlcore"
+	yamllib "go.yaml.in/yaml/v4"
 )
+
+type LockfileError struct {
+	Op  string
+	Err error
+}
+
+func (e *LockfileError) Error() string {
+	return fmt.Sprintf("%s bundle apm.lock.yaml: %v", e.Op, e.Err)
+}
+
+func (e *LockfileError) Unwrap() error {
+	return e.Err
+}
 
 // BundleInfo describes a detected local bundle, mirroring Python's
 // bundle/local_bundle.py::LocalBundleInfo -- narrowed to the fields this
@@ -56,23 +71,6 @@ func (b *BundleInfo) Cleanup() {
 	}
 }
 
-// DetectLocalBundle probes path, returning a BundleInfo when it recognizes
-// an APM-pack bundle: a directory with plugin.json at its root, or a
-// .zip/.tar.gz/.tgz archive whose extracted root has one -- mirroring
-// Python's detect_local_bundle (bundle/local_bundle.py:222-260). Returns
-// (nil, nil) when path does not exist, or exists but is not a recognized
-// bundle shape (the caller falls through to the ordinary
-// dependency-resolution install path, or -- for an archive extension that
-// still isn't a valid bundle -- raises its own targeted usage error, IM7).
-// Returns a non-nil error only when an archive fails to extract at all
-// (corrupt container OR a security violation: path traversal, symlink/hard
-// link entry, entry-count/size cap exceeded) -- deliberately more
-// conservative than Python's fail-open-on-corrupt-archive behavior (which
-// only raises for an explicit ValueError security signal): a security-
-// sensitive extraction step failing closed on ANY error, rather than
-// string-matching to distinguish "corrupt" from "attack", is the safer and
-// simpler rule (see also DetectLocalBundle's caller in cmd/apm-go/install.go,
-// which surfaces this error as "bundle security check failed").
 func DetectLocalBundle(path string) (*BundleInfo, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -168,25 +166,47 @@ func findExtractedRoot(extractDir string) string {
 	return ""
 }
 
-// buildBundleInfo reads bundleDir's apm.lock.yaml (if any) and extracts its
-// pack: metadata section, mirroring Python's _build_info
-// (bundle/local_bundle.py:128-140). A missing or unparseable apm.lock.yaml
-// is not an error -- HasLockfile stays false (fail-open detection,
-// mirroring Python's `_read_bundle_lockfile`'s own except-and-return-None).
 func buildBundleInfo(bundleDir, tempDir string) (*BundleInfo, error) {
 	info := &BundleInfo{SourceDir: bundleDir, TempDir: tempDir}
+	lockPath := filepath.Join(bundleDir, "apm.lock.yaml")
 
-	data, err := os.ReadFile(filepath.Join(bundleDir, "apm.lock.yaml"))
+	fi, err := os.Lstat(lockPath)
 	if err != nil {
-		return info, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return info, nil
+		}
+		return nil, &LockfileError{Op: "read", Err: err}
+	}
+	if isSymlinkOrReparsePoint(fi) {
+		return nil, &LockfileError{Op: "read", Err: errors.New("symlink or reparse point rejected")}
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, &LockfileError{Op: "read", Err: errors.New("not a regular file")}
+	}
+
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		return nil, &LockfileError{Op: "read", Err: err}
 	}
 	doc, err := yamlcore.SafeLoad(data)
-	if err != nil || len(doc.Content) == 0 {
-		return info, nil
+	if err != nil {
+		return nil, &LockfileError{Op: "parse", Err: err}
+	}
+	if len(doc.Content) == 0 {
+		return nil, &LockfileError{Op: "parse", Err: errors.New("empty document")}
+	}
+	root := doc.Content[0]
+	if root.Kind != yamllib.MappingNode {
+		return nil, &LockfileError{Op: "parse", Err: errors.New("expected a YAML mapping")}
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "pack" && root.Content[i+1].Kind != yamllib.MappingNode {
+			return nil, &LockfileError{Op: "parse", Err: errors.New("pack section must be a YAML mapping")}
+		}
 	}
 	info.HasLockfile = true
 
-	meta, ok := bundle.ParsePackMetadata(doc.Content[0])
+	meta, ok := bundle.ParsePackMetadata(root)
 	if !ok {
 		return info, nil
 	}
