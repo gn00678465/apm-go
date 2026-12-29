@@ -198,7 +198,8 @@ func treeChildren(parentKey string, children map[string][]lockEntry) []ux.RichNo
 
 // depDisplayName is _dep_display_name (cli.py:113-140).
 func depDisplayName(d lockEntry) string {
-	key := placedKey(d.uniqueKey())
+	creds := manifest.NoSchemeCredentials(d.RepoURL)
+	key := placedKey(manifest.RemoveCredentials(d.uniqueKey(), creds))
 	if d.Source == "local" {
 		switch {
 		case d.LocalPath != "" && !isAbsoluteLocalPath(d.LocalPath):
@@ -219,7 +220,7 @@ func depDisplayName(d lockEntry) string {
 	if version == "" {
 		version = "latest"
 	}
-	return manifest.RemoveCredentials(key, manifest.NoSchemeCredentials(d.RepoURL)) + "@" + version
+	return manifest.RemoveCredentials(key, creds) + "@" + version
 }
 
 // isAbsoluteLocalPath is _is_absolute_local_path (cli.py:72-84): a path that

@@ -42,10 +42,26 @@ func manifestPlacements(scope string) []declaredPlacement {
 
 func placedKey(key string) string {
 	slashed := filepath.ToSlash(key)
-	if key == "" || strings.Contains(key, "://") || manifest.SafeSource(key) != key || slices.Contains(strings.Split(slashed, "/"), "..") {
+	if key == "" || strings.Contains(key, "://") || hasNoSchemeCredentials(key) || slices.Contains(strings.Split(slashed, "/"), "..") {
 		return key
 	}
 	return path.Clean(slashed)
+}
+
+func hasNoSchemeCredentials(key string) bool {
+	if !strings.ContainsRune(key, '@') || !strings.ContainsRune(key, ':') {
+		return false
+	}
+	for s := key; ; {
+		if manifest.NoSchemeCredentials(s) != "" {
+			return true
+		}
+		_, rest, ok := strings.Cut(s, "/")
+		if !ok {
+			return false
+		}
+		s = rest
+	}
 }
 
 func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {
