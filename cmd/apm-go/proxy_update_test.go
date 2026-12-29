@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 )
@@ -651,19 +652,169 @@ func TestProxyPackage_FetchedDirsLoaderVirtualWithoutCommit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		lock *lockfile.Lockfile
+		pin  bool
 		want bool
 	}{
-		{"same remote and ref with matching hash stays cached", makeLock("art.corp", "main", hash), false},
-		{"mismatched hash refetches", makeLock("art.corp", "main", "sha256:different"), true},
-		{"empty hash refetches", makeLock("art.corp", "main", ""), true},
-		{"changed host refetches", makeLock("old.corp", "main", hash), true},
-		{"changed ref refetches", makeLock("art.corp", "dev", hash), true},
+		{"same remote and ref with matching hash stays cached without pin", makeLock("art.corp", "main", hash), false, false},
+		{"same remote and ref with matching hash refetches with pin", makeLock("art.corp", "main", hash), true, true},
+		{"mismatched hash refetches", makeLock("art.corp", "main", "sha256:different"), false, true},
+		{"empty hash refetches", makeLock("art.corp", "main", ""), false, true},
+		{"changed host refetches", makeLock("old.corp", "main", hash), false, true},
+		{"changed ref refetches", makeLock("art.corp", "dev", hash), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := &fetchedDirsLoader{lock: tc.lock, proxy: newProxyTracker()}
+			if tc.pin {
+				l.pin = func(string, gitops.Pin) {}
+			}
 			got := l.fetches(ref, "main", "owner/repo/sub", dir)
 			if got != tc.want {
 				t.Errorf("fetches() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+type noPinSubdirLoader struct {
+	inner *gitops.RealPackageLoader
+}
+
+func (l noPinSubdirLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	local := *ref
+	local.Owner, local.Repo = "", ""
+	return l.inner.LoadPackage(&local, resolvedRef)
+}
+
+func (l noPinSubdirLoader) SubdirCommit(dir string) string {
+	return l.inner.SubdirCommit(dir)
+}
+
+func TestProxyPackage_VirtualWithoutCommitRealLoaderRefetchOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		dep          string
+		remoteFile   string
+		deployedFile string
+		initialBody  string
+		updatedBody  string
+		updateRemote bool
+		noPinWrapper bool
+		wantHeader   string
+		wantResolve  string
+	}{
+		{
+			name:         "subdirectory updated remote",
+			dep:          "art.corp/artifactory/github/o/a/sub#main",
+			remoteFile:   "sub/.apm/agents/demo.agent.md",
+			deployedFile: ".claude/agents/demo.md",
+			initialBody:  summaryAgentFile("demo", "first"),
+			updatedBody:  summaryAgentFile("demo", "second"),
+			updateRemote: true,
+			wantHeader:   "   + art.corp/artifactory/github/o/a/sub#main #main @",
+			wantResolve:  " > Resolving a-sub...",
+		},
+		{
+			name:         "subdirectory unchanged remote",
+			dep:          "art.corp/artifactory/github/o/a/sub#main",
+			remoteFile:   "sub/.apm/agents/demo.agent.md",
+			deployedFile: ".claude/agents/demo.md",
+			initialBody:  summaryAgentFile("demo", "first"),
+			updateRemote: false,
+			wantHeader:   "   + art.corp/artifactory/github/o/a/sub#main #main @",
+			wantResolve:  " > Resolving a-sub...",
+		},
+		{
+			name:         "subdirectory updated remote without pin interface",
+			dep:          "art.corp/artifactory/github/o/a/sub#main",
+			remoteFile:   "sub/.apm/agents/demo.agent.md",
+			deployedFile: ".claude/agents/demo.md",
+			initialBody:  summaryAgentFile("demo", "first"),
+			updatedBody:  summaryAgentFile("demo", "second"),
+			updateRemote: true,
+			noPinWrapper: true,
+			wantHeader:   "   + art.corp/artifactory/github/o/a/sub#main #main @",
+			wantResolve:  " > Resolving a-sub...",
+		},
+		{
+			name:         "virtual file updated remote",
+			dep:          "art.corp/artifactory/github/o/a/sub.prompt.md#main",
+			remoteFile:   "sub.prompt.md",
+			deployedFile: ".claude/commands/sub.md",
+			initialBody:  "---\nname: sub\ndescription: d\n---\nfirst\n",
+			updatedBody:  "---\nname: sub\ndescription: d\n---\nsecond\n",
+			updateRemote: true,
+			wantHeader:   "   + art.corp/artifactory/github/o/a/sub.prompt.md#main #main @",
+			wantResolve:  " > Resolving a-sub...",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newDryRunProject(t, map[string]string{
+				"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - " + tc.dep + "\n",
+			})
+			repo := filepath.Join(p.dir, "o", "a")
+			files := map[string]string{tc.remoteFile: tc.initialBody}
+			if strings.HasPrefix(tc.remoteFile, "sub/") {
+				files["sub/apm.yml"] = "name: demo\nversion: 1.0.0\n"
+			}
+			firstSHA := subdirGitRepo(t, repo, files)
+			gitCmd(t, repo, "branch", "-M", "main")
+			p.install()
+
+			lock := p.file("apm.lock.yaml")
+			if !strings.Contains(lock, firstSHA) {
+				t.Fatalf("first install lock missing commit %s:\n%s", firstSHA, lock)
+			}
+			p.write(map[string]string{"apm.lock.yaml": strings.ReplaceAll(lock, firstSHA, "")})
+
+			wantSHA := firstSHA
+			wantBody := "first"
+			if tc.updateRemote {
+				writeTestFile(t, filepath.Join(repo, tc.remoteFile), tc.updatedBody)
+				gitCmd(t, repo, "add", "-A")
+				gitCmd(t, repo, "commit", "-m", "second")
+				wantSHA = gitCmd(t, repo, "rev-parse", "HEAD")
+				wantBody = "second"
+			}
+
+			var out string
+			if tc.noPinWrapper {
+				t.Chdir(p.dir)
+				deps := &installDeps{
+					tags:   subdirPathTagLister{},
+					loader: noPinSubdirLoader{inner: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}},
+				}
+				out = captureInstallStdout(t, func() {
+					if err := runInstall(deps, false, true, "claude", nil, nil); err != nil {
+						t.Fatalf("runInstall: %v", err)
+					}
+				})
+			} else {
+				res := p.run("install")
+				if res.code != 0 {
+					t.Fatalf("install exit=%d:\n%s", res.code, res.text())
+				}
+				out = res.text()
+			}
+
+			short := wantSHA[:8]
+			if !strings.Contains(out, tc.wantResolve) {
+				t.Errorf("missing %q in:\n%s", tc.wantResolve, out)
+			}
+			wantLine := tc.wantHeader + short + "\n"
+			if !strings.Contains(out, wantLine) {
+				t.Errorf("missing header %q in:\n%s", wantLine, out)
+			}
+			if strings.Contains(out, "(cached)") {
+				t.Errorf("unexpected (cached) in:\n%s", out)
+			}
+			if strings.Contains(out, "No changes -- install state already up to date") {
+				t.Errorf("unexpected No changes in:\n%s", out)
+			}
+			if deployed := p.file(tc.deployedFile); !strings.Contains(deployed, wantBody) {
+				t.Errorf("deployed file %s missing %q:\n%s", tc.deployedFile, wantBody, deployed)
+			}
+			if newLock := p.file("apm.lock.yaml"); !strings.Contains(newLock, wantSHA) {
+				t.Errorf("lockfile missing new commit %s:\n%s", wantSHA, newLock)
 			}
 		})
 	}

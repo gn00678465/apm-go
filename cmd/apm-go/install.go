@@ -1017,6 +1017,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 			fetched.pin = pinner.PinCheckout
 		}
+		if source, ok := regLoader.Next.(interface{ SubdirCommit(string) string }); ok {
+			fetched.subdirCommit = source.SubdirCommit
+		}
 		defer func() {
 			if newModuleDirs == nil {
 				newModuleDirs = fetched.keys
@@ -3540,19 +3543,28 @@ func removeNewLocalCopies(dirs []string) {
 }
 
 type fetchedDirsLoader struct {
-	next     resolver.PackageLoader
-	keys     []string
-	lock     *lockfile.Lockfile
-	fetched  map[string]bool
-	proxy    *proxyTracker
-	announce func(name string)
-	pin      func(dir string, pin gitops.Pin)
+	next         resolver.PackageLoader
+	keys         []string
+	lock         *lockfile.Lockfile
+	fetched      map[string]bool
+	proxy        *proxyTracker
+	announce     func(name string)
+	pin          func(dir string, pin gitops.Pin)
+	subdirCommit func(dir string) string
 }
 
 func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if key := deploy.DepRefKey(ref); key != "" {
-		rel := deploy.DepRefDir(ref)
-		dir := filepath.Join("apm_modules", filepath.FromSlash(rel))
+	var (
+		key          string
+		rel          string
+		dir          string
+		tentative    bool
+		beforeHash   string
+		beforeCommit string
+	)
+	if key = deploy.DepRefKey(ref); key != "" {
+		rel = deploy.DepRefDir(ref)
+		dir = filepath.Join("apm_modules", filepath.FromSlash(rel))
 		_, statErr := os.Lstat(dir)
 		absent := os.IsNotExist(statErr)
 		if absent {
@@ -3575,7 +3587,13 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 			fetch = absent || !gitops.Reusable(dir, ref, resolvedRef, pin)
 		} else if !absent && ref.LocalSourcePath == "" {
-			fetch = l.fetches(ref, resolvedRef, rel, dir)
+			fetch, beforeHash = l.fetchesWithHash(ref, resolvedRef, rel, dir)
+			if !fetch && beforeHash != "" {
+				tentative = true
+				if l.subdirCommit != nil {
+					beforeCommit = l.subdirCommit(rel)
+				}
+			}
 		}
 		if l.fetched != nil && !l.fetched[key] && fetch {
 			l.fetched[key] = true
@@ -3585,15 +3603,29 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		}
 	}
 	m, err := l.next.LoadPackage(ref, resolvedRef)
+	if err == nil && tentative && l.didRefetch(rel, dir, beforeHash, beforeCommit) {
+		l.proxy.recordFetched(ref)
+		if l.fetched != nil && !l.fetched[key] {
+			l.fetched[key] = true
+			if l.announce != nil {
+				l.announce(resolvingName(ref))
+			}
+		}
+	}
 	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
+	fetch, _ := l.fetchesWithHash(ref, resolvedRef, rel, dir)
+	return fetch
+}
+
+func (l *fetchedDirsLoader) fetchesWithHash(ref *manifest.DependencyReference, resolvedRef, rel, dir string) (bool, string) {
 	pin := gitops.Pin{Refetch: true}
 	reusable := false
 	if !shouldFetch(ref, l.lock) {
 		if ref.IsLocal || ref.Source == "registry" {
-			return false
+			return false, ""
 		}
 		if ref.ArtifactoryPrefix != "" {
 			reusable = gitops.Reusable(dir, ref, resolvedRef, gitops.Pin{})
@@ -3610,20 +3642,20 @@ func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedR
 			switch action {
 			case proxyActionKeepOldRemote:
 				l.proxy.recordKeptRemote(ref, source)
-				return false
+				return false, ""
 			case proxyActionReuse:
-				return false
+				return false, ""
 			default:
-				if locked != nil && resolver.SameRemote(ref, locked) && !lockedRefChanged(ref, locked) && locked.ResolvedCommit == "" && ref.VirtualPath != "" && locked.ContentHash != "" {
+				if l.pin == nil && locked != nil && resolver.SameRemote(ref, locked) && !lockedRefChanged(ref, locked) && locked.ResolvedCommit == "" && ref.VirtualPath != "" && locked.ContentHash != "" {
 					if hash, err := lockfile.ComputePackageHash(dir); err == nil && hash == locked.ContentHash {
-						return false
+						return false, hash
 					}
 				}
 				l.proxy.recordFetched(ref)
 				if l.pin != nil {
 					l.pin(rel, pin)
 				}
-				return true
+				return true, ""
 			}
 		}
 		locked := l.lock.FindByKey(deploy.DepRefKey(ref))
@@ -3633,7 +3665,15 @@ func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedR
 	if l.pin != nil {
 		l.pin(rel, pin)
 	}
-	return !reusable
+	return !reusable, ""
+}
+
+func (l *fetchedDirsLoader) didRefetch(rel, dir, beforeHash, beforeCommit string) bool {
+	if l.subdirCommit != nil && l.subdirCommit(rel) != beforeCommit {
+		return true
+	}
+	afterHash, err := lockfile.ComputePackageHash(dir)
+	return err != nil || afterHash != beforeHash
 }
 
 func fetchedKeys(l *fetchedDirsLoader) map[string]bool {
