@@ -22,20 +22,37 @@ import (
 )
 
 type IntegrateResult struct {
-	Files        []string
-	Hashes       map[string]string
-	Staged       []string
-	StagedHashes map[string]string
-	Diags        []string
-	Notes        []deploy.CommandNote
-	Kept         []string
-	Slug         string
-	Hooks        []deploy.HookEntry
-	ChangedHooks []deploy.HookEntry
-	CopilotHooks []string
-	hookFiles    map[string][]byte
-	Raw          map[string]bool
-	Unfinished   error
+	Files            []string
+	Hashes           map[string]string
+	Staged           []string
+	StagedHashes     map[string]string
+	Diags            []string
+	Notes            []deploy.CommandNote
+	Kept             []string
+	Slug             string
+	Hooks            []deploy.HookEntry
+	ChangedHooks     []deploy.HookEntry
+	CopilotHooks     []string
+	hookFiles        map[string][]byte
+	installedSources map[installedSource]bool
+	Raw              map[string]bool
+	Unfinished       error
+}
+
+type installedSource struct {
+	target string
+	rel    string
+}
+
+func (r *IntegrateResult) markInstalledSource(target, rel string) {
+	if r.installedSources == nil {
+		r.installedSources = map[installedSource]bool{}
+	}
+	r.installedSources[installedSource{target: target, rel: rel}] = true
+}
+
+func (r *IntegrateResult) hasInstalledSource(target, rel string) bool {
+	return r.installedSources[installedSource{target: target, rel: rel}]
 }
 
 type Options struct {
@@ -274,7 +291,9 @@ func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode,
 	if prior, done := result.installed(projectDir, record); done {
 		if prior != hash {
 			result.Diags = append(result.Diags, fmt.Sprintf("skipped bundle file %s for target %q: another file of the bundle is already at %s", rel, target, record))
+			return nil
 		}
+		result.markInstalledSource(target, rel)
 		return nil
 	}
 	switch place, diag := opts.place(projectDir, record, recorded, data); place {
@@ -283,6 +302,7 @@ func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode,
 		return nil
 	case placeAdopt:
 		hashes[record] = hash
+		result.markInstalledSource(target, rel)
 		return nil
 	}
 	if err := deploy.BeforeWrite(); err != nil {
@@ -297,6 +317,7 @@ func writeBundleFile(rel string, dest bundleDest, data []byte, mode os.FileMode,
 		return fmt.Errorf("write bundle file %s: %w", rel, err)
 	}
 	hashes[record] = hash
+	result.markInstalledSource(target, rel)
 	result.Notes = append(result.Notes, dest.notes...)
 	return nil
 }
