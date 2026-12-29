@@ -1,8 +1,10 @@
 package bundle
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -111,6 +113,108 @@ func TestEnrichLockfileForPack_Property_NoPlantedSecretSurvivesAndSafeStructureS
 		for _, marker := range expectedSafeMarkers {
 			if !strings.Contains(text, marker) {
 				t.Fatalf("iter %d: lost safe value %q:\n%s", iter, marker, text)
+			}
+		}
+	}
+}
+
+func TestLeakedSecretError_Property_NeverContainsRemovedSecret(t *testing.T) {
+	rng := rand.New(rand.NewPCG(15803, 20261229))
+	const alphabet = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+	randToken := func(n int) string {
+		var b strings.Builder
+		b.WriteString("ZK")
+		for i := 0; i < n; i++ {
+			b.WriteByte(alphabet[rng.IntN(len(alphabet))])
+		}
+		return b.String()
+	}
+
+	archiveModes := []struct {
+		archive bool
+		format  string
+	}{
+		{archive: false},
+		{archive: true, format: "zip"},
+		{archive: true, format: "tar.gz"},
+	}
+
+	for iter := 0; iter < 60; iter++ {
+		longSec := randToken(6 + rng.IntN(10))
+		shortSec := longSec[1 : len(longSec)-1]
+		otherSec := randToken(5 + rng.IntN(8))
+		planted := []string{longSec, shortSec, otherSec}
+
+		dirRel := fmt.Sprintf("skills/%s/%s.md", longSec, otherSec)
+		byteErr := checkBytesForLeakedSecrets(dirRel, []byte("payload "+longSec), planted)
+		if byteErr == nil {
+			t.Fatalf("iter %d: checkBytesForLeakedSecrets returned nil", iter)
+		}
+		byteMsg := byteErr.Error()
+		for _, sec := range planted {
+			if strings.Contains(byteMsg, sec) {
+				t.Fatalf("iter %d: checkBytesForLeakedSecrets leaked %q in %q", iter, sec, byteMsg)
+			}
+		}
+		if !strings.Contains(byteMsg, redacted) {
+			t.Fatalf("iter %d: checkBytesForLeakedSecrets missing %q in %q", iter, redacted, byteMsg)
+		}
+
+		projectRoot := t.TempDir()
+		outputDir := filepath.Join(projectRoot, "build")
+		skillName := longSec
+		if iter%2 == 1 {
+			skillName = longSec + "_" + otherSec
+		}
+		mustWriteFile(t, filepath.Join(projectRoot, ".apm", "skills", skillName, "SKILL.md"),
+			"---\nname: "+skillName+"\ndescription: d\n---\nbody "+longSec+" "+otherSec+"\n")
+		mustWriteFile(t, filepath.Join(projectRoot, ".apm", "skills", otherSec, "SKILL.md"),
+			"---\nname: "+otherSec+"\ndescription: d\n---\nbody "+otherSec+"\n")
+		mcpJSON := fmt.Sprintf(`{"mcpServers":{"srv":{"type":"stdio","command":"node","args":["s.js","--auth",%q,"--sub",%q],"env":{"TOKEN":%q,"OTHER":%q}}}}`,
+			longSec, shortSec, longSec, otherSec)
+		mustWriteFile(t, filepath.Join(projectRoot, ".mcp.json"), mcpJSON)
+		lockSrc := fmt.Sprintf("lockfile_version: '1'\ndependencies: []\nmcp_servers:\n- srv\nmcp_configs:\n  srv:\n    command: node\n    args:\n    - %s\n    env:\n      TOKEN: %s\n      OTHER: %s\n",
+			longSec, longSec, otherSec)
+		lf, doc := parseLockFixture(t, lockSrc)
+
+		mode := archiveModes[iter%len(archiveModes)]
+		opts := baseOpts(t, projectRoot, outputDir)
+		opts.Lockfile = lf
+		opts.LockfileNode = doc
+		opts.Archive = mode.archive
+		opts.ArchiveFormat = mode.format
+
+		var buf bytes.Buffer
+		_, err := Produce(&buf, opts)
+		if err == nil {
+			t.Fatalf("iter %d: Produce succeeded; want fail-closed error", iter)
+		}
+		msg := err.Error()
+		for _, sec := range planted {
+			if strings.Contains(msg, sec) {
+				t.Fatalf("iter %d: Produce error leaked %q in %q", iter, sec, msg)
+			}
+		}
+		if !strings.Contains(msg, "skills/"+redacted+"/SKILL.md") {
+			t.Fatalf("iter %d: Produce error %q missing masked skill path", iter, msg)
+		}
+		_, afterPrefix, ok := strings.Cut(msg, "still appear in: ")
+		if !ok {
+			t.Fatalf("iter %d: unexpected error format: %q", iter, msg)
+		}
+		fileListStr, _, ok := strings.Cut(afterPrefix, " (redacted from error;")
+		if !ok {
+			t.Fatalf("iter %d: unexpected error suffix: %q", iter, msg)
+		}
+		items := strings.Split(fileListStr, ", ")
+		seen := make(map[string]bool, len(items))
+		for i, item := range items {
+			if seen[item] {
+				t.Fatalf("iter %d: duplicate offending path %q in %q", iter, item, fileListStr)
+			}
+			seen[item] = true
+			if i > 0 && items[i-1] > item {
+				t.Fatalf("iter %d: offending paths not sorted: %v", iter, items)
 			}
 		}
 	}

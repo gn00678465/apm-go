@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/rootfs"
 	"github.com/apm-go/apm/internal/yamlcore"
 	"go.yaml.in/yaml/v4"
 )
@@ -673,6 +674,150 @@ func TestRecordSecret_ExcludesNonPlaintextAndExtractsAuthToken(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("secrets %v missing %q", secrets, want)
+		}
+	}
+}
+
+func TestProduce_RedactsSecretsInOffendingPaths(t *testing.T) {
+	const secret = "8273619452"
+	const lockSrc = "lockfile_version: '1'\n" +
+		"dependencies: []\n" +
+		"mcp_servers:\n- srv\n" +
+		"mcp_configs:\n" +
+		"  srv:\n" +
+		"    name: srv\n" +
+		"    transport: stdio\n" +
+		"    command: node\n" +
+		"    args:\n    - s.js\n    - --auth\n    - '" + secret + "'\n" +
+		"    env:\n      TOKEN: '" + secret + "'\n"
+	const mcpJSON = `{
+  "mcpServers": {
+    "srv": {"type": "stdio", "command": "node", "args": ["s.js", "--auth", "` + secret + `"], "env": {"TOKEN": "` + secret + `"}}
+  }
+}`
+	const skillBody = "---\nname: " + secret + "\ndescription: hi\n---\n" + secret + "\n"
+
+	cases := []struct {
+		name          string
+		archive       bool
+		archiveFormat string
+	}{
+		{name: "directory"},
+		{name: "zip archive", archive: true, archiveFormat: "zip"},
+		{name: "tar.gz archive", archive: true, archiveFormat: "tar.gz"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projectRoot := t.TempDir()
+			outputDir := filepath.Join(projectRoot, "build")
+			mustWriteFile(t, filepath.Join(projectRoot, ".apm", "skills", secret, "SKILL.md"), skillBody)
+			mustWriteFile(t, filepath.Join(projectRoot, ".mcp.json"), mcpJSON)
+			lf, doc := parseLockFixture(t, lockSrc)
+			opts := baseOpts(t, projectRoot, outputDir)
+			opts.Lockfile = lf
+			opts.LockfileNode = doc
+			opts.Archive = tc.archive
+			opts.ArchiveFormat = tc.archiveFormat
+
+			var buf bytes.Buffer
+			_, err := Produce(&buf, opts)
+			if err == nil {
+				t.Fatalf("Produce succeeded; want fail-closed error")
+			}
+			msg := err.Error()
+			if strings.Contains(msg, secret) {
+				t.Fatalf("error leaked secret value in path or message: %s", msg)
+			}
+			for _, wantFile := range []string{".mcp.json", "apm.lock.yaml", "skills/" + redacted + "/SKILL.md"} {
+				if !strings.Contains(msg, wantFile) {
+					t.Errorf("error %q does not contain masked path %q", msg, wantFile)
+				}
+			}
+			entries, readErr := os.ReadDir(outputDir)
+			if readErr == nil && len(entries) > 0 {
+				t.Fatalf("output directory should be empty after fail-closed error")
+			}
+		})
+	}
+}
+
+func TestCheckBytesForLeakedSecrets_RedactsSecretInPath(t *testing.T) {
+	secrets := []string{"361", "8273619452"}
+	err := checkBytesForLeakedSecrets("skills/8273619452/SKILL.md", []byte("body 8273619452"), secrets)
+	if err == nil {
+		t.Fatal("checkBytesForLeakedSecrets succeeded; want error")
+	}
+	msg := err.Error()
+	for _, s := range secrets {
+		if strings.Contains(msg, s) {
+			t.Fatalf("error leaked secret %q: %s", s, msg)
+		}
+	}
+	want := "still appear in: skills/" + redacted + "/SKILL.md ("
+	if !strings.Contains(msg, want) {
+		t.Fatalf("error %q missing %q", msg, want)
+	}
+}
+
+func TestCheckBundleForLeakedSecrets_RedactsDedupsAndSortsPaths(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "skills", "alpha-secret", "SKILL.md"), "alpha-secret")
+	mustWriteFile(t, filepath.Join(root, "skills", "beta-secret", "SKILL.md"), "beta-secret")
+	mustWriteFile(t, filepath.Join(root, "skills", "8273619452", "SKILL.md"), "8273619452")
+	mustWriteFile(t, filepath.Join(root, "skills", "xabcdefy", "SKILL.md"), "abc")
+	mustWriteFile(t, filepath.Join(root, "skills", "myREDsecret", "SKILL.md"), "myREDsecret")
+	mustWriteFile(t, filepath.Join(root, "skills", "aaaa", "SKILL.md"), "aaa")
+	mustWriteFile(t, filepath.Join(root, "a.md"), "alpha-secret")
+
+	batch, err := rootfs.OpenBatch(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer batch.Close()
+
+	secrets := []string{"361", "8273619452", "alpha-secret", "beta-secret", "abc", "bcdef", "RED", "myREDsecret", "aaa"}
+	err = checkBundleForLeakedSecrets(batch.Root(), secrets)
+	if err == nil {
+		t.Fatal("checkBundleForLeakedSecrets succeeded; want error")
+	}
+	msg := err.Error()
+	for _, s := range secrets {
+		if s == "RED" {
+			continue
+		}
+		if strings.Contains(msg, s) {
+			t.Fatalf("error leaked secret %q: %s", s, msg)
+		}
+	}
+	wantList := strings.Join([]string{
+		"a.md",
+		"skills/" + redacted + "/SKILL.md",
+		"skills/x" + redacted + "y/SKILL.md",
+	}, ", ")
+	wantSub := "still appear in: " + wantList + " ("
+	if !strings.Contains(msg, wantSub) {
+		t.Fatalf("error %q\nwant substring %q", msg, wantSub)
+	}
+}
+
+func TestRedactPathSecrets_HandlesOverlapsAndEscapes(t *testing.T) {
+	terms := buildSecretSearchTerms([]string{"密碼-secret", "a'b", "123", "0123456"})
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{in: "skills/0123456/SKILL.md", want: "skills/" + redacted + "/SKILL.md"},
+		{in: "skills/0123456_123/SKILL.md", want: "skills/" + redacted + "_" + redacted + "/SKILL.md"},
+		{in: "skills/密碼-secret/SKILL.md", want: "skills/" + redacted + "/SKILL.md"},
+		{in: `skills/\u5bc6\u78bc-secret/SKILL.md`, want: "skills/" + redacted + "/SKILL.md"},
+		{in: "skills/a''b/SKILL.md", want: "skills/" + redacted + "/SKILL.md"},
+		{in: "skills/clean/SKILL.md", want: "skills/clean/SKILL.md"},
+	}
+	for _, tc := range cases {
+		got := redactPathSecrets(tc.in, terms)
+		if got != tc.want {
+			t.Errorf("redactPathSecrets(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

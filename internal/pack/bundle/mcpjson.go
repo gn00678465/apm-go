@@ -158,12 +158,79 @@ func containsAnyTerm(data []byte, terms [][]byte) bool {
 	return false
 }
 
+func redactPathSecrets(path string, terms [][]byte) string {
+	if len(terms) == 0 {
+		return path
+	}
+	type span struct{ start, end int }
+	var spans []span
+	for _, term := range terms {
+		needle := string(term)
+		if needle == "" {
+			continue
+		}
+		for offset := 0; offset < len(path); {
+			idx := strings.Index(path[offset:], needle)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			spans = append(spans, span{start: start, end: start + len(needle)})
+			offset = start + 1
+		}
+	}
+	if len(spans) == 0 {
+		return path
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end > spans[j].end
+	})
+	merged := spans[:1]
+	for _, s := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if s.start <= last.end {
+			if s.end > last.end {
+				last.end = s.end
+			}
+			continue
+		}
+		merged = append(merged, s)
+	}
+	var b strings.Builder
+	cursor := 0
+	for _, s := range merged {
+		b.WriteString(path[cursor:s.start])
+		b.WriteString(redacted)
+		cursor = s.end
+	}
+	b.WriteString(path[cursor:])
+	return b.String()
+}
+
+func redactAndSortPaths(paths []string, terms [][]byte) []string {
+	seen := make(map[string]bool, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		masked := redactPathSecrets(p, terms)
+		if seen[masked] {
+			continue
+		}
+		seen[masked] = true
+		out = append(out, masked)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func checkBytesForLeakedSecrets(rel string, data []byte, secrets []string) error {
 	terms := buildSecretSearchTerms(secrets)
 	if len(terms) == 0 || !containsAnyTerm(data, terms) {
 		return nil
 	}
-	return fmt.Errorf("cannot pack bundle -- value(s) removed during MCP secret sanitization still appear in: %s (redacted from error; remove plaintext credentials or use $ENV_VAR references)", rel)
+	return fmt.Errorf("cannot pack bundle -- value(s) removed during MCP secret sanitization still appear in: %s (redacted from error; remove plaintext credentials or use $ENV_VAR references)", redactPathSecrets(rel, terms))
 }
 
 func checkBundleForLeakedSecrets(bundleRW *rootfs.RootWriter, secrets []string) error {
@@ -192,7 +259,7 @@ func checkBundleForLeakedSecrets(bundleRW *rootfs.RootWriter, secrets []string) 
 		return err
 	}
 	if len(leaked) > 0 {
-		sort.Strings(leaked)
+		leaked = redactAndSortPaths(leaked, terms)
 		return fmt.Errorf("cannot pack bundle -- value(s) removed during MCP secret sanitization still appear in: %s (redacted from error; remove plaintext credentials or use $ENV_VAR references)", strings.Join(leaked, ", "))
 	}
 	return nil
