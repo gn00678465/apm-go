@@ -41,11 +41,9 @@ func NoSchemeCredentialsForHost(source, host string) string {
 		if baseMatch != nil && strings.EqualFold(baseMatch[2], known) {
 			return baseMatch[1]
 		}
-		if baseExempt {
-			for i := len(candidates) - 2; i >= 0; i-- {
-				if m := noSchemeSourceRe.FindStringSubmatch(candidates[i]); m != nil && strings.EqualFold(m[2], known) {
-					return m[1]
-				}
+		for i := len(candidates) - 2; i >= 0; i-- {
+			if m := noSchemeSourceRe.FindStringSubmatch(candidates[i]); m != nil && strings.EqualFold(m[2], known) {
+				return m[1]
 			}
 		}
 	}

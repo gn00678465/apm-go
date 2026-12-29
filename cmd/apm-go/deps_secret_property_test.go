@@ -213,6 +213,21 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: `usr.q9:/\.\SECRET".@@SHA256:abcd@sha512:deadbeef`, Host: "sha256", ResolvedCommit: commit, Depth: 1}},
 			want:  "sha256/SHA256:abcd@sha512:deadbeef@aaaaaaa",
 		},
+		{
+			name:  "password containing at fake slash before SHA256 host",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//x@fake/SECRET@SHA256:abcd", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@aaaaaaa",
+		},
+		{
+			name:  "password containing at fake slash before SHA256 host and chained digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//x@fake/SECRET@SHA256:abcd@sha512:ef01", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@sha512:ef01@aaaaaaa",
+		},
+		{
+			name:  "sha256 host with path containing ZQSEC and uppercase SHA256 digest keeps path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:1552/ZQSEC/@SHA256/bar@SHA256:ABCD", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256/bar@SHA256:ABCD@aaaaaaa",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,6 +279,9 @@ func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 		{"bob", `123//SECRET/`, "SHA256", "sha256", ":abcd@sha512:ef01"},
 		{"bob", `123//SECRET/`, "SHA256", "", ":abcd@sha512:ef01"},
 		{"alice.smith", `1552/SECRET/`, "SHA256", "sha256", "/bar@SHA256:ABCD"},
+		{"alice.smith", `1552/ZQSEC/`, "SHA256", "sha256", "/bar@SHA256:ABCD"},
+		{"bob", `123//x@fake/SECRET`, "SHA256", "sha256", ":abcd"},
+		{"bob", `123//x@fake/SECRET`, "SHA256", "sha256", ":abcd@sha512:ef01"},
 		{"usr.q9", `/\.\SECRET".@`, "SHA256", "sha256", ":abcd@sha512:deadbeef"},
 	}
 	for _, tc := range cases {
@@ -296,7 +314,7 @@ func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 					t.Fatalf("%v: %v", args, err)
 				}
 				lower := strings.ToLower(out)
-				if strings.Contains(lower, tc.user) || strings.Contains(lower, "secret") {
+				if strings.Contains(lower, tc.user) || strings.Contains(lower, "secret") || strings.Contains(lower, "zqsec") || strings.Contains(lower, "fake/") {
 					t.Errorf("%v leaked credentials for user=%q pw=%q host=%q remote=%q sep=%q:\n%s", args, tc.user, tc.pw, tc.host, tc.remoteHost, tc.sep, out)
 				}
 				if args[1] == "tree" {
@@ -377,6 +395,9 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 				host = "sha256:2222"
 			} else {
 				host = "sha256"
+			}
+			if host != "" && i%3 == 1 {
+				pw = "123//x@fake/" + secretMark
 			}
 		} else if remoteHost != "127.0.0.1" {
 			host = remoteHost
