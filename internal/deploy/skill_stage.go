@@ -237,7 +237,8 @@ func deploySkillStaged(p Primitive, projectDir, root, destDir, absDestDir string
 		return nil
 	}
 	walkErr := walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
-		if rel == skillStageOwnerFile || strings.HasPrefix(rel, skillStageOwnerFile+"/") {
+		top, _, _ := strings.Cut(rel, "/")
+		if strings.EqualFold(top, skillStageOwnerFile) {
 			ownerEntries = append(ownerEntries, ownerEntry{src: src, rel: rel, isDir: isDir})
 			return nil
 		}

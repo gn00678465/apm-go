@@ -702,34 +702,30 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 			return nil, err
 		}
 	} else {
-		_, ownerErr := os.Lstat(filepath.Join(src, localCopyStageOwnerFile))
-		srcHasOwner := ownerErr == nil
-		skipTop := ""
-		if srcHasOwner {
-			skipTop = localCopyStageOwnerFile
-		}
+		var ownerNames []string
 		writeStaged := func(into string) error {
 			created := absentDirs(filepath.Dir(into))
 			if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
 				return err
 			}
-			if err := copyTreeSkipping(src, into, src, skipTop, nil); err != nil {
+			skipped, err := copyTreeSkipping(src, into, src, localCopyStageOwnerFile, nil)
+			if err != nil {
 				err = errors.Join(err, os.RemoveAll(into))
 				for _, dir := range created {
 					_ = os.Remove(dir)
 				}
 				return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
 			}
+			ownerNames = skipped
 			return nil
 		}
-		var finishOwner func(into string) error
-		if srcHasOwner {
-			finishOwner = func(into string) error {
-				if err := copyEntryDereferencing(filepath.Join(src, localCopyStageOwnerFile), filepath.Join(into, localCopyStageOwnerFile), src, nil); err != nil {
+		finishOwner := func(into string) error {
+			for _, name := range ownerNames {
+				if err := copyEntryDereferencing(filepath.Join(src, name), filepath.Join(into, name), src, nil); err != nil {
 					return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
 				}
-				return nil
 			}
+			return nil
 		}
 		if err := stageLocalCopy(installDir, writeStaged, finishOwner); err != nil {
 			return nil, err
@@ -867,28 +863,31 @@ func resolveLocalLink(srcPath, pkgRoot string) (string, error) {
 // RuntimeError texts included. Devices, pipes and sockets are skipped: reading
 // a FIFO would block.
 func copyTreeDereferencing(srcDir, dstDir, pkgRoot string, visited []string) error {
-	return copyTreeSkipping(srcDir, dstDir, pkgRoot, "", visited)
+	_, err := copyTreeSkipping(srcDir, dstDir, pkgRoot, "", visited)
+	return err
 }
 
-func copyTreeSkipping(srcDir, dstDir, pkgRoot, skipTop string, visited []string) error {
+func copyTreeSkipping(srcDir, dstDir, pkgRoot, skipTop string, visited []string) ([]string, error) {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
-		return fmt.Errorf("Cannot read package directory '%s': %s. Check that the package directory has read permissions. Local install aborted.", srcDir, pyOSError(err))
+		return nil, fmt.Errorf("Cannot read package directory '%s': %s. Check that the package directory has read permissions. Local install aborted.", srcDir, pyOSError(err))
 	}
+	var skipped []string
 	for _, e := range entries {
-		if skipTop != "" && e.Name() == skipTop {
+		if skipTop != "" && strings.EqualFold(e.Name(), skipTop) {
+			skipped = append(skipped, e.Name())
 			continue
 		}
 		srcPath := filepath.Join(srcDir, e.Name())
 		dstPath := filepath.Join(dstDir, e.Name())
 		if err := copyEntryDereferencing(srcPath, dstPath, pkgRoot, visited); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return skipped, nil
 }
 
 func copyEntryDereferencing(srcPath, dstPath, pkgRoot string, visited []string) error {

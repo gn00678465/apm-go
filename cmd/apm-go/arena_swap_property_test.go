@@ -13,6 +13,7 @@ import (
 
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/lockfile"
 )
 
 func arenaProjectTree(t *testing.T, root string) map[string]string {
@@ -632,4 +633,67 @@ func TestRemoveUninstallModuleDirs_JournalWriteFailureAbortsRemoval(t *testing.T
 			t.Fatalf("package must survive read-only apm_modules: %v", statErr)
 		}
 	})
+}
+
+func TestStageOwner_InstallPreservesUppercaseAndLocksHash(t *testing.T) {
+	const upperName = ".APM-STAGE-OWNER"
+	proj := t.TempDir()
+	skillDir := filepath.Join(proj, "dep", ".apm", "skills", "big")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, "apm.yml"), []byte("name: p\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - ./dep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, "dep", "apm.yml"), []byte("name: dep\nversion: 1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: big\ndescription: d\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, upperName), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdirRestore(t, proj)
+
+	deps := &installDeps{loader: &gitops.RealPackageLoader{ModulesDir: "apm_modules"}}
+	if err := runInstall(deps, false, false, "", nil, nil); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	destDir := filepath.Join(proj, ".claude", "skills", "big")
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name() == upperName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected exact entry %s in %s, got %v", upperName, destDir, entries)
+	}
+	got, err := os.ReadFile(filepath.Join(destDir, upperName))
+	if err != nil || string(got) != "mine\n" {
+		t.Fatalf("deployed %s = %q err=%v, want mine\\n", upperName, got, err)
+	}
+
+	wantHash, err := lockfile.HashDeployedFile(filepath.Join(destDir, upperName))
+	if err != nil {
+		t.Fatalf("HashDeployedFile: %v", err)
+	}
+	lockData, err := os.ReadFile(filepath.Join(proj, "apm.lock.yaml"))
+	if err != nil {
+		t.Fatalf("read apm.lock.yaml: %v", err)
+	}
+	relPath := ".claude/skills/big/" + upperName
+	if !strings.Contains(string(lockData), relPath) {
+		t.Fatalf("apm.lock.yaml missing %s:\n%s", relPath, string(lockData))
+	}
+	if !strings.Contains(string(lockData), wantHash) {
+		t.Fatalf("apm.lock.yaml missing hash %s for %s:\n%s", wantHash, relPath, string(lockData))
+	}
 }

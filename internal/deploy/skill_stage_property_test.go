@@ -443,4 +443,113 @@ func TestDeploySkillTo_SourceContainingStageOwnerFileAndDir(t *testing.T) {
 			t.Fatalf("owner dir file = %q err=%v", got, err)
 		}
 	})
+
+	t.Run("uppercase root file preserves name and content", func(t *testing.T) {
+		const upperName = ".APM-STAGE-OWNER"
+		srcRoot := t.TempDir()
+		skillSrc := makeLargeSkill(t, srcRoot, "big", 1)
+		if err := os.WriteFile(filepath.Join(skillSrc, upperName), []byte("mine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		proj := t.TempDir()
+		p := Primitive{Name: "big", Type: TypeSkills, SrcPath: skillSrc}
+		if _, err := deploySkillTo(p, proj, ".claude/skills"); err != nil {
+			t.Fatalf("deploySkillTo: %v", err)
+		}
+		dest := filepath.Join(proj, ".claude", "skills", "big")
+		entries, err := os.ReadDir(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, e := range entries {
+			if e.Name() == upperName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected exact entry %s in %s, got %v", upperName, dest, entries)
+		}
+		got, err := os.ReadFile(filepath.Join(dest, upperName))
+		if err != nil || string(got) != "mine\n" {
+			t.Fatalf("owner file = %q err=%v, want mine\\n", got, err)
+		}
+	})
+
+	t.Run("uppercase root directory preserves name and content", func(t *testing.T) {
+		const upperName = ".APM-STAGE-OWNER"
+		srcRoot := t.TempDir()
+		skillSrc := makeLargeSkill(t, srcRoot, "big", 1)
+		ownerDir := filepath.Join(skillSrc, upperName)
+		if err := os.MkdirAll(ownerDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ownerDir, "inside.txt"), []byte("inside\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		proj := t.TempDir()
+		p := Primitive{Name: "big", Type: TypeSkills, SrcPath: skillSrc}
+		if _, err := deploySkillTo(p, proj, ".claude/skills"); err != nil {
+			t.Fatalf("deploySkillTo: %v", err)
+		}
+		dest := filepath.Join(proj, ".claude", "skills", "big")
+		entries, err := os.ReadDir(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, e := range entries {
+			if e.Name() == upperName && e.IsDir() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected exact directory %s in %s, got %v", upperName, dest, entries)
+		}
+		got, err := os.ReadFile(filepath.Join(dest, upperName, "inside.txt"))
+		if err != nil || string(got) != "inside\n" {
+			t.Fatalf("owner dir file = %q err=%v, want inside\\n", got, err)
+		}
+	})
+
+	t.Run("mixed case root files on case-sensitive fs", func(t *testing.T) {
+		const upperName = ".APM-STAGE-OWNER"
+		srcRoot := t.TempDir()
+		skillSrc := makeLargeSkill(t, srcRoot, "big", 1)
+		if err := os.WriteFile(filepath.Join(skillSrc, skillStageOwnerFile), []byte("lower\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skillSrc, upperName), []byte("upper\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srcEntries, err := os.ReadDir(skillSrc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caseMatches := 0
+		for _, e := range srcEntries {
+			if strings.EqualFold(e.Name(), skillStageOwnerFile) {
+				caseMatches++
+			}
+		}
+		if caseMatches < 2 {
+			t.Skip("filesystem is case-insensitive")
+		}
+		proj := t.TempDir()
+		p := Primitive{Name: "big", Type: TypeSkills, SrcPath: skillSrc}
+		if _, err := deploySkillTo(p, proj, ".claude/skills"); err != nil {
+			t.Fatalf("deploySkillTo: %v", err)
+		}
+		dest := filepath.Join(proj, ".claude", "skills", "big")
+		gotLower, err := os.ReadFile(filepath.Join(dest, skillStageOwnerFile))
+		if err != nil || string(gotLower) != "lower\n" {
+			t.Fatalf("lower = %q err=%v", gotLower, err)
+		}
+		gotUpper, err := os.ReadFile(filepath.Join(dest, upperName))
+		if err != nil || string(gotUpper) != "upper\n" {
+			t.Fatalf("upper = %q err=%v", gotUpper, err)
+		}
+	})
 }

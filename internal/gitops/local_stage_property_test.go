@@ -354,4 +354,74 @@ func TestMaterializeLocalCopy_SourceContainingStageOwnerFileAndDir(t *testing.T)
 	t.Run("normal source leaves no marker", func(t *testing.T) {
 		run(t, func(string) {})
 	})
+
+	t.Run("uppercase root file preserves name and content", func(t *testing.T) {
+		run(t, func(depSrc string) {
+			if err := os.WriteFile(filepath.Join(depSrc, ".APM-STAGE-OWNER"), []byte("mine\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("uppercase root directory preserves name and content", func(t *testing.T) {
+		run(t, func(depSrc string) {
+			ownerDir := filepath.Join(depSrc, ".APM-STAGE-OWNER")
+			if err := os.MkdirAll(ownerDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ownerDir, "inside.txt"), []byte("inside\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("mixed case root files on case-sensitive fs", func(t *testing.T) {
+		srcRoot := t.TempDir()
+		depSrc := makeLocalDepTree(t, srcRoot, "dep", 1)
+		if err := os.WriteFile(filepath.Join(depSrc, localCopyStageOwnerFile), []byte("lower\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(depSrc, ".APM-STAGE-OWNER"), []byte("upper\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srcEntries, err := os.ReadDir(depSrc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caseMatches := 0
+		for _, e := range srcEntries {
+			if strings.EqualFold(e.Name(), localCopyStageOwnerFile) {
+				caseMatches++
+			}
+		}
+		if caseMatches < 2 {
+			t.Skip("filesystem is case-insensitive")
+		}
+		oracleTree := oracleWalkDir(t, depSrc)
+		proj := t.TempDir()
+		origDir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(proj); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(origDir) }()
+		modulesDir := filepath.Join(proj, "apm_modules")
+		loader := &RealPackageLoader{ModulesDir: modulesDir}
+		ref := &manifest.DependencyReference{
+			Source:            "local",
+			RepoURL:           "_local/dep",
+			IsLocal:           true,
+			LocalSourcePath:   depSrc,
+			LocalDeclaredPath: depSrc,
+		}
+		if _, err := loader.materializeLocalCopy(ref); err != nil {
+			t.Fatalf("materializeLocalCopy: %v", err)
+		}
+		gotTree := oracleWalkDir(t, filepath.Join(modulesDir, "_local", "dep"))
+		if !reflect.DeepEqual(gotTree, oracleTree) {
+			t.Fatalf("copied tree mismatch: got %v, want %v", gotTree, oracleTree)
+		}
+	})
 }
