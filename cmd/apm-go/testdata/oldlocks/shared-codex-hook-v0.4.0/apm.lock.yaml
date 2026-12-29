@@ -1,0 +1,34 @@
+lockfile_version: '1'
+apm_version: 0.4.0
+dependencies:
+- repo_url: _local/one
+  name: one
+  version: 1.0.0
+  package_type: apm_package
+  deployed_files:
+  - .codex/hooks.json
+  deployed_file_hashes:
+    .codex/hooks.json: sha256:f02af1ecb6b57a9b1352606906a48019a111aa496f25d5eac9fb7a4700f39531
+  source: local
+  local_path: ./lib/one
+- repo_url: _local/two
+  name: two
+  version: 1.0.0
+  package_type: apm_package
+  deployed_files:
+  - .codex/hooks.json
+  deployed_file_hashes:
+    .codex/hooks.json: sha256:e34a969374880b36408b072d793a384fbb5f72bf440db36f251a2b9551f60c31
+  source: local
+  local_path: ./lib/two
+deployments:
+- kind: project-relative
+  target: codex
+  value: .codex/hooks.json
+  runtime: null
+  scope: project
+  owners:
+  - ./lib/one
+  - ./lib/two
+  active_owner: ./lib/two
+  content_hash: sha256:e34a969374880b36408b072d793a384fbb5f72bf440db36f251a2b9551f60c31

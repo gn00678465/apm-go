@@ -1,0 +1,7 @@
+name: p
+version: 1.0.0
+targets: [codex]
+dependencies:
+  apm:
+    - ./lib/one
+    - ./lib/two

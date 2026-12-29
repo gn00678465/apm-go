@@ -244,7 +244,8 @@ func ParseLockfile(doc *yaml.Node) (*Lockfile, error) {
 		return nil, fmt.Errorf("lockfile: missing lockfile_version")
 	}
 	if lf.Version != "1" && lf.Version != "2" {
-		return nil, fmt.Errorf("lockfile: unknown lockfile_version %q; upgrade your tool or regenerate from manifest", lf.Version)
+		hint := "delete apm.lock.yaml, then run 'apm-go install' to regenerate it from apm.yml (deleting the lockfile re-resolves unpinned or branch-tracking dependencies, so previously pinned commits are lost)"
+		return nil, fmt.Errorf("lockfile: unsupported lockfile_version %q (supported versions: 1, 2); %s", lf.Version, EndWithInstallNote(hint, "apm-go install"))
 	}
 
 	return lf, nil

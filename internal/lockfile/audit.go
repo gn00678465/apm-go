@@ -2,6 +2,7 @@ package lockfile
 
 import (
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,4 +53,36 @@ func VerifyDeployedState(lock *Lockfile, root string) []Violation {
 	}
 	check(lock.LocalDeployedHashes)
 	return viol
+}
+
+func ConflictingDeployedHashes(lock *Lockfile) map[string]bool {
+	if lock == nil {
+		return nil
+	}
+	seen := map[string]string{}
+	conflicts := map[string]bool{}
+	record := func(hashes map[string]string) {
+		for p, raw := range hashes {
+			if strings.HasSuffix(p, "/") {
+				continue
+			}
+			key := path.Clean(strings.ReplaceAll(p, "\\", "/"))
+			digest := raw
+			if algo, hexStr, err := ParseHashEnvelope(raw); err == nil {
+				digest = algo + ":" + hexStr
+			}
+			if prev, ok := seen[key]; ok {
+				if prev != digest {
+					conflicts[key] = true
+				}
+			} else {
+				seen[key] = digest
+			}
+		}
+	}
+	for i := range lock.Dependencies {
+		record(lock.Dependencies[i].DeployedHashes)
+	}
+	record(lock.LocalDeployedHashes)
+	return conflicts
 }
