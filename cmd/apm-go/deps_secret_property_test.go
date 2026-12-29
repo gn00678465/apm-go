@@ -168,6 +168,51 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "localhost:5000/@scope/pkg@sha256:abcd", Host: "localhost", ResolvedCommit: commit, Depth: 1}},
 			want:  "localhost/localhost:5000/@scope/pkg@sha256:abcd@aaaaaaa",
 		},
+		{
+			name:  "bob digits double slash with sha256 host and hex path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//SECRET/@SHA256:abcd", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@aaaaaaa",
+		},
+		{
+			name:  "bob digits double slash with empty host and SHA256 hex path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//SECRET/@SHA256:abcd", ResolvedCommit: commit, Depth: 1}},
+			want:  "SHA256:abcd@aaaaaaa",
+		},
+		{
+			name:  "bob secret with sha256 host and SHA256 hex path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:SECRET@SHA256:abcd", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@aaaaaaa",
+		},
+		{
+			name:  "bob digits double slash with sha256 host and chained digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//SECRET/@SHA256:abcd@sha512:ef01", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@sha512:ef01@aaaaaaa",
+		},
+		{
+			name:  "image tag with lowercase sha256 digest and empty host stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "img:v1@sha256:abc123", ResolvedCommit: commit, Depth: 1}},
+			want:  "img:v1@sha256:abc123@aaaaaaa",
+		},
+		{
+			name:  "image tag with uppercase SHA256 digest and empty host stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "img:v1@SHA256:ABC123", ResolvedCommit: commit, Depth: 1}},
+			want:  "img:v1@SHA256:ABC123@aaaaaaa",
+		},
+		{
+			name:  "ghcr image tag with sha256 digest and ghcr host stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "ghcr.io/org/img:tag@sha256:abcd", Host: "ghcr.io", ResolvedCommit: commit, Depth: 1}},
+			want:  "ghcr.io/ghcr.io/org/img:tag@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "sha256 host with path and uppercase SHA256 digest keeps path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:1552/SECRET/@SHA256/bar@SHA256:ABCD", Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256/bar@SHA256:ABCD@aaaaaaa",
+		},
+		{
+			name:  "password ending with at before SHA256 host and chained digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: `usr.q9:/\.\SECRET".@@SHA256:abcd@sha512:deadbeef`, Host: "sha256", ResolvedCommit: commit, Depth: 1}},
+			want:  "sha256/SHA256:abcd@sha512:deadbeef@aaaaaaa",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,7 +221,7 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 				t.Errorf("depDisplayName(%+v) = %q, want %q", *tc.entry.LockedDep, got, tc.want)
 			}
 			lower := strings.ToLower(got)
-			if strings.Contains(lower, "bob:") || strings.Contains(lower, "alice.smith") || strings.Contains(lower, "secret") {
+			if strings.Contains(lower, "bob:") || strings.Contains(lower, "alice.smith") || strings.Contains(lower, "usr.q9") || strings.Contains(lower, "secret") {
 				t.Errorf("depDisplayName leaked credentials: %q", got)
 			}
 		})
@@ -213,6 +258,13 @@ func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 		{"alice.smith", `123/SECRET/`, "git", "git", "/repo@sha256:abcd"},
 		{"alice.smith", `123//SECRET/`, "git", "git", "/repo@sha256:abcd@sha512:ef01"},
 		{"bob", `123//SECRET/`, "127.0.0.1", "git", ":foo/bar.git"},
+		{"bob", `123//SECRET/`, "SHA256", "sha256", ":abcd"},
+		{"bob", `123//SECRET/`, "SHA256", "", ":abcd"},
+		{"bob", `SECRET`, "SHA256", "sha256", ":abcd"},
+		{"bob", `123//SECRET/`, "SHA256", "sha256", ":abcd@sha512:ef01"},
+		{"bob", `123//SECRET/`, "SHA256", "", ":abcd@sha512:ef01"},
+		{"alice.smith", `1552/SECRET/`, "SHA256", "sha256", "/bar@SHA256:ABCD"},
+		{"usr.q9", `/\.\SECRET".@`, "SHA256", "sha256", ":abcd@sha512:deadbeef"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.user+"_"+tc.pw+"_"+tc.host+"_"+tc.remoteHost+tc.sep, func(t *testing.T) {
@@ -271,7 +323,7 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 	prefixes := []string{"", "123", "0", "9876/", "123//", "123/./", "123/a/", "/", "."}
 	suffixes := []string{"", "/", "//", "/./", "/../", `\\`, ":", "@", "123"}
 	tokens := []string{"//", "/./", "/../", `\\`, `\.\`, "/", `\`, ":", "@", ".", "0", "123", "x", "p", "q", " ", "'", `"`, "%2", "#", "?", "=", "http://"}
-	remoteHosts := []string{"127.0.0.1", "git", "myhost"}
+	remoteHosts := []string{"127.0.0.1", "git", "myhost", "SHA256"}
 	lockHosts := []string{"127.0.0.1", "127.0.0.1:2", "git.example.com", "github.com", ""}
 	seps := []string{"/foo/bar", ":foo/bar.git", "/bar", "/repo.git", "/repo"}
 	digestTails := []string{"", "@sha256:abcd", "@sha512:deadbeef", "@SHA256:ABCD", "@sha256:abcd@sha512:ef01"}
@@ -313,7 +365,20 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 		remoteHost := remoteHosts[rng.Intn(len(remoteHosts))]
 		host := lockHosts[rng.Intn(len(lockHosts))]
 		sep := seps[rng.Intn(len(seps))]
-		if remoteHost != "127.0.0.1" {
+		if remoteHost == "SHA256" {
+			if i%2 == 0 {
+				sep = ":abcd"
+			}
+			if i%4 == 0 && (strings.HasSuffix(sep, ".git") || strings.HasSuffix(pw, "/")) {
+				host = ""
+			} else if i%5 == 0 {
+				host = "SHA256"
+			} else if i%7 == 0 {
+				host = "sha256:2222"
+			} else {
+				host = "sha256"
+			}
+		} else if remoteHost != "127.0.0.1" {
 			host = remoteHost
 			if i%4 == 0 && strings.HasSuffix(sep, ".git") {
 				host = ""
