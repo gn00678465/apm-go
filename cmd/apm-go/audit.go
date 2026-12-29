@@ -101,13 +101,23 @@ unimplemented subsystems.`,
 				ux.Error(cmd.ErrOrStderr(), "hook violation: %s; %s", v, v.Repair)
 			}
 			if len(viol) > 0 {
+				conflicts := lockfile.ConflictingDeployedHashes(lock)
+				noted := map[string]bool{}
 				for _, v := range viol {
 					observed := v.Observed
 					if observed == "" {
 						observed = "<missing>"
 					}
-					ux.Error(cmd.ErrOrStderr(), "content-integrity violation: %s expected %s, observed %s",
-						v.Path, v.Expected, observed)
+					hint := ""
+					key := normalizeDeployPath(v.Path)
+					if !noted[key] && conflicts[key] {
+						if _, shared := deploy.HookConfigTarget(key); shared {
+							hint = oldSharedHookConflictNote()
+							noted[key] = true
+						}
+					}
+					ux.Error(cmd.ErrOrStderr(), "content-integrity violation: %s expected %s, observed %s%s",
+						v.Path, v.Expected, observed, hint)
 				}
 				return fmt.Errorf("audit failed: %d content-integrity violation(s) (first: %s)", len(viol), viol[0].Path)
 			}

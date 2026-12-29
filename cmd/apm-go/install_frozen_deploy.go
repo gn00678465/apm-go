@@ -20,12 +20,12 @@ import (
 
 const notInLockfile = "<not in lockfile>"
 
-func frozenViolationError(path, expected, observed string) error {
+func frozenViolationError(lock *lockfile.Lockfile, path, expected, observed string) error {
 	if observed == "" {
 		observed = "<missing>"
 	}
-	return fmt.Errorf("frozen install: content-integrity violation: %s expected %s, observed %s",
-		path, expected, observed)
+	return fmt.Errorf("frozen install: content-integrity violation: %s expected %s, observed %s%s",
+		path, expected, observed, oldSharedHookLockHint(lock, path))
 }
 
 // frozenDeployPlan is what a frozen install deploys to. A nil plan is a frozen
@@ -52,7 +52,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	for _, v := range viol {
 		_, err := os.Lstat(filepath.Join(deployRoot, filepath.FromSlash(v.Path)))
 		if v.Observed != "" || !errors.Is(err, fs.ErrNotExist) {
-			return nil, frozenViolationError(v.Path, v.Expected, v.Observed)
+			return nil, frozenViolationError(lock, v.Path, v.Expected, v.Observed)
 		}
 	}
 	if err := errMissingBundleFiles(lock, viol); err != nil {
@@ -64,7 +64,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 		return nil, frozenHookError(hooks[0])
 	}
 	if !haveManifest {
-		return nil, frozenViolationError(viol[0].Path, viol[0].Expected, "")
+		return nil, frozenViolationError(lock, viol[0].Path, viol[0].Expected, "")
 	}
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -77,7 +77,7 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	// A path no target of this run governs would not be written by the deploy.
 	for _, v := range viol {
 		if !frozenTargetsGovern(lock, targets, v.Path) {
-			return nil, frozenViolationError(v.Path, v.Expected, "")
+			return nil, frozenViolationError(lock, v.Path, v.Expected, "")
 		}
 	}
 	missing := make(map[string]bool, len(viol))
@@ -224,7 +224,7 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return frozenHookError(hooks[0])
 	}
 	if viol := lockfile.VerifyDeployedState(lock, "."); len(viol) > 0 {
-		return frozenViolationError(viol[0].Path, viol[0].Expected, viol[0].Observed)
+		return frozenViolationError(lock, viol[0].Path, viol[0].Expected, viol[0].Observed)
 	}
 	return nil
 }
@@ -249,7 +249,7 @@ func (p *frozenDeployPlan) missingDeployed(deployed *deploy.DeployResult, lock *
 		}
 		for _, path := range slices.Sorted(maps.Keys(locked)) {
 			if p.missing[path] && written[path] == "" {
-				return frozenViolationError(path, locked[path], "")
+				return frozenViolationError(lock, path, locked[path], "")
 			}
 		}
 		return nil
@@ -280,14 +280,14 @@ func frozenDeployMatchesLock(deployed *deploy.DeployResult, lock *lockfile.Lockf
 			}
 			expected, ok := locked[path]
 			if !ok {
-				return frozenViolationError(path, notInLockfile, written)
+				return frozenViolationError(lock, path, notInLockfile, written)
 			}
 			// The lock may record a bare hex digest (req-lk-016), so the
 			// parsed digests are compared, as VerifyDeployedState does.
 			algo, expectedHex, err := lockfile.ParseHashEnvelope(expected)
 			_, writtenHex, _ := lockfile.ParseHashEnvelope(written)
 			if err != nil || algo != "sha256" || expectedHex != writtenHex {
-				return frozenViolationError(path, expected, written)
+				return frozenViolationError(lock, path, expected, written)
 			}
 		}
 		return nil

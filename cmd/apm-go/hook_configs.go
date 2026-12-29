@@ -63,6 +63,24 @@ func sharedHookConfigs(lock *lockfile.Lockfile) []string {
 	})
 }
 
+func oldSharedHookConflictNote() string {
+	return "; " + lockfile.EndWithInstallNote(
+		"this is an old lock format with conflicting hashes for a shared hook config; run 'apm-go install' once to repair it",
+		"apm-go install",
+	)
+}
+
+func oldSharedHookLockHint(lock *lockfile.Lockfile, relPath string) string {
+	key := normalizeDeployPath(relPath)
+	if _, shared := deploy.HookConfigTarget(key); !shared {
+		return ""
+	}
+	if !lockfile.ConflictingDeployedHashes(lock)[key] {
+		return ""
+	}
+	return oldSharedHookConflictNote()
+}
+
 func writtenHookFiles(lock *lockfile.Lockfile, projectSource string) map[string][]deploy.WrittenHookFile {
 	if lock == nil {
 		return nil
