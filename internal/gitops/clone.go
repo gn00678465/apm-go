@@ -682,10 +682,7 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 		return nil, fmt.Errorf("Local package is not a valid APM package (no apm.yml, SKILL.md, or plugin.json): %s", ref.LocalDeclaredPath)
 	}
 
-	// Replace any stale prior materialization so the result matches a fresh
-	// copy of the current source (parity with the stale-checkout repair on the
-	// git path).
-	if err := r.replaceDir(installDir, func(into string) error {
+	writeAll := func(into string) error {
 		created := absentDirs(filepath.Dir(into))
 		if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
 			return err
@@ -698,8 +695,41 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 			return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
 		}
 		return nil
-	}); err != nil {
-		return nil, err
+	}
+	if r.place != nil {
+		cleanStaleLocalCopyStagesInDir(filepath.Dir(installDir))
+		if err := r.place(installDir, writeAll); err != nil {
+			return nil, err
+		}
+	} else {
+		var ownerNames []string
+		writeStaged := func(into string) error {
+			created := absentDirs(filepath.Dir(into))
+			if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
+				return err
+			}
+			skipped, err := copyTreeSkipping(src, into, src, localCopyStageOwnerFile, nil)
+			if err != nil {
+				err = errors.Join(err, os.RemoveAll(into))
+				for _, dir := range created {
+					_ = os.Remove(dir)
+				}
+				return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
+			}
+			ownerNames = skipped
+			return nil
+		}
+		finishOwner := func(into string) error {
+			for _, name := range ownerNames {
+				if err := copyEntryDereferencing(filepath.Join(src, name), filepath.Join(into, name), src, nil); err != nil {
+					return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
+				}
+			}
+			return nil
+		}
+		if err := stageLocalCopy(installDir, writeStaged, finishOwner); err != nil {
+			return nil, err
+		}
 	}
 
 	return r.parseSubManifest(installDir)
@@ -833,57 +863,65 @@ func resolveLocalLink(srcPath, pkgRoot string) (string, error) {
 // RuntimeError texts included. Devices, pipes and sockets are skipped: reading
 // a FIFO would block.
 func copyTreeDereferencing(srcDir, dstDir, pkgRoot string, visited []string) error {
+	_, err := copyTreeSkipping(srcDir, dstDir, pkgRoot, "", visited)
+	return err
+}
+
+func copyTreeSkipping(srcDir, dstDir, pkgRoot, skipTop string, visited []string) ([]string, error) {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
-		return fmt.Errorf("Cannot read package directory '%s': %s. Check that the package directory has read permissions. Local install aborted.", srcDir, pyOSError(err))
+		return nil, fmt.Errorf("Cannot read package directory '%s': %s. Check that the package directory has read permissions. Local install aborted.", srcDir, pyOSError(err))
 	}
+	var skipped []string
 	for _, e := range entries {
+		if skipTop != "" && strings.EqualFold(e.Name(), skipTop) {
+			skipped = append(skipped, e.Name())
+			continue
+		}
 		srcPath := filepath.Join(srcDir, e.Name())
 		dstPath := filepath.Join(dstDir, e.Name())
-		info, err := e.Info()
-		if err != nil {
-			return errors.New(pyOSError(err))
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			resolved, err := resolveLocalLink(srcPath, pkgRoot)
-			if err != nil {
-				return err
-			}
-			if info, err = os.Stat(resolved); err != nil {
-				return errors.New(pyOSError(err))
-			}
-			if info.IsDir() {
-				if slices.Contains(visited, resolved) {
-					return fmt.Errorf("Circular symlink detected: '%s' resolves to '%s', which was already visited during this install. Break the cycle by replacing one symlink with a real directory copy. Local install aborted.", srcPath, resolved)
-				}
-				if err := copyTreeDereferencing(resolved, dstPath, pkgRoot, append(slices.Clip(visited), resolved)); err != nil {
-					return err
-				}
-				continue
-			}
-			srcPath = resolved
-		}
-		if info.IsDir() {
-			if err := copyTreeDereferencing(srcPath, dstPath, pkgRoot, visited); err != nil {
-				return err
-			}
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(srcPath)
-		if err != nil {
-			return errors.New(pyOSError(err))
-		}
-		if err := os.WriteFile(dstPath, data, info.Mode().Perm()|0o600); err != nil {
-			return err
+		if err := copyEntryDereferencing(srcPath, dstPath, pkgRoot, visited); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return skipped, nil
+}
+
+func copyEntryDereferencing(srcPath, dstPath, pkgRoot string, visited []string) error {
+	info, err := os.Lstat(srcPath)
+	if err != nil {
+		return errors.New(pyOSError(err))
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := resolveLocalLink(srcPath, pkgRoot)
+		if err != nil {
+			return err
+		}
+		if info, err = os.Stat(resolved); err != nil {
+			return errors.New(pyOSError(err))
+		}
+		if info.IsDir() {
+			if slices.Contains(visited, resolved) {
+				return fmt.Errorf("Circular symlink detected: '%s' resolves to '%s', which was already visited during this install. Break the cycle by replacing one symlink with a real directory copy. Local install aborted.", srcPath, resolved)
+			}
+			return copyTreeDereferencing(resolved, dstPath, pkgRoot, append(slices.Clip(visited), resolved))
+		}
+		srcPath = resolved
+	}
+	if info.IsDir() {
+		return copyTreeDereferencing(srcPath, dstPath, pkgRoot, visited)
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return errors.New(pyOSError(err))
+	}
+	return os.WriteFile(dstPath, data, info.Mode().Perm()|0o600)
 }
 
 // pyOSError is str(OSError) as Python 3.12 prints err:

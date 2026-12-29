@@ -245,6 +245,9 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	if err := CheckDeployPath(projectDir, destDir); err != nil {
 		return nil, err
 	}
+	if parentInfo, err := os.Lstat(filepath.Dir(absDestDir)); err == nil && parentInfo.IsDir() {
+		cleanStaleSkillStages(filepath.Dir(absDestDir))
+	}
 
 	links, filter := skillLinksOf(p), skillCopyRulesOf(p)
 	if g := activeDeployMode.unmanaged; g != nil {
@@ -268,6 +271,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 	}
 
 	info, err := os.Lstat(absDestDir)
+	missing := errors.Is(err, fs.ErrNotExist)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if err := BeforeWrite(); err != nil {
 			return nil, err
@@ -275,7 +279,8 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 		if err := os.Remove(absDestDir); err != nil {
 			return nil, &WriteError{destDir, err}
 		}
-	} else {
+		missing = true
+	} else if !missing {
 		for _, dirs := range []bool{false, true} {
 			err := walkSkillDir(p.SrcPath, links, filter, func(_, rel string, isDir bool) error {
 				if isDir != dirs {
@@ -290,6 +295,9 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 				return nil, err
 			}
 		}
+	}
+	if missing {
+		return deploySkillStaged(p, projectDir, root, destDir, absDestDir, links, filter)
 	}
 	if err := makeDir(absDestDir); err != nil {
 		return nil, mkdirFailed(projectDir, destDir, err)

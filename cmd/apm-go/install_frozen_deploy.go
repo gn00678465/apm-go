@@ -154,6 +154,14 @@ func frozenTargetsGovern(lock *lockfile.Lockfile, targets []string, relPath stri
 }
 
 func copyMissingLocal(loader resolver.PackageLoader, marketplaces *marketplaceResolver, deps []*manifest.DependencyReference) error {
+	_ = gitops.CleanStaleLocalCopyStages("apm_modules")
+	for _, dep := range deps {
+		if dep.LocalSourcePath == "" {
+			continue
+		}
+		dir := filepath.Dir(filepath.Join("apm_modules", filepath.FromSlash(deploy.DepRefDir(dep))))
+		_ = gitops.CleanStaleLocalCopyStagesIn("apm_modules", dir)
+	}
 	missing := slices.DeleteFunc(slices.Clone(deps), func(dep *manifest.DependencyReference) bool {
 		_, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(deploy.DepRefDir(dep))))
 		return dep.LocalSourcePath == "" || err == nil

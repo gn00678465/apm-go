@@ -484,7 +484,10 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 		handover.printHooks(hooks)
 		return plan.manifestError(err)
 	}
-	removedModuleDirs, leftModuleDirs := removeUninstallModuleDirs(removals)
+	removedModuleDirs, leftModuleDirs, err := removeUninstallModuleDirs(removals)
+	if err != nil {
+		return err
+	}
 
 	printUninstallSummary(plan, orphans, removedModuleDirs, leftModuleDirs, cleaned, keptFiles, func() {
 		printRemovedHooks(hooks, "")
