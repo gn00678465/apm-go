@@ -41,6 +41,41 @@ func TestCopilotHook_BytesAreTheOracles(t *testing.T) {
 	}
 }
 
+func TestCopilotHook_PreservesNumbersWhoseFloatValueDiffers(t *testing.T) {
+	for _, tt := range []struct{ name, src, want string }{
+		{"decimal above 2^53", `{"hooks":{"PreToolUse":[{"matcher":"A","hooks":[{"type":"command","command":"echo A","timeout":9007199254740993.0}]}]}}`,
+			"{\n  \"hooks\": {\n    \"preToolUse\": [\n      {\n        \"matcher\": \"A\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo A\",\n            \"timeout\": 9007199254740993.0\n          }\n        ]\n      }\n    ]\n  },\n  \"version\": 1\n}\n"},
+		{"negative decimal above 2^53", `{"hooks":{},"n":-9007199254740993.0}`,
+			"{\n  \"hooks\": {},\n  \"n\": -9007199254740993.0,\n  \"version\": 1\n}\n"},
+		{"high precision decimal", `{"hooks":{},"n":1.0000000000000001}`,
+			"{\n  \"hooks\": {},\n  \"n\": 1.0000000000000001,\n  \"version\": 1\n}\n"},
+		{"overflow exponent", `{"hooks":{},"n":1e400}`,
+			"{\n  \"hooks\": {},\n  \"n\": 1e400,\n  \"version\": 1\n}\n"},
+		{"underflow exponent", `{"hooks":{},"n":1e-400}`,
+			"{\n  \"hooks\": {},\n  \"n\": 1e-400,\n  \"version\": 1\n}\n"},
+		{"integer above 2^53", `{"hooks":{},"n":9007199254740993}`,
+			"{\n  \"hooks\": {},\n  \"n\": 9007199254740993,\n  \"version\": 1\n}\n"},
+		{"lossless decimal", `{"hooks":{},"n":1.50}`,
+			"{\n  \"hooks\": {},\n  \"n\": 1.5,\n  \"version\": 1\n}\n"},
+		{"lossless exponent", `{"hooks":{},"n":1e3}`,
+			"{\n  \"hooks\": {},\n  \"n\": 1000.0,\n  \"version\": 1\n}\n"},
+	} {
+		got, err := copilotHookBytes([]byte(tt.src), newHookRewriter("copilot", Primitive{}))
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%s: %q, %v\nwant %q", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+func TestChangedCopilotHooks_DistinguishesPrecisionBeyondFloat64(t *testing.T) {
+	old := []byte(`{"version":1,"hooks":{"preToolUse":[{"matcher":"A","hooks":[{"type":"command","command":"echo A","timeout":9007199254740992.0}]}]}}`)
+	now := []byte(`{"version":1,"hooks":{"preToolUse":[{"matcher":"A","hooks":[{"type":"command","command":"echo A","timeout":9007199254740993.0}]}]}}`)
+	changed := ChangedCopilotHooks(HookEntry{Config: ".github/hooks/app-h.json", File: "h.json"}, now, old)
+	if len(changed) != 1 {
+		t.Fatalf("changed = %d, want 1", len(changed))
+	}
+}
+
 func TestCopilotHook_RefusedDocuments(t *testing.T) {
 	for src, want := range map[string]string{
 		"":                                       "not valid JSON",

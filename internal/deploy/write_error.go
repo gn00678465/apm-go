@@ -117,3 +117,16 @@ func writeDeployed(root, rel string, data []byte, mode fs.FileMode) error {
 	}
 	return writeFailed(root, rel, err)
 }
+
+func writeDeployedMode(root, rel string, data []byte, mode fs.FileMode) error {
+	if err := writeDeployed(root, rel, data, mode); err != nil {
+		return err
+	}
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.Chmod(abs, mode); err != nil {
+		if info, statErr := os.Stat(abs); statErr != nil || info.Mode().Perm() != mode.Perm() {
+			return &WriteError{rel, err}
+		}
+	}
+	return nil
+}

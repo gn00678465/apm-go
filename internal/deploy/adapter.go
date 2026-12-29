@@ -305,6 +305,11 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 			}
 			return nil
 		}
+		srcInfo, err := os.Stat(src)
+		if err != nil {
+			return err
+		}
+		mode := srcInfo.Mode().Perm() | 0o600
 		data, err := skillFileBytes(p, destDir, rel, src)
 		if err != nil {
 			return err
@@ -318,7 +323,7 @@ func deploySkillTo(p Primitive, projectDir, root string) ([]string, error) {
 				return nil
 			}
 		}
-		if err := writeDeployed(projectDir, path.Join(destDir, rel), data, 0o644); err != nil {
+		if err := writeDeployedMode(projectDir, path.Join(destDir, rel), data, mode); err != nil {
 			failed = append(failed, err)
 			return nil
 		}

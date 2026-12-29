@@ -123,7 +123,7 @@ func copilotHookDocument(src []byte) (*orderedObject, error) {
 	if err != nil {
 		return nil, errors.New("not valid JSON")
 	}
-	doc, ok := pythonNumbers(val, false).(*orderedObject)
+	doc, ok := pythonNumbers(val, true).(*orderedObject)
 	if !ok {
 		return nil, errors.New("the top level is not an object")
 	}

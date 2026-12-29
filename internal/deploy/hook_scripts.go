@@ -424,16 +424,7 @@ func placeHookFiles(p Primitive, files []HookFile, deployDir string) (written []
 }
 
 func writeHookFile(root string, f HookFile) error {
-	if err := writeDeployed(root, f.Rel, f.Data, f.Mode); err != nil {
-		return err
-	}
-	abs := filepath.Join(root, filepath.FromSlash(f.Rel))
-	if err := os.Chmod(abs, f.Mode); err != nil {
-		if info, statErr := os.Stat(abs); statErr != nil || info.Mode().Perm() != f.Mode.Perm() {
-			return &WriteError{f.Rel, err}
-		}
-	}
-	return nil
+	return writeDeployedMode(root, f.Rel, f.Data, f.Mode)
 }
 
 func (p Primitive) hookSource() ([]byte, error) {
