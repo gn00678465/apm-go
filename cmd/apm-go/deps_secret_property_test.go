@@ -128,6 +128,46 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "localhost:5000/@scope/pkg", Host: "localhost", ResolvedCommit: commit, Depth: 1}},
 			want:  "localhost/localhost:5000/@scope/pkg@aaaaaaa",
 		},
+		{
+			name:  "dotted user double slash with git host and sha256 digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123//SECRET/@git/repo@sha256:abcd", Host: "git", ResolvedCommit: commit, Depth: 1}},
+			want:  "git/git/repo@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "dotted user double slash with empty host and sha256 digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123//SECRET/@git/repo@sha256:abcd", ResolvedCommit: commit, Depth: 1}},
+			want:  "git/repo@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "dotted user single slash with git host dot git and sha256 digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123/SECRET/@git/repo.git@sha256:abcd", Host: "git", ResolvedCommit: commit, Depth: 1}},
+			want:  "git/git/repo.git@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "dotted user single slash with empty host dot git and sha256 digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123/SECRET/@git/repo.git@sha256:abcd", ResolvedCommit: commit, Depth: 1}},
+			want:  "git/repo.git@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "dotted user single slash with git host and sha256 digest",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123/SECRET/@git/repo@sha256:abcd", Host: "git", ResolvedCommit: commit, Depth: 1}},
+			want:  "git/git/repo@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "ghcr image tag with sha256 digest stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "ghcr.io/org/img:tag@sha256:abcd", ResolvedCommit: commit, Depth: 1}},
+			want:  "ghcr.io/org/img:tag@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "registry port image with sha256 digest stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "registry.example.com:5000/org/img@sha256:abcd", Host: "registry.example.com", ResolvedCommit: commit, Depth: 1}},
+			want:  "registry.example.com/registry.example.com:5000/org/img@sha256:abcd@aaaaaaa",
+		},
+		{
+			name:  "localhost port scoped registry with sha256 digest stays unchanged",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "localhost:5000/@scope/pkg@sha256:abcd", Host: "localhost", ResolvedCommit: commit, Depth: 1}},
+			want:  "localhost/localhost:5000/@scope/pkg@sha256:abcd@aaaaaaa",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,6 +206,12 @@ func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 		{"alice.smith", `123/SECRET/`, "git", "GIT", "/repo"},
 		{"alice.smith", `123/SECRET/`, "git", "git:2222", "/repo"},
 		{"localhost", `123/SECRET/`, "git", "git", "/repo"},
+		{"alice.smith", `123//SECRET/`, "git", "git", "/repo@sha256:abcd"},
+		{"alice.smith", `123//SECRET/`, "git", "", "/repo@sha256:abcd"},
+		{"alice.smith", `123/SECRET/`, "git", "git", "/repo.git@sha256:abcd"},
+		{"alice.smith", `123/SECRET/`, "git", "", "/repo.git@sha256:abcd"},
+		{"alice.smith", `123/SECRET/`, "git", "git", "/repo@sha256:abcd"},
+		{"alice.smith", `123//SECRET/`, "git", "git", "/repo@sha256:abcd@sha512:ef01"},
 		{"bob", `123//SECRET/`, "127.0.0.1", "git", ":foo/bar.git"},
 	}
 	for _, tc := range cases {
@@ -228,6 +274,7 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 	remoteHosts := []string{"127.0.0.1", "git", "myhost"}
 	lockHosts := []string{"127.0.0.1", "127.0.0.1:2", "git.example.com", "github.com", ""}
 	seps := []string{"/foo/bar", ":foo/bar.git", "/bar", "/repo.git", "/repo"}
+	digestTails := []string{"", "@sha256:abcd", "@sha512:deadbeef", "@SHA256:ABCD", "@sha256:abcd@sha512:ef01"}
 	virtuals := []string{"", "sub", "./skills/x/"}
 	cleanVirtual := map[string]string{"": "", "sub": "/sub", "./skills/x/": "/skills/x"}
 
@@ -277,12 +324,21 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 			}
 		}
 		vpath := virtuals[rng.Intn(len(virtuals))]
-		repoURL := userMark + ":" + pw + "@" + remoteHost + sep
-
-		wantKey := remoteHost + sep + cleanVirtual[vpath]
-		if host != "" && strings.ToLower(host) != "github.com" {
-			wantKey = strings.ToLower(host) + "/" + wantKey
+		digestTail := ""
+		if rng.Intn(2) == 0 {
+			digestTail = digestTails[1+rng.Intn(len(digestTails)-1)]
 		}
+		repoURL := userMark + ":" + pw + "@" + remoteHost + sep + digestTail
+
+		prefix := remoteHost + sep
+		if host != "" && strings.ToLower(host) != "github.com" {
+			prefix = strings.ToLower(host) + "/" + prefix
+		}
+		wantVPath := cleanVirtual[vpath]
+		if digestTail != "" && vpath == "./skills/x/" && strings.Contains(prefix, ":") {
+			wantVPath = "/" + vpath
+		}
+		wantKey := prefix + digestTail + wantVPath
 
 		entry := lockEntry{LockedDep: &lockfile.LockedDep{
 			RepoURL:        repoURL,

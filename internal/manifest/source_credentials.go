@@ -11,7 +11,8 @@ import (
 var (
 	noSchemeSourceRe        = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
 	registryScopeRe         = regexp.MustCompile(`^(?i:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):[0-9]+/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*/)*@[A-Za-z0-9_~-]+/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*$`)
-	nonRegistryNoPasswordRe = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	nonRegistryNoPasswordRe = regexp.MustCompile(`^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	trailingDigestRe        = regexp.MustCompile(`(?i)(?:@sha[0-9]+:[0-9A-Fa-f]+)+$`)
 )
 
 func NoSchemeCredentials(source string) string {
@@ -20,14 +21,18 @@ func NoSchemeCredentials(source string) string {
 
 func NoSchemeCredentialsForHost(source, host string) string {
 	source = strings.TrimSpace(source)
-	m := noSchemeSourceRe.FindStringSubmatch(source)
-	if m == nil || nonRegistryNoPasswordRe.MatchString(source) {
+	if nonRegistryNoPasswordRe.MatchString(source) {
+		return ""
+	}
+	base := trailingDigestRe.ReplaceAllString(source, "")
+	m := noSchemeSourceRe.FindStringSubmatch(base)
+	if m == nil {
 		return ""
 	}
 	if known := hostNameOnly(host); known != "" && strings.EqualFold(m[2], known) {
 		return m[1]
 	}
-	if registryScopeRe.MatchString(source) && !strings.HasSuffix(strings.ToLower(source), ".git") {
+	if registryScopeRe.MatchString(base) && !strings.HasSuffix(strings.ToLower(base), ".git") {
 		return ""
 	}
 	return m[1]
