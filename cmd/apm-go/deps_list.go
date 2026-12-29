@@ -189,6 +189,20 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			declaredOrder = append(declaredOrder, key)
 		}
 	}
+	credsByKey := map[string]string{}
+	recordCreds := func(key, creds string) {
+		if key != "" && creds != "" {
+			credsByKey[key] = creds
+		}
+	}
+	safeDisplay := func(value string, keys ...string) string {
+		for _, k := range keys {
+			if creds := credsByKey[k]; creds != "" {
+				value = manifest.RemoveCredentials(value, creds)
+			}
+		}
+		return manifest.SafeSource(value)
+	}
 	physicalToLogical := map[string]string{}
 	roots := map[string]bool{}
 
@@ -198,12 +212,16 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		}
 		roots[p.dir] = true
 		declare(p.key, p.source)
+		if p.host != "" {
+			recordCreds(p.key, manifest.NoSchemeCredentialsForHost(p.key, p.host))
+		}
 	}
 
 	insecureDeps := map[string]lockEntry{}
 	lockKeys := map[string]bool{}
 	lockVersion := map[string]string{}
 	for _, e := range lock {
+		creds := manifest.NoSchemeCredentialsForHost(e.RepoURL, e.Host)
 		key := placedKey(e.canonicalString())
 		physical := key
 		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
@@ -221,12 +239,18 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			roots[physical] = true
 			lockVersion[physical] = e.Version
 			declare(key, depsSourceLabel(e.Host, false, e.Source))
+			recordCreds(key, creds)
+			recordCreds(physical, creds)
 		}
+		recordCreds(e.RepoURL, creds)
+		recordCreds(e.canonicalString(), creds)
+		recordCreds(e.uniqueKey(), creds)
 		if e.insecure {
 			insecureDeps[key] = e
 		}
 		if k := placedKey(e.uniqueKey()); k != "" {
 			lockKeys[k] = true
+			recordCreds(k, creds)
 		}
 	}
 
@@ -277,7 +301,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			if err != nil {
 				// The Oracle never forwards the error, which names the
 				// absolute apm.yml path (cli.py:418-424).
-				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", manifest.SafeSource(display))
+				ux.Warn(w, "Failed to inspect package %s. Check its package files and rerun.", safeDisplay(display, logical, c.rel))
 				continue
 			}
 			version = m.Version
@@ -285,7 +309,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 			version = v
 		}
 		if orphaned {
-			orphans = append(orphans, manifest.SafeSource(display))
+			orphans = append(orphans, safeDisplay(display, logical, c.rel))
 		}
 		source := "orphaned"
 		if !orphaned {
@@ -297,10 +321,10 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		insec, isInsecure := insecureDeps[logical]
 		origin := "direct"
 		if isInsecure && insec.ResolvedBy != "" {
-			origin = "via " + manifest.SafeSource(insec.ResolvedBy)
+			origin = "via " + safeDisplay(insec.ResolvedBy, insec.ResolvedBy)
 		}
 		rows = append(rows, depsRow{
-			name: manifest.SafeSource(display), version: version, source: source, origin: origin,
+			name: safeDisplay(display, logical, c.rel), version: version, source: source, origin: origin,
 			counts: countPrimitives(c.dir, c.rel), insecure: isInsecure,
 		})
 	}

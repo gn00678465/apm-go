@@ -9,21 +9,74 @@ import (
 )
 
 var (
-	noSchemeSourceRe = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(?:\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
-	noPasswordRe     = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^[^@:]*:[0-9]+/(?:[^@]*/)?@[^@]*$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	noSchemeSourceRe        = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
+	registryScopeRe         = regexp.MustCompile(`^(?i:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):[0-9]+/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*/)*@[A-Za-z0-9_~-]+/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*$`)
+	nonRegistryNoPasswordRe = regexp.MustCompile(`^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	trailingDigestRe        = regexp.MustCompile(`(?i)@sha[0-9]+:[0-9A-Fa-f]+$`)
 )
 
 func NoSchemeCredentials(source string) string {
+	return NoSchemeCredentialsForHost(source, "")
+}
+
+func NoSchemeCredentialsForHost(source, host string) string {
 	source = strings.TrimSpace(source)
-	m := noSchemeSourceRe.FindStringSubmatch(source)
-	if m == nil || noPasswordRe.MatchString(source) {
+	if nonRegistryNoPasswordRe.MatchString(source) {
 		return ""
 	}
-	return m[1]
+	known := hostNameOnly(host)
+	candidates := []string{source}
+	for cur := source; ; {
+		loc := trailingDigestRe.FindStringIndex(cur)
+		if loc == nil || loc[0] == 0 || cur[loc[0]-1] == '/' || cur[loc[0]-1] == '\\' || cur[loc[0]-1] == '@' {
+			break
+		}
+		cur = cur[:loc[0]]
+		candidates = append(candidates, cur)
+	}
+	base := candidates[len(candidates)-1]
+	baseMatch := noSchemeSourceRe.FindStringSubmatch(base)
+	baseExempt := baseMatch == nil || (registryScopeRe.MatchString(base) && !strings.HasSuffix(strings.ToLower(base), ".git"))
+	if known != "" {
+		if baseMatch != nil && strings.EqualFold(baseMatch[2], known) {
+			return baseMatch[1]
+		}
+		for i := len(candidates) - 2; i >= 0; i-- {
+			if m := noSchemeSourceRe.FindStringSubmatch(candidates[i]); m != nil && strings.EqualFold(m[2], known) {
+				return m[1]
+			}
+		}
+	}
+	if baseExempt {
+		return ""
+	}
+	return baseMatch[1]
+}
+
+func hostNameOnly(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	if strings.HasPrefix(host, "[") {
+		if end := strings.IndexByte(host, ']'); end >= 0 {
+			return host[:end+1]
+		}
+		return host
+	}
+	if strings.Count(host, ":") == 1 {
+		h, _, _ := strings.Cut(host, ":")
+		return h
+	}
+	return host
 }
 
 func SafeSource(source string) string {
 	return strings.Replace(source, NoSchemeCredentials(source), "", 1)
+}
+
+func SafeSourceForHost(source, host string) string {
+	return strings.Replace(source, NoSchemeCredentialsForHost(source, host), "", 1)
 }
 
 func SplitList(list string) []string {

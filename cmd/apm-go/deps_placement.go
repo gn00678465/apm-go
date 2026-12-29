@@ -9,7 +9,7 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
-type declaredPlacement struct{ dir, key, source string }
+type declaredPlacement struct{ dir, key, source, host string }
 
 func manifestPlacements(scope string) []declaredPlacement {
 	m, err := loadStrictManifest(filepath.Join(scope, "apm.yml"))
@@ -30,11 +30,11 @@ func manifestPlacements(scope string) []declaredPlacement {
 			case ref.VirtualPath != "":
 				key = placedKey(key + "/" + ref.VirtualPath)
 			}
-			placements = append(placements, declaredPlacement{alias, key, source})
+			placements = append(placements, declaredPlacement{alias, key, source, ref.Host})
 			continue
 		}
 		if key := placedKey(manifestDeclaredKey(&ref)); key != "" {
-			placements = append(placements, declaredPlacement{key, key, source})
+			placements = append(placements, declaredPlacement{key, key, source, ref.Host})
 		}
 	}
 	return placements
@@ -42,10 +42,26 @@ func manifestPlacements(scope string) []declaredPlacement {
 
 func placedKey(key string) string {
 	slashed := filepath.ToSlash(key)
-	if key == "" || strings.Contains(key, "://") || manifest.SafeSource(key) != key || slices.Contains(strings.Split(slashed, "/"), "..") {
+	if key == "" || strings.Contains(key, "://") || hasNoSchemeCredentials(key) || slices.Contains(strings.Split(slashed, "/"), "..") {
 		return key
 	}
 	return path.Clean(slashed)
+}
+
+func hasNoSchemeCredentials(key string) bool {
+	if !strings.ContainsRune(key, '@') || !strings.ContainsRune(key, ':') {
+		return false
+	}
+	for s := key; ; {
+		if manifest.NoSchemeCredentials(s) != "" {
+			return true
+		}
+		_, rest, ok := strings.Cut(s, "/")
+		if !ok {
+			return false
+		}
+		s = rest
+	}
 }
 
 func nestedUnderPackage(dir, modules string, roots map[string]bool) bool {
