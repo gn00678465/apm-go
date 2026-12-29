@@ -3601,14 +3601,25 @@ func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedR
 			if l.lock != nil {
 				locked = l.lock.FindByKey(deploy.DepRefKey(ref))
 			}
-			if reusable {
-				if locked != nil && !resolver.SameRemote(ref, locked) {
-					l.proxy.recordKeptRemote(ref, locked)
-				}
-				return false
+			var originURL string
+			var hasOrigin bool
+			if reusable && locked == nil {
+				originURL, hasOrigin = readCheckoutOrigin(dir)
 			}
-			l.proxy.recordFetched(ref)
-			return locked != nil && !resolver.SameRemote(ref, locked)
+			action, source := resolveProxyReuse(ref, locked, reusable, originURL, hasOrigin)
+			switch action {
+			case proxyActionKeepOldRemote:
+				l.proxy.recordKeptRemote(ref, source)
+				return false
+			case proxyActionReuse:
+				return false
+			default:
+				l.proxy.recordFetched(ref)
+				if l.pin != nil {
+					l.pin(rel, pin)
+				}
+				return true
+			}
 		}
 		locked := l.lock.FindByKey(deploy.DepRefKey(ref))
 		pin = gitops.Pin{Commit: locked.ResolvedCommit, ContentHash: locked.ContentHash}
@@ -3656,15 +3667,22 @@ func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		l.pin(dir, pin)
 	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.Source != "registry" {
 		if ref.ArtifactoryPrefix != "" {
-			if l.reused(ref, resolvedRef, dir) {
-				if locked != nil && !resolver.SameRemote(ref, locked) {
-					l.proxy.recordKeptRemote(ref, locked)
-				}
-				if !gitops.IsCommitRef(resolvedRef) {
-					l.proxy.recordSkipped(ref)
-				}
-			} else {
+			checkout, reused := l.reusedCheckout(ref, resolvedRef, dir)
+			var originURL string
+			var hasOrigin bool
+			if reused && locked == nil {
+				originURL, hasOrigin = readCheckoutOrigin(checkout)
+			}
+			action, source := resolveProxyReuse(ref, locked, reused, originURL, hasOrigin)
+			switch action {
+			case proxyActionKeepOldRemote:
+				l.proxy.recordKeptRemote(ref, source)
+				l.proxy.recordSkipped(ref)
+			case proxyActionReuse:
+				l.proxy.recordSkipped(ref)
+			default:
 				l.proxy.recordFetched(ref)
+				l.pin(dir, gitops.Pin{Refetch: true})
 			}
 		} else if l.changed(ref) {
 			l.pin(dir, gitops.Pin{Refetch: true})
@@ -3676,19 +3694,19 @@ func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	return m, explainMissingCommit(err, ref, l.lock)
 }
 
-func (l remoteChangeLoader) reused(ref *manifest.DependencyReference, resolvedRef, dir string) bool {
+func (l remoteChangeLoader) reusedCheckout(ref *manifest.DependencyReference, resolvedRef, dir string) (string, bool) {
 	checkout := filepath.Join("apm_modules", filepath.FromSlash(dir))
 	if l.checkoutDir != nil {
 		checkout = l.checkoutDir(dir)
 	}
 	if checkout == "" {
-		return false
+		return "", false
 	}
 	info, err := os.Stat(checkout)
 	if err != nil || !info.IsDir() {
-		return false
+		return "", false
 	}
-	return gitops.Reusable(checkout, ref, resolvedRef, gitops.Pin{})
+	return checkout, gitops.Reusable(checkout, ref, resolvedRef, gitops.Pin{})
 }
 
 func (l remoteChangeLoader) locked(ref *manifest.DependencyReference) *lockfile.LockedDep {

@@ -2,14 +2,153 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/ux"
 )
+
+type proxyReuseAction int
+
+const (
+	proxyActionFetch proxyReuseAction = iota
+	proxyActionReuse
+	proxyActionKeepOldRemote
+)
+
+func resolveProxyReuse(ref *manifest.DependencyReference, locked *lockfile.LockedDep, reusable bool, originURL string, hasOrigin bool) (proxyReuseAction, *lockfile.LockedDep) {
+	if !reusable {
+		return proxyActionFetch, nil
+	}
+	if locked != nil {
+		if !resolver.SameRemote(ref, locked) {
+			return proxyActionKeepOldRemote, locked
+		}
+		return proxyActionReuse, nil
+	}
+	if !hasOrigin {
+		return proxyActionFetch, nil
+	}
+	originHost, originPort, originPrefix, ok := parseOriginSource(originURL, ref.RepoURL)
+	if !ok {
+		return proxyActionFetch, nil
+	}
+	origin := &lockfile.LockedDep{
+		Host:           originHost,
+		Port:           originPort,
+		RegistryPrefix: originPrefix,
+	}
+	if !resolver.SameRemote(ref, origin) {
+		return proxyActionKeepOldRemote, origin
+	}
+	return proxyActionReuse, nil
+}
+
+func readCheckoutOrigin(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	cmd := exec.Command("git", "config", "--local", "--get-all", "remote.origin.url")
+	cmd.Dir = dir
+	gitops.ApplySecureGitEnv(cmd)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+	var urls []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			urls = append(urls, trimmed)
+		}
+	}
+	if len(urls) != 1 {
+		return "", false
+	}
+	return urls[0], true
+}
+
+func parseOriginSource(rawURL, repoURL string) (host string, port int, prefix string, ok bool) {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" {
+		return "", 0, "", false
+	}
+	var urlPath string
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", 0, "", false
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "https", "http", "ssh", "git":
+		default:
+			return "", 0, "", false
+		}
+		host = strings.ToLower(strings.TrimSpace(u.Hostname()))
+		if host == "" {
+			return "", 0, "", false
+		}
+		if p := u.Port(); p != "" {
+			parsedPort, err := strconv.Atoi(p)
+			if err != nil || parsedPort < 0 {
+				return "", 0, "", false
+			}
+			port = parsedPort
+		}
+		urlPath = u.Path
+	} else {
+		colon := strings.IndexByte(raw, ':')
+		slash := strings.IndexByte(raw, '/')
+		backslash := strings.IndexByte(raw, '\\')
+		if colon <= 0 || (slash >= 0 && colon > slash) || (backslash >= 0 && colon > backslash) {
+			return "", 0, "", false
+		}
+		if colon == 1 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+			return "", 0, "", false
+		}
+		hostPart := raw[:colon]
+		if at := strings.LastIndexByte(hostPart, '@'); at >= 0 {
+			hostPart = hostPart[at+1:]
+		}
+		host = strings.ToLower(strings.TrimSpace(hostPart))
+		if host == "" {
+			return "", 0, "", false
+		}
+		urlPath = raw[colon+1:]
+		if strings.HasPrefix(urlPath, ":") || urlPath == "" || strings.ContainsAny(hostPart, " \t") {
+			return "", 0, "", false
+		}
+	}
+	cleanPath := strings.TrimSuffix(strings.Trim(urlPath, "/"), ".git")
+	cleanPath = strings.TrimSuffix(cleanPath, "/")
+	repo := strings.TrimSuffix(strings.Trim(strings.TrimSpace(repoURL), "/"), ".git")
+	repo = strings.TrimSuffix(repo, "/")
+	if repo == "" {
+		return host, port, cleanPath, true
+	}
+	if strings.EqualFold(cleanPath, repo) {
+		return host, port, "", true
+	}
+	lowerPath := strings.ToLower(cleanPath)
+	lowerSuffix := "/" + strings.ToLower(repo)
+	if strings.HasSuffix(lowerPath, lowerSuffix) {
+		return host, port, cleanPath[:len(cleanPath)-len(lowerSuffix)], true
+	}
+	return host, port, cleanPath, true
+}
 
 type keptRemoteEntry struct {
 	key            string

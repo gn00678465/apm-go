@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/apm-go/apm/internal/lockfile"
@@ -120,6 +122,125 @@ func TestProperty_ProxyTrackerMatchesReferenceModel(t *testing.T) {
 						trial, dep.RepoURL, dep.Host, dep.Port, dep.RegistryPrefix)
 				}
 			}
+		}
+	}
+}
+
+func TestProperty_ResolveProxyReuseMatchesReferenceModel(t *testing.T) {
+	rng := rand.New(rand.NewSource(20261230))
+	hosts := []string{"art.corp", "new.corp", "github.com"}
+	ports := []int{0, 8443}
+	prefixes := []string{"", "artifactory/github", "artifactory/other"}
+	type originCase struct {
+		raw    string
+		has    bool
+		parsed bool
+		host   string
+		port   int
+		prefix string
+	}
+	origins := []originCase{
+		{raw: "", has: false},
+		{raw: "/tmp/o/a", has: true, parsed: false},
+		{raw: "file:///tmp/o/a", has: true, parsed: false},
+		{raw: `C:\repos\o\a`, has: true, parsed: false},
+		{raw: "ext::sh -c echo", has: true, parsed: false},
+		{raw: "https://art.corp/artifactory/github/o/a.git", has: true, parsed: true, host: "art.corp", port: 0, prefix: "artifactory/github"},
+		{raw: "https://art.corp:8443/artifactory/github/o/a.git", has: true, parsed: true, host: "art.corp", port: 8443, prefix: "artifactory/github"},
+		{raw: "https://new.corp/artifactory/github/o/a.git", has: true, parsed: true, host: "new.corp", port: 0, prefix: "artifactory/github"},
+		{raw: "https://art.corp/artifactory/other/o/a.git", has: true, parsed: true, host: "art.corp", port: 0, prefix: "artifactory/other"},
+		{raw: "https://github.com/o/a.git", has: true, parsed: true, host: "github.com", port: 0, prefix: ""},
+		{raw: "git@art.corp:artifactory/github/o/a.git", has: true, parsed: true, host: "art.corp", port: 0, prefix: "artifactory/github"},
+		{raw: "https://art.corp/artifactory/github/o/other.git", has: true, parsed: true, host: "art.corp", port: 0, prefix: "artifactory/github/o/other"},
+	}
+
+	norm := func(h string) string {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" {
+			return "github.com"
+		}
+		return h
+	}
+
+	for trial := 0; trial < 500; trial++ {
+		ref := &manifest.DependencyReference{
+			RepoURL:           "o/a",
+			Host:              hosts[rng.Intn(len(hosts))],
+			Port:              ports[rng.Intn(len(ports))],
+			ArtifactoryPrefix: prefixes[rng.Intn(len(prefixes))],
+		}
+		reusable := rng.Intn(2) == 0
+		origin := origins[rng.Intn(len(origins))]
+
+		var locked *lockfile.LockedDep
+		if rng.Intn(2) == 0 {
+			locked = &lockfile.LockedDep{
+				RepoURL:        "o/a",
+				Host:           hosts[rng.Intn(len(hosts))],
+				Port:           ports[rng.Intn(len(ports))],
+				RegistryPrefix: prefixes[rng.Intn(len(prefixes))],
+			}
+		}
+
+		gotAction, gotSource := resolveProxyReuse(ref, locked, reusable, origin.raw, origin.has)
+
+		wantAction := proxyActionFetch
+		var wantHost, wantPrefix string
+		var wantPort int
+		switch {
+		case !reusable:
+			wantAction = proxyActionFetch
+		case locked != nil:
+			if norm(ref.Host) == norm(locked.Host) && ref.Port == locked.Port && ref.ArtifactoryPrefix == locked.RegistryPrefix {
+				wantAction = proxyActionReuse
+			} else {
+				wantAction = proxyActionKeepOldRemote
+				wantHost, wantPort, wantPrefix = locked.Host, locked.Port, locked.RegistryPrefix
+			}
+		case !origin.has || !origin.parsed:
+			wantAction = proxyActionFetch
+		default:
+			if norm(ref.Host) == norm(origin.host) && ref.Port == origin.port && ref.ArtifactoryPrefix == origin.prefix {
+				wantAction = proxyActionReuse
+			} else {
+				wantAction = proxyActionKeepOldRemote
+				wantHost, wantPort, wantPrefix = origin.host, origin.port, origin.prefix
+			}
+		}
+
+		if gotAction != wantAction {
+			t.Fatalf("trial %d: ref=(%s,%d,%s) reusable=%v locked=%v origin=%q -> action=%d, want %d",
+				trial, ref.Host, ref.Port, ref.ArtifactoryPrefix, reusable, locked != nil, origin.raw, gotAction, wantAction)
+		}
+		if wantAction == proxyActionKeepOldRemote {
+			if gotSource == nil {
+				t.Fatalf("trial %d: got nil source for keepOldRemote", trial)
+			}
+			if gotSource.Host != wantHost || gotSource.Port != wantPort || gotSource.RegistryPrefix != wantPrefix {
+				t.Fatalf("trial %d: source=(%q,%d,%q), want (%q,%d,%q)",
+					trial, gotSource.Host, gotSource.Port, gotSource.RegistryPrefix, wantHost, wantPort, wantPrefix)
+			}
+			tracker := newProxyTracker()
+			tracker.recordKeptRemote(ref, gotSource)
+			lock := &lockfile.Lockfile{Dependencies: []lockfile.LockedDep{{
+				RepoURL:        "o/a",
+				Host:           ref.Host,
+				Port:           ref.Port,
+				RegistryPrefix: ref.ArtifactoryPrefix,
+				ResolvedCommit: "deadbeef",
+			}}}
+			tracker.applyKeptRemotes(lock)
+			got := lock.Dependencies[0]
+			if got.Host != wantHost || got.Port != wantPort || got.RegistryPrefix != wantPrefix || got.ResolvedCommit != "deadbeef" {
+				t.Fatalf("trial %d: lock after apply = %+v, want (%q,%d,%q,deadbeef)",
+					trial, got, wantHost, wantPort, wantPrefix)
+			}
+		} else if gotSource != nil {
+			t.Fatalf("trial %d: expected nil source for action %d, got %+v", trial, gotAction, gotSource)
+		}
+		if locked == nil && (!origin.has || !origin.parsed) && gotAction != proxyActionFetch {
+			t.Fatalf("trial %d: unverifiable origin without lock must fetch, got action %d (%s)",
+				trial, gotAction, fmt.Sprintf("%+v", gotSource))
 		}
 	}
 }
