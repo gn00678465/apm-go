@@ -167,6 +167,9 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 	if err != nil {
 		return false, err
 	}
+	if op == yamlcore.SeqSet && idx >= 0 && idx < len(seq.Content) && newNode != nil {
+		yamlcore.CarryItemComments(seq.Content[idx], newNode)
+	}
 
 	fullPath := append(append([]string{}, prefix...), "packages")
 

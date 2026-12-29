@@ -164,7 +164,13 @@ func runMCPInstall(opts mcpInstallOpts) error {
 			op = yamlcore.SeqAdd
 		}
 		list, _ := findOrCreateDepSeq(node.Content[0], opts.section(), "mcp")
-		manifestBytes, patched, err := splice(data, before, listPath, op, slices.Index(list.Content, entryNode), entryNode)
+		idx := slices.Index(list.Content, entryNode)
+		if op == yamlcore.SeqSet && idx >= 0 {
+			if oldSeq := lookupSeqNode(before, listPath); oldSeq != nil && idx < len(oldSeq.Content) {
+				yamlcore.CarryItemComments(oldSeq.Content[idx], entryNode)
+			}
+		}
+		manifestBytes, patched, err := splice(data, before, listPath, op, idx, entryNode)
 		if err == nil && !patched {
 			manifestBytes, patched, err = rebuild(data, node, listPath)
 		}
@@ -892,6 +898,36 @@ func strMapNode(m map[string]string) *yamllib.Node {
 		pairs = append(pairs, [2]*yamllib.Node{strNode(k), strNode(m[k])})
 	}
 	return mapNode(pairs)
+}
+
+func lookupSeqNode(doc *yamllib.Node, path []string) *yamllib.Node {
+	if doc == nil || doc.Kind != yamllib.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	cur := doc.Content[0]
+	for i, key := range path {
+		if cur.Kind != yamllib.MappingNode {
+			return nil
+		}
+		var next *yamllib.Node
+		for j := 0; j+1 < len(cur.Content); j += 2 {
+			if cur.Content[j].Value == key {
+				next = cur.Content[j+1]
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		if i == len(path)-1 {
+			if next.Kind == yamllib.SequenceNode {
+				return next
+			}
+			return nil
+		}
+		cur = next
+	}
+	return nil
 }
 
 func parseKVPairs(pairs []string) (map[string]string, error) {

@@ -227,6 +227,13 @@ func checkReplaceableByRename(path string) error {
 }
 
 func WriteFileKeepingModeAndOwner(path string, data []byte) error {
+	if linfo, err := os.Lstat(path); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", path, err)
+		}
+		path = resolved
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("stat %s: %w", path, err)
