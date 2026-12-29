@@ -12,6 +12,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/apm-go/apm/internal/gitops"
+	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/marketplace"
 	"github.com/apm-go/apm/internal/ux"
 	"github.com/spf13/cobra"
@@ -262,6 +263,13 @@ func marketplaceAddCmd() *cobra.Command {
 			effectiveName, aliasWarning := resolveMarketplaceAlias(name, m.Name, src)
 			if aliasWarning != "" {
 				ux.Warn(cmd.ErrOrStderr(), "%s", aliasWarning)
+			}
+			if !marketplace.IsAlias(effectiveName) {
+				err := fmt.Errorf("name '%s' must only contain letters, digits, '.', '_' and '-'. Give it another name with --name.", manifest.ASCIIText(effectiveName))
+				if inProject {
+					return target.refused(err)
+				}
+				return fmt.Errorf("Failed to register marketplace '%s': %w", target.label, err)
 			}
 			src.Name = effectiveName
 
