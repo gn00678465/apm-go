@@ -98,14 +98,15 @@ type ProduceResult struct {
 }
 
 type Bundle struct {
-	opts       ProduceOptions
-	fileMap    *FileMap
-	hooks, mcp JSONValue
-	pluginJSON string
-	files      []string
-	rel        string
-	absent     map[string]bool
-	archiveSum [sha256.Size]byte
+	opts           ProduceOptions
+	fileMap        *FileMap
+	hooks, mcp     JSONValue
+	pluginJSON     string
+	files          []string
+	rel            string
+	absent         map[string]bool
+	archiveSum     [sha256.Size]byte
+	removedSecrets []string
 }
 
 func Produce(w io.Writer, opts ProduceOptions) (*ProduceResult, error) {
@@ -144,6 +145,7 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 	fileMap := NewFileMap()
 	mergedHooks := JSONValue{Kind: KindObject}
 	mergedMCP := JSONValue{Kind: KindObject}
+	var removedSecrets []string
 	var err error
 
 	for _, dep := range opts.Deps {
@@ -172,11 +174,12 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 		if err != nil {
 			return nil, err
 		}
-		sanitizedDepMCP, dropped := SanitizeServers(servers)
+		sanitizedDepMCP, dropped, depSecrets := sanitizeServersWithSecrets(servers)
 		if err := opts.stopped(); err != nil {
 			return nil, err
 		}
 		PrintSecretWarning(w, dropped)
+		removedSecrets = append(removedSecrets, depSecrets...)
 		if mergedMCP, err = DeepMerge(mergedMCP, sanitizedDepMCP, false); err != nil {
 			return nil, err
 		}
@@ -204,11 +207,12 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootMCP, rootDropped := SanitizeServers(rootServers)
+	rootMCP, rootDropped, rootSecrets := sanitizeServersWithSecrets(rootServers)
 	if err := opts.stopped(); err != nil {
 		return nil, err
 	}
 	PrintSecretWarning(w, rootDropped)
+	removedSecrets = append(removedSecrets, rootSecrets...)
 	if mergedMCP, err = DeepMerge(mergedMCP, rootMCP, true); err != nil {
 		return nil, err
 	}
@@ -235,7 +239,7 @@ func Prepare(w io.Writer, opts ProduceOptions) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Bundle{opts: opts, fileMap: fileMap, hooks: mergedHooks, mcp: mergedMCP, pluginJSON: pluginJSON, files: outputFiles, rel: bundleRel}, nil
+	return &Bundle{opts: opts, fileMap: fileMap, hooks: mergedHooks, mcp: mergedMCP, pluginJSON: pluginJSON, files: outputFiles, rel: bundleRel, removedSecrets: removedSecrets}, nil
 }
 
 func (b *Bundle) archiveRel() string {
@@ -328,7 +332,14 @@ func (b *Bundle) build(w io.Writer, outRW *rootfs.RootWriter, stage string, writ
 		lock = &lockfile.Lockfile{Version: "1"}
 	}
 	inBundle(lockName)
-	if err := embedPackLockfile(rw, lock, b.opts.LockfileNode, b.opts.Target, b.opts.Format); err != nil {
+	lockSecrets, err := embedPackLockfile(rw, lock, b.opts.LockfileNode, b.opts.Target, b.opts.Format)
+	if err != nil {
+		return nil, err
+	}
+	allSecrets := make([]string, 0, len(b.removedSecrets)+len(lockSecrets))
+	allSecrets = append(allSecrets, b.removedSecrets...)
+	allSecrets = append(allSecrets, lockSecrets...)
+	if err := checkBundleForLeakedSecrets(rw, allSecrets); err != nil {
 		return nil, err
 	}
 	if !b.opts.Archive {
@@ -628,7 +639,7 @@ func sanitizeBundleName(name string) string {
 // The walk reads through rw's handle rather than the filesystem path: its
 // result becomes the integrity manifest install later verifies against, so a
 // link planted mid-walk must not be able to get an outside file hashed in.
-func embedPackLockfile(rw *rootfs.RootWriter, lf *lockfile.Lockfile, original *yaml.Node, target, format string) error {
+func embedPackLockfile(rw *rootfs.RootWriter, lf *lockfile.Lockfile, original *yaml.Node, target, format string) ([]string, error) {
 	bundleFiles := map[string]string{}
 	walkErr := fs.WalkDir(rw.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() || p == lockName {
@@ -643,7 +654,7 @@ func embedPackLockfile(rw *rootfs.RootWriter, lf *lockfile.Lockfile, original *y
 		return nil
 	})
 	if walkErr != nil {
-		return walkErr
+		return nil, walkErr
 	}
 
 	effectiveTarget := target
@@ -655,9 +666,12 @@ func embedPackLockfile(rw *rootfs.RootWriter, lf *lockfile.Lockfile, original *y
 		effectiveFormat = "claude-plugin"
 	}
 	meta := NewPackMetadata(effectiveFormat, effectiveTarget, bundleFiles)
-	enriched, err := EnrichLockfileForPack(lf, meta, original)
+	enriched, secrets, err := enrichLockfileForPackWithSecrets(lf, meta, original)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return rw.WriteFile("apm.lock.yaml", enriched, 0o644)
+	if err := rw.WriteFile("apm.lock.yaml", enriched, 0o644); err != nil {
+		return nil, err
+	}
+	return secrets, nil
 }
