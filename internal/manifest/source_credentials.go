@@ -10,7 +10,7 @@ import (
 
 var (
 	noSchemeSourceRe = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(?:\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
-	noPasswordRe     = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^[^@:]*:[0-9]+/(?:[^@]*/)?@[^@]*$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	noPasswordRe     = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^(?i:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):[0-9]+/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*/)*@[A-Za-z0-9_~-]+/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
 )
 
 func NoSchemeCredentials(source string) string {

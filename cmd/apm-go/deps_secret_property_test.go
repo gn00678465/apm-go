@@ -67,6 +67,31 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:SECRET/../x@127.0.0.1/foo/bar", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
 			want:  "127.0.0.1/127.0.0.1/foo/bar@aaaaaaa",
 		},
+		{
+			name:  "digits start slash end with colon separator and host",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//SECRET/@127.0.0.1:foo/bar.git", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
+			want:  "127.0.0.1/127.0.0.1:foo/bar.git@aaaaaaa",
+		},
+		{
+			name:  "digits slash with colon separator and host",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123/@127.0.0.1:foo/bar.git", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
+			want:  "127.0.0.1/127.0.0.1:foo/bar.git@aaaaaaa",
+		},
+		{
+			name:  "digits start slash end with slash separator and host",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123//SECRET/@127.0.0.1/foo/bar", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
+			want:  "127.0.0.1/127.0.0.1/foo/bar@aaaaaaa",
+		},
+		{
+			name:  "digits start slash end with single-segment path",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "bob:123/SECRET/@127.0.0.1/bar", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
+			want:  "127.0.0.1/127.0.0.1/bar@aaaaaaa",
+		},
+		{
+			name:  "dotted user digits start slash end with single-segment host",
+			entry: lockEntry{LockedDep: &lockfile.LockedDep{RepoURL: "alice.smith:123/SECRET/@127.0.0.1/bar", Host: "127.0.0.1", ResolvedCommit: commit, Depth: 1}},
+			want:  "127.0.0.1/127.0.0.1/bar@aaaaaaa",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,22 +109,35 @@ func TestDepDisplayName_NoSchemeCredentialsNeverLeaks(t *testing.T) {
 
 func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 	commit := strings.Repeat("a", 40)
-	passwords := []string{
-		`SECRET/x`,
-		`SECRET//x`,
-		`SECRET/./x`,
-		`SECRET\\x`,
+	cases := []struct {
+		pw  string
+		sep string
+	}{
+		{`SECRET/x`, "/foo/bar"},
+		{`SECRET//x`, "/foo/bar"},
+		{`SECRET/./x`, "/foo/bar"},
+		{`SECRET\\x`, "/foo/bar"},
+		{`123//SECRET/`, ":foo/bar.git"},
+		{`123//SECRET/`, "/foo/bar"},
+		{`123/./SECRET/`, ":foo/bar.git"},
+		{`123/SECRET/`, "/bar"},
 	}
-	for _, pw := range passwords {
-		t.Run(pw, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.pw+"_"+tc.sep, func(t *testing.T) {
 			root := t.TempDir()
 			proj, home := filepath.Join(root, "proj"), filepath.Join(root, "home")
-			repoURL := "bob:" + pw + "@127.0.0.1/foo/bar"
+			repoURL := "bob:" + tc.pw + "@127.0.0.1" + tc.sep
 			lock := fmt.Sprintf(
-				"lockfile_version: '1'\ndependencies:\n- repo_url: %s\n  host: 127.0.0.1\n  resolved_commit: %s\n  depth: 1\n  deployed_files: []\n- repo_url: %s\n  host: 127.0.0.1\n  virtual_path: sub\n  resolved_commit: %s\n  depth: 2\n  resolved_by: %s\n  deployed_files: []\n",
-				inYAML(repoURL), commit, inYAML(repoURL), commit, inYAML("127.0.0.1/"+repoURL),
+				"lockfile_version: '1'\ndependencies:\n- repo_url: %s\n  host: 127.0.0.1\n  resolved_commit: %s\n  depth: 1\n  deployed_files: []\n- repo_url: %s\n  host: 127.0.0.1\n  virtual_path: sub\n  resolved_commit: %s\n  depth: 2\n  resolved_by: %s\n  deployed_files: []\n- repo_url: %s\n  host: 127.0.0.1\n  virtual_path: alias-sub\n  alias: pkg\n  resolved_commit: %s\n  depth: 1\n  deployed_files: []\n- repo_url: %s\n  host: 127.0.0.1\n  virtual_path: unres-sub\n  resolved_commit: %s\n  depth: 2\n  resolved_by: missing\n  deployed_files: []\n",
+				inYAML(repoURL), commit,
+				inYAML(repoURL), commit, inYAML("127.0.0.1/"+repoURL),
+				inYAML(repoURL), commit,
+				inYAML(repoURL), commit,
 			)
-			depsWriteFiles(t, proj, "apm.lock.yaml", lock)
+			depsWriteFiles(t, proj,
+				"apm.lock.yaml", lock,
+				"apm_modules/pkg/apm.yml", "name: pkg\nversion: 1.0.0\n",
+			)
 			depsWriteFiles(t, filepath.Join(home, ".apm"), "apm.lock.yaml", lock)
 
 			for _, args := range [][]string{{"deps", "tree"}, {"deps", "tree", "-g"}, {"deps", "list"}} {
@@ -109,13 +147,15 @@ func TestDeps_NoSchemeCredentialsInTreeAndList(t *testing.T) {
 				}
 				lower := strings.ToLower(out)
 				if strings.Contains(lower, "bob") || strings.Contains(lower, "secret") {
-					t.Errorf("%v leaked credentials for pw=%q:\n%s", args, pw, out)
+					t.Errorf("%v leaked credentials for pw=%q sep=%q:\n%s", args, tc.pw, tc.sep, out)
 				}
 				if args[1] == "tree" {
-					wantDirect := "127.0.0.1/127.0.0.1/foo/bar@aaaaaaa"
-					wantChild := "127.0.0.1/127.0.0.1/foo/bar/sub@aaaaaaa"
-					if !strings.Contains(out, wantDirect) || !strings.Contains(out, wantChild) {
-						t.Errorf("%v output missing expected entries for pw=%q:\n%s", args, pw, out)
+					wantDirect := "127.0.0.1/127.0.0.1" + tc.sep + "@aaaaaaa"
+					wantChild := "127.0.0.1/127.0.0.1" + tc.sep + "/sub@aaaaaaa"
+					wantAlias := "127.0.0.1/127.0.0.1" + tc.sep + "/alias-sub@aaaaaaa"
+					wantUnres := "127.0.0.1/127.0.0.1" + tc.sep + "/unres-sub@aaaaaaa"
+					if !strings.Contains(out, wantDirect) || !strings.Contains(out, wantChild) || !strings.Contains(out, wantAlias) || !strings.Contains(out, wantUnres) {
+						t.Errorf("%v output missing expected entries for pw=%q sep=%q:\n%s", args, tc.pw, tc.sep, out)
 					}
 				}
 			}
@@ -127,25 +167,30 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 	rng := rand.New(rand.NewSource(155))
 	const (
 		userMark   = "usrq9"
-		headMark   = "ZQHEAD"
-		tailMark   = "ZRTAIL"
+		secretMark = "ZQSEC"
 		commitFull = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	)
-	tokens := []string{"//", "/./", "/../", `\\`, `\.\`, "/", `\`, ":", "@", ".", "x", "p", "q", " ", "'", `"`, "%2", "#", "?", "=", "http://"}
+	prefixes := []string{"", "123", "0", "9876/", "123//", "123/./", "123/a/", "/", "."}
+	suffixes := []string{"", "/", "//", "/./", "/../", `\\`, ":", "@", "123"}
+	tokens := []string{"//", "/./", "/../", `\\`, `\.\`, "/", `\`, ":", "@", ".", "0", "123", "x", "p", "q", " ", "'", `"`, "%2", "#", "?", "=", "http://"}
 	hosts := []string{"127.0.0.1", "127.0.0.1:2", "git.example.com", "github.com", ""}
-	seps := []string{"/foo/bar", ":foo/bar.git"}
+	seps := []string{"/foo/bar", ":foo/bar.git", "/bar"}
 	virtuals := []string{"", "sub", "./skills/x/"}
 	cleanVirtual := map[string]string{"": "", "sub": "/sub", "./skills/x/": "/skills/x"}
 
-	for i := range 80 {
+	for i := range 100 {
 		var b strings.Builder
-		b.WriteString(headMark)
+		prefix := prefixes[i%len(prefixes)]
+		b.WriteString(prefix)
+		if i%3 == 0 && (prefix != "" || tokens[i%5] != "//") {
+			b.WriteString(tokens[i%5])
+		}
+		b.WriteString(secretMark)
 		pieces := 1 + rng.Intn(4)
-		b.WriteString(tokens[i%5])
 		for range pieces {
 			b.WriteString(tokens[rng.Intn(len(tokens))])
 		}
-		b.WriteString(tailMark)
+		b.WriteString(suffixes[i%len(suffixes)])
 		pw := b.String()
 		host := hosts[rng.Intn(len(hosts))]
 		sep := seps[rng.Intn(len(seps))]
@@ -186,7 +231,7 @@ func TestDeps_NoSchemeCredentialsProperty(t *testing.T) {
 				t.Fatalf("iter %d %v: %v", i, args, err)
 			}
 			lower := strings.ToLower(out)
-			for _, secret := range []string{userMark, strings.ToLower(headMark), strings.ToLower(tailMark)} {
+			for _, secret := range []string{userMark, strings.ToLower(secretMark)} {
 				if strings.Contains(lower, secret) {
 					t.Fatalf("iter %d %v leaked %q for pw=%q host=%q sep=%q vpath=%q:\n%s", i, args, secret, pw, host, sep, vpath, out)
 				}
