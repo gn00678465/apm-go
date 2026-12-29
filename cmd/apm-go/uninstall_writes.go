@@ -103,13 +103,16 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 	return out
 }
 
-func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[string]bool) {
-	info, err := os.Stat("apm_modules")
-	hadModules := err == nil && info.IsDir()
+func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[string]bool, err error) {
+	info, statErr := os.Stat("apm_modules")
+	hadModules := statErr == nil && info.IsDir()
 	removed, left = map[string]bool{}, map[string]bool{}
 	var journal string
 	if hadModules && len(removals) > 0 {
-		journal = writeUninstallParentsJournal(removals)
+		journal, err = writeUninstallParentsJournal(removals)
+		if err != nil {
+			return removed, left, err
+		}
 	}
 	var stuck []string
 	for _, r := range removals {
@@ -138,7 +141,7 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 			ux.Warn(os.Stderr, "Could not keep apm_modules: %v", err)
 		}
 	}
-	return removed, left
+	return removed, left, nil
 }
 
 func removeUninstallLockfile() error {

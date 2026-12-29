@@ -11,9 +11,31 @@ import (
 )
 
 const (
-	localCopyStagePrefix = ".apm-copy-"
-	localCopyStageSuffix = ".tmp"
+	localCopyStagePrefix    = ".apm-copy-"
+	localCopyStageSuffix    = ".tmp"
+	localCopyStageOwnerFile = ".apm-stage-owner"
+	localCopyStageOwnerText = "apm-go:local-copy-stage:v1\n"
 )
+
+func isRemovableLocalCopyStage(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	ownerPath := filepath.Join(dir, localCopyStageOwnerFile)
+	info, err := os.Lstat(ownerPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(ownerPath)
+	if err != nil {
+		return false
+	}
+	return string(data) == localCopyStageOwnerText
+}
 
 func isLocalCopyStageName(name string) bool {
 	mid, ok := strings.CutPrefix(name, localCopyStagePrefix)
@@ -69,6 +91,9 @@ func cleanStaleLocalCopyStagesInDir(parent string) int {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
+		if !isRemovableLocalCopyStage(target) {
+			continue
+		}
 		if RemoveTemp(target) == nil {
 			removed++
 		}
@@ -92,7 +117,7 @@ func removeCreatedDirs(dirs []string) {
 	}
 }
 
-func stageLocalCopy(installDir string, write func(into string) error) error {
+func stageLocalCopy(installDir string, write, finishOwner func(into string) error) error {
 	parent := filepath.Dir(installDir)
 	created := absentDirs(parent)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -115,10 +140,28 @@ func stageLocalCopy(installDir string, write func(into string) error) error {
 		removeCreatedDirs(created)
 		return err
 	}
+	ownerPath := filepath.Join(stage, localCopyStageOwnerFile)
+	if err := os.WriteFile(ownerPath, []byte(localCopyStageOwnerText), 0o600); err != nil {
+		_ = RemoveTemp(stage)
+		removeCreatedDirs(created)
+		return err
+	}
 	if err := write(stage); err != nil {
 		_ = RemoveTemp(stage)
 		removeCreatedDirs(created)
 		return err
+	}
+	if err := os.Remove(ownerPath); err != nil && !os.IsNotExist(err) {
+		_ = RemoveTemp(stage)
+		removeCreatedDirs(created)
+		return err
+	}
+	if finishOwner != nil {
+		if err := finishOwner(stage); err != nil {
+			_ = RemoveTemp(stage)
+			removeCreatedDirs(created)
+			return err
+		}
 	}
 	if err := renameRetry(stage, installDir); err != nil {
 		_ = RemoveTemp(stage)

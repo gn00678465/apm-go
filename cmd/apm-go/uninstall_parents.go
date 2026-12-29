@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,7 +16,12 @@ import (
 const (
 	uninstallParentsPrefix = ".apm-uninstall-parents-"
 	uninstallParentsSuffix = ".tmp"
+	uninstallParentsHeader = "apm-go:uninstall-parents:v1"
 )
+
+var createUninstallParentsTemp = func() (*os.File, error) {
+	return os.CreateTemp("apm_modules", uninstallParentsPrefix+"*"+uninstallParentsSuffix)
+}
 
 func isUninstallParentsName(name string) bool {
 	mid, ok := strings.CutPrefix(name, uninstallParentsPrefix)
@@ -33,7 +40,7 @@ func isUninstallParentsName(name string) bool {
 	return true
 }
 
-func writeUninstallParentsJournal(removals []moduleRemoval) string {
+func writeUninstallParentsJournal(removals []moduleRemoval) (string, error) {
 	seen := make(map[string]bool)
 	var parents []string
 	for _, r := range removals {
@@ -46,7 +53,7 @@ func writeUninstallParentsJournal(removals []moduleRemoval) string {
 		}
 	}
 	if len(parents) == 0 {
-		return ""
+		return "", nil
 	}
 	slices.SortFunc(parents, func(a, b string) int {
 		if c := cmp.Compare(strings.Count(b, "/"), strings.Count(a, "/")); c != 0 {
@@ -54,12 +61,14 @@ func writeUninstallParentsJournal(removals []moduleRemoval) string {
 		}
 		return cmp.Compare(a, b)
 	})
-	f, err := os.CreateTemp("apm_modules", uninstallParentsPrefix+"*"+uninstallParentsSuffix)
+	f, err := createUninstallParentsTemp()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("create uninstall parents journal: %w", err)
 	}
 	name := f.Name()
 	var buf strings.Builder
+	buf.WriteString(uninstallParentsHeader)
+	buf.WriteByte('\n')
 	for _, p := range parents {
 		buf.WriteString(p)
 		buf.WriteByte('\n')
@@ -68,9 +77,9 @@ func writeUninstallParentsJournal(removals []moduleRemoval) string {
 	closeErr := f.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = os.Remove(name)
-		return ""
+		return "", fmt.Errorf("write uninstall parents journal: %w", errors.Join(writeErr, closeErr))
 	}
-	return name
+	return name, nil
 }
 
 func cleanUninstallParents() {
@@ -88,49 +97,51 @@ func cleanUninstallParents() {
 			continue
 		}
 		journalPath := filepath.Join(modulesRoot, e.Name())
+		jinfo, err := os.Lstat(journalPath)
+		if err != nil || !jinfo.Mode().IsRegular() {
+			continue
+		}
 		data, err := os.ReadFile(journalPath)
 		if err != nil {
 			continue
 		}
-		text := string(data)
+		header, rest, ok := strings.Cut(string(data), "\n")
+		if !ok || header != uninstallParentsHeader {
+			continue
+		}
 		for {
-			line, rest, ok := strings.Cut(text, "\n")
+			line, tail, ok := strings.Cut(rest, "\n")
 			if !ok {
 				break
 			}
-			text = rest
-			parent := strings.TrimSpace(line)
-			if parent == "" || parent == "." || !archive.ContainedKey(modulesRoot, parent) {
+			rest = tail
+			parent := line
+			if parent == "" || parent == "." || strings.Contains(parent, "\\") || path.IsAbs(parent) || !archive.ContainedKey(modulesRoot, parent) {
 				continue
 			}
 			target := filepath.Join(modulesRoot, filepath.FromSlash(parent))
 			if archive.CheckWithin(modulesRoot, target) != nil {
 				continue
 			}
-			cleanupEmptyModuleParents(modulesRoot, target)
+			removeEmptyModuleDir(modulesRoot, target)
 		}
 		_ = os.Remove(journalPath)
 	}
 }
 
-func cleanupEmptyModuleParents(modulesRoot, dir string) {
+func removeEmptyModuleDir(modulesRoot, dir string) {
 	root := filepath.Clean(modulesRoot)
-	for {
-		dir = filepath.Clean(dir)
-		if dir == root || !archive.Contained(root, dir) {
-			return
-		}
-		info, err := os.Lstat(dir)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) > 0 {
-			return
-		}
-		if err := os.Remove(dir); err != nil {
-			return
-		}
-		dir = filepath.Dir(dir)
+	dir = filepath.Clean(dir)
+	if dir == root || !archive.Contained(root, dir) {
+		return
 	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > 0 {
+		return
+	}
+	_ = os.Remove(dir)
 }

@@ -7,15 +7,38 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 const (
-	skillStagePrefix = ".apm-skill-"
-	skillStageSuffix = ".tmp"
-	stageRetries     = 40
-	stageRetryWait   = 50 * time.Millisecond
+	skillStagePrefix    = ".apm-skill-"
+	skillStageSuffix    = ".tmp"
+	skillStageOwnerFile = ".apm-stage-owner"
+	skillStageOwnerText = "apm-go:skill-stage:v1\n"
+	stageRetries        = 40
+	stageRetryWait      = 50 * time.Millisecond
 )
+
+func isRemovableSkillStage(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	ownerPath := filepath.Join(dir, skillStageOwnerFile)
+	info, err := os.Lstat(ownerPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(ownerPath)
+	if err != nil {
+		return false
+	}
+	return string(data) == skillStageOwnerText
+}
 
 func isSkillStageName(name string) bool {
 	if len(name) <= len(skillStagePrefix)+len(skillStageSuffix) {
@@ -48,6 +71,9 @@ func cleanStaleSkillStages(parentDir string) {
 		target := filepath.Join(parentDir, e.Name())
 		info, err := os.Lstat(target)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if !isRemovableSkillStage(target) {
 			continue
 		}
 		if BeforeWrite() != nil {
@@ -168,9 +194,21 @@ func deploySkillStaged(p Primitive, projectDir, root, destDir, absDestDir string
 		removeCreatedDirs(created)
 		return nil, &WriteError{destDir, err}
 	}
+	ownerPath := filepath.Join(stage, skillStageOwnerFile)
+	if err := os.WriteFile(ownerPath, []byte(skillStageOwnerText), 0o600); err != nil {
+		_ = removeRetry(stage)
+		removeCreatedDirs(created)
+		return nil, &WriteError{destDir, err}
+	}
+	type ownerEntry struct {
+		src   string
+		rel   string
+		isDir bool
+	}
 	var deployed []string
 	var failed []error
-	walkErr := walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
+	var ownerEntries []ownerEntry
+	copySkillEntry := func(src, rel string, isDir bool) error {
 		dst := filepath.Join(stage, filepath.FromSlash(rel))
 		if isDir {
 			if err := makeDir(dst); err != nil {
@@ -197,6 +235,13 @@ func deploySkillStaged(p Primitive, projectDir, root, destDir, absDestDir string
 		}
 		deployed = append(deployed, path.Join(destDir, rel))
 		return nil
+	}
+	walkErr := walkSkillDir(p.SrcPath, links, filter, func(src, rel string, isDir bool) error {
+		if rel == skillStageOwnerFile || strings.HasPrefix(rel, skillStageOwnerFile+"/") {
+			ownerEntries = append(ownerEntries, ownerEntry{src: src, rel: rel, isDir: isDir})
+			return nil
+		}
+		return copySkillEntry(src, rel, isDir)
 	})
 	if walkErr != nil {
 		_ = removeRetry(stage)
@@ -206,6 +251,31 @@ func deploySkillStaged(p Primitive, projectDir, root, destDir, absDestDir string
 		}
 		failed = append(failed, fmt.Errorf("deploy skill %s: %w", p.Name, walkErr))
 		return nil, errors.Join(failed...)
+	}
+	if len(failed) > 0 {
+		_ = removeRetry(stage)
+		removeCreatedDirs(created)
+		return nil, errors.Join(failed...)
+	}
+	if err := os.Remove(ownerPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		_ = removeRetry(stage)
+		removeCreatedDirs(created)
+		return nil, &WriteError{destDir, err}
+	}
+	for _, oe := range ownerEntries {
+		err := copySkillEntry(oe.src, oe.rel, oe.isDir)
+		if err != nil && !errors.Is(err, fs.SkipDir) {
+			_ = removeRetry(stage)
+			removeCreatedDirs(created)
+			if activeDeployMode.stopped != nil && errors.Is(err, activeDeployMode.stopped) {
+				return nil, err
+			}
+			failed = append(failed, fmt.Errorf("deploy skill %s: %w", p.Name, err))
+			return nil, errors.Join(failed...)
+		}
+		if len(failed) > 0 {
+			break
+		}
 	}
 	if len(failed) > 0 {
 		_ = removeRetry(stage)

@@ -83,8 +83,12 @@ func TestMaterializeLocalCopy_Property_StaleStageCleanedAndMatchesOracle(t *test
 		modulesDir := filepath.Join(proj, "apm_modules")
 		localDir := filepath.Join(modulesDir, "_local")
 		for i := 0; i < staleCount; i++ {
-			stage := filepath.Join(localDir, fmt.Sprintf(".apm-copy-%d.tmp", 1000+i), ".apm", "skills", "big")
+			stageRoot := filepath.Join(localDir, fmt.Sprintf(".apm-copy-%d.tmp", 1000+i))
+			stage := filepath.Join(stageRoot, ".apm", "skills", "big")
 			if err := os.MkdirAll(stage, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(stageRoot, localCopyStageOwnerFile), []byte(localCopyStageOwnerText), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(stage, "partial.txt"), []byte("partial"), 0o644); err != nil {
@@ -203,4 +207,151 @@ func TestMaterializeLocalCopy_FailureLeavesNoPartialOrStage(t *testing.T) {
 	if _, err := os.Stat(modulesDir); !os.IsNotExist(err) {
 		t.Fatalf("expected newly created apm_modules removed on failure, stat err=%v", err)
 	}
+}
+
+func TestCleanStaleLocalCopyStages_PreservesUserNonEmptyLookalikesAndCleansOwned(t *testing.T) {
+	modulesDir := t.TempDir()
+	localDir := filepath.Join(modulesDir, "_local")
+
+	userDir := filepath.Join(localDir, ".apm-copy-123.tmp")
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "mine"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wrongMarker := filepath.Join(localDir, ".apm-copy-124.tmp")
+	if err := os.MkdirAll(wrongMarker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wrongMarker, localCopyStageOwnerFile), []byte("wrong\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wrongMarker, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var linkMarker string
+	if runtime.GOOS != "windows" {
+		outsideMarker := filepath.Join(t.TempDir(), localCopyStageOwnerFile)
+		if err := os.WriteFile(outsideMarker, []byte(localCopyStageOwnerText), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		linkMarker = filepath.Join(localDir, ".apm-copy-125.tmp")
+		if err := os.MkdirAll(linkMarker, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideMarker, filepath.Join(linkMarker, localCopyStageOwnerFile)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(linkMarker, "keep.txt"), []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ownedStage := filepath.Join(localDir, ".apm-copy-126.tmp")
+	if err := os.MkdirAll(ownedStage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownedStage, localCopyStageOwnerFile), []byte(localCopyStageOwnerText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownedStage, "partial.txt"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyStage := filepath.Join(localDir, ".apm-copy-127.tmp")
+	if err := os.MkdirAll(emptyStage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CleanStaleLocalCopyStages(modulesDir); err != nil {
+		t.Fatal(err)
+	}
+	gotUser, err := os.ReadFile(filepath.Join(userDir, "mine"))
+	if err != nil || string(gotUser) != "mine" {
+		t.Fatalf("user .apm-copy-123.tmp/mine = %q err=%v, want mine", gotUser, err)
+	}
+	if _, err := os.Stat(filepath.Join(wrongMarker, "keep.txt")); err != nil {
+		t.Fatalf("wrong-marker dir must survive: %v", err)
+	}
+	if linkMarker != "" {
+		if _, err := os.Stat(filepath.Join(linkMarker, "keep.txt")); err != nil {
+			t.Fatalf("symlink-marker dir must survive: %v", err)
+		}
+	}
+	if _, err := os.Stat(ownedStage); !os.IsNotExist(err) {
+		t.Fatalf("owned stale stage must be removed, err=%v", err)
+	}
+	if _, err := os.Stat(emptyStage); !os.IsNotExist(err) {
+		t.Fatalf("empty stale stage must be removed, err=%v", err)
+	}
+}
+
+func TestMaterializeLocalCopy_SourceContainingStageOwnerFileAndDir(t *testing.T) {
+	run := func(t *testing.T, prepare func(depSrc string)) {
+		t.Helper()
+		srcRoot := t.TempDir()
+		depSrc := makeLocalDepTree(t, srcRoot, "dep", 2)
+		prepare(depSrc)
+		oracleTree := oracleWalkDir(t, depSrc)
+
+		proj := t.TempDir()
+		origDir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(proj); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(origDir) }()
+
+		modulesDir := filepath.Join(proj, "apm_modules")
+		loader := &RealPackageLoader{ModulesDir: modulesDir}
+		ref := &manifest.DependencyReference{
+			Source:            "local",
+			RepoURL:           "_local/dep",
+			IsLocal:           true,
+			LocalSourcePath:   depSrc,
+			LocalDeclaredPath: depSrc,
+		}
+		if _, err := loader.materializeLocalCopy(ref); err != nil {
+			t.Fatalf("materializeLocalCopy: %v", err)
+		}
+		gotTree := oracleWalkDir(t, filepath.Join(modulesDir, "_local", "dep"))
+		if !reflect.DeepEqual(gotTree, oracleTree) {
+			t.Fatalf("copied tree mismatch: got %v, want %v", gotTree, oracleTree)
+		}
+	}
+
+	t.Run("root file and nested file", func(t *testing.T) {
+		run(t, func(depSrc string) {
+			if err := os.WriteFile(filepath.Join(depSrc, localCopyStageOwnerFile), []byte("user-owner\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(depSrc, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(depSrc, "sub", localCopyStageOwnerFile), []byte("nested-owner\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("root directory", func(t *testing.T) {
+		run(t, func(depSrc string) {
+			ownerDir := filepath.Join(depSrc, localCopyStageOwnerFile)
+			if err := os.MkdirAll(ownerDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ownerDir, "inside.txt"), []byte("inside\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("normal source leaves no marker", func(t *testing.T) {
+		run(t, func(string) {})
+	})
 }
