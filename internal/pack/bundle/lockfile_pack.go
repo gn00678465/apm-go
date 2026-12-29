@@ -125,6 +125,17 @@ func ParsePackMetadata(root *yaml.Node) (PackMetadata, bool) {
 }
 
 func EnrichLockfileForPack(lf *lockfile.Lockfile, meta PackMetadata, original *yaml.Node) ([]byte, error) {
+	enriched, secrets, err := enrichLockfileForPackWithSecrets(lf, meta, original)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBytesForLeakedSecrets(lockName, enriched, secrets); err != nil {
+		return nil, err
+	}
+	return enriched, nil
+}
+
+func enrichLockfileForPackWithSecrets(lf *lockfile.Lockfile, meta PackMetadata, original *yaml.Node) ([]byte, []string, error) {
 	stripped := *lf
 	stripped.LocalDeployedFiles = nil
 	stripped.LocalDeployedHashes = nil
@@ -132,23 +143,25 @@ func EnrichLockfileForPack(lf *lockfile.Lockfile, meta PackMetadata, original *y
 	stripped.LocalStagedHashes = nil
 	stripped.LocalBundleFiles = nil
 	stripped.HookConfigs = nil
+	sanitizedConfigs, secrets := sanitizeMCPConfigsWithSecrets(lf.MCPConfigs)
+	stripped.MCPConfigs = sanitizedConfigs
 
 	lockDoc, err := lockfile.SerializeLockfile(&stripped, original)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ensureOraclePackLockfileFields(lockDoc)
 	lockBytes, err := yamlcore.SafeDump(lockDoc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	packBytes, err := yamlcore.SafeDump(meta.toYAMLDoc())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return append(packBytes, lockBytes...), nil
+	return append(packBytes, lockBytes...), secrets, nil
 }
 
 // ensureOraclePackLockfileFields adds generated_at, which the Oracle's
@@ -185,4 +198,117 @@ func ensureOraclePackLockfileFields(doc *yaml.Node) {
 		rest := append([]*yaml.Node{}, root.Content[at:]...)
 		root.Content = append(append(root.Content[:at:at], pair...), rest...)
 	}
+}
+
+func sanitizeMCPConfigsWithSecrets(configs map[string]*yaml.Node) (map[string]*yaml.Node, []string) {
+	if len(configs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*yaml.Node, len(configs))
+	var secrets []string
+	for name, node := range configs {
+		if node == nil {
+			continue
+		}
+		out[name] = sanitizeYAMLValue(node, &secrets)
+	}
+	return out, secrets
+}
+
+func collectSecretsFromYAML(node *yaml.Node, secrets *[]string) {
+	if node == nil || secrets == nil {
+		return
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		for _, c := range node.Content {
+			collectSecretsFromYAML(c, secrets)
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			collectSecretsFromYAML(node.Content[i+1], secrets)
+		}
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			collectSecretsFromYAML(item, secrets)
+		}
+	case yaml.ScalarNode:
+		if isYAMLStringScalar(node) {
+			recordSecret(secrets, node.Value)
+		}
+	}
+}
+
+func sanitizeYAMLValue(node *yaml.Node, secrets *[]string) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		clone := *node
+		clone.Content = make([]*yaml.Node, len(node.Content))
+		for i, c := range node.Content {
+			clone.Content[i] = sanitizeYAMLValue(c, secrets)
+		}
+		return &clone
+	case yaml.MappingNode:
+		return sanitizeYAMLMapping(node, secrets)
+	case yaml.SequenceNode:
+		return sanitizeYAMLSequence(node, secrets)
+	case yaml.ScalarNode:
+		clone := *node
+		if isYAMLStringScalar(&clone) {
+			scrubbed, changed := redactSecretValuesCollect(clone.Value, secrets)
+			if changed {
+				clone.Value = scrubbed
+				clone.Tag = "!!str"
+				clone.Style = 0
+			}
+		}
+		return &clone
+	default:
+		clone := *node
+		return &clone
+	}
+}
+
+func sanitizeYAMLMapping(node *yaml.Node, secrets *[]string) *yaml.Node {
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: node.Style}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i]
+		val := node.Content[i+1]
+		if key != nil && isSensitiveMCPKey(key.Value) {
+			collectSecretsFromYAML(val, secrets)
+			continue
+		}
+		var keyClone *yaml.Node
+		if key != nil {
+			c := *key
+			keyClone = &c
+		}
+		out.Content = append(out.Content, keyClone, sanitizeYAMLValue(val, secrets))
+	}
+	return out
+}
+
+func sanitizeYAMLSequence(node *yaml.Node, secrets *[]string) *yaml.Node {
+	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: node.Style}
+	redactNext := false
+	for _, item := range node.Content {
+		isStr := item != nil && item.Kind == yaml.ScalarNode && isYAMLStringScalar(item)
+		isFlag := isStr && secretFlagNameRe.MatchString(item.Value)
+		if redactNext && isStr && !isFlag {
+			out.Content = append(out.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: redacted})
+			recordSecret(secrets, item.Value)
+			redactNext = false
+			continue
+		}
+		out.Content = append(out.Content, sanitizeYAMLValue(item, secrets))
+		redactNext = isFlag
+	}
+	return out
+}
+
+func isYAMLStringScalar(node *yaml.Node) bool {
+	return node.Tag == "" || node.ShortTag() == "!!str"
 }
