@@ -118,7 +118,16 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	}
 	insecure := updateInsecureLoader(r.m, copies)
 	tags := newTagCommits(deps.tags)
-	loader := remoteChangeLoader{next: insecure, lock: r.existingLock, scope: newUpdateScope(r.m, r.existingLock, r.pkg), tags: tags}
+	proxy := newProxyTracker()
+	loader := remoteChangeLoader{
+		next: insecure, lock: r.existingLock, scope: newUpdateScope(r.m, r.existingLock, r.pkg), tags: tags, proxy: proxy,
+		checkoutDir: func(dir string) string {
+			if slices.Contains(copies.cleared, dir) {
+				return ""
+			}
+			return r.left.at(filepath.Join("apm_modules", filepath.FromSlash(dir)))
+		},
+	}
 	if copies.pin != nil {
 		loader.pin = copies.pinCheckout
 	}
@@ -147,6 +156,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	if err != nil {
 		return err
 	}
+	proxy.applyKeptRemotes(newLock)
 
 	if err := gitops.Stopped(); err != nil {
 		return err
@@ -163,6 +173,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	}
 	if (len(result.Deps) > 0 || len(r.m.MCPServers)+len(r.m.MCPDevServers) > 0) && len(chosen.targets) == 0 {
 		printUpdatePlan(updatePlan(prevLock, planned, nil))
+		printUpdateProxyWarnings(proxy)
 		for _, d := range chosen.diags {
 			ux.Warn(os.Stdout, "%s", d)
 		}
@@ -189,11 +200,16 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		return err
 	}
 	printUpdatePlan(rows)
+	printUpdateProxyWarnings(proxy)
 	if err := errors.Join(outcome.mcpFailure, writeFailuresError(outcome.writeErrors, nothingWritten)); err != nil {
 		return err
 	}
 	if len(rows) == 0 {
-		ux.Info(os.Stdout, upToDate)
+		if n := proxy.skippedCount(); n > 0 {
+			ux.Info(os.Stdout, "%s", noUpdatesProxySkipped(n))
+		} else {
+			ux.Info(os.Stdout, upToDate)
+		}
 	}
 	return nil
 }

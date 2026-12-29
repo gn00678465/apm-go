@@ -281,7 +281,8 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 
 	insecure := updateInsecureLoader(m, regLoader)
 	tags := newTagCommits(deps.tags)
-	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags}
+	proxy := newProxyTracker()
+	loader := remoteChangeLoader{next: insecure, lock: existingLock, scope: newUpdateScope(m, existingLock, pkg), tags: tags, proxy: proxy}
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
@@ -318,6 +319,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if err != nil {
 		return err
 	}
+	proxy.applyKeptRemotes(newLock)
 
 	planBase := oldLock
 	if existingLock != nil {
@@ -338,7 +340,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		return errNoDeployTarget(false)
 	}
 
-	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules)
+	err = deployAndFinalize(m, "", effectiveSubsets, nil, nil, nil, nil, false, pkg != "", map[string]bool{pkg: true}, result, newLock, existingLock, existingNode, node, serviceOnly, deps.force, nil, modules, proxy)
 	if err == nil {
 		err = marketplaces.recordInstalledRefs(newLock)
 	}

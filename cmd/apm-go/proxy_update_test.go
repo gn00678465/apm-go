@@ -1,0 +1,269 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newProxyTestRepo(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	commit := subdirGitRepo(t, dir, map[string]string{
+		"apm.yml":                           "name: " + name + "\nversion: 1.0.0\n",
+		".apm/agents/" + name + ".agent.md": summaryAgentFile(name, body),
+	})
+	gitCmd(t, dir, "branch", "-M", "main")
+	return commit
+}
+
+func advanceProxyTestRepo(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, ".apm", "agents", name+".agent.md"), summaryAgentFile(name, body))
+	gitCmd(t, dir, "add", "-A")
+	gitCmd(t, dir, "commit", "-m", body)
+	return gitCmd(t, dir, "rev-parse", "HEAD")
+}
+
+func proxyTestLockEntry(t *testing.T, dir, key string) (host, prefix, commit string) {
+	t.Helper()
+	entry := subdirLockEntry(t, dir, key)
+	return entry.Host, entry.RegistryPrefix, entry.ResolvedCommit
+}
+
+func TestProxyPackage_UpdateAndDryRunReportSkipped(t *testing.T) {
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - art.corp/artifactory/github/o/a#main\n",
+	})
+	repo := filepath.Join(p.dir, "o", "a")
+	first := newProxyTestRepo(t, repo, "a", "content v1")
+	p.install()
+	advanceProxyTestRepo(t, repo, "a", "content v2")
+
+	wantWarn := " ! [o/a] Skipped registry proxy package (art.corp/artifactory/github); remote was not checked for updates. Remove apm_modules/o/a and rerun 'apm-go update' to refetch."
+	wantSummary := " i No updates applied (1 registry proxy package skipped)"
+
+	for _, args := range [][]string{{"update", "--dry-run"}, {"update"}} {
+		res := p.run(args...)
+		if res.code != 0 {
+			t.Fatalf("%v exit = %d\n%s", args, res.code, res.text())
+		}
+		out := res.stdout
+		if !strings.Contains(out, wantWarn) {
+			t.Errorf("%v missing warning %q\n%s", args, wantWarn, out)
+		}
+		if !strings.Contains(out, wantSummary) {
+			t.Errorf("%v missing summary %q\n%s", args, wantSummary, out)
+		}
+		if strings.Contains(out, "Already up to date") {
+			t.Errorf("%v must not print Already up to date\n%s", args, out)
+		}
+		if got := p.file(".claude/agents/a.md"); !strings.Contains(got, "content v1") {
+			t.Errorf("%v deployed content = %q, want content v1", args, got)
+		}
+		host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a")
+		if host != "art.corp" || prefix != "artifactory/github" || commit != first {
+			t.Errorf("%v lock = (%q, %q, %q), want (art.corp, artifactory/github, %q)", args, host, prefix, commit, first)
+		}
+	}
+}
+
+func TestProxyPackage_HostChangeKeepsSourceAndWarns(t *testing.T) {
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - art.corp/artifactory/github/o/a#main\n",
+	})
+	repo := filepath.Join(p.dir, "o", "a")
+	first := newProxyTestRepo(t, repo, "a", "content v1")
+	p.install()
+
+	p.write(map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - new.corp/artifactory/github/o/a#main\n",
+	})
+
+	installRes := p.run("install")
+	if installRes.code != 0 {
+		t.Fatalf("install exit = %d\n%s", installRes.code, installRes.text())
+	}
+	wantInstallWarn := "[o/a] Kept checkout from art.corp/artifactory/github (apm.yml now names new.corp/artifactory/github); remove apm_modules/o/a and rerun 'apm-go install' to refetch"
+	if !strings.Contains(installRes.stdout, wantInstallWarn) {
+		t.Errorf("install missing warning %q\n%s", wantInstallWarn, installRes.stdout)
+	}
+	if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a"); host != "art.corp" || prefix != "artifactory/github" || commit != first {
+		t.Errorf("after install lock = (%q, %q, %q), want (art.corp, artifactory/github, %q)", host, prefix, commit, first)
+	}
+
+	frozenRes := p.run("install", "--frozen")
+	if frozenRes.code != 0 {
+		t.Fatalf("install --frozen exit = %d\n%s", frozenRes.code, frozenRes.text())
+	}
+
+	wantUpdateWarn := " ! [o/a] Kept checkout from art.corp/artifactory/github (apm.yml now names new.corp/artifactory/github); remote was not checked for updates. Remove apm_modules/o/a and rerun 'apm-go update' to refetch."
+	wantSummary := " i No updates applied (1 registry proxy package skipped)"
+	for _, args := range [][]string{{"update", "--dry-run"}, {"update"}} {
+		res := p.run(args...)
+		if res.code != 0 {
+			t.Fatalf("%v exit = %d\n%s", args, res.code, res.text())
+		}
+		if !strings.Contains(res.stdout, wantUpdateWarn) {
+			t.Errorf("%v missing warning %q\n%s", args, wantUpdateWarn, res.stdout)
+		}
+		if !strings.Contains(res.stdout, wantSummary) {
+			t.Errorf("%v missing summary %q\n%s", args, wantSummary, res.stdout)
+		}
+		if strings.Contains(res.stdout, "Already up to date") {
+			t.Errorf("%v must not print Already up to date\n%s", args, res.stdout)
+		}
+		if strings.Contains(res.stdout, "apm.lock.yaml (would be updated)") {
+			t.Errorf("%v must not report lock update when old source is kept\n%s", args, res.stdout)
+		}
+		if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a"); host != "art.corp" || prefix != "artifactory/github" || commit != first {
+			t.Errorf("after %v lock = (%q, %q, %q), want (art.corp, artifactory/github, %q)", args, host, prefix, commit, first)
+		}
+	}
+
+	second := advanceProxyTestRepo(t, repo, "a", "content v2")
+	if err := os.RemoveAll(filepath.Join(p.dir, "apm_modules")); err != nil {
+		t.Fatal(err)
+	}
+	refetchRes := p.run("update")
+	if refetchRes.code != 0 {
+		t.Fatalf("update after deleting apm_modules exit = %d\n%s", refetchRes.code, refetchRes.text())
+	}
+	if strings.Contains(refetchRes.stdout, "Skipped registry proxy") || strings.Contains(refetchRes.stdout, "Kept checkout") {
+		t.Errorf("update after refetch must not warn\n%s", refetchRes.stdout)
+	}
+	if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a"); host != "new.corp" || prefix != "artifactory/github" || commit != second {
+		t.Errorf("after refetch lock = (%q, %q, %q), want (new.corp, artifactory/github, %q)", host, prefix, commit, second)
+	}
+	if got := p.file(".claude/agents/a.md"); !strings.Contains(got, "content v2") {
+		t.Errorf("after refetch deployed content = %q, want content v2", got)
+	}
+}
+
+func TestProxyPackage_AddedPrefixKeepsOriginalSource(t *testing.T) {
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - o/a#main\n",
+	})
+	repo := filepath.Join(p.dir, "o", "a")
+	first := newProxyTestRepo(t, repo, "a", "content v1")
+	p.install()
+
+	p.write(map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - art.corp/artifactory/github/o/a#main\n",
+	})
+
+	installRes := p.run("install")
+	if installRes.code != 0 {
+		t.Fatalf("install exit = %d\n%s", installRes.code, installRes.text())
+	}
+	if !strings.Contains(installRes.stdout, "[o/a] Kept checkout from github.com (apm.yml now names art.corp/artifactory/github)") {
+		t.Errorf("install missing kept-checkout warning\n%s", installRes.stdout)
+	}
+	if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a"); host != "github.com" || prefix != "" || commit != first {
+		t.Errorf("after install lock = (%q, %q, %q), want (github.com, \"\", %q)", host, prefix, commit, first)
+	}
+
+	updateRes := p.run("update")
+	if updateRes.code != 0 {
+		t.Fatalf("update exit = %d\n%s", updateRes.code, updateRes.text())
+	}
+	if !strings.Contains(updateRes.stdout, "[o/a] Kept checkout from github.com (apm.yml now names art.corp/artifactory/github)") {
+		t.Errorf("update missing kept-checkout warning\n%s", updateRes.stdout)
+	}
+	if strings.Contains(updateRes.stdout, "Already up to date") {
+		t.Errorf("update must not print Already up to date\n%s", updateRes.stdout)
+	}
+	if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a"); host != "github.com" || prefix != "" || commit != first {
+		t.Errorf("after update lock = (%q, %q, %q), want (github.com, \"\", %q)", host, prefix, commit, first)
+	}
+}
+
+func TestProxyPackage_ScopedUpdateAndOtherChanges(t *testing.T) {
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - art.corp/artifactory/github/o/p#main\n    - o/a#main\n",
+	})
+	newProxyTestRepo(t, filepath.Join(p.dir, "o", "p"), "p", "proxy v1")
+	repoA := filepath.Join(p.dir, "o", "a")
+	newProxyTestRepo(t, repoA, "a", "direct v1")
+	p.install()
+
+	scopedDirect := p.run("update", "o/a")
+	if scopedDirect.code != 0 {
+		t.Fatalf("update o/a exit = %d\n%s", scopedDirect.code, scopedDirect.text())
+	}
+	if strings.Contains(scopedDirect.stdout, "Skipped registry proxy") {
+		t.Errorf("update o/a must not report out-of-scope proxy package as skipped\n%s", scopedDirect.stdout)
+	}
+	if !strings.Contains(scopedDirect.stdout, " i Already up to date") {
+		t.Errorf("update o/a should report Already up to date\n%s", scopedDirect.stdout)
+	}
+
+	scopedProxy := p.run("update", "o/p")
+	if scopedProxy.code != 0 {
+		t.Fatalf("update o/p exit = %d\n%s", scopedProxy.code, scopedProxy.text())
+	}
+	if !strings.Contains(scopedProxy.stdout, "[o/p] Skipped registry proxy package (art.corp/artifactory/github)") {
+		t.Errorf("update o/p missing skipped proxy warning\n%s", scopedProxy.stdout)
+	}
+	if strings.Contains(scopedProxy.stdout, "Already up to date") {
+		t.Errorf("update o/p must not print Already up to date\n%s", scopedProxy.stdout)
+	}
+
+	advanceProxyTestRepo(t, filepath.Join(p.dir, "o", "p"), "p", "proxy v2")
+	advanceProxyTestRepo(t, repoA, "a", "direct v2")
+	fullRes := p.run("update")
+	if fullRes.code != 0 {
+		t.Fatalf("update exit = %d\n%s", fullRes.code, fullRes.text())
+	}
+	if !strings.Contains(fullRes.stdout, "[o/p] Skipped registry proxy package (art.corp/artifactory/github)") {
+		t.Errorf("update with another change must still warn about skipped proxy\n%s", fullRes.stdout)
+	}
+	if got := p.file(".claude/agents/a.md"); !strings.Contains(got, "direct v2") {
+		t.Errorf("direct package content = %q, want direct v2", got)
+	}
+	if got := p.file(".claude/agents/p.md"); !strings.Contains(got, "proxy v1") {
+		t.Errorf("proxy package content = %q, want proxy v1", got)
+	}
+}
+
+func TestProxyPackage_VirtualHostChangeRefetchesNewHost(t *testing.T) {
+	p := newDryRunProject(t, map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - art.corp/artifactory/github/o/a/sub#main\n",
+	})
+	repo := filepath.Join(p.dir, "o", "a")
+	subdirGitRepo(t, repo, map[string]string{
+		"sub/apm.yml":                "name: sub\nversion: 1.0.0\n",
+		"sub/.apm/agents/s.agent.md": summaryAgentFile("s", "sub v1"),
+	})
+	gitCmd(t, repo, "branch", "-M", "main")
+	p.install()
+
+	writeTestFile(t, filepath.Join(repo, "sub", ".apm", "agents", "s.agent.md"), summaryAgentFile("s", "sub v2"))
+	gitCmd(t, repo, "add", "-A")
+	gitCmd(t, repo, "commit", "-m", "sub v2")
+	second := gitCmd(t, repo, "rev-parse", "HEAD")
+
+	p.write(map[string]string{
+		"apm.yml": "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n    - new.corp/artifactory/github/o/a/sub#main\n",
+	})
+
+	res := p.run("install")
+	if res.code != 0 {
+		t.Fatalf("install exit = %d\n%s", res.code, res.text())
+	}
+	if strings.Contains(res.stdout, "(cached)") {
+		t.Errorf("virtual proxy host change must not print (cached)\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stdout, " > Resolving ") {
+		t.Errorf("virtual proxy host change must print Resolving line\n%s", res.stdout)
+	}
+	if strings.Contains(res.stdout, "Kept checkout") {
+		t.Errorf("virtual proxy host change must not warn Kept checkout\n%s", res.stdout)
+	}
+	if host, prefix, commit := proxyTestLockEntry(t, p.dir, "o/a/sub"); host != "new.corp" || prefix != "artifactory/github" || commit != second {
+		t.Errorf("lock = (%q, %q, %q), want (new.corp, artifactory/github, %q)", host, prefix, commit, second)
+	}
+	if got := p.file(".claude/agents/s.md"); !strings.Contains(got, "sub v2") {
+		t.Errorf("deployed content = %q, want sub v2", got)
+	}
+}
