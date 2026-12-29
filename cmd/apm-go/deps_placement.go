@@ -9,7 +9,7 @@ import (
 	"github.com/apm-go/apm/internal/manifest"
 )
 
-type declaredPlacement struct{ dir, key, source string }
+type declaredPlacement struct{ dir, key, source, host string }
 
 func manifestPlacements(scope string) []declaredPlacement {
 	m, err := loadStrictManifest(filepath.Join(scope, "apm.yml"))
@@ -30,11 +30,11 @@ func manifestPlacements(scope string) []declaredPlacement {
 			case ref.VirtualPath != "":
 				key = placedKey(key + "/" + ref.VirtualPath)
 			}
-			placements = append(placements, declaredPlacement{alias, key, source})
+			placements = append(placements, declaredPlacement{alias, key, source, ref.Host})
 			continue
 		}
 		if key := placedKey(manifestDeclaredKey(&ref)); key != "" {
-			placements = append(placements, declaredPlacement{key, key, source})
+			placements = append(placements, declaredPlacement{key, key, source, ref.Host})
 		}
 	}
 	return placements

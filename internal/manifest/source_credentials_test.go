@@ -51,6 +51,8 @@ func TestSafeSource(t *testing.T) {
 		"alice.smith:123/./SECRET/@127.0.0.1/bar":         "127.0.0.1/bar",
 		"alice.smith:123/SECRET/@127.0.0.1/bar":           "127.0.0.1/bar",
 		"alice.smith:123/SECRET/@git.example.com/repo":    "git.example.com/repo",
+		"alice.smith:123/SECRET/@git/repo.git":            "git/repo.git",
+		"localhost:123/SECRET/@git/repo.git":              "git/repo.git",
 		"localhost:123//SECRET/@host/bar":                 "host/bar",
 		"localhost:123/./SECRET/@host/bar":                "host/bar",
 		"localhost:123/../SECRET/@host/bar":               "host/bar",
@@ -64,6 +66,37 @@ func TestSafeSource(t *testing.T) {
 	} {
 		if got := SafeSource(source); got != want {
 			t.Errorf("SafeSource(%q) = %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestSafeSourceForHost(t *testing.T) {
+	cases := []struct {
+		source, host, want string
+	}{
+		{"alice.smith:123/SECRET/@git/repo.git", "git", "git/repo.git"},
+		{"alice.smith:123/SECRET/@git/repo", "git", "git/repo"},
+		{"alice.smith:123/SECRET/@git:repo.git", "git", "git:repo.git"},
+		{"alice.smith:123/SECRET/@git/repo", "GIT", "git/repo"},
+		{"alice.smith:123/SECRET/@git/repo", "git:2222", "git/repo"},
+		{"alice.smith:123/SECRET/@git/repo.git", "", "git/repo.git"},
+		{"alice.smith:123/SECRET/@git/repo.git", "github.com", "git/repo.git"},
+		{"localhost:123/SECRET/@git/repo", "git", "git/repo"},
+		{"git:123/SECRET/@git/repo", "git", "git/repo"},
+		{"alice.smith:123/SECRET/@[::1]/repo", "[::1]:2222", "[::1]/repo"},
+		{"alice.smith:123/SECRET/@myhost/repo", "myhost", "myhost/repo"},
+		{"bob:123//SECRET/@127.0.0.1:foo/bar.git", "git", "127.0.0.1:foo/bar.git"},
+		{"localhost:5000/@scope/pkg", "localhost", "localhost:5000/@scope/pkg"},
+		{"localhost:5000/@scope/pkg", "localhost:5000", "localhost:5000/@scope/pkg"},
+		{"127.0.0.1:5000/@scope/pkg", "127.0.0.1", "127.0.0.1:5000/@scope/pkg"},
+		{"registry.example.com:8080/v1.0/@my-scope/my.pkg", "registry.example.com", "registry.example.com:8080/v1.0/@my-scope/my.pkg"},
+		{"img:v1@sha256:abc123", "sha256", "img:v1@sha256:abc123"},
+		{"https://u:pw@git/repo", "git", "https://u:pw@git/repo"},
+		{`C:\x\alice.smith:123/SECRET/@git\repo`, "git", `C:\x\alice.smith:123/SECRET/@git\repo`},
+	}
+	for _, tc := range cases {
+		if got := SafeSourceForHost(tc.source, tc.host); got != tc.want {
+			t.Errorf("SafeSourceForHost(%q, %q) = %q, want %q", tc.source, tc.host, got, tc.want)
 		}
 	}
 }

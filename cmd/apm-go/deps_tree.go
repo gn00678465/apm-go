@@ -198,7 +198,7 @@ func treeChildren(parentKey string, children map[string][]lockEntry) []ux.RichNo
 
 // depDisplayName is _dep_display_name (cli.py:113-140).
 func depDisplayName(d lockEntry) string {
-	creds := manifest.NoSchemeCredentials(d.RepoURL)
+	creds := manifest.NoSchemeCredentialsForHost(d.RepoURL, d.Host)
 	key := placedKey(manifest.RemoveCredentials(d.uniqueKey(), creds))
 	if d.Source == "local" {
 		switch {

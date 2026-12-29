@@ -9,21 +9,54 @@ import (
 )
 
 var (
-	noSchemeSourceRe = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(?:\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
-	noPasswordRe     = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^(?i:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):[0-9]+/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*/)*@[A-Za-z0-9_~-]+/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
+	noSchemeSourceRe        = regexp.MustCompile(`(?s)^([^\s@/\\:]*:.+@)(\[[^\]]*\]|[^\s@/\\:]*)[:/\\]`)
+	registryScopeRe         = regexp.MustCompile(`^(?i:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):[0-9]+/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*/)*@[A-Za-z0-9_~-]+/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*$`)
+	nonRegistryNoPasswordRe = regexp.MustCompile(`@sha[0-9]+:[0-9A-Fa-f]+$|^[A-Za-z]:[\\/]|^[A-Za-z][A-Za-z0-9+.-]*://`)
 )
 
 func NoSchemeCredentials(source string) string {
+	return NoSchemeCredentialsForHost(source, "")
+}
+
+func NoSchemeCredentialsForHost(source, host string) string {
 	source = strings.TrimSpace(source)
 	m := noSchemeSourceRe.FindStringSubmatch(source)
-	if m == nil || noPasswordRe.MatchString(source) {
+	if m == nil || nonRegistryNoPasswordRe.MatchString(source) {
+		return ""
+	}
+	if known := hostNameOnly(host); known != "" && strings.EqualFold(m[2], known) {
+		return m[1]
+	}
+	if registryScopeRe.MatchString(source) && !strings.HasSuffix(strings.ToLower(source), ".git") {
 		return ""
 	}
 	return m[1]
 }
 
+func hostNameOnly(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	if strings.HasPrefix(host, "[") {
+		if end := strings.IndexByte(host, ']'); end >= 0 {
+			return host[:end+1]
+		}
+		return host
+	}
+	if strings.Count(host, ":") == 1 {
+		h, _, _ := strings.Cut(host, ":")
+		return h
+	}
+	return host
+}
+
 func SafeSource(source string) string {
 	return strings.Replace(source, NoSchemeCredentials(source), "", 1)
+}
+
+func SafeSourceForHost(source, host string) string {
+	return strings.Replace(source, NoSchemeCredentialsForHost(source, host), "", 1)
 }
 
 func SplitList(list string) []string {
