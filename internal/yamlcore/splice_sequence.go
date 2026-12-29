@@ -170,9 +170,14 @@ func spliceSet(src []byte, seq *yaml.Node, idx int, newNode *yaml.Node, dump dum
 	start, end := lineStart(src, items[idx].value.start), items[idx].end
 	rest := belowKeptLines(src, end, newNode)
 	inside := l.comments(start, end)
-	eachComment(newNode, func(comment *string) {
-		*comment = keepLines(*comment, &inside)
-	})
+	for _, child := range newNode.Content {
+		eachComment(child, func(comment *string) {
+			*comment = keepLines(*comment, &inside)
+		})
+	}
+	newNode.LineComment = keepLines(newNode.LineComment, &inside)
+	newNode.FootComment = keepLines(newNode.FootComment, &inside)
+	newNode.HeadComment = keepLines(newNode.HeadComment, &inside)
 	fragment, err := renderSequenceItem(newNode, dashIndent(seq), dump)
 	if err != nil {
 		return nil, false, err
