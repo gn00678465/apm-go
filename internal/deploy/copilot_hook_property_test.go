@@ -1,8 +1,11 @@
 package deploy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -57,30 +60,29 @@ func randomHookNumber(rng *rand.Rand) string {
 	}
 }
 
-func collectExactNumbers(t *testing.T, raw []byte) []decimal {
+func collectRatNumbers(t *testing.T, raw []byte) []*big.Rat {
 	t.Helper()
-	val, err := decodeOrderedJSON(raw)
-	if err != nil {
-		t.Fatalf("decode %q: %v", raw, err)
-	}
-	var out []decimal
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case *orderedObject:
-			for _, k := range x.keys {
-				walk(x.vals[k])
-			}
-		case []any:
-			for _, item := range x {
-				walk(item)
-			}
-		case json.Number:
-			out = append(out, exactNumber(x))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var out []*big.Rat
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return out
 		}
+		if err != nil {
+			t.Fatalf("decode %q: %v", raw, err)
+		}
+		num, ok := tok.(json.Number)
+		if !ok {
+			continue
+		}
+		r, ok := new(big.Rat).SetString(string(num))
+		if !ok {
+			t.Fatalf("parse number %q in %q", num, raw)
+		}
+		out = append(out, r)
 	}
-	walk(val)
-	return out
 }
 
 func TestCopilotHook_EveryNumberKeepsItsExactValue(t *testing.T) {
@@ -99,15 +101,15 @@ func TestCopilotHook_EveryNumberKeepsItsExactValue(t *testing.T) {
 		if !json.Valid(out) {
 			t.Fatalf("case %d: invalid JSON output %q", i, out)
 		}
-		want := collectExactNumbers(t, []byte(src))
-		want = append(want, exactNumber(json.Number("1")))
-		got := collectExactNumbers(t, out)
+		want := collectRatNumbers(t, []byte(src))
+		want = append(want, big.NewRat(1, 1))
+		got := collectRatNumbers(t, out)
 		if len(got) != len(want) {
 			t.Fatalf("case %d: number count %d, want %d\nsrc: %s\nout: %s", i, len(got), len(want), src, out)
 		}
 		for k := range want {
-			if got[k] != want[k] {
-				t.Fatalf("case %d number %d: got %v, want %v\nsrc: %s\nout: %s", i, k, got[k], want[k], src, out)
+			if got[k].Cmp(want[k]) != 0 {
+				t.Fatalf("case %d number %d: got %s, want %s\nsrc: %s\nout: %s", i, k, got[k].RatString(), want[k].RatString(), src, out)
 			}
 		}
 	}

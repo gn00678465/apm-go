@@ -13,24 +13,27 @@ func TestDeploySkillTo_PreservesSourcePermBitsWithOwnerRW(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows has no unix permission bits")
 	}
-	modes := []fs.FileMode{
-		0o400,
-		0o444,
-		0o555,
-		0o600,
-		0o640,
-		0o644,
-		0o700,
-		0o750,
-		0o755,
-		0o775,
-		0o777,
-		fs.ModeSetuid | 0o755,
-		fs.ModeSetgid | 0o755,
-		fs.ModeSticky | 0o755,
+	cases := []struct {
+		srcMode  fs.FileMode
+		wantMode fs.FileMode
+	}{
+		{0o400, 0o600},
+		{0o444, 0o644},
+		{0o555, 0o755},
+		{0o600, 0o600},
+		{0o640, 0o640},
+		{0o644, 0o644},
+		{0o700, 0o700},
+		{0o750, 0o750},
+		{0o755, 0o755},
+		{0o775, 0o775},
+		{0o777, 0o777},
+		{fs.ModeSetuid | 0o755, 0o755},
+		{fs.ModeSetgid | 0o755, 0o755},
+		{fs.ModeSticky | 0o755, 0o755},
 	}
-	for _, srcMode := range modes {
-		t.Run(srcMode.String(), func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.srcMode.String(), func(t *testing.T) {
 			srcDir := filepath.Join(t.TempDir(), "tool")
 			if err := os.MkdirAll(filepath.Join(srcDir, "scripts"), 0o755); err != nil {
 				t.Fatal(err)
@@ -42,15 +45,14 @@ func TestDeploySkillTo_PreservesSourcePermBitsWithOwnerRW(t *testing.T) {
 			if err := os.WriteFile(scriptSrc, []byte("#!/bin/sh\necho ok\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(scriptSrc, srcMode); err != nil {
-				t.Skipf("chmod %v: %v", srcMode, err)
+			if err := os.Chmod(scriptSrc, tc.srcMode); err != nil {
+				t.Skipf("chmod %v: %v", tc.srcMode, err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(scriptSrc, 0o600) })
 			actualSrcInfo, err := os.Stat(scriptSrc)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantMode := actualSrcInfo.Mode().Perm() | 0o600
 
 			projectDir := t.TempDir()
 			p := Primitive{Name: "tool", Type: TypeSkills, SrcPath: srcDir}
@@ -64,8 +66,8 @@ func TestDeploySkillTo_PreservesSourcePermBitsWithOwnerRW(t *testing.T) {
 			if gotInfo.Mode()&^fs.ModePerm != 0 {
 				t.Errorf("special bits set: got %v", gotInfo.Mode())
 			}
-			if gotInfo.Mode().Perm() != wantMode {
-				t.Errorf("mode = %o, want %o (src %v)", gotInfo.Mode().Perm(), wantMode, actualSrcInfo.Mode())
+			if gotInfo.Mode().Perm() != tc.wantMode {
+				t.Errorf("mode = %o, want %o (src %v)", gotInfo.Mode().Perm(), tc.wantMode, actualSrcInfo.Mode())
 			}
 		})
 	}
@@ -84,6 +86,9 @@ func TestDeploySkillTo_UpdatesExistingModeOnReinstall(t *testing.T) {
 	}
 	scriptSrc := filepath.Join(srcDir, "scripts", "run.sh")
 	if err := os.WriteFile(scriptSrc, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(scriptSrc, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,6 +137,9 @@ func TestDeploySkillTo_SymlinkTargetModeNotChanged(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("#!/bin/sh\necho keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(outside, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	srcDir := filepath.Join(root, "src", "tool")
 	if err := os.MkdirAll(filepath.Join(srcDir, "scripts"), 0o755); err != nil {
 		t.Fatal(err)
@@ -139,7 +147,11 @@ func TestDeploySkillTo_SymlinkTargetModeNotChanged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("---\nname: tool\ndescription: d\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(srcDir, "scripts", "run.sh"), []byte("#!/bin/sh\necho new\n"), 0o755); err != nil {
+	srcScript := filepath.Join(srcDir, "scripts", "run.sh")
+	if err := os.WriteFile(srcScript, []byte("#!/bin/sh\necho new\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(srcScript, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(root, "proj")
@@ -188,6 +200,9 @@ func TestDeploySkillTo_FollowsInPackageSymlinkMode(t *testing.T) {
 	if err := os.WriteFile(realScript, []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(realScript, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink("real.sh", filepath.Join(srcDir, "scripts", "link.sh")); err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +233,9 @@ func TestRun_SkillScriptModeAcrossTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(script, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	m, resolved := depManifest("_local/ga")
