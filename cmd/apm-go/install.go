@@ -1013,12 +1013,15 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		newLocalCopies := absentCopies(allDirectDeps(m)...)
 		insecure := &insecureLoader{next: regLoader, refs: map[string]*manifest.DependencyReference{},
 			policy: newInsecurePolicy(allDirectDeps(m), deps.allowInsecure, deps.allowInsecureHosts, m.DefaultHost)}
-		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{},
+		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{}, proxy: newProxyTracker(),
 			announce: func(name string) {
 				heldLines = append(heldLines, func() { ux.Progress(os.Stdout, "Resolving %s...", name) })
 			}}
 		if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 			fetched.pin = pinner.PinCheckout
+		}
+		if source, ok := regLoader.Next.(interface{ SubdirCommit(string) string }); ok {
+			fetched.subdirCommit = source.SubdirCommit
 		}
 		defer func() {
 			if newModuleDirs == nil {
@@ -1080,6 +1083,11 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	if err != nil {
 		return err
 	}
+	var installProxy *proxyTracker
+	if fetched != nil {
+		installProxy = fetched.proxy
+	}
+	installProxy.applyKeptRemotes(newLock)
 
 	// R9.4/AC45: mark every DIRECT devDependencies.apm entry's lockfile
 	// record with package_type, mirroring upstream's package_type:
@@ -1108,7 +1116,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	err = deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil)
+			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil, nil)
 	if err == nil {
 		err = marketplaces.recordInstalledRefs(newLock)
 	}
@@ -2011,7 +2019,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 // packages they bring in are deployed, the project's own content and the MCP
 // servers too, and the lock keeps the record of every other package as it
 // was (the Oracle's only_packages, install/phases/cleanup.py:69-75).
-func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []newPackage, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun, modules *replacedModules) error {
+func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets map[string][]string, skillSubset []string, requestedKeys, existing map[string]bool, packages []newPackage, dev, scoped bool, named map[string]bool, result *resolver.ResolutionResult, newLock, existingLock *lockfile.Lockfile, existingNode, node *yamllib.Node, serviceOnly, force bool, run *installRun, modules *replacedModules, proxy *proxyTracker) error {
 	detectRoot := "."
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -2386,7 +2394,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		}
 		if serviceOnly {
 			ux.Success(os.Stdout, serviceOnlyDone)
+		} else if n := proxy.skippedCount(); n > 0 {
+			printUpdateProxyWarnings(proxy)
+			ux.Info(os.Stdout, "%s", noUpdatesProxySkipped(n))
 		} else {
+			printUpdateProxyWarnings(proxy)
 			ux.Info(os.Stdout, upToDate)
 		}
 		return nil
@@ -2421,6 +2433,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		ux.Success(os.Stdout, serviceOnlyDone)
 		return nil
 	}
+	printUpdateProxyWarnings(proxy)
 
 	fmt.Println()
 	// Closing summary. Built as parts joined with " and " so R15's MCP-count
@@ -3537,23 +3550,33 @@ func removeNewLocalCopies(dirs []string) {
 }
 
 type fetchedDirsLoader struct {
-	next resolver.PackageLoader
-	keys []string
-	// lock is the lock before this run; fetched gets each key it fetches.
-	lock     *lockfile.Lockfile
-	fetched  map[string]bool
-	announce func(name string)
-	pin      func(dir string, pin gitops.Pin)
+	next         resolver.PackageLoader
+	keys         []string
+	lock         *lockfile.Lockfile
+	fetched      map[string]bool
+	proxy        *proxyTracker
+	announce     func(name string)
+	pin          func(dir string, pin gitops.Pin)
+	subdirCommit func(dir string) string
 }
 
 func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if key := deploy.DepRefKey(ref); key != "" {
-		rel := deploy.DepRefDir(ref)
-		dir := filepath.Join("apm_modules", filepath.FromSlash(rel))
+	var (
+		key          string
+		rel          string
+		dir          string
+		tentative    bool
+		beforeHash   string
+		beforeCommit string
+	)
+	if key = deploy.DepRefKey(ref); key != "" {
+		rel = deploy.DepRefDir(ref)
+		dir = filepath.Join("apm_modules", filepath.FromSlash(rel))
 		_, statErr := os.Lstat(dir)
 		absent := os.IsNotExist(statErr)
 		if absent {
 			l.keys = append(l.keys, rel)
+			l.proxy.recordFetched(ref)
 		}
 		// The Oracle checks the path before it prints the Resolving line
 		// (resolve.py:455-464); a local copy has its own check, run before
@@ -3571,7 +3594,13 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 			}
 			fetch = absent || !gitops.Reusable(dir, ref, resolvedRef, pin)
 		} else if !absent && ref.LocalSourcePath == "" {
-			fetch = l.fetches(ref, resolvedRef, rel, dir)
+			fetch, beforeHash = l.fetchesWithHash(ref, resolvedRef, rel, dir)
+			if !fetch && beforeHash != "" {
+				tentative = true
+				if l.subdirCommit != nil {
+					beforeCommit = l.subdirCommit(rel)
+				}
+			}
 		}
 		if l.fetched != nil && !l.fetched[key] && fetch {
 			l.fetched[key] = true
@@ -3581,15 +3610,60 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		}
 	}
 	m, err := l.next.LoadPackage(ref, resolvedRef)
+	if err == nil && tentative && l.didRefetch(rel, dir, beforeHash, beforeCommit) {
+		l.proxy.recordFetched(ref)
+		if l.fetched != nil && !l.fetched[key] {
+			l.fetched[key] = true
+			if l.announce != nil {
+				l.announce(resolvingName(ref))
+			}
+		}
+	}
 	return m, explainMissingCommit(err, ref, l.lock)
 }
 
 func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedRef, rel, dir string) bool {
+	fetch, _ := l.fetchesWithHash(ref, resolvedRef, rel, dir)
+	return fetch
+}
+
+func (l *fetchedDirsLoader) fetchesWithHash(ref *manifest.DependencyReference, resolvedRef, rel, dir string) (bool, string) {
 	pin := gitops.Pin{Refetch: true}
 	reusable := false
 	if !shouldFetch(ref, l.lock) {
-		if ref.IsLocal || ref.Source == "registry" || ref.ArtifactoryPrefix != "" {
-			return false
+		if ref.IsLocal || ref.Source == "registry" {
+			return false, ""
+		}
+		if ref.ArtifactoryPrefix != "" {
+			reusable = gitops.Reusable(dir, ref, resolvedRef, gitops.Pin{})
+			var locked *lockfile.LockedDep
+			if l.lock != nil {
+				locked = l.lock.FindByKey(deploy.DepRefKey(ref))
+			}
+			var originURL string
+			var hasOrigin bool
+			if reusable && locked == nil {
+				originURL, hasOrigin = readCheckoutOrigin(dir)
+			}
+			action, source := resolveProxyReuse(ref, locked, reusable, originURL, hasOrigin)
+			switch action {
+			case proxyActionKeepOldRemote:
+				l.proxy.recordKeptRemote(ref, source)
+				return false, ""
+			case proxyActionReuse:
+				return false, ""
+			default:
+				if l.pin == nil && locked != nil && resolver.SameRemote(ref, locked) && !lockedRefChanged(ref, locked) && locked.ResolvedCommit == "" && ref.VirtualPath != "" && locked.ContentHash != "" {
+					if hash, err := lockfile.ComputePackageHash(dir); err == nil && hash == locked.ContentHash {
+						return false, hash
+					}
+				}
+				l.proxy.recordFetched(ref)
+				if l.pin != nil {
+					l.pin(rel, pin)
+				}
+				return true, ""
+			}
 		}
 		locked := l.lock.FindByKey(deploy.DepRefKey(ref))
 		pin = gitops.Pin{Commit: locked.ResolvedCommit, ContentHash: locked.ContentHash}
@@ -3598,7 +3672,15 @@ func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedR
 	if l.pin != nil {
 		l.pin(rel, pin)
 	}
-	return !reusable
+	return !reusable, ""
+}
+
+func (l *fetchedDirsLoader) didRefetch(rel, dir, beforeHash, beforeCommit string) bool {
+	if l.subdirCommit != nil && l.subdirCommit(rel) != beforeCommit {
+		return true
+	}
+	afterHash, err := lockfile.ComputePackageHash(dir)
+	return err != nil || afterHash != beforeHash
 }
 
 func fetchedKeys(l *fetchedDirsLoader) map[string]bool {
@@ -3620,25 +3702,63 @@ func shouldFetch(ref *manifest.DependencyReference, lock *lockfile.Lockfile) boo
 }
 
 type remoteChangeLoader struct {
-	next  resolver.PackageLoader
-	lock  *lockfile.Lockfile
-	scope *updateScope
-	tags  *tagCommits
-	pin   func(dir string, pin gitops.Pin)
+	next        resolver.PackageLoader
+	lock        *lockfile.Lockfile
+	scope       *updateScope
+	tags        *tagCommits
+	proxy       *proxyTracker
+	checkoutDir func(dir string) string
+	pin         func(dir string, pin gitops.Pin)
 }
 
 func (l remoteChangeLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
-	if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok && l.pin != nil && !l.scope.has(deploy.DepRefKey(ref), true) {
-		l.pin(deploy.DepRefDir(ref), pin)
-	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.ArtifactoryPrefix == "" && ref.Source != "registry" {
-		if l.changed(ref) {
-			l.pin(deploy.DepRefDir(ref), gitops.Pin{Refetch: true})
+	key := deploy.DepRefKey(ref)
+	dir := deploy.DepRefDir(ref)
+	locked := l.locked(ref)
+	if pin, ok := lockedPin(ref, resolvedRef, l.lock); ok && l.pin != nil && !l.scope.has(key, true) {
+		l.pin(dir, pin)
+	} else if l.pin != nil && !ref.IsLocal && ref.LocalSourcePath == "" && ref.Source != "registry" {
+		if ref.ArtifactoryPrefix != "" {
+			checkout, reused := l.reusedCheckout(ref, resolvedRef, dir)
+			var originURL string
+			var hasOrigin bool
+			if reused && locked == nil {
+				originURL, hasOrigin = readCheckoutOrigin(checkout)
+			}
+			action, source := resolveProxyReuse(ref, locked, reused, originURL, hasOrigin)
+			switch action {
+			case proxyActionKeepOldRemote:
+				l.proxy.recordKeptRemote(ref, source)
+				l.proxy.recordSkipped(ref)
+			case proxyActionReuse:
+				l.proxy.recordSkipped(ref)
+			default:
+				l.proxy.recordFetched(ref)
+				l.pin(dir, gitops.Pin{Refetch: true})
+			}
+		} else if l.changed(ref) {
+			l.pin(dir, gitops.Pin{Refetch: true})
 		} else if ref.VirtualPath == "" {
-			l.pin(deploy.DepRefDir(ref), updatePin(ref, resolvedRef, l.locked(ref), l.scope, l.tags))
+			l.pin(dir, updatePin(ref, resolvedRef, locked, l.scope, l.tags))
 		}
 	}
 	m, err := l.next.LoadPackage(ref, resolvedRef)
 	return m, explainMissingCommit(err, ref, l.lock)
+}
+
+func (l remoteChangeLoader) reusedCheckout(ref *manifest.DependencyReference, resolvedRef, dir string) (string, bool) {
+	checkout := filepath.Join("apm_modules", filepath.FromSlash(dir))
+	if l.checkoutDir != nil {
+		checkout = l.checkoutDir(dir)
+	}
+	if checkout == "" {
+		return "", false
+	}
+	info, err := os.Stat(checkout)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return checkout, gitops.Reusable(checkout, ref, resolvedRef, gitops.Pin{})
 }
 
 func (l remoteChangeLoader) locked(ref *manifest.DependencyReference) *lockfile.LockedDep {

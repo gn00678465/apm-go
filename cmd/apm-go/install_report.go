@@ -39,8 +39,8 @@ type installRun struct {
 	manifestTargets bool
 	// fetched holds the key of each package this run fetched
 	// (fetchedDirsLoader); every other one is cached.
-	fetched map[string]bool
-	// diagnosed: a warning the Oracle collects as a diagnostic was printed.
+	fetched        map[string]bool
+	proxy          *proxyTracker
 	diagnosed      bool
 	force          bool
 	manifestSource []byte
@@ -512,6 +512,16 @@ func (r *installRun) printDiagnostics(o installOutcome) {
 	for _, n := range o.commandNotes {
 		if listed[n.DepKey] {
 			notes = append(notes, n)
+		}
+	}
+	if r.proxy != nil {
+		for _, k := range r.proxy.keptRemoteList() {
+			if !listed[k.key] {
+				continue
+			}
+			ux.WarnAt(os.Stdout, "  ", "[%s] Kept checkout from %s (apm.yml now names %s); remove apm_modules/%s and rerun 'apm-go install' to refetch",
+				k.key, k.oldRemote, k.newRemote, k.moduleDir)
+			diagnosed = true
 		}
 	}
 	if printCommandNotes(notes, o.result, false) {
