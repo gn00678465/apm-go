@@ -132,9 +132,16 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		return nil
 	}
 
+	deployTargets := chosen.targets
+	unchangedRepair := false
 	if status == "unchanged" && opts.Registry != "" && !opts.Force {
-		ux.Info(os.Stdout, "MCP server %q unchanged", opts.Name)
-		return syncLockProvenance(opts.NoProvenance, nil)
+		missing := missingMCPTargets(deployRoot, chosen.targets, opts.Name)
+		if len(missing) == 0 {
+			ux.Info(os.Stdout, "MCP server %q unchanged", opts.Name)
+			return syncLockProvenance(opts.NoProvenance, nil)
+		}
+		deployTargets = missing
+		unchangedRepair = true
 	}
 
 	deployDep, diags, err := buildDeployDep(opts)
@@ -189,11 +196,16 @@ func runMCPInstall(opts mcpInstallOpts) error {
 
 	// The transcript is the Oracle's (integration/mcp_integrator_install.py:
 	// 825, :950-1081, :1175), issue #50 ruling R10.
-	existingLock, _, err := readUninstallLockfile()
-	if err != nil {
-		return err
+	var lockRecorded map[string]map[string]bool
+	var lockFields map[string][]manifest.MCPField
+	if !unchangedRepair {
+		existingLock, _, err := readUninstallLockfile()
+		if err != nil {
+			return err
+		}
+		lockRecorded, lockFields = recordedMCP(existingLock), recordedMCPFields(existingLock)
 	}
-	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(chosen.targets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
+	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(deployTargets, chosen.diags, deployDep, deployRoot, lockRecorded, lockFields, opts.Force)
 	if err != nil {
 		return err
 	}
@@ -815,6 +827,24 @@ func nodeToValue(n *yamllib.Node) any {
 		return s
 	}
 	return nil
+}
+
+func missingMCPTargets(deployRoot string, targets []string, name string) []string {
+	var missing []string
+	for _, t := range targets {
+		adapter, ok := deploy.Adapters[t]
+		if !ok {
+			continue
+		}
+		if _, ok := adapter.(deploy.MCPTarget); !ok {
+			continue
+		}
+		present, err := deploy.MCPServersIn(deployRoot, t)
+		if err != nil || !present[name] {
+			missing = append(missing, t)
+		}
+	}
+	return missing
 }
 
 func deployMCPEntry(targets, targetDiags []string, dep *manifest.MCPDependency, deployRoot string, recorded map[string]map[string]bool, fields map[string][]manifest.MCPField, force bool) (deployedTargets, skippedTargets, droppedTargets []string, wrote bool, writes []*deploy.WriteError, err error) {

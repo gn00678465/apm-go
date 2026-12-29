@@ -917,6 +917,7 @@ func TestRunMCPInstall_UnchangedRegistryEntry_NeverContactsRegistry(t *testing.T
 	seeded := "name: test\nversion: \"1.0.0\"\ndependencies:\n  mcp:\n    - name: acme/server\n      transport: http\n      registry: http://127.0.0.1:1\n"
 	os.WriteFile("apm.yml", []byte(seeded), 0644)
 	os.MkdirAll(".claude", 0755)
+	os.WriteFile(".mcp.json", []byte(`{"mcpServers":{"acme/server":{"type":"http","url":"https://a.example/mcp"}}}`), 0644)
 
 	err := runMCPInstall(mcpInstallOpts{Name: "acme/server", Transport: "http", Registry: "http://127.0.0.1:1"})
 	if err != nil {

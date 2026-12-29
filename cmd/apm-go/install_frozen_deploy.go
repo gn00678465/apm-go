@@ -30,11 +30,17 @@ func frozenViolationError(lock *lockfile.Lockfile, path, expected, observed stri
 
 // frozenDeployPlan is what a frozen install deploys to. A nil plan is a frozen
 // install with every locked file in place: it verifies and deploys nothing.
+type missingMCPServer struct {
+	target string
+	name   string
+}
+
 type frozenDeployPlan struct {
 	targets []string
 	// missing holds the locked paths with nothing at them.
 	missing      map[string]bool
 	missingHooks []deploy.HookViolation
+	missingMCP   []missingMCPServer
 }
 
 func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifest bool, targetFlag string) (*frozenDeployPlan, error) {
@@ -46,7 +52,38 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 			return nil, frozenHookError(v)
 		}
 	}
-	if len(viol) == 0 && len(hooks) == 0 {
+	var missingMCP []missingMCPServer
+	for _, target := range slices.Sorted(maps.Keys(lock.MCPTargetServers)) {
+		servers := lock.MCPTargetServers[target]
+		if len(servers) == 0 || !slices.Contains(deploy.MCPTargets(), target) {
+			continue
+		}
+		present, err := deploy.MCPServersIn(deployRoot, target)
+		if err != nil {
+			return nil, fmt.Errorf("frozen install: %s: %w", deploy.MCPConfigLabel(target), err)
+		}
+		var oracleCopilot map[string]bool
+		oracleChecked := false
+		for _, name := range servers {
+			if present[name] {
+				continue
+			}
+			if target == "copilot" {
+				if !oracleChecked {
+					oracleChecked = true
+					oracleCopilot, err = deploy.OracleCopilotMCPServersIn(deployRoot)
+					if err != nil {
+						return nil, fmt.Errorf("frozen install: .github/mcp.json: %w", err)
+					}
+				}
+				if oracleCopilot[name] {
+					continue
+				}
+			}
+			missingMCP = append(missingMCP, missingMCPServer{target: target, name: name})
+		}
+	}
+	if len(viol) == 0 && len(hooks) == 0 && len(missingMCP) == 0 {
 		return nil, nil
 	}
 	for _, v := range viol {
@@ -60,11 +97,14 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 	}
 	// Without apm.yml there are no direct dependencies and no target to
 	// deploy from.
-	if !haveManifest && len(viol) == 0 {
+	if !haveManifest && len(viol) > 0 {
+		return nil, frozenViolationError(lock, viol[0].Path, viol[0].Expected, "")
+	}
+	if !haveManifest && len(hooks) > 0 {
 		return nil, frozenHookError(hooks[0])
 	}
 	if !haveManifest {
-		return nil, frozenViolationError(lock, viol[0].Path, viol[0].Expected, "")
+		return nil, fmt.Errorf("frozen install: MCP server %q missing from %s", missingMCP[0].name, deploy.MCPConfigLabel(missingMCP[0].target))
 	}
 	chosen := resolveInstallTargets(targetFlag, m.Target)
 	targets, targetDiags := chosen.targets, chosen.diags
@@ -89,7 +129,12 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 			return nil, frozenHookError(v)
 		}
 	}
-	return &frozenDeployPlan{targets: targets, missing: missing, missingHooks: hooks}, nil
+	for _, ms := range missingMCP {
+		if !slices.Contains(targets, ms.target) {
+			return nil, fmt.Errorf("frozen install: MCP server %q missing from %s", ms.name, deploy.MCPConfigLabel(ms.target))
+		}
+	}
+	return &frozenDeployPlan{targets: targets, missing: missing, missingHooks: hooks, missingMCP: missingMCP}, nil
 }
 
 // frozenTargetsGovern reports whether targets govern relPath in every bucket
@@ -168,6 +213,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		if err == nil {
 			_, err = p.planHooks(trial.Hooks, lock)
 		}
+		if err == nil {
+			err = p.checkMissingMCP(trialDir)
+		}
 	} else {
 		err = fmt.Errorf("frozen install: deploy: %w", err)
 	}
@@ -178,7 +226,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return err
 	}
 
-	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", managed)
+	inPlaceManaged := *managed
+	inPlaceManaged.MCP = nil
+	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", &inPlaceManaged)
 	if err == nil {
 		err = gitops.Stopped()
 	}
@@ -225,6 +275,31 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 	}
 	if viol := lockfile.VerifyDeployedState(lock, "."); len(viol) > 0 {
 		return frozenViolationError(lock, viol[0].Path, viol[0].Expected, viol[0].Observed)
+	}
+	if err := p.checkMissingMCP("."); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *frozenDeployPlan) checkMissingMCP(root string) error {
+	if len(p.missingMCP) == 0 {
+		return nil
+	}
+	cache := map[string]map[string]bool{}
+	for _, ms := range p.missingMCP {
+		present, ok := cache[ms.target]
+		if !ok {
+			var err error
+			present, err = deploy.MCPServersIn(root, ms.target)
+			if err != nil {
+				return fmt.Errorf("frozen install: %s: %w", deploy.MCPConfigLabel(ms.target), err)
+			}
+			cache[ms.target] = present
+		}
+		if !present[ms.name] {
+			return fmt.Errorf("frozen install: MCP server %q missing from %s", ms.name, deploy.MCPConfigLabel(ms.target))
+		}
 	}
 	return nil
 }

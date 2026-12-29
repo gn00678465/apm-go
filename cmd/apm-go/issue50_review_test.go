@@ -233,6 +233,8 @@ var unchangedRegistryArgs = []string{"install", "--mcp", "acme/server", "--trans
 // install --mcp has paths that end with exit 0 before the lock is written.
 // On the two that are not a cancelled operation the apm_version line still
 // follows --no-provenance, and nothing else in the lock changes.
+const existingMCPServerJSON = `{"mcpServers":{"acme/server":{"type":"http","url":"https://a.example/mcp"}}}`
+
 func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 	const unchanged = loopbackRegistryWarning + " i MCP server \"acme/server\" unchanged\n"
 	const withLine = "lockfile_version: '1'\napm_version: dev\n"
@@ -242,6 +244,7 @@ func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 		dir := chdirTemp(t)
 		writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
 		mustRunCLI(t, "install", "--mcp", "demo", "--url", "https://example.com/mcp", "--target", "claude")
+		writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 		before := lockOnDisk(t)
 		if !strings.HasPrefix(before, withLine) {
 			t.Fatalf("lock before:\n%s", before)
@@ -257,6 +260,7 @@ func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 		dir := chdirTemp(t)
 		writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
 		mustRunCLI(t, "install", "--mcp", "demo", "--url", "https://example.com/mcp", "--target", "claude", "--no-provenance")
+		writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 		before := lockOnDisk(t)
 		if hasAPMVersionLine(before) {
 			t.Fatalf("lock before:\n%s", before)
@@ -292,6 +296,7 @@ func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 		dir := chdirTemp(t)
 		writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
 		mustRunCLI(t, "install", "--mcp", "demo", "--url", "https://example.com/mcp", "--target", "claude")
+		writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 		edited := strings.Replace(lockOnDisk(t), "apm_version: dev\n", "apm_version: 0.0.1\n", 1)
 		if err := os.WriteFile("apm.lock.yaml", []byte(edited), 0o600); err != nil {
 			t.Fatal(err)
@@ -312,6 +317,7 @@ func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 	t.Run("empty value without the flag is a line that is there", func(t *testing.T) {
 		dir := chdirTemp(t)
 		writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
+		writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 		const lock = "lockfile_version: '1'\napm_version: ''\ndependencies: []\nmcp_servers:\n- demo\n"
 		writeCompileFile(t, dir, "apm.lock.yaml", lock)
 		mustRunCLI(t, unchangedRegistryArgs...)
@@ -322,6 +328,7 @@ func TestInstallMCP_EarlyReturn_ProvenanceLineFollowsFlag(t *testing.T) {
 	t.Run("no lock, none is created", func(t *testing.T) {
 		dir := chdirTemp(t)
 		writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
+		writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 		mustRunCLI(t, unchangedRegistryArgs...)
 		if _, err := os.Stat("apm.lock.yaml"); !os.IsNotExist(err) {
 			t.Errorf("apm.lock.yaml: stat err = %v, want no file", err)
@@ -365,6 +372,7 @@ func TestInstallMCP_EarlyReturn_WritesAnyValidLockWhole(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := chdirTemp(t)
 			writeCompileFile(t, dir, "apm.yml", registryEntryManifest)
+			writeCompileFile(t, dir, ".mcp.json", existingMCPServerJSON)
 			writeCompileFile(t, dir, "apm.lock.yaml", tt.lock)
 			args := unchangedRegistryArgs
 			if tt.flag {
@@ -387,6 +395,9 @@ func TestInstallMCP_EarlyReturn_WritesAnyValidLockWhole(t *testing.T) {
 func TestInstallMCP_EarlyReturn_LegacyLockKeepsItsEntries(t *testing.T) {
 	key := legacyLockProject(t)
 	if err := os.WriteFile("apm.yml", []byte("name: proj\nversion: 1.0.0\ntarget: claude\ndependencies:\n  apm:\n    - ./dep\n  mcp:\n  - name: acme/server\n    transport: http\n    registry: http://127.0.0.1:1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".mcp.json", []byte(existingMCPServerJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

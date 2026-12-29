@@ -49,6 +49,7 @@ func ParseMCPEntry(entry *yaml.Node) (*MCPDependency, error) {
 	legacyType := ""
 	for i := 0; i < len(entry.Content)-1; i += 2 {
 		k, v := entry.Content[i].Value, entry.Content[i+1]
+		absent := v.ShortTag() == "!!null"
 		if text, ok := texts[k]; ok || k == "type" {
 			if v.Kind != yaml.ScalarNode {
 				return fail(fmt.Errorf("'%s' must be a string, not %s", k, NodeKind(v)))
@@ -56,16 +57,21 @@ func ParseMCPEntry(entry *yaml.Node) (*MCPDependency, error) {
 			if k == "type" {
 				text = &legacyType
 			}
-			*text = v.Value
+			if absent {
+				*text = ""
+			} else {
+				*text = v.Value
+			}
 			continue
 		}
-		absent := v.ShortTag() == "!!null"
 		var err error
 		switch k {
 		case "enabled":
 			m.Enabled = pyyaml11Value(v)
 		case "registry":
-			if v.Tag == "!!bool" || v.Value == "false" || v.Value == "true" {
+			if absent {
+				m.Registry = nil
+			} else if v.Tag == "!!bool" || v.Value == "false" || v.Value == "true" {
 				m.Registry = !strings.EqualFold(v.Value, "false")
 			} else if v.Kind == yaml.ScalarNode {
 				m.Registry = v.Value
@@ -90,7 +96,9 @@ func ParseMCPEntry(entry *yaml.Node) (*MCPDependency, error) {
 				err = fmt.Errorf("'extra' must be a mapping, not %s", NodeKind(v))
 			}
 			for j := 0; j+1 < len(v.Content) && err == nil; j += 2 {
-				m.setField(v.Content[j].Value, v.Content[j+1])
+				if v.Content[j+1].ShortTag() != "!!null" {
+					m.setField(v.Content[j].Value, v.Content[j+1])
+				}
 			}
 		default:
 			if !absent {

@@ -78,6 +78,9 @@ func NodeKind(n *yaml.Node) string {
 func mcpEntryLabel(entry *yaml.Node) string {
 	for i := 0; i+1 < len(entry.Content); i += 2 {
 		if entry.Content[i].Value == "name" {
+			if entry.Content[i+1].ShortTag() == "!!null" {
+				return ""
+			}
 			return entry.Content[i+1].Value
 		}
 	}
@@ -94,6 +97,9 @@ func stringMap(field string, v *yaml.Node) (map[string]string, []string, error) 
 		key, value := v.Content[i].Value, v.Content[i+1]
 		if value.Kind != yaml.ScalarNode {
 			return nil, nil, fmt.Errorf("'%s' value of %q must be a string, not %s", field, key, NodeKind(value))
+		}
+		if value.ShortTag() == "!!null" {
+			continue
 		}
 		out[key] = value.Value
 		order = append(order, key)
