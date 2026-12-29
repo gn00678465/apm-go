@@ -200,11 +200,6 @@ func ensureOraclePackLockfileFields(doc *yaml.Node) {
 	}
 }
 
-func sanitizeMCPConfigs(configs map[string]*yaml.Node) map[string]*yaml.Node {
-	out, _ := sanitizeMCPConfigsWithSecrets(configs)
-	return out
-}
-
 func sanitizeMCPConfigsWithSecrets(configs map[string]*yaml.Node) (map[string]*yaml.Node, []string) {
 	if len(configs) == 0 {
 		return nil, nil

@@ -1,10 +1,17 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/pack/bundle"
+	"github.com/apm-go/apm/internal/yamlcore"
 )
 
 func TestBundleInstall_PrintsNoSecretOfAURL(t *testing.T) {
@@ -22,9 +29,9 @@ func TestBundleInstall_PrintsNoSecretOfAURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: [claude, codex, copilot, antigravity, opencode]\n", map[string]string{
-		"pub/.mcp.json":  string(config),
 		"proj/.mcp.json": `{"mcpServers": {"` + secretURL + `": {"command": "mine"}}}`,
 	})
+	writeBundleMCPFixture(t, filepath.Join(b.root, "pub", "build", "pub-1.0.0"), config)
 	run := func(args ...string) string {
 		t.Helper()
 		res := mustRunChild(t, b.path("."), filepath.Join(b.root, "home"), nil, args...)
@@ -39,4 +46,40 @@ func TestBundleInstall_PrintsNoSecretOfAURL(t *testing.T) {
 	run("install", bundleArg)
 	run("compile")
 	run("install", bundleArg, "--target", secretURL)
+}
+
+func writeBundleMCPFixture(t *testing.T, bundleDir string, config []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(bundleDir, ".mcp.json"), config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(bundleDir, "apm.lock.yaml")
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := yamlcore.SafeLoad(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, ok := bundle.ParsePackMetadata(doc.Content[0])
+	if !ok {
+		t.Fatal("missing pack metadata in bundle apm.lock.yaml")
+	}
+	lf, err := lockfile.ParseLockfile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.BundleFiles == nil {
+		meta.BundleFiles = make(map[string]string)
+	}
+	sum := sha256.Sum256(config)
+	meta.BundleFiles[".mcp.json"] = hex.EncodeToString(sum[:])
+	updated, err := bundle.EnrichLockfileForPack(lf, meta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

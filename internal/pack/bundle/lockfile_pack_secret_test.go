@@ -766,7 +766,6 @@ func TestCheckBundleForLeakedSecrets_RedactsDedupsAndSortsPaths(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "skills", "beta-secret", "SKILL.md"), "beta-secret")
 	mustWriteFile(t, filepath.Join(root, "skills", "8273619452", "SKILL.md"), "8273619452")
 	mustWriteFile(t, filepath.Join(root, "skills", "xabcdefy", "SKILL.md"), "abc")
-	mustWriteFile(t, filepath.Join(root, "skills", "myREDsecret", "SKILL.md"), "myREDsecret")
 	mustWriteFile(t, filepath.Join(root, "skills", "aaaa", "SKILL.md"), "aaa")
 	mustWriteFile(t, filepath.Join(root, "a.md"), "alpha-secret")
 
@@ -776,16 +775,13 @@ func TestCheckBundleForLeakedSecrets_RedactsDedupsAndSortsPaths(t *testing.T) {
 	}
 	defer batch.Close()
 
-	secrets := []string{"361", "8273619452", "alpha-secret", "beta-secret", "abc", "bcdef", "RED", "myREDsecret", "aaa"}
+	secrets := []string{"361", "8273619452", "alpha-secret", "beta-secret", "abc", "bcdef", "aaa"}
 	err = checkBundleForLeakedSecrets(batch.Root(), secrets)
 	if err == nil {
 		t.Fatal("checkBundleForLeakedSecrets succeeded; want error")
 	}
 	msg := err.Error()
 	for _, s := range secrets {
-		if s == "RED" {
-			continue
-		}
 		if strings.Contains(msg, s) {
 			t.Fatalf("error leaked secret %q: %s", s, msg)
 		}
@@ -798,6 +794,46 @@ func TestCheckBundleForLeakedSecrets_RedactsDedupsAndSortsPaths(t *testing.T) {
 	wantSub := "still appear in: " + wantList + " ("
 	if !strings.Contains(msg, wantSub) {
 		t.Fatalf("error %q\nwant substring %q", msg, wantSub)
+	}
+}
+
+func TestCheckBundleForLeakedSecrets_RedactsPlaceholderSubstringSecret(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "skills", "myREDsecret", "SKILL.md"), "myREDsecret")
+	mustWriteFile(t, filepath.Join(root, "skills", "prefixRED", "SKILL.md"), "RED")
+	mustWriteFile(t, filepath.Join(root, "skills", "xACTy", "SKILL.md"), "ACT")
+
+	batch, err := rootfs.OpenBatch(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer batch.Close()
+
+	secrets := []string{"RED", "myREDsecret", "ACT"}
+	err = checkBundleForLeakedSecrets(batch.Root(), secrets)
+	if err == nil {
+		t.Fatal("checkBundleForLeakedSecrets succeeded; want error")
+	}
+	msg := err.Error()
+	wantList := strings.Join([]string{
+		"skills/" + redacted + "/SKILL.md",
+		"skills/prefix" + redacted + "/SKILL.md",
+		"skills/x" + redacted + "y/SKILL.md",
+	}, ", ")
+	wantSub := "still appear in: " + wantList + " ("
+	if !strings.Contains(msg, wantSub) {
+		t.Fatalf("error %q\nwant substring %q", msg, wantSub)
+	}
+	stripped := strings.ReplaceAll(msg, redacted, "")
+	for _, s := range secrets {
+		if strings.Contains(stripped, s) {
+			t.Fatalf("error leaked secret %q outside fixed placeholder: %s", s, msg)
+		}
+	}
+	for _, broken := range []string{"REDACTED", "***"} {
+		if strings.Contains(stripped, broken) {
+			t.Fatalf("error contains malformed placeholder fragment %q: %s", broken, msg)
+		}
 	}
 }
 
