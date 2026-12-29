@@ -3614,6 +3614,11 @@ func (l *fetchedDirsLoader) fetches(ref *manifest.DependencyReference, resolvedR
 			case proxyActionReuse:
 				return false
 			default:
+				if locked != nil && resolver.SameRemote(ref, locked) && !lockedRefChanged(ref, locked) && locked.ResolvedCommit == "" && ref.VirtualPath != "" && locked.ContentHash != "" {
+					if hash, err := lockfile.ComputePackageHash(dir); err == nil && hash == locked.ContentHash {
+						return false
+					}
+				}
 				l.proxy.recordFetched(ref)
 				if l.pin != nil {
 					l.pin(rel, pin)

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apm-go/apm/internal/lockfile"
+	"github.com/apm-go/apm/internal/manifest"
 )
 
 func newProxyTestRepo(t *testing.T, dir, name, body string) string {
@@ -604,5 +607,64 @@ func TestParseOriginSource(t *testing.T) {
 			t.Errorf("parseOriginSource(%q, %q) = (%q, %d, %q, %v), want (%q, %d, %q, %v)",
 				tc.raw, tc.repo, host, port, prefix, ok, tc.wantHost, tc.wantPort, tc.wantPrefix, tc.wantOK)
 		}
+	}
+}
+
+func TestProxyPackage_FetchedDirsLoaderVirtualWithoutCommit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join("apm_modules", "owner", "repo", "sub")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := lockfile.ComputePackageHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeLock := func(host, ref, contentHash string) *lockfile.Lockfile {
+		lock := &lockfile.Lockfile{
+			Dependencies: []lockfile.LockedDep{{
+				RepoURL:        "owner/repo",
+				Host:           host,
+				RegistryPrefix: "artifactory/github",
+				VirtualPath:    "sub",
+				IsVirtual:      true,
+				ResolvedRef:    ref,
+				ContentHash:    contentHash,
+			}},
+		}
+		lock.Reindex()
+		return lock
+	}
+
+	ref := &manifest.DependencyReference{
+		RepoURL:           "owner/repo",
+		Host:              "art.corp",
+		ArtifactoryPrefix: "artifactory/github",
+		VirtualPath:       "sub",
+		Reference:         "main",
+	}
+
+	for _, tc := range []struct {
+		name string
+		lock *lockfile.Lockfile
+		want bool
+	}{
+		{"same remote and ref with matching hash stays cached", makeLock("art.corp", "main", hash), false},
+		{"mismatched hash refetches", makeLock("art.corp", "main", "sha256:different"), true},
+		{"empty hash refetches", makeLock("art.corp", "main", ""), true},
+		{"changed host refetches", makeLock("old.corp", "main", hash), true},
+		{"changed ref refetches", makeLock("art.corp", "dev", hash), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &fetchedDirsLoader{lock: tc.lock, proxy: newProxyTracker()}
+			got := l.fetches(ref, "main", "owner/repo/sub", dir)
+			if got != tc.want {
+				t.Errorf("fetches() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
