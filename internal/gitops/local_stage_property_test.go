@@ -1,0 +1,206 @@
+package gitops
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/apm-go/apm/internal/manifest"
+)
+
+func oracleWalkDir(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	if _, err := os.Lstat(root); os.IsNotExist(err) {
+		return out
+	}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			out[slash] = "DIR"
+			return nil
+		}
+		data, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		out[slash] = "FILE:" + string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	return out
+}
+
+func makeLocalDepTree(t *testing.T, root, name string, count int) string {
+	t.Helper()
+	dep := filepath.Join(root, name)
+	dataDir := filepath.Join(dep, ".apm", "skills", "big", "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dep, "apm.yml"), []byte("name: "+name+"\nversion: 1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dep, ".apm", "skills", "big", "SKILL.md"), []byte("---\nname: big\ndescription: d\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		if err := os.WriteFile(filepath.Join(dataDir, fmt.Sprintf("%d.txt", i)), []byte(fmt.Sprintf("file %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dep
+}
+
+func TestMaterializeLocalCopy_Property_StaleStageCleanedAndMatchesOracle(t *testing.T) {
+	srcRoot := t.TempDir()
+	depSrc := makeLocalDepTree(t, srcRoot, "dep", 20)
+	oracleTree := oracleWalkDir(t, depSrc)
+
+	for _, staleCount := range []int{0, 1, 3} {
+		proj := t.TempDir()
+		origDir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(proj); err != nil {
+			t.Fatal(err)
+		}
+		modulesDir := filepath.Join(proj, "apm_modules")
+		localDir := filepath.Join(modulesDir, "_local")
+		for i := 0; i < staleCount; i++ {
+			stage := filepath.Join(localDir, fmt.Sprintf(".apm-copy-%d.tmp", 1000+i), ".apm", "skills", "big")
+			if err := os.MkdirAll(stage, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(stage, "partial.txt"), []byte("partial"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		loader := &RealPackageLoader{ModulesDir: modulesDir}
+		ref := &manifest.DependencyReference{
+			Source:            "local",
+			RepoURL:           "_local/dep",
+			IsLocal:           true,
+			LocalSourcePath:   depSrc,
+			LocalDeclaredPath: depSrc,
+		}
+		_, loadErr := loader.materializeLocalCopy(ref)
+		_ = os.Chdir(origDir)
+		if loadErr != nil {
+			t.Fatalf("staleCount=%d materializeLocalCopy: %v", staleCount, loadErr)
+		}
+
+		gotDir := filepath.Join(localDir, "dep")
+		gotTree := oracleWalkDir(t, gotDir)
+		if !reflect.DeepEqual(gotTree, oracleTree) {
+			t.Fatalf("staleCount=%d tree mismatch: got %d entries, want %d", staleCount, len(gotTree), len(oracleTree))
+		}
+		entries, err := os.ReadDir(localDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".apm-copy-") && strings.HasSuffix(e.Name(), ".tmp") {
+				t.Fatalf("staleCount=%d left staging dir %s", staleCount, e.Name())
+			}
+		}
+	}
+}
+
+func TestCleanStaleLocalCopyStages_PreservesUserEmptyDirsAndLookalikes(t *testing.T) {
+	modulesDir := t.TempDir()
+	localDir := filepath.Join(modulesDir, "_local")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanStaleLocalCopyStages(modulesDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(localDir); err != nil {
+		t.Fatalf("user empty _local must survive when no stage dir existed: %v", err)
+	}
+
+	lookalike := filepath.Join(localDir, ".apm-copy-custom.tmp")
+	if err := os.MkdirAll(lookalike, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(localDir, ".apm-copy-424242.tmp")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var linkLookalike string
+	if runtime.GOOS != "windows" {
+		outside := t.TempDir()
+		linkLookalike = filepath.Join(localDir, ".apm-copy-999999.tmp")
+		if err := os.Symlink(outside, linkLookalike); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CleanStaleLocalCopyStages(modulesDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("expected stale stage removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(lookalike); err != nil {
+		t.Fatalf("user lookalike dir must survive: %v", err)
+	}
+	if linkLookalike != "" {
+		if _, err := os.Lstat(linkLookalike); err != nil {
+			t.Fatalf("symlink lookalike must survive: %v", err)
+		}
+	}
+}
+
+func TestMaterializeLocalCopy_FailureLeavesNoPartialOrStage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on windows")
+	}
+	srcRoot := t.TempDir()
+	depSrc := makeLocalDepTree(t, srcRoot, "dep", 2)
+	if err := os.Symlink(filepath.Join(srcRoot, "does-not-exist"), filepath.Join(depSrc, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+
+	proj := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(proj); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+
+	modulesDir := filepath.Join(proj, "apm_modules")
+	loader := &RealPackageLoader{ModulesDir: modulesDir}
+	ref := &manifest.DependencyReference{
+		Source:            "local",
+		RepoURL:           "_local/dep",
+		IsLocal:           true,
+		LocalSourcePath:   depSrc,
+		LocalDeclaredPath: depSrc,
+	}
+	if _, err := loader.materializeLocalCopy(ref); err == nil {
+		t.Fatal("expected error for dangling symlink")
+	}
+	if _, err := os.Stat(modulesDir); !os.IsNotExist(err) {
+		t.Fatalf("expected newly created apm_modules removed on failure, stat err=%v", err)
+	}
+}

@@ -107,6 +107,10 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 	info, err := os.Stat("apm_modules")
 	hadModules := err == nil && info.IsDir()
 	removed, left = map[string]bool{}, map[string]bool{}
+	var journal string
+	if hadModules && len(removals) > 0 {
+		journal = writeUninstallParentsJournal(removals)
+	}
 	var stuck []string
 	for _, r := range removals {
 		if slices.Contains(stuck, r.dir) {
@@ -125,6 +129,9 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 		} else if gone {
 			removed[r.key] = true
 		}
+	}
+	if journal != "" {
+		_ = os.Remove(journal)
 	}
 	if hadModules {
 		if err := os.MkdirAll("apm_modules", 0o755); err != nil {

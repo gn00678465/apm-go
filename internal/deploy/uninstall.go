@@ -270,11 +270,18 @@ func cleanupDanglingSymlinks(projectDir, dir string) {
 	root := filepath.Clean(projectDir)
 	for {
 		dir = filepath.Clean(dir)
-		if dir == root || !archive.Contained(root, dir) || !withinTargetRoot(root, dir) {
+		if dir == root || !archive.Contained(root, dir) {
 			return
 		}
 		info, err := os.Lstat(dir)
 		if err != nil {
+			if os.IsNotExist(err) {
+				dir = filepath.Dir(dir)
+				continue
+			}
+			return
+		}
+		if !withinTargetRoot(root, dir) {
 			return
 		}
 		if info.Mode()&os.ModeSymlink != 0 {

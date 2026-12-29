@@ -351,6 +351,7 @@ func recoverDecided(m *manifest.Manifest, lock *lockfile.Lockfile) error {
 }
 
 func recoverStopped(m *manifest.Manifest, lock *lockfile.Lockfile, commands ...string) error {
+	cleanUninstallParents()
 	left, err := leftByStopped(m, lock, commands...)
 	if err != nil {
 		return err

@@ -682,10 +682,7 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 		return nil, fmt.Errorf("Local package is not a valid APM package (no apm.yml, SKILL.md, or plugin.json): %s", ref.LocalDeclaredPath)
 	}
 
-	// Replace any stale prior materialization so the result matches a fresh
-	// copy of the current source (parity with the stale-checkout repair on the
-	// git path).
-	if err := r.replaceDir(installDir, func(into string) error {
+	write := func(into string) error {
 		created := absentDirs(filepath.Dir(into))
 		if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
 			return err
@@ -698,8 +695,16 @@ func (r *RealPackageLoader) materializeLocalCopy(ref *manifest.DependencyReferen
 			return fmt.Errorf("copy local dependency %s: %w", ref.LocalSourcePath, err)
 		}
 		return nil
-	}); err != nil {
-		return nil, err
+	}
+	if r.place != nil {
+		cleanStaleLocalCopyStagesInDir(filepath.Dir(installDir))
+		if err := r.place(installDir, write); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := stageLocalCopy(installDir, write); err != nil {
+			return nil, err
+		}
 	}
 
 	return r.parseSubManifest(installDir)
