@@ -510,6 +510,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			// key (F1: an absolute RepoURL was previously joined onto
 			// apm_modules verbatim, producing an invalid clone destination).
 			normalizeLocalDep(ref)
+			if provenance != nil && ref.LocalSourcePath != "" {
+				ref.LocalDeclaredPath = persistPkg
+			}
 			if err := locals.add(ref); err != nil {
 				return err
 			}
