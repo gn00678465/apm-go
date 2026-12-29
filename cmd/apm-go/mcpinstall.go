@@ -133,6 +133,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	}
 
 	deployTargets := chosen.targets
+	unchangedRepair := false
 	if status == "unchanged" && opts.Registry != "" && !opts.Force {
 		missing := missingMCPTargets(deployRoot, chosen.targets, opts.Name)
 		if len(missing) == 0 {
@@ -140,6 +141,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 			return syncLockProvenance(opts.NoProvenance, nil)
 		}
 		deployTargets = missing
+		unchangedRepair = true
 	}
 
 	deployDep, diags, err := buildDeployDep(opts)
@@ -194,11 +196,16 @@ func runMCPInstall(opts mcpInstallOpts) error {
 
 	// The transcript is the Oracle's (integration/mcp_integrator_install.py:
 	// 825, :950-1081, :1175), issue #50 ruling R10.
-	existingLock, _, err := readUninstallLockfile()
-	if err != nil {
-		return err
+	var lockRecorded map[string]map[string]bool
+	var lockFields map[string][]manifest.MCPField
+	if !unchangedRepair {
+		existingLock, _, err := readUninstallLockfile()
+		if err != nil {
+			return err
+		}
+		lockRecorded, lockFields = recordedMCP(existingLock), recordedMCPFields(existingLock)
 	}
-	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(deployTargets, chosen.diags, deployDep, deployRoot, recordedMCP(existingLock), recordedMCPFields(existingLock), opts.Force)
+	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(deployTargets, chosen.diags, deployDep, deployRoot, lockRecorded, lockFields, opts.Force)
 	if err != nil {
 		return err
 	}

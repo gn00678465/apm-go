@@ -62,10 +62,25 @@ func planFrozenDeploy(lock *lockfile.Lockfile, m *manifest.Manifest, haveManifes
 		if err != nil {
 			return nil, fmt.Errorf("frozen install: %s: %w", deploy.MCPConfigLabel(target), err)
 		}
+		var oracleCopilot map[string]bool
+		oracleChecked := false
 		for _, name := range servers {
-			if !present[name] {
-				missingMCP = append(missingMCP, missingMCPServer{target: target, name: name})
+			if present[name] {
+				continue
 			}
+			if target == "copilot" {
+				if !oracleChecked {
+					oracleChecked = true
+					oracleCopilot, err = deploy.OracleCopilotMCPServersIn(deployRoot)
+					if err != nil {
+						return nil, fmt.Errorf("frozen install: .github/mcp.json: %w", err)
+					}
+				}
+				if oracleCopilot[name] {
+					continue
+				}
+			}
+			missingMCP = append(missingMCP, missingMCPServer{target: target, name: name})
 		}
 	}
 	if len(viol) == 0 && len(hooks) == 0 && len(missingMCP) == 0 {
@@ -211,8 +226,9 @@ func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lo
 		return err
 	}
 
-	inPlaceManaged := keepExistingMCP(managed, p.targets, ".")
-	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", inPlaceManaged)
+	inPlaceManaged := *managed
+	inPlaceManaged.MCP = nil
+	deployed, err := deploy.Run(p.targets, ".", m, result, filter, "", &inPlaceManaged)
 	if err == nil {
 		err = gitops.Stopped()
 	}
@@ -286,24 +302,6 @@ func (p *frozenDeployPlan) checkMissingMCP(root string) error {
 		}
 	}
 	return nil
-}
-
-func keepExistingMCP(managed *deploy.Managed, targets []string, root string) *deploy.Managed {
-	out := *managed
-	out.MCP = make(map[string]map[string]bool, len(managed.MCP))
-	for target, servers := range managed.MCP {
-		out.MCP[target] = maps.Clone(servers)
-	}
-	for _, target := range targets {
-		present, err := deploy.MCPServersIn(root, target)
-		if err != nil {
-			continue
-		}
-		for name := range present {
-			delete(out.MCP[target], name)
-		}
-	}
-	return &out
 }
 
 func warnFrozenDeploy(diags []string) {

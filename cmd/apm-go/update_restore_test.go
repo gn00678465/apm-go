@@ -188,8 +188,24 @@ func TestUpdate_FailureAfterTheLockKeepsTheNewModules(t *testing.T) {
 	}
 	lock := p.file("apm.lock.yaml")
 	p.write(map[string]string{".codex/config.toml": ""})
+	if res := p.run("install", "--frozen"); res.code != 1 || !strings.Contains(res.stdout, `frozen install: MCP server "old-mcp" missing from `) {
+		t.Errorf("install --frozen while old-mcp is still locked: exit %d\n%s", res.code, res.text())
+	}
+	if got := p.file("apm.lock.yaml"); got != lock {
+		t.Errorf("install --frozen changed the lock:\n%s", got)
+	}
+	if res := p.run("update"); res.code != 0 {
+		t.Fatalf("update after fixing .codex/config.toml: exit %d\n%s", res.code, res.text())
+	}
+	if got := p.head("acme/remote"); got != p.locked("acme/remote") || got == p.first["acme/remote"] {
+		t.Errorf("after rerun, acme/remote is at %s and the lock records %s, want both at the new commit", got, p.locked("acme/remote"))
+	}
+	if p.file("apm_modules/_local/late/apm.yml") == "" || !strings.Contains(p.file("apm.lock.yaml"), "repo_url: _local/late") {
+		t.Errorf("after rerun, the lock and apm_modules are both to have ./late:\n%s", p.file("apm.lock.yaml"))
+	}
+	lock = p.file("apm.lock.yaml")
 	if res := p.run("install", "--frozen"); res.code != 0 {
-		t.Errorf("install --frozen after the failed update: exit %d\n%s", res.code, res.text())
+		t.Errorf("install --frozen after the rerun update: exit %d\n%s", res.code, res.text())
 	}
 	if got := p.file("apm.lock.yaml"); got != lock {
 		t.Errorf("install --frozen changed the lock:\n%s", got)

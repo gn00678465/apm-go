@@ -199,3 +199,28 @@ func TestInstallFrozen_MissingMCPConfig_CorruptOrDirectory_Fails(t *testing.T) {
 		}
 	})
 }
+
+func TestInstallFrozen_OracleCopilotLegacyMCPConfig_NoRedeploy(t *testing.T) {
+	t.Parallel()
+	b := newStaleBox(t, map[string]string{
+		"proj/apm.yml":                  "name: app\nversion: 1.0.0\ntargets: [copilot]\n" + mcpDeclare("srv"),
+		"proj/.apm/skills/one/SKILL.md": "---\nname: one\ndescription: d\n---\nb\n",
+	})
+	b.run(t, "install")
+	legacy := "{\r\n  \"mcpServers\": {\r\n    \"srv\": {\r\n      \"type\": \"local\",\r\n      \"command\": \"declared\",\r\n      \"args\": []\r\n    }\r\n  }\r\n}"
+	if err := os.Remove(b.path(".github/mcp-config.json")); err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, map[string]string{"proj/.github/mcp.json": legacy})
+
+	code, out := b.try(t, "install", "--frozen")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(b.path(".github/mcp-config.json")); !os.IsNotExist(err) {
+		t.Errorf(".github/mcp-config.json should not be created when .github/mcp.json already has the server, err=%v", err)
+	}
+	if got := b.read(t, ".github/mcp.json"); got != legacy {
+		t.Errorf(".github/mcp.json modified:\n%q\nwant:\n%q", got, legacy)
+	}
+}

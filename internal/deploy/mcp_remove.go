@@ -100,6 +100,19 @@ func MCPServersIn(root, target string) (map[string]bool, error) {
 	return present, nil
 }
 
+func OracleCopilotMCPServersIn(root string) (map[string]bool, error) {
+	doc, err := readExistingMCPRoot(root, ".github/mcp.json", false)
+	if err != nil {
+		return nil, err
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	present := make(map[string]bool, len(servers))
+	for name := range servers {
+		present[name] = true
+	}
+	return present, nil
+}
+
 func mcpServersIn(root, target string) (map[string]any, error) {
 	t, ok := mcpRemoveTargetFor(target)
 	if !ok {
