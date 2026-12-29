@@ -19,10 +19,26 @@ func carryNode(old, dst *yaml.Node, existing *[]string) {
 	carryLines(&dst.HeadComment, old.HeadComment, existing, false)
 	switch {
 	case old.Kind == yaml.MappingNode && dst.Kind == yaml.MappingNode:
+		if isBlockCollection(dst) && len(dst.Content) >= 2 {
+			carryMapping(old, dst, existing)
+			var trailing []string
+			collectLines(&trailing, old.LineComment, existing)
+			collectLines(&trailing, old.FootComment, existing)
+			appendTrailingLines(dst, trailing)
+			return
+		}
 		carryLines(&dst.LineComment, old.LineComment, existing, false)
 		carryLines(&dst.FootComment, old.FootComment, existing, false)
 		carryMapping(old, dst, existing)
 	case old.Kind == yaml.SequenceNode && dst.Kind == yaml.SequenceNode:
+		if isBlockCollection(dst) && len(dst.Content) > 0 {
+			carrySequence(old, dst, existing)
+			var trailing []string
+			collectLines(&trailing, old.LineComment, existing)
+			collectLines(&trailing, old.FootComment, existing)
+			appendTrailingLines(dst, trailing)
+			return
+		}
 		carryLines(&dst.LineComment, old.LineComment, existing, false)
 		carryLines(&dst.FootComment, old.FootComment, existing, false)
 		carrySequence(old, dst, existing)
@@ -36,10 +52,6 @@ func carryNode(old, dst *yaml.Node, existing *[]string) {
 			collectSubtreeLines(&dropped, child, existing)
 		}
 		collectLines(&dropped, old.FootComment, existing)
-		if dst.Kind == yaml.MappingNode && len(dst.Content) >= 2 {
-			appendRawLines(&dst.Content[len(dst.Content)-2].FootComment, dropped)
-			return
-		}
 		if dst.Kind == yaml.ScalarNode && len(dropped) > 0 && dst.LineComment == "" && old.LineComment != "" {
 			first, _, _ := strings.Cut(strings.TrimSpace(old.LineComment), "\n")
 			if first != "" && slices.Contains(dropped, first) {
@@ -47,11 +59,19 @@ func carryNode(old, dst *yaml.Node, existing *[]string) {
 				dropped = without(dropped, []string{first})
 			}
 		}
-		appendRawLines(&dst.FootComment, dropped)
+		appendTrailingLines(dst, dropped)
 	}
 }
 
 func carryMapping(old, dst *yaml.Node, existing *[]string) {
+	if isFlow(dst) {
+		var inner []string
+		for _, child := range old.Content {
+			collectSubtreeLines(&inner, child, existing)
+		}
+		appendRawLines(&dst.FootComment, inner)
+		return
+	}
 	used := make([]bool, len(dst.Content)/2)
 	var pending []string
 	for i := 0; i+1 < len(old.Content); i += 2 {
@@ -72,20 +92,36 @@ func carryMapping(old, dst *yaml.Node, existing *[]string) {
 		carryPairLineComments(oldKey, oldVal, dstKey, dstVal, existing)
 		switch {
 		case oldVal.Kind == yaml.MappingNode && dstVal.Kind == yaml.MappingNode:
-			carryLines(&dstVal.HeadComment, oldVal.HeadComment, existing, false)
-			carryLines(&dstVal.FootComment, oldVal.FootComment, existing, false)
-			carryMapping(oldVal, dstVal, existing)
-		case oldVal.Kind == yaml.SequenceNode && dstVal.Kind == yaml.SequenceNode:
-			carryLines(&dstVal.HeadComment, oldVal.HeadComment, existing, false)
-			carryLines(&dstVal.FootComment, oldVal.FootComment, existing, false)
 			if isFlow(dstVal) {
 				var inner []string
+				collectLines(&inner, oldVal.HeadComment, existing)
 				for _, child := range oldVal.Content {
 					collectSubtreeLines(&inner, child, existing)
 				}
+				collectLines(&inner, oldVal.FootComment, existing)
 				appendRawLines(&dstKey.FootComment, inner)
 			} else {
+				carryLines(&dstVal.HeadComment, oldVal.HeadComment, existing, false)
+				carryMapping(oldVal, dstVal, existing)
+				var trailing []string
+				collectLines(&trailing, oldVal.FootComment, existing)
+				appendTrailingLines(dstVal, trailing)
+			}
+		case oldVal.Kind == yaml.SequenceNode && dstVal.Kind == yaml.SequenceNode:
+			if isFlow(dstVal) {
+				var inner []string
+				collectLines(&inner, oldVal.HeadComment, existing)
+				for _, child := range oldVal.Content {
+					collectSubtreeLines(&inner, child, existing)
+				}
+				collectLines(&inner, oldVal.FootComment, existing)
+				appendRawLines(&dstKey.FootComment, inner)
+			} else {
+				carryLines(&dstVal.HeadComment, oldVal.HeadComment, existing, false)
 				carrySequence(oldVal, dstVal, existing)
+				var trailing []string
+				collectLines(&trailing, oldVal.FootComment, existing)
+				appendTrailingLines(dstVal, trailing)
 			}
 		case oldVal.Kind == yaml.ScalarNode && dstVal.Kind == yaml.ScalarNode:
 			carryLines(&dstVal.HeadComment, oldVal.HeadComment, existing, false)
@@ -102,11 +138,7 @@ func carryMapping(old, dst *yaml.Node, existing *[]string) {
 		carryLines(&dstKey.FootComment, oldKey.FootComment, existing, false)
 	}
 	if len(pending) > 0 {
-		if len(dst.Content) >= 2 {
-			appendRawLines(&dst.Content[len(dst.Content)-2].FootComment, pending)
-		} else {
-			appendRawLines(&dst.FootComment, pending)
-		}
+		appendTrailingLines(dst, pending)
 	}
 }
 
@@ -171,16 +203,21 @@ func carrySequence(old, dst *yaml.Node, existing *[]string) {
 		carryNode(oldEl, dst.Content[j], existing)
 	}
 	if len(pending) > 0 {
-		if len(dst.Content) > 0 {
-			last := dst.Content[len(dst.Content)-1]
-			if last.Kind == yaml.MappingNode && len(last.Content) >= 2 {
-				appendRawLines(&last.Content[len(last.Content)-2].FootComment, pending)
-			} else {
-				appendRawLines(&last.FootComment, pending)
-			}
-		} else {
-			appendRawLines(&dst.FootComment, pending)
-		}
+		appendTrailingLines(dst, pending)
+	}
+}
+
+func appendTrailingLines(dst *yaml.Node, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	switch {
+	case dst.Kind == yaml.MappingNode && !isFlow(dst) && len(dst.Content) >= 2:
+		appendRawLines(&dst.Content[len(dst.Content)-2].FootComment, lines)
+	case dst.Kind == yaml.SequenceNode && !isFlow(dst) && len(dst.Content) > 0:
+		appendTrailingLines(dst.Content[len(dst.Content)-1], lines)
+	default:
+		appendRawLines(&dst.FootComment, lines)
 	}
 }
 

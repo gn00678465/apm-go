@@ -109,3 +109,46 @@ func TestMCPInstallForce_PreservesInsideAndTailComments(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPInstallForce_PreservesFlowMappingTrailingComment(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "url replacement",
+			args: []string{"install", "--mcp", "b", "--force", "--url", "https://example.com/mcp"},
+		},
+		{
+			name: "url with headers block mapping",
+			args: []string{"install", "--mcp", "b", "--force", "--url", "https://example.com/mcp", "--header", "X-Test=1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			chdirTemp(t)
+			src := strings.Join([]string{
+				"name: p",
+				"version: 1.0.0",
+				"targets: [claude]",
+				"dependencies:",
+				"  mcp:",
+				"    - {name: b, registry: false, transport: stdio, command: b} # keep",
+				"",
+			}, "\n")
+			writeTestFile(t, "apm.yml", src)
+			stdout, stderr, code := runCompileCLI(t, tc.args...)
+			if code != 0 {
+				t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			got := readFileT(t, "apm.yml")
+			if !strings.Contains(got, "transport: http") {
+				t.Errorf("missing transport: http:\n%s", got)
+			}
+			if n := strings.Count(got, "# keep"); n != 1 {
+				t.Errorf("comment # keep appeared %d times, want 1:\n%s", n, got)
+			}
+		})
+	}
+}

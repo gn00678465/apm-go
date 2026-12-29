@@ -45,18 +45,16 @@ func TestCarryItemComments_PropertyPreservesAllCommentsAndValues(t *testing.T) {
 		}
 		return ""
 	}
-	buildEntry := func(subset []string, withComments bool) ([]string, []string) {
+	buildEntry := func(subset []string, withComments, flow bool) ([]string, []string) {
 		var pairs []string
 		var lines []string
-		var comments []string
 		for i, k := range subset {
 			v := fmt.Sprintf("v%d", rng.Intn(5))
 			pairs = append(pairs, k, v)
-			if withComments {
+			if withComments && !flow {
 				if i > 0 {
 					if hc := maybeComment(0.45); hc != "" {
 						lines = append(lines, "      "+hc)
-						comments = append(comments, hc)
 					}
 				}
 				prefix := "    - "
@@ -66,16 +64,25 @@ func TestCarryItemComments_PropertyPreservesAllCommentsAndValues(t *testing.T) {
 				lc := maybeComment(0.5)
 				if lc != "" {
 					lines = append(lines, fmt.Sprintf("%s%s: %s %s", prefix, k, v, lc))
-					comments = append(comments, lc)
 				} else {
 					lines = append(lines, fmt.Sprintf("%s%s: %s", prefix, k, v))
 				}
 			}
 		}
+		if withComments && flow {
+			var parts []string
+			for i := 0; i+1 < len(pairs); i += 2 {
+				parts = append(parts, fmt.Sprintf("%s: %s", pairs[i], pairs[i+1]))
+			}
+			line := "    - {" + strings.Join(parts, ", ") + "}"
+			if lc := maybeComment(0.75); lc != "" {
+				line += " " + lc
+			}
+			lines = append(lines, line)
+		}
 		if withComments {
 			if fc := maybeComment(0.35); fc != "" {
 				lines = append(lines, "      "+fc)
-				comments = append(comments, fc)
 			}
 		}
 		return pairs, lines
@@ -84,6 +91,7 @@ func TestCarryItemComments_PropertyPreservesAllCommentsAndValues(t *testing.T) {
 	for run := range 300 {
 		useCRLF := run%5 == 0
 		useCompact := run%3 == 0
+		useFlow := run%4 == 0
 		oldPerm := rng.Perm(len(keys))
 		oldCount := 1 + rng.Intn(5)
 		oldKeys := make([]string, oldCount)
@@ -100,8 +108,8 @@ func TestCarryItemComments_PropertyPreservesAllCommentsAndValues(t *testing.T) {
 			newKeys[0] = oldKeys[0]
 		}
 
-		_, itemLines := buildEntry(oldKeys, true)
-		newPairs, _ := buildEntry(newKeys, false)
+		_, itemLines := buildEntry(oldKeys, true, useFlow)
+		newPairs, _ := buildEntry(newKeys, false, false)
 
 		above := "    # above-target"
 		after := "    # after-target"
@@ -298,4 +306,84 @@ func TestCarryItemComments_KeyLineCommentOnFlowAndBlockScalar(t *testing.T) {
 	if !slices.Equal(want, got) {
 		t.Fatalf("comment mismatch\nwant: %v\ngot:  %v\nout:\n%s", want, got, out)
 	}
+}
+
+func TestCarryItemComments_FlowMappingAndSequenceToBlock(t *testing.T) {
+	t.Run("flow mapping with trailing line comment", func(t *testing.T) {
+		src := "items:\n  - {name: a, source: ./a} # keep\n"
+		doc, err := SafeLoad([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldItem := doc.Content[0].Content[1].Content[0]
+		newItem := strMapItem("name", "a", "source", "./a", "version", "1.0.0")
+		CarryItemComments(oldItem, newItem)
+		out, ok, err := SpliceSequenceElement([]byte(src), doc, []string{"items"}, SeqSet, 0, newItem)
+		if err != nil || !ok {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		if got := strings.Count(string(out), "# keep"); got != 1 {
+			t.Fatalf("expected # keep once, got %d:\n%s", got, out)
+		}
+		reparsed, err := SafeLoad(out)
+		if err != nil {
+			t.Fatalf("invalid yaml: %v\n%s", err, out)
+		}
+		if !SameValue(reparsed.Content[0].Content[1].Content[0], newItem) {
+			t.Fatalf("value changed:\n%s", out)
+		}
+	})
+
+	t.Run("flow mapping to block mapping ending with nested block map", func(t *testing.T) {
+		src := "items:\n  - {name: b, transport: stdio, command: b} # keep\n"
+		doc, err := SafeLoad([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldItem := doc.Content[0].Content[1].Content[0]
+		newItem := &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "b"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "headers"},
+				strMapItem("X", "1"),
+			},
+		}
+		CarryItemComments(oldItem, newItem)
+		out, ok, err := SpliceSequenceElement([]byte(src), doc, []string{"items"}, SeqSet, 0, newItem)
+		if err != nil || !ok {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		if got := strings.Count(string(out), "# keep"); got != 1 {
+			t.Fatalf("expected # keep once, got %d:\n%s", got, out)
+		}
+	})
+
+	t.Run("flow sequence with trailing line comment to block sequence", func(t *testing.T) {
+		src := "items:\n  - [a, b] # keep\n"
+		doc, err := SafeLoad([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldItem := doc.Content[0].Content[1].Content[0]
+		newItem := &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Tag:  "!!seq",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "a"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "b"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "c"},
+			},
+		}
+		CarryItemComments(oldItem, newItem)
+		out, ok, err := SpliceSequenceElement([]byte(src), doc, []string{"items"}, SeqSet, 0, newItem)
+		if err != nil || !ok {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		if got := strings.Count(string(out), "# keep"); got != 1 {
+			t.Fatalf("expected # keep once, got %d:\n%s", got, out)
+		}
+	})
 }

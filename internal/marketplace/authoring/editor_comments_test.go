@@ -99,3 +99,36 @@ func TestSetPackage_PreservesRemovedFieldComment(t *testing.T) {
 		}
 	}
 }
+
+func TestSetPackage_PreservesFlowMappingTrailingComment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := strings.Join([]string{
+		"name: p",
+		"version: 1.0.0",
+		"marketplace:",
+		"  description: d",
+		"  owner: {name: o}",
+		"  packages:",
+		"    - {name: a, source: ./a} # keep",
+		"",
+	}, "\n")
+	writeFile(t, dir, "apm.yml", before)
+
+	if _, err := SetPackage(dir, "a", SetOptions{Tags: []string{"x"}}, panicLister{}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(dir, "apm.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(after)
+	if !strings.Contains(out, "tags: [x]") {
+		t.Errorf("missing tags: [x] in:\n%s", out)
+	}
+	if got := strings.Count(out, "# keep"); got != 1 {
+		t.Errorf("comment # keep appeared %d times, want 1:\n%s", got, out)
+	}
+}
