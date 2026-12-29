@@ -299,6 +299,122 @@ func TestBundleInstall_AbsentOtherBundleInstructionNoKeepingWarning(t *testing.T
 	}
 }
 
+func TestBundleInstall_CollidingInstructionsKeepSkippedOldFile(t *testing.T) {
+	t.Parallel()
+	const (
+		brokenInst = "---\napplyTo: **/*.go\n---\nBAD\n"
+		oldInst    = "OLD-INST\n"
+		oldPlain   = "OLD-PLAIN\n"
+	)
+	tests := []struct {
+		name     string
+		target   string
+		root     string
+		files    map[string]string
+		wantGone string
+		wantKept string
+		wantRule string
+	}{
+		{
+			name:   "claude broken instructions.md kept while md retired",
+			target: "claude",
+			root:   ".claude",
+			files: map[string]string{
+				"instructions/a.instructions.md": brokenInst,
+				"instructions/a.md":              "PLAIN\n",
+			},
+			wantGone: ".claude/instructions/a.md",
+			wantKept: ".claude/instructions/a.instructions.md",
+			wantRule: ".claude/rules/a.md",
+		},
+		{
+			name:   "antigravity broken instructions.md kept while md retired",
+			target: "antigravity",
+			root:   ".agents",
+			files: map[string]string{
+				"instructions/a.instructions.md": brokenInst,
+				"instructions/a.md":              "PLAIN\n",
+			},
+			wantGone: ".agents/instructions/a.md",
+			wantKept: ".agents/instructions/a.instructions.md",
+			wantRule: ".agents/rules/a.md",
+		},
+		{
+			name:   "claude conflicting md kept while instructions.md retired",
+			target: "claude",
+			root:   ".claude",
+			files: map[string]string{
+				"instructions/a.instructions.md": "FIRST\n",
+				"instructions/a.md":              "SECOND\n",
+			},
+			wantGone: ".claude/instructions/a.instructions.md",
+			wantKept: ".claude/instructions/a.md",
+			wantRule: ".claude/rules/a.md",
+		},
+		{
+			name:   "antigravity conflicting md kept while instructions.md retired",
+			target: "antigravity",
+			root:   ".agents",
+			files: map[string]string{
+				"instructions/a.instructions.md": "FIRST\n",
+				"instructions/a.md":              "SECOND\n",
+			},
+			wantGone: ".agents/instructions/a.instructions.md",
+			wantKept: ".agents/instructions/a.md",
+			wantRule: ".agents/rules/a.md",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			oldInstPath := tt.root + "/instructions/a.instructions.md"
+			oldPlainPath := tt.root + "/instructions/a.md"
+			hashInst := lockfile.HashBytes([]byte(oldInst))
+			hashPlain := lockfile.HashBytes([]byte(oldPlain))
+			b := newBundleBox(t, "name: p\nversion: 1.0.0\ntargets: ["+tt.target+"]\n", map[string]string{
+				"proj/" + oldInstPath:  oldInst,
+				"proj/" + oldPlainPath: oldPlain,
+				"proj/apm.lock.yaml": "lockfile_version: '1'\ndependencies: []\nlocal_deployed_files:\n" +
+					"- " + oldInstPath + "\n- " + oldPlainPath + "\n" +
+					"local_deployed_file_hashes:\n" +
+					"  " + oldInstPath + ": " + hashInst + "\n" +
+					"  " + oldPlainPath + ": " + hashPlain + "\n",
+			})
+			pkg := b.repack(t, "collide", tt.files)
+			out := b.run(t, "install", pkg)
+			if !strings.Contains(out, " i Cleaned 1 stale instruction file of an earlier bundle install\n  - "+tt.wantGone+"\n") {
+				t.Errorf("expected %s cleaned in:\n%s", tt.wantGone, out)
+			}
+			if strings.Contains(out, "may belong to another bundle") {
+				t.Errorf("unexpected other-bundle warning in:\n%s", out)
+			}
+			if _, err := os.Stat(b.path(tt.wantGone)); !os.IsNotExist(err) {
+				t.Errorf("%s should be removed: %v", tt.wantGone, err)
+			}
+			if _, err := os.Stat(b.path(tt.wantKept)); err != nil {
+				t.Errorf("%s should remain on disk: %v", tt.wantKept, err)
+			}
+			if _, err := os.Stat(b.path(tt.wantRule)); err != nil {
+				t.Errorf("%s missing: %v", tt.wantRule, err)
+			}
+			lock := b.lock(t)
+			if slices.Contains(lock.LocalDeployedFiles, tt.wantGone) {
+				t.Errorf("lock still records removed %s", tt.wantGone)
+			}
+			if !slices.Contains(lock.LocalDeployedFiles, tt.wantKept) {
+				t.Errorf("lock dropped kept %s", tt.wantKept)
+			}
+			wantHash := hashInst
+			if tt.wantKept == oldPlainPath {
+				wantHash = hashPlain
+			}
+			if got := lock.LocalDeployedHashes[tt.wantKept]; got != wantHash {
+				t.Errorf("lock hash for %s = %s, want %s", tt.wantKept, got, wantHash)
+			}
+		})
+	}
+}
+
 func TestBundleInstall_UnreadableOrCorruptLockFailsClosed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

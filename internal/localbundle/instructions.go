@@ -93,16 +93,14 @@ func (r *IntegrateResult) RetiredInstructionFiles(bundleDir string, meta *bundle
 			if !strings.HasPrefix(rel, bundleInstructionsDir) || !safeBundleRelPath(rel) {
 				continue
 			}
-			if dest, refusal := instructionDest(target, root, "", rel); refusal == "" {
-				inBundle[path.Join(root, rel)] = path.Join(dest.root, dest.rel)
-			}
+			inBundle[path.Join(root, rel)] = rel
 		}
 		for _, f := range recorded {
 			if !strings.HasPrefix(f, route.retired+"/") {
 				continue
 			}
-			if newPath, ok := inBundle[f]; ok {
-				if _, installed := r.Hashes[newPath]; installed {
+			if rel, ok := inBundle[f]; ok {
+				if r.hasInstalledSource(target, rel) {
 					retired = append(retired, f)
 				}
 				continue

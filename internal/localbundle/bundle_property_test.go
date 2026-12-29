@@ -11,23 +11,51 @@ import (
 	"testing"
 )
 
-func expectedRulePath(root, rel string) string {
-	tail := strings.TrimPrefix(rel, "instructions/")
-	if stem, ok := strings.CutSuffix(tail, ".instructions.md"); ok {
-		return path.Join(root, "rules", stem+".md")
-	}
-	return path.Join(root, "rules", strings.TrimSuffix(tail, ".md")+".md")
-}
-
 func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.T) {
-	rng := rand.New(rand.NewSource(20261229))
-	names := []string{
-		"instructions/a.instructions.md",
-		"instructions/b.instructions.md",
-		"instructions/sub/c.instructions.md",
-		"instructions/plain.md",
-		"instructions/raw.txt",
+	type oracleEntry struct {
+		source    string
+		canBreak  bool
+		destByTgt map[string]string
 	}
+	oracle := []oracleEntry{
+		{
+			source:    "instructions/a.instructions.md",
+			canBreak:  true,
+			destByTgt: map[string]string{"claude": ".claude/rules/a.md", "antigravity": ".agents/rules/a.md"},
+		},
+		{
+			source:    "instructions/a.md",
+			destByTgt: map[string]string{"claude": ".claude/rules/a.md", "antigravity": ".agents/rules/a.md"},
+		},
+		{
+			source:    "instructions/b.instructions.md",
+			canBreak:  true,
+			destByTgt: map[string]string{"claude": ".claude/rules/b.md", "antigravity": ".agents/rules/b.md"},
+		},
+		{
+			source:    "instructions/sub/c.instructions.md",
+			canBreak:  true,
+			destByTgt: map[string]string{"claude": ".claude/rules/sub/c.md", "antigravity": ".agents/rules/sub/c.md"},
+		},
+		{
+			source:    "instructions/sub/c.md",
+			destByTgt: map[string]string{"claude": ".claude/rules/sub/c.md", "antigravity": ".agents/rules/sub/c.md"},
+		},
+		{
+			source:    "instructions/plain.md",
+			destByTgt: map[string]string{"claude": ".claude/rules/plain.md", "antigravity": ".agents/rules/plain.md"},
+		},
+		{
+			source:    "instructions/raw.txt",
+			destByTgt: map[string]string{"claude": ".claude/rules/raw.txt.md", "antigravity": ".agents/rules/raw.txt.md"},
+		},
+	}
+	destLookup := map[string]map[string]string{}
+	for _, e := range oracle {
+		destLookup[e.source] = e.destByTgt
+	}
+
+	rng := rand.New(rand.NewSource(20261229))
 	allTargets := []string{"claude", "antigravity", "copilot", "codex", "opencode", "agent-skills"}
 	retiredRoots := map[string]string{
 		"claude":      ".claude",
@@ -42,16 +70,32 @@ func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.
 		".claude/agents/x.md",
 		".github/instructions/a.instructions.md",
 	}
+	const (
+		sharedBody = "SHARED\n"
+		brokenBody = "---\napplyTo: **/*.go\n---\nBAD\n"
+	)
 
 	for trial := 0; trial < 80; trial++ {
 		bundleFiles := map[string]string{}
-		bundleSet := map[string]bool{}
-		for _, n := range names {
-			if rng.Intn(2) == 0 {
-				bundleFiles[n] = "body\n"
-				bundleSet[n] = true
+		broken := map[string]bool{}
+		var sortedSources []string
+		for i, e := range oracle {
+			if rng.Intn(3) == 0 {
+				continue
+			}
+			sortedSources = append(sortedSources, e.source)
+			mode := rng.Intn(3)
+			switch {
+			case mode == 0 && e.canBreak:
+				bundleFiles[e.source] = brokenBody
+				broken[e.source] = true
+			case mode == 1:
+				bundleFiles[e.source] = sharedBody
+			default:
+				bundleFiles[e.source] = "body-" + string(rune('0'+i)) + "\n"
 			}
 		}
+		slices.Sort(sortedSources)
 		bundleDir := instructionBundle(t, bundleFiles)
 
 		var targets []string
@@ -61,24 +105,13 @@ func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.
 			}
 		}
 
-		res := &IntegrateResult{Hashes: map[string]string{}}
-		for _, tgt := range targets {
-			root, ok := retiredRoots[tgt]
-			if !ok {
-				continue
-			}
-			for _, n := range names {
-				if bundleSet[n] && rng.Intn(2) == 0 {
-					res.Hashes[expectedRulePath(root, n)] = "sha256:installed"
-				}
-			}
-		}
+		res := integrate(t, bundleDir, t.TempDir(), Options{}, targets...)
 
 		var recorded []string
 		for _, root := range []string{".claude", ".agents"} {
-			for _, n := range names {
+			for _, e := range oracle {
 				if rng.Intn(2) == 0 {
-					recorded = append(recorded, path.Join(root, n))
+					recorded = append(recorded, path.Join(root, e.source))
 				}
 			}
 		}
@@ -91,6 +124,7 @@ func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.
 			recorded = append(recorded, recorded[0])
 		}
 
+		expectedRuleFiles := map[string]bool{}
 		var wantRetired, wantOther []string
 		seenRetired := map[string]bool{}
 		seenOther := map[string]bool{}
@@ -99,14 +133,32 @@ func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.
 			if !ok {
 				continue
 			}
+			written := map[string]string{}
+			succeeded := map[string]bool{}
+			for _, src := range sortedSources {
+				if broken[src] {
+					continue
+				}
+				dest := destLookup[src][tgt]
+				content := bundleFiles[src]
+				if prev, exists := written[dest]; exists {
+					if prev == content {
+						succeeded[src] = true
+					}
+					continue
+				}
+				written[dest] = content
+				succeeded[src] = true
+				expectedRuleFiles[dest] = true
+			}
 			prefix := root + "/instructions/"
 			for _, f := range recorded {
 				if !strings.HasPrefix(f, prefix) {
 					continue
 				}
 				rel := strings.TrimPrefix(f, root+"/")
-				if bundleSet[rel] {
-					if _, installed := res.Hashes[expectedRulePath(root, rel)]; installed && !seenRetired[f] {
+				if _, inBundle := bundleFiles[rel]; inBundle {
+					if succeeded[rel] && !seenRetired[f] {
 						seenRetired[f] = true
 						wantRetired = append(wantRetired, f)
 					}
@@ -121,15 +173,31 @@ func TestRetiredInstructionFiles_Property_OnlyCurrentBundleInstalled(t *testing.
 		slices.Sort(wantRetired)
 		slices.Sort(wantOther)
 
+		gotRuleFiles := map[string]bool{}
+		for _, f := range res.Files {
+			if strings.HasPrefix(f, ".claude/rules/") || strings.HasPrefix(f, ".agents/rules/") {
+				gotRuleFiles[f] = true
+			}
+		}
+		if len(gotRuleFiles) != len(expectedRuleFiles) {
+			t.Fatalf("trial %d: targets=%v bundle=%v\ngot  rule files=%v\nwant rule files=%v",
+				trial, targets, sortedSources, gotRuleFiles, expectedRuleFiles)
+		}
+		for f := range expectedRuleFiles {
+			if !gotRuleFiles[f] {
+				t.Fatalf("trial %d: missing expected rule file %s (got=%v)", trial, f, gotRuleFiles)
+			}
+		}
+
 		gotRetired, gotOther := res.RetiredInstructionFiles(bundleDir, nil, targets, recorded)
 
 		if !slices.Equal(gotRetired, wantRetired) {
-			t.Fatalf("trial %d: targets=%v bundle=%v recorded=%v\ngot  retired=%v\nwant retired=%v",
-				trial, targets, bundleSet, recorded, gotRetired, wantRetired)
+			t.Fatalf("trial %d: targets=%v bundle=%v broken=%v recorded=%v\ngot  retired=%v\nwant retired=%v",
+				trial, targets, sortedSources, broken, recorded, gotRetired, wantRetired)
 		}
 		if !slices.Equal(gotOther, wantOther) {
-			t.Fatalf("trial %d: targets=%v bundle=%v recorded=%v\ngot  other=%v\nwant other=%v",
-				trial, targets, bundleSet, recorded, gotOther, wantOther)
+			t.Fatalf("trial %d: targets=%v bundle=%v broken=%v recorded=%v\ngot  other=%v\nwant other=%v",
+				trial, targets, sortedSources, broken, recorded, gotOther, wantOther)
 		}
 		for _, f := range gotRetired {
 			if slices.Contains(gotOther, f) {

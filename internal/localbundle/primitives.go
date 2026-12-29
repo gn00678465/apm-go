@@ -32,6 +32,7 @@ func (d *bundleDest) renderPrimitive(data []byte) ([]byte, error) {
 
 type EarlierFile struct {
 	Path, Hash, Place string
+	target, rel       string
 }
 
 func EarlierFiles(bundleDir string, meta *bundle.PackMetadata, targets []string) []EarlierFile {
@@ -47,7 +48,7 @@ func EarlierFiles(bundleDir string, meta *bundle.PackMetadata, targets []string)
 			if err != nil {
 				continue
 			}
-			f := EarlierFile{Path: path.Join(root, rel), Hash: lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data))}
+			f := EarlierFile{Path: path.Join(root, rel), Hash: lockfile.HashBytes(lockfile.CanonicalDeployedBytes(data)), target: target, rel: rel}
 			if dest.rel != "" {
 				f.Place = path.Join(dest.root, dest.rel)
 			}
@@ -68,7 +69,7 @@ func (r *IntegrateResult) RetiredPrimitiveFiles(earlier []EarlierFile, recorded 
 			if e.Path != f {
 				continue
 			}
-			if _, installed := r.Hashes[e.Place]; e.Place != "" && !installed {
+			if e.Place != "" && !r.hasInstalledSource(e.target, e.rel) {
 				moved = false
 				break
 			}

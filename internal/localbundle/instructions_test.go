@@ -322,6 +322,11 @@ func TestRetiredInstructionFiles(t *testing.T) {
 			".claude/rules/sub/b.md": "sha256:2",
 			".agents/rules/a.md":     "sha256:3",
 		},
+		installedSources: map[installedSource]bool{
+			{target: "claude", rel: "instructions/a.instructions.md"}:      true,
+			{target: "claude", rel: "instructions/sub/b.md"}:               true,
+			{target: "antigravity", rel: "instructions/a.instructions.md"}: true,
+		},
 	}
 	tests := []struct {
 		targets, wantRetired, wantOther []string
@@ -351,5 +356,95 @@ func TestRetiredInstructionFiles(t *testing.T) {
 		if !slices.Equal(gotOther, tt.wantOther) {
 			t.Errorf("%v other: %v, want %v", tt.targets, gotOther, tt.wantOther)
 		}
+	}
+}
+
+func TestRetiredInstructionFiles_CollidingSources(t *testing.T) {
+	tests := []struct {
+		name        string
+		target      string
+		root        string
+		files       map[string]string
+		wantRetired []string
+		wantOther   []string
+	}{
+		{
+			name:   "claude broken instructions.md skipped while md written",
+			target: "claude",
+			root:   ".claude",
+			files: map[string]string{
+				"instructions/a.instructions.md": badSource,
+				"instructions/a.md":              "PLAIN\n",
+			},
+			wantRetired: []string{".claude/instructions/a.md"},
+		},
+		{
+			name:   "antigravity broken instructions.md skipped while md written",
+			target: "antigravity",
+			root:   ".agents",
+			files: map[string]string{
+				"instructions/a.instructions.md": badSource,
+				"instructions/a.md":              "PLAIN\n",
+			},
+			wantRetired: []string{".agents/instructions/a.md"},
+		},
+		{
+			name:   "claude valid instructions.md written while conflicting md skipped",
+			target: "claude",
+			root:   ".claude",
+			files: map[string]string{
+				"instructions/a.instructions.md": "FIRST\n",
+				"instructions/a.md":              "SECOND\n",
+			},
+			wantRetired: []string{".claude/instructions/a.instructions.md"},
+		},
+		{
+			name:   "antigravity valid instructions.md written while conflicting md skipped",
+			target: "antigravity",
+			root:   ".agents",
+			files: map[string]string{
+				"instructions/a.instructions.md": "FIRST\n",
+				"instructions/a.md":              "SECOND\n",
+			},
+			wantRetired: []string{".agents/instructions/a.instructions.md"},
+		},
+		{
+			name:   "claude identical colliding sources both retired",
+			target: "claude",
+			root:   ".claude",
+			files: map[string]string{
+				"instructions/a.instructions.md": "SAME\n",
+				"instructions/a.md":              "SAME\n",
+			},
+			wantRetired: []string{".claude/instructions/a.instructions.md", ".claude/instructions/a.md"},
+		},
+		{
+			name:   "antigravity identical colliding sources both retired",
+			target: "antigravity",
+			root:   ".agents",
+			files: map[string]string{
+				"instructions/a.instructions.md": "SAME\n",
+				"instructions/a.md":              "SAME\n",
+			},
+			wantRetired: []string{".agents/instructions/a.instructions.md", ".agents/instructions/a.md"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bundleDir := instructionBundle(t, tt.files)
+			project := t.TempDir()
+			res := integrate(t, bundleDir, project, Options{}, tt.target)
+			recorded := []string{
+				tt.root + "/instructions/a.instructions.md",
+				tt.root + "/instructions/a.md",
+			}
+			gotRetired, gotOther := res.RetiredInstructionFiles(bundleDir, nil, []string{tt.target}, recorded)
+			if !slices.Equal(gotRetired, tt.wantRetired) {
+				t.Errorf("retired = %v, want %v (diags=%v)", gotRetired, tt.wantRetired, res.Diags)
+			}
+			if !slices.Equal(gotOther, tt.wantOther) {
+				t.Errorf("other = %v, want %v", gotOther, tt.wantOther)
+			}
+		})
 	}
 }
