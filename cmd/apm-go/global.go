@@ -39,7 +39,9 @@ func (d globalDeps) service() (globalskill.Service, error) {
 	if err != nil {
 		return globalskill.Service{}, err
 	}
-	return d.newService(home)
+	svc, err := d.newService(home)
+	svc.WarnUnreadable = func(p string) { ux.Warn(os.Stdout, "cannot read %s; --force will remove it", p) }
+	return svc, err
 }
 
 func globalCmd(d globalDeps) *cobra.Command {

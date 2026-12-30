@@ -18,20 +18,21 @@ import (
 )
 
 type Service struct {
-	Paths        Paths
-	Home         string
-	Fetchers     map[SourceType]Fetcher
-	NewProjector func(projector.TargetRegistry) Projector
-	Policy       PolicyResolver
-	Now          func() time.Time
-	LockTimeout  time.Duration
-	rename       func(from, to string) error
-	removeAll    func(path string) error
-	stateSaves   *int
-	commitFault  func() error
-	configFault  func() error
-	stateFault   func() error
-	storeFault   func(SkillID) error
+	Paths          Paths
+	Home           string
+	Fetchers       map[SourceType]Fetcher
+	NewProjector   func(projector.TargetRegistry) Projector
+	Policy         PolicyResolver
+	Now            func() time.Time
+	LockTimeout    time.Duration
+	WarnUnreadable func(string)
+	rename         func(from, to string) error
+	removeAll      func(path string) error
+	stateSaves     *int
+	commitFault    func() error
+	configFault    func() error
+	stateFault     func() error
+	storeFault     func(SkillID) error
 }
 
 func NewService(home string) (Service, error) {
@@ -153,14 +154,15 @@ func (ss *session) reconciler() (Reconciler, error) {
 		newProjector = func(r projector.TargetRegistry) Projector { return projector.NewDriver(r, nil) }
 	}
 	return Reconciler{
-		Paths:        ss.svc.Paths,
-		Home:         ss.svc.Home,
-		Registry:     reg,
-		NewProjector: newProjector,
-		Policy:       ss.svc.Policy,
-		Now:          ss.svc.Now,
-		Commit:       ss.svc.commit,
-		chosen:       ss.chosen,
+		Paths:          ss.svc.Paths,
+		Home:           ss.svc.Home,
+		Registry:       reg,
+		NewProjector:   newProjector,
+		Policy:         ss.svc.Policy,
+		Now:            ss.svc.Now,
+		Commit:         ss.svc.commit,
+		WarnUnreadable: ss.svc.WarnUnreadable,
+		chosen:         ss.chosen,
 	}, nil
 }
 
@@ -333,7 +335,7 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 	if req.Declared != nil {
 		declared = req.Declared(pkg.res.Dir)
 	}
-	picked, notes, err := req.Skills.pick(DiscoverPackageSkills(pkg.res.Dir, req.Source, declared...))
+	picked, notes, err := req.Skills.pick(pkg.discover(req.Source, declared...))
 	if err != nil {
 		return res, err
 	}
@@ -354,12 +356,12 @@ func (s Service) Install(req InstallRequest) (res InstallResult, err error) {
 type openedPackage struct {
 	res       FetchResult
 	scratch   string
-	home      string
+	root      *os.Root
 	removeAll func(string) error
 }
 
 func (s Service) openPackage(src Source) (openedPackage, error) {
-	if src.Type == SourceLocalCopy || src.Type == SourceLocalLink {
+	if src.Type == SourceLocalLink {
 		root, err := expandHome(s.Home, src.Ref)
 		if err != nil {
 			return openedPackage{}, err
@@ -371,16 +373,14 @@ func (s Service) openPackage(src Source) (openedPackage, error) {
 		if !info.IsDir() {
 			return openedPackage{}, fmt.Errorf("local source %s is not a directory", src.Ref)
 		}
-		if src.Type == SourceLocalLink {
-			dir, err := subtree(root, src.Subpath)
-			return openedPackage{res: FetchResult{Dir: dir}}, err
-		}
+		dir, err := subtree(root, src.Subpath)
+		return openedPackage{res: FetchResult{Dir: dir}}, err
 	}
 	f, ok := s.Fetchers[src.Type]
 	if !ok || f == nil {
 		return openedPackage{}, fmt.Errorf("no fetcher for source type %s", src.Type)
 	}
-	pkg := openedPackage{home: s.Home, removeAll: s.removeAll}
+	pkg := openedPackage{removeAll: s.removeAll}
 	scratch, err := os.MkdirTemp("", "apm-go-global-fetch-")
 	if err != nil {
 		return openedPackage{}, err
@@ -388,6 +388,10 @@ func (s Service) openPackage(src Source) (openedPackage, error) {
 	pkg.scratch = scratch
 	fetchDir := scratch
 	if src.Type == SourceLocalCopy {
+		pkg.root, err = openLocalRoot(s.Home, src)
+		if err != nil {
+			return pkg, err
+		}
 		fetchDir = ""
 	}
 	res, err := f.Fetch(src, fetchDir)
@@ -399,6 +403,9 @@ func (s Service) openPackage(src Source) (openedPackage, error) {
 }
 
 func (p openedPackage) close() error {
+	if p.root != nil {
+		p.root.Close()
+	}
 	if p.scratch == "" {
 		return nil
 	}
@@ -444,7 +451,7 @@ func (p openedPackage) items(req InstallRequest, picked []pickedSkill) ([]instal
 			if src.Type == SourceLocalCopy {
 				tree.ResolvedSource = dir
 				tree.Dir = filepath.Join(p.scratch, strconv.Itoa(i))
-				if err := copyLocalSkill(p.home, src, tree.Dir); err != nil {
+				if err := copyLocalSkill(p.root, src, tree.Dir); err != nil {
 					return nil, err
 				}
 			}
@@ -793,6 +800,14 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 		}
 		removeWhenStopped(made)
 	}()
+	var root *os.Root
+	if src.Type == SourceLocalCopy {
+		root, err = openLocalRoot(ss.svc.Home, src)
+		if err != nil {
+			return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
+		}
+		defer root.Close()
+	}
 	res, err = f.Fetch(src, scratch)
 	if ierr := gitops.Interrupted(); ierr != nil {
 		return got, res, ierr
@@ -802,7 +817,7 @@ func (ss *session) fetch(id SkillID, src Source) (got ingested, res FetchResult,
 	}
 	if src.Type == SourceLocalCopy {
 		res.Dir = filepath.Join(scratch, "skill")
-		if err := copyLocalSkill(ss.svc.Home, src, res.Dir); err != nil {
+		if err := copyLocalSkill(root, src, res.Dir); err != nil {
 			return got, res, fmt.Errorf("fetch skill %s: %w", id, err)
 		}
 	}

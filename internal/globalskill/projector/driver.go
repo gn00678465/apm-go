@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	StagePrefix = ".apm-stage-"
-	StageMarker = ".apm-go-stage"
+	StagePrefix   = ".apm-stage-"
+	StageMarker   = ".apm-go-stage"
+	StageContents = "apm-go projector staging directory\n"
 )
 
 type Driver struct {
@@ -256,7 +257,7 @@ func (d Driver) stageDir(dst string) (stage string, made []string, err error) {
 }
 
 func writeStageMarker(stage string) error {
-	if err := os.WriteFile(filepath.Join(stage, StageMarker), []byte("apm-go projector staging directory\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(stage, StageMarker), []byte(StageContents), 0o644); err != nil {
 		return fmt.Errorf("mark the staging directory %s: %w", stage, err)
 	}
 	return nil
