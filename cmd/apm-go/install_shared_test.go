@@ -250,3 +250,136 @@ func TestStoppedInstall_AfterModuleStep(t *testing.T) {
 		t.Fatalf("incomplete coverage: steps=%d restored=%v refusedEdited=%v", steps, restored, refusedEdited)
 	}
 }
+
+func TestUninstall_SharedLocalNameDistinctPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		aliasA string
+		aliasB string
+	}{
+		{"one has alias", "aliased", ""},
+		{"two distinct aliases", "first", "second"},
+		{"neither has alias", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			setTestHome(t, filepath.Join(root, "home"))
+			proj := filepath.Join(root, "proj")
+			writeCompileFile(t, proj, "a/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
+			writeCompileFile(t, proj, "a/dep/.apm/skills/sa/SKILL.md", sharedSkillA)
+			writeCompileFile(t, proj, "b/dep/apm.yml", "name: dep\nversion: 2.0.0\n")
+			writeCompileFile(t, proj, "b/dep/.apm/skills/sb/SKILL.md", sharedSkillB)
+			writeCompileFile(t, proj, ".gitignore", "\n# APM dependencies\napm_modules/\n")
+
+			dirA, dirB := "_local/dep", "_local/dep"
+			if tc.aliasA != "" {
+				dirA = tc.aliasA
+			}
+			if tc.aliasB != "" {
+				dirB = tc.aliasB
+			}
+			if dirA != dirB {
+				writeCompileFile(t, proj, "apm_modules/"+dirA+"/apm.yml", "name: dep\nversion: 1.0.0\n")
+				writeCompileFile(t, proj, "apm_modules/"+dirA+"/.apm/skills/sa/SKILL.md", sharedSkillA)
+				writeCompileFile(t, proj, ".claude/skills/sa/SKILL.md", sharedSkillA)
+			}
+			writeCompileFile(t, proj, "apm_modules/"+dirB+"/apm.yml", "name: dep\nversion: 2.0.0\n")
+			writeCompileFile(t, proj, "apm_modules/"+dirB+"/.apm/skills/sb/SKILL.md", sharedSkillB)
+			writeCompileFile(t, proj, ".claude/skills/sb/SKILL.md", sharedSkillB)
+
+			depYAML := func(p, alias string) string {
+				if alias == "" {
+					return "    - " + p + "\n"
+				}
+				return "    - path: " + p + "\n      alias: " + alias + "\n"
+			}
+			writeCompileFile(t, proj, "apm.yml", "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"+
+				depYAML("./a/dep", tc.aliasA)+depYAML("./b/dep", tc.aliasB))
+
+			lockEntry := func(p, alias, ver, skill, hash string) string {
+				var b strings.Builder
+				b.WriteString("- repo_url: _local/dep\n")
+				if alias != "" {
+					b.WriteString("  alias: " + alias + "\n")
+				}
+				b.WriteString("  name: dep\n  version: " + ver + "\n  package_type: apm_package\n")
+				if skill != "" {
+					b.WriteString("  deployed_files:\n  - .claude/skills/" + skill + "\n  - .claude/skills/" + skill + "/SKILL.md\n")
+					b.WriteString("  deployed_file_hashes:\n    .claude/skills/" + skill + "/SKILL.md: " + hash + "\n")
+				}
+				b.WriteString("  source: local\n  local_path: " + p + "\n")
+				return b.String()
+			}
+			var lock string
+			if dirA != dirB {
+				lock = "lockfile_version: '1'\napm_version: dev\ndependencies:\n" +
+					lockEntry("./a/dep", tc.aliasA, "1.0.0", "sa", sharedHashA) +
+					lockEntry("./b/dep", tc.aliasB, "2.0.0", "sb", sharedHashB) +
+					"deployments:\n" +
+					strings.TrimPrefix(sharedDeployments("sa", "./a/dep", sharedHashA), "deployments:\n") +
+					strings.TrimPrefix(sharedDeployments("sb", "./b/dep", sharedHashB), "deployments:\n")
+			} else {
+				lock = sharedLocalLock("./a/dep", "./b/dep")
+			}
+			writeCompileFile(t, proj, "apm.lock.yaml", lock)
+			t.Chdir(proj)
+
+			for _, check := range []struct {
+				args []string
+				want string
+			}{
+				{[]string{"install"}, `have the same directory name "dep"`},
+				{[]string{"install", "--frozen"}, `have the same directory name "dep"`},
+				{[]string{"update"}, "share the lock name _local/dep"},
+			} {
+				stdout, _, code := runCompileCLI(t, check.args...)
+				if code != 1 || !strings.Contains(stdout, check.want) {
+					t.Errorf("%v: exit=%d, want 1 with %q\n%s", check.args, code, check.want, stdout)
+				}
+			}
+
+			mustRunCLI(t, "uninstall", "./a/dep")
+
+			gotManifest := readFileString(t, "apm.yml")
+			wantManifest := "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n" + depYAML("./b/dep", tc.aliasB)
+			if gotManifest != wantManifest {
+				t.Errorf("apm.yml:\n%s\nwant:\n%s", gotManifest, wantManifest)
+			}
+			if dirA != dirB {
+				mustNotExist(t, "apm_modules/"+dirA, ".claude/skills/sa/SKILL.md")
+			}
+			if got := readFileString(t, "apm_modules/"+dirB+"/.apm/skills/sb/SKILL.md"); got != sharedSkillB {
+				t.Errorf("surviving module skill = %q, want %q", got, sharedSkillB)
+			}
+			if got := readFileString(t, ".claude/skills/sb/SKILL.md"); got != sharedSkillB {
+				t.Errorf("surviving deployed skill = %q, want %q", got, sharedSkillB)
+			}
+			gotLock := readFileString(t, "apm.lock.yaml")
+			if strings.Contains(gotLock, "./a/dep") {
+				t.Errorf("apm.lock.yaml still mentions ./a/dep:\n%s", gotLock)
+			}
+			if !strings.Contains(gotLock, "local_path: ./b/dep\n") {
+				t.Errorf("apm.lock.yaml missing ./b/dep:\n%s", gotLock)
+			}
+			if tc.aliasB != "" && !strings.Contains(gotLock, "alias: "+tc.aliasB+"\n") {
+				t.Errorf("apm.lock.yaml missing alias %s:\n%s", tc.aliasB, gotLock)
+			}
+			mustRunCLI(t, "install", "--frozen")
+		})
+	}
+
+	t.Run("nested local directories still refused", func(t *testing.T) {
+		root := t.TempDir()
+		setTestHome(t, filepath.Join(root, "home"))
+		proj := filepath.Join(root, "proj")
+		writeCompileFile(t, proj, "a/dep/apm.yml", "name: dep\nversion: 1.0.0\n")
+		writeCompileFile(t, proj, "b/dep/apm.yml", "name: dep\nversion: 2.0.0\n")
+		writeCompileFile(t, proj, "apm.yml", "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"+
+			"    - path: ./a/dep\n      alias: _local\n    - ./b/dep\n")
+		t.Chdir(proj)
+		stdout, _, code := runCompileCLI(t, "uninstall", "./a/dep")
+		if code != 1 || !strings.Contains(stdout, "overlap") {
+			t.Errorf("exit=%d, want 1 with overlap\n%s", code, stdout)
+		}
+	})
+}

@@ -100,7 +100,8 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 	identity := manifest.CanonicalRepoIdentity(ref)
 	for _, prev := range c.entries {
 		old := prev.ref
-		if c.uninstall && old.LocalSourcePath != "" && ref.LocalSourcePath != "" && old.ModuleDir() == ref.ModuleDir() {
+		bothLocal := c.uninstall && old.LocalSourcePath != "" && ref.LocalSourcePath != ""
+		if bothLocal && dir == prev.dir {
 			continue
 		}
 		sameRemote := resolver.SameRemote(ref, &lockfile.LockedDep{Host: old.Host, Port: old.Port, RegistryPrefix: old.ArtifactoryPrefix})
@@ -108,7 +109,7 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 		if sameRepo && old.VirtualPath == ref.VirtualPath {
 			return nil
 		}
-		if deploy.DepRefKey(old) == key || old.RepoURL == ref.RepoURL && !sameRemote && old.Owner != "" && ref.Owner != "" {
+		if !bothLocal && (deploy.DepRefKey(old) == key || old.RepoURL == ref.RepoURL && !sameRemote && old.Owner != "" && ref.Owner != "") {
 			if plugin != "" {
 				return fmt.Errorf("%s is %s, but apm.yml declares %s from %s, and a project can have only one of them; run 'apm-go uninstall %s', then run this command again. Nothing was changed", plugin, next.label(), key, hostLabel(old), key)
 			}
