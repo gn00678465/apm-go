@@ -85,20 +85,6 @@ func stringScalar(value string) *yamllib.Node {
 	return &yamllib.Node{Kind: yamllib.ScalarNode, Value: value, Tag: "!!str"}
 }
 
-func checkSameRemoteDeclared(pkg string, ref *manifest.DependencyReference, m *manifest.Manifest) error {
-	key := deploy.DepRefKey(ref)
-	for _, declared := range allDirectDeps(m) {
-		if ref.Owner == "" || declared.Owner == "" || declared.Source == "registry" || deploy.DepRefKey(declared) != key {
-			continue
-		}
-		if hostLabel(declared) != hostLabel(ref) || declared.ArtifactoryPrefix != ref.ArtifactoryPrefix {
-			return fmt.Errorf("%s is %s, but apm.yml declares %s from %s, and a project can have only one of them; run 'apm-go uninstall %s', then run this command again. Nothing was changed",
-				pkg, ref.ToCanonical(""), key, hostLabel(declared), key)
-		}
-	}
-	return nil
-}
-
 func hostLabel(ref *manifest.DependencyReference) string {
 	host := strings.ToLower(ref.Host)
 	if host == "" {

@@ -25,6 +25,7 @@ import (
 const marketplaceKeyPrefix = "_marketplace/"
 
 type marketplaceResolver struct {
+	claims   moduleClaims
 	declared *marketplace.Declarations
 	lock     *lockfile.Lockfile
 	frozen   bool
@@ -68,6 +69,7 @@ func (r *marketplaceResolver) resolve(dep *manifest.DependencyReference, require
 	}
 	r.asked[strings.ToLower(marketplaceLabel(dep))] = true
 	normalizeLocalDep(resolved)
+	resolved.MarketplaceName, resolved.MarketplacePluginName = dep.MarketplaceName, dep.MarketplacePluginName
 	if requiredBy != "" {
 		err = r.copyOf(resolved)
 	}
@@ -338,7 +340,7 @@ func (r *marketplaceResolver) resolveRoots(m *manifest.Manifest, provenance map[
 			deps[i] = resolved
 		}
 	}
-	return nil
+	return r.claims.roots(m)
 }
 
 func marketplaceLabel(dep *manifest.DependencyReference) string {
