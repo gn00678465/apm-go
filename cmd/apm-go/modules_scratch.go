@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	installBackupPrefix    = ".apm-install-backup-"
 	updateBackupPrefix     = ".apm-update-backup-"
 	backupDone             = ".done"
 	scratchDone            = ".apm-go-done"
@@ -66,7 +67,7 @@ func dropScratch(dir string) error {
 
 func isScratchName(name string) bool {
 	number, ok := strings.CutPrefix(name, uninstallRefreshPrefix)
-	for _, prefix := range []string{updateBackupPrefix, uninstallBackupPrefix} {
+	for _, prefix := range []string{installBackupPrefix, updateBackupPrefix, uninstallBackupPrefix} {
 		if !ok {
 			number, ok = strings.CutPrefix(strings.TrimSuffix(name, backupDone), prefix)
 		}
@@ -76,14 +77,18 @@ func isScratchName(name string) bool {
 }
 
 func isBackup(scratch string) bool {
-	return strings.HasPrefix(scratch, updateBackupPrefix) || strings.HasPrefix(scratch, uninstallBackupPrefix)
+	return strings.HasPrefix(scratch, installBackupPrefix) || strings.HasPrefix(scratch, updateBackupPrefix) || strings.HasPrefix(scratch, uninstallBackupPrefix)
 }
 
 func stoppedCommand(scratch string) string {
-	if strings.HasPrefix(scratch, updateBackupPrefix) {
+	switch {
+	case strings.HasPrefix(scratch, installBackupPrefix):
+		return "install"
+	case strings.HasPrefix(scratch, updateBackupPrefix):
 		return "update"
+	default:
+		return "uninstall"
 	}
-	return "uninstall"
 }
 
 func isScratchEntry(scratch, name string) bool {

@@ -352,6 +352,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			return err
 		}
 	}
+	if err := marketplaces.claims.roots(m); err != nil {
+		return err
+	}
 	existing := make(map[string]bool)
 	// existingIsDev tracks, for every key in `existing`, which section it is
 	// CURRENTLY declared in (true = devDependencies.apm, false =
@@ -517,10 +520,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				return err
 			}
 			key := deploy.DepRefKey(ref)
+			plugin := ""
 			if provenance != nil {
-				if err := checkSameRemoteDeclared(pkg, ref, m); err != nil {
-					return err
-				}
+				plugin = pkg
+			}
+			if err := marketplaces.claims.add(ref, "", plugin); err != nil {
+				return err
 			}
 			// BUG-1: fold this pkg onto the first-declared dep key sharing
 			// its canonical repo identity -- whether that first declaration
@@ -704,6 +709,16 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		marketplaces.lock = existingLock
 		if err := marketplaces.resolveRoots(m, marketplaceProvenance); err != nil {
 			return err
+		}
+		if err := marketplaces.claims.locked(existingLock); err != nil {
+			return err
+		}
+		for _, dep := range allDirectDeps(m) {
+			if dep.LocalSourcePath != "" {
+				if err := marketplaces.claims.add(dep, "", ""); err != nil {
+					return err
+				}
+			}
 		}
 		if err := checkFrozenManifestSync(allDirectDeps(m), existingLock); err != nil {
 			return err
@@ -999,7 +1014,15 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 		// Composite loader: registry-sourced deps go through the HTTP consumer
 		// (wiring credsec sc-003/005/007/008 + lk-013), everything else via git.
+		modules := &replacedModules{prefix: installBackupPrefix}
+		if placer, ok := deps.loader.(interface {
+			PlaceWith(func(string, func(string) error) error)
+		}); ok {
+			placer.PlaceWith(modules.place)
+			defer placer.PlaceWith(nil)
+		}
 		regLoader = &registry.Loader{
+			Place:           modules.place,
 			Registries:      m.Registries,
 			DefaultRegistry: m.DefaultRegistry,
 			ModulesDir:      "apm_modules",
@@ -1028,9 +1051,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				newModuleDirs = fetched.keys
 			}
 		}()
-		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolver.ResolverConfig{
-			MarketplaceResolve: marketplaces.resolve,
-		})
+		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, marketplaces.config())
+		if err != nil {
+			modules.rollback()
+		} else {
+			modules.dropStore()
+		}
 		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
