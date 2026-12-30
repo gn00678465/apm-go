@@ -25,10 +25,15 @@ func TestDoctor_CleansOnlyTheStagingItOwns(t *testing.T) {
 			}
 			linked := filepath.Join(skills, projector.StagePrefix+"z")
 			link(t, outside, linked)
-			owned := filepath.Join(skills, projector.StagePrefix+"ours")
+			owned := filepath.Join(skills, projector.StagePrefix+"123")
 			writeTree(t, filepath.Join(owned, "old"), map[string]string{"SKILL.md": "a left-over copy"})
-			writeTree(t, owned, map[string]string{projector.StageMarker: ""})
+			writeTree(t, owned, map[string]string{projector.StageMarker: "apm-go projector staging directory\n"})
 			link(t, outside, filepath.Join(owned, "new"))
+			storeOwned := filepath.Join(env.svc.Paths.StagingDir(), "stage-42")
+			writeTree(t, storeOwned, map[string]string{"x": "x"})
+			link(t, outside, filepath.Join(storeOwned, "inner"))
+			storeLinkedStage := filepath.Join(env.svc.Paths.StagingDir(), "stage-99")
+			link(t, outside, storeLinkedStage)
 			storeLink := filepath.Join(env.svc.Paths.StagingDir(), "linked")
 			link(t, outside, storeLink)
 			storeDir := filepath.Join(env.svc.Paths.StagingDir(), "dir")
@@ -40,10 +45,10 @@ func TestDoctor_CleansOnlyTheStagingItOwns(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := []string{owned, storeDir, storeLink}; !slices.Equal(rep.Leftovers, want) {
+			if want := []string{owned, storeOwned}; !slices.Equal(rep.Leftovers, want) {
 				t.Errorf("leftovers = %v, want %v", rep.Leftovers, want)
 			}
-			if want := []string{onlyOld, empty, linked}; !slices.Equal(rep.Unowned, want) {
+			if want := []string{onlyOld, empty, linked, storeDir, storeLink, storeLinkedStage}; !slices.Equal(rep.Unowned, want) {
 				t.Errorf("unowned = %v, want %v", rep.Unowned, want)
 			}
 			rep, err = env.svc.Doctor(true)
@@ -53,7 +58,7 @@ func TestDoctor_CleansOnlyTheStagingItOwns(t *testing.T) {
 			if len(rep.Warnings) != 0 {
 				t.Errorf("warnings = %v", rep.Warnings)
 			}
-			for _, p := range []string{owned, storeDir, storeLink} {
+			for _, p := range []string{owned, storeOwned} {
 				if _, err := os.Lstat(p); !os.IsNotExist(err) {
 					t.Errorf("leftover %s is still there: %v", p, err)
 				}
@@ -61,7 +66,7 @@ func TestDoctor_CleansOnlyTheStagingItOwns(t *testing.T) {
 			if got, err := os.ReadFile(filepath.Join(onlyOld, "old", "SKILL.md")); err != nil || string(got) != "the user's old" {
 				t.Errorf("--fix removed the user's %s: %q, %v", onlyOld, got, err)
 			}
-			for _, p := range []string{empty, linked} {
+			for _, p := range []string{empty, linked, storeDir, storeLink, storeLinkedStage} {
 				if _, err := os.Lstat(p); err != nil {
 					t.Errorf("--fix removed the user's %s: %v", p, err)
 				}
@@ -86,5 +91,40 @@ func TestInstall_LeavesNoStagingBehind(t *testing.T) {
 		if e.Name() != "demo" {
 			t.Errorf("a projection left %s behind", e.Name())
 		}
+	}
+}
+
+func TestDoctorRejectsStageImitations(t *testing.T) {
+	e := newSvcEnv(t, false)
+	skills := filepath.Join(e.home, ".claude", "skills")
+	for _, c := range []struct{ dir, name, marker string }{
+		{skills, ".apm-stage-personal", "apm-go projector staging directory\n"},
+		{skills, ".apm-stage-12", "apm-go projector staging directory"},
+		{skills, ".apm-stage-01", "apm-go projector staging directory\n"},
+		{skills, ".apm-stage-4294967296", "apm-go projector staging directory\n"},
+		{e.svc.Paths.StagingDir(), "mine", ""},
+		{e.svc.Paths.StagingDir(), "stage-personal", ""},
+		{e.svc.Paths.StagingDir(), "stage-01", ""},
+		{e.svc.Paths.StagingDir(), "stage-4294967296", ""},
+	} {
+		p := filepath.Join(c.dir, c.name)
+		files := map[string]string{"new/notes": "mine"}
+		if c.marker != "" {
+			files[".apm-go-stage"] = c.marker
+		}
+		writeTree(t, p, files)
+		rep, err := e.svc.Doctor(true)
+		if err != nil || !slices.Contains(rep.Unowned, p) || fileBytes(t, filepath.Join(p, "new", "notes")) != "mine" {
+			t.Errorf("%s: %+v %v", p, rep, err)
+		}
+	}
+	legacy := filepath.Join(e.svc.Paths.StagingDir(), "stage-123")
+	writeTree(t, legacy, map[string]string{"x": "old-version"})
+	rep, err := e.svc.Doctor(true)
+	if err != nil || !slices.Contains(rep.Cleaned, legacy) {
+		t.Errorf("%s: %+v %v", legacy, rep, err)
+	}
+	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+		t.Errorf("%s still exists: %v", legacy, err)
 	}
 }

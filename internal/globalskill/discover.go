@@ -2,9 +2,9 @@ package globalskill
 
 import (
 	"cmp"
+	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -18,14 +18,39 @@ type SkillCandidate struct {
 }
 
 func DiscoverPackageSkills(root string, src Source, declared ...string) []SkillCandidate {
+	return openedPackage{res: FetchResult{Dir: root}}.discover(src, declared...)
+}
+
+func (p openedPackage) discover(src Source, declared ...string) []SkillCandidate {
+	var tree fs.FS = os.DirFS(p.res.Dir)
+	if p.root != nil {
+		tree = p.root.FS()
+		if src.Subpath != "" {
+			var err error
+			tree, err = fs.Sub(tree, src.Subpath)
+			if err != nil {
+				return nil
+			}
+		}
+	}
+	isSkill := func(sub string) bool {
+		name := path.Join(sub, "SKILL.md")
+		if p.root == nil {
+			if _, err := archive.ResolveIn(p.res.Dir, name); err != nil {
+				return false
+			}
+		}
+		info, err := fs.Stat(tree, name)
+		return err == nil && info.Mode().IsRegular()
+	}
 	var out []SkillCandidate
-	if isPackageSkill(root, "") {
+	if isSkill("") {
 		name, _ := SkillNameFromSource(src)
 		out = append(out, SkillCandidate{Name: name, IsRoot: true})
 	}
 	seen := map[string]bool{}
 	for _, dir := range []string{".apm/skills", "skills", ""} {
-		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+		entries, err := fs.ReadDir(tree, path.Join(".", dir))
 		if err != nil {
 			continue
 		}
@@ -34,14 +59,14 @@ func DiscoverPackageSkills(root string, src Source, declared ...string) []SkillC
 				continue
 			}
 			sub := path.Join(dir, e.Name())
-			if !seen[sub] && isPackageSkill(root, sub) {
+			if !seen[sub] && isSkill(sub) {
 				seen[sub] = true
 				out = append(out, SkillCandidate{Name: e.Name(), Subpath: sub})
 			}
 		}
 	}
 	for _, sub := range declared {
-		if sub != "." && !seen[sub] && isPackageSkill(root, sub) {
+		if sub != "." && !seen[sub] && isSkill(sub) {
 			seen[sub] = true
 			out = append(out, SkillCandidate{Name: path.Base(sub), Subpath: sub})
 		}
@@ -50,13 +75,4 @@ func DiscoverPackageSkills(root string, src Source, declared ...string) []SkillC
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Subpath, b.Subpath))
 	})
 	return out
-}
-
-func isPackageSkill(root, sub string) bool {
-	rel, err := archive.ResolveIn(root, path.Join(sub, "SKILL.md"))
-	if err != nil {
-		return false
-	}
-	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
-	return err == nil && info.Mode().IsRegular()
 }

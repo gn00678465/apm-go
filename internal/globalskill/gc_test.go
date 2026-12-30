@@ -149,3 +149,39 @@ func TestGC_AnObjectThatCannotBeRemovedAfterTheMoveIsALeftover(t *testing.T) {
 		t.Errorf("doctor --fix cleaned %v, want %s", doc.Cleaned, rep.Leftover[0])
 	}
 }
+
+func TestGCWarnsForUnreadableObject(t *testing.T) {
+	for how, hide := range unreadableKinds() {
+		if how == "open elsewhere" {
+			continue
+		}
+		e := newSvcEnv(t, false)
+		if !canHoldUnreadable(e.home) {
+			t.Skip("read permissions are not enforced")
+		}
+		src := e.copySource(t, "demo")
+		rev := e.install(t, src, "demo", tClaude).Skills[0].Rev
+		upgradeTo(t, e, src.Ref, "next")
+		dir := e.svc.Paths.ObjectDir("demo", rev)
+		file := filepath.Join(dir, "SKILL.md")
+		free, err := hide(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := os.Stat(file); err == nil {
+				free()
+			}
+		}()
+		for _, dry := range []bool{true, false} {
+			rep, err := e.svc.GC(0, dry)
+			t.Logf("dry=%t: %+v", dry, rep)
+			if err != nil || len(rep.Deleted) != 1 || rep.Deleted[0].Fault != ObjectUnreadable || rep.Deleted[0].Path != dir {
+				t.Fatalf("GC: %+v %v", rep, err)
+			}
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("object remains: %v", err)
+		}
+	}
+}

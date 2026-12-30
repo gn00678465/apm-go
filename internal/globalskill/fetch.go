@@ -300,28 +300,31 @@ func (f LocalCopyFetcher) Check(src Source) (string, error) {
 	return string(d), err
 }
 
-func copyLocalSkill(home string, src Source, dest string) error {
+func openLocalRoot(home string, src Source) (*os.Root, error) {
 	pkg, err := expandHome(home, src.Ref)
 	if err != nil {
-		return err
-	}
-	if err := checkSubpath(src.Subpath); src.Subpath != "" && err != nil {
-		return fmt.Errorf("subpath: %w", err)
+		return nil, err
 	}
 	root, err := os.OpenRoot(pkg)
 	if err != nil {
-		return fmt.Errorf("local source %s: %w", src.Ref, err)
+		return nil, fmt.Errorf("local source %s: %w", src.Ref, err)
 	}
-	defer root.Close()
-	sub := "."
+	return root, nil
+}
+
+func copyLocalSkill(root *os.Root, src Source, dest string) error {
+	if err := checkSubpath(src.Subpath); src.Subpath != "" && err != nil {
+		return fmt.Errorf("subpath: %w", err)
+	}
+	skill := root
 	if src.Subpath != "" {
-		sub = filepath.FromSlash(src.Subpath)
+		var err error
+		skill, err = root.OpenRoot(filepath.FromSlash(src.Subpath))
+		if err != nil {
+			return fmt.Errorf("local source %s: skill %s: %w", src.Ref, src.Subpath, err)
+		}
+		defer skill.Close()
 	}
-	skill, err := root.OpenRoot(sub)
-	if err != nil {
-		return fmt.Errorf("local source %s: skill %s: %w", src.Ref, src.Subpath, err)
-	}
-	defer skill.Close()
 	if err := copyRootTree(skill, ".", dest, nil); err != nil {
 		return fmt.Errorf("local source %s: copy %s: %w", src.Ref, src.Subpath, err)
 	}
