@@ -120,6 +120,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	for _, dep := range m.ParsedDevDeps {
 		normalizeLocalDep(dep)
 	}
+	if err := marketplaces.claims.roots(m); err != nil {
+		return err
+	}
 	// The Oracle's update has no --allow-insecure, so an http:// dependency
 	// always stops it (r6-or/httpok/up.out).
 	if err := checkInsecureDirect(allDirectDeps(m), false, m.DefaultHost); err != nil {
@@ -290,7 +293,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
+	resolverCfg := marketplaces.config()
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)

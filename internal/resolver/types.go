@@ -36,7 +36,8 @@ type MarketplaceResolveFunc func(dep *manifest.DependencyReference, requiredBy s
 
 // ResolverConfig holds resolution configuration.
 type ResolverConfig struct {
-	MaxDepth int // default 50 (req-rs-006)
+	CheckDependency func(*manifest.DependencyReference, string) error
+	MaxDepth        int // default 50 (req-rs-006)
 
 	// MarketplaceResolve resolves KindMarketplace dependencies (mkt-033).
 	// nil (the zero value, e.g. any caller that hasn't been updated to wire

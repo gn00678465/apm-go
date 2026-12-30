@@ -216,3 +216,28 @@ func findResolvedTag(deps []ResolvedDep, key string) string {
 	}
 	return ""
 }
+
+func TestResolveChecksEveryChildBeforeDeduplicationProperty(t *testing.T) {
+	for n := 1; n <= 16; n++ {
+		root := makeManifest("project", makeDep("a/shared", "main"))
+		loader := &propertyLoader{manifests: map[string]*manifest.Manifest{}}
+		for i := range n {
+			name := fmt.Sprintf("a/p%d", i)
+			root.ParsedDeps = append(root.ParsedDeps, makeDep(name, "main"))
+			loader.manifests[name] = makeManifest(name, makeDep("a/shared", "main"))
+		}
+		for stop := range n {
+			parent := fmt.Sprintf("a/p%d", stop)
+			refused := fmt.Errorf("refused %s", parent)
+			cfg := ResolverConfig{CheckDependency: func(child *manifest.DependencyReference, from string) error {
+				if child.RepoURL == "a/shared" && from == parent {
+					return refused
+				}
+				return nil
+			}}
+			if _, err := Resolve(root, nil, nil, loader, cfg); err != refused {
+				t.Fatalf("missing check of a/shared from %s: %v", parent, err)
+			}
+		}
+	}
+}
