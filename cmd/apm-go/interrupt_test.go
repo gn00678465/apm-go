@@ -94,7 +94,7 @@ func interruptedWaits() []interruptedWait {
 	args := func(a ...string) []string { return a }
 	return []interruptedWait{
 		{"install of a branch", withDeps("  apm:\n    - ./lib/a\n    - git: https://ADDR/o/r.git\n      ref: main\n"), args("install"), false, "proj/apm_modules/_local/a"},
-		{"install of a commit", withDeps("  apm:\n    - git: https://ADDR/o/r.git\n      ref: " + interruptSHA + "\n"), args("install"), false, "proj/apm_modules/o"},
+		{"install of a commit", withDeps("  apm:\n    - git: https://ADDR/o/r.git\n      ref: " + interruptSHA + "\n"), args("install"), false, "proj/apm_modules/.apm-install-backup-*/0/new"},
 		{"install of a subdirectory", withDeps("  apm:\n    - git: https://ADDR/o/r.git\n      path: sub/dir\n"), args("install"), false, "tmp/apm-subdir-*"},
 		{"install of a file", withDeps("  apm:\n    - git: https://ADDR/o/r.git\n      path: x.prompt.md\n"), args("install"), false, "tmp/apm-file-*"},
 		{"install of a range", withDeps("  apm:\n    - git: https://ADDR/o/r.git\n      ref: ^1.0.0\n"), args("install"), false, ""},

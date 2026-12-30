@@ -754,7 +754,7 @@ func readStep(entry, command string) (step moduleStep, whole bool, err error) {
 		return moduleStep{}, false, nil
 	case command == "update" && !hasSecond:
 		step.noDigest = true
-	case command == "update" && second == updateRecord:
+	case (command == "update" || command == "install") && second == updateRecord:
 	case command == "uninstall" && lockFingerprintText.MatchString(second):
 		step.lock = second
 	default:

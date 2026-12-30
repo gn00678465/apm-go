@@ -30,9 +30,22 @@ func newSharedSlotProject(t *testing.T, slot string) sharedSlotProject {
 		writeCompileFile(t, p.dir, "b/other/apm.yml", "name: other\nversion: 2.0.0\n")
 		writeCompileFile(t, p.dir, "b/other/.apm/skills/sb/SKILL.md", sharedSkillB)
 		writeCompileFile(t, p.dir, "b/other/.apm/agents/rb.agent.md", sharedAgentB)
+		writeCompileFile(t, p.dir, "apm_modules/"+slot+"/apm.yml", "name: other\nversion: 2.0.0\n")
+		writeCompileFile(t, p.dir, "apm_modules/"+slot+"/.apm/skills/sb/SKILL.md", sharedSkillB)
+		writeCompileFile(t, p.dir, "apm_modules/"+slot+"/.apm/agents/rb.agent.md", sharedAgentB)
 		writeCompileFile(t, p.dir, "apm.yml", "name: proj\nversion: 1.0.0\ntargets: [claude]\ndependencies:\n  apm:\n"+
 			"    - path: ./a/dep\n      alias: "+slot+"\n    - path: ./b/other\n      alias: "+slot+"\n")
-		p.succeeds("install")
+		writeCompileFile(t, p.dir, "apm.lock.yaml", "lockfile_version: '1'\napm_version: dev\ndependencies:\n"+
+			"- repo_url: _local/dep\n  alias: "+slot+"\n  name: other\n  version: 2.0.0\n  package_type: apm_package\n"+
+			"  deployed_files:\n  - .claude/agents/rb.md\n  - .claude/skills/sb\n  - .claude/skills/sb/SKILL.md\n"+
+			"  deployed_file_hashes:\n    .claude/agents/rb.md: "+sharedAgentHashB+"\n    .claude/skills/sb/SKILL.md: "+sharedHashB+"\n"+
+			"  source: local\n  local_path: ./a/dep\n"+
+			"- repo_url: _local/other\n  alias: "+slot+"\n  name: other\n  version: 2.0.0\n  package_type: apm_package\n"+
+			"  source: local\n  local_path: ./b/other\n"+
+			"deployments:\n"+
+			"- kind: project-relative\n  target: claude\n  value: .claude/agents/rb.md\n  runtime: null\n  scope: project\n  owners:\n  - ./a/dep\n  active_owner: ./a/dep\n  content_hash: "+sharedAgentHashB+"\n"+
+			"- kind: project-relative\n  target: claude\n  value: .claude/skills/sb\n  runtime: null\n  scope: project\n  owners:\n  - ./a/dep\n  active_owner: ./a/dep\n  content_hash: null\n"+
+			"- kind: project-relative\n  target: claude\n  value: .claude/skills/sb/SKILL.md\n  runtime: null\n  scope: project\n  owners:\n  - ./a/dep\n  active_owner: ./a/dep\n  content_hash: "+sharedHashB+"\n")
 	}
 	writeCompileFile(t, p.dir, p.source()+"/.apm/agents/rb.agent.md", sharedAgentNewB)
 	return p

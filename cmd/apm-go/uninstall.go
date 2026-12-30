@@ -113,6 +113,17 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 		return nil
 	}
 
+	if len(plan.removedModuleKeys) > 0 {
+		claims := moduleClaims{uninstall: true}
+		if err := claims.roots(m); err != nil {
+			return err
+		}
+		if lock != nil {
+			if err := claims.locked(lock); err != nil {
+				return err
+			}
+		}
+	}
 	if opts.DryRun {
 		printUninstallDryRunPlan(plan, lock)
 		return nil

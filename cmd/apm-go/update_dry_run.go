@@ -132,7 +132,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		loader.pin = copies.pinCheckout
 	}
 
-	resolverCfg := resolver.ResolverConfig{MarketplaceResolve: marketplaces.resolve}
+	resolverCfg := marketplaces.config()
 	var result *resolver.ResolutionResult
 	if r.pkg == "" {
 		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)

@@ -166,7 +166,7 @@ func TestPluginOfAnotherHostDoesNotTakeOverADeclaredPackage(t *testing.T) {
 	wantRun(t, 0, "install")
 	wantDemoText(t, "wrong v2")
 
-	wantRefusalOutput(t, " x demo@shop is git.example.com/acme/demo, but apm.yml declares acme/demo from github.com", "install", "demo@shop")
+	wantRefusalOutput(t, " x demo@shop is git.example.com/acme/demo, but apm.yml declares acme/demo from github.com, and a project can have only one of them; run 'apm-go uninstall acme/demo', then run this command again. Nothing was changed", "install", "demo@shop")
 
 	wantRun(t, 0, "uninstall", "acme/demo")
 	wantRun(t, 0, "install", "demo@shop")
