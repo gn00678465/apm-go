@@ -51,9 +51,6 @@ func (o mcpInstallOpts) section() string {
 	return "dependencies"
 }
 
-// runMCPInstall handles `apm install --mcp NAME [flags]`: a standalone
-// "declare + deploy this one MCP server" operation, independent of the
-// normal apm-package resolve/lockfile pipeline (apm.lock.yaml is untouched).
 func runMCPInstall(opts mcpInstallOpts) error {
 	deployRoot := "."
 
@@ -69,7 +66,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	if err != nil {
 		return withUsageError(err)
 	}
-	data, err := os.ReadFile("apm.yml")
+	data, err := yamlcore.ReadFile("apm.yml", true)
 	if err != nil {
 		switch {
 		case os.IsNotExist(err):
@@ -132,13 +129,21 @@ func runMCPInstall(opts mcpInstallOpts) error {
 		return nil
 	}
 
+	lock, lockNode, err := readUninstallLockfile()
+	if err != nil {
+		return fmt.Errorf("%w; restore a valid, readable apm.lock.yaml and retry", err)
+	}
+	if err := deploy.CheckWritable(deployRoot, "apm.lock.yaml"); err != nil {
+		return fmt.Errorf("%w; check file and directory permissions, close any program holding the lock file and retry", err)
+	}
+
 	deployTargets := chosen.targets
 	unchangedRepair := false
 	if status == "unchanged" && opts.Registry != "" && !opts.Force {
 		missing := missingMCPTargets(deployRoot, chosen.targets, opts.Name)
 		if len(missing) == 0 {
 			ux.Info(os.Stdout, "MCP server %q unchanged", opts.Name)
-			return syncLockProvenance(opts.NoProvenance, nil)
+			return syncLockProvenance(lock, lockNode, opts.NoProvenance, nil)
 		}
 		deployTargets = missing
 		unchangedRepair = true
@@ -199,11 +204,7 @@ func runMCPInstall(opts mcpInstallOpts) error {
 	var lockRecorded map[string]map[string]bool
 	var lockFields map[string][]manifest.MCPField
 	if !unchangedRepair {
-		existingLock, _, err := readUninstallLockfile()
-		if err != nil {
-			return err
-		}
-		lockRecorded, lockFields = recordedMCP(existingLock), recordedMCPFields(existingLock)
+		lockRecorded, lockFields = recordedMCP(lock), recordedMCPFields(lock)
 	}
 	deployed, skipped, dropped, wrote, writes, err := deployMCPEntry(deployTargets, chosen.diags, deployDep, deployRoot, lockRecorded, lockFields, opts.Force)
 	if err != nil {
@@ -226,15 +227,11 @@ func runMCPInstall(opts mcpInstallOpts) error {
 			return failed
 		}
 		ux.Warn(os.Stdout, "MCP server %q declared in apm.yml but not deployed to any target; see diagnostics above", opts.Name)
-		return syncLockProvenance(opts.NoProvenance, func(lock *lockfile.Lockfile) bool {
+		return syncLockProvenance(lock, lockNode, opts.NoProvenance, func(lock *lockfile.Lockfile) bool {
 			return dropMCPTargetServer(lock, opts.Name, dropped)
 		})
 	}
 
-	lock, lockNode, err := readUninstallLockfile()
-	if err != nil {
-		return err
-	}
 	var oldLock *lockfile.Lockfile
 	if lock == nil {
 		lock = &lockfile.Lockfile{Version: "1"}

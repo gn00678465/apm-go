@@ -625,10 +625,9 @@ func apmVersionFor(lock *lockfile.Lockfile, existing string, has, noProvenance b
 // follow --no-provenance, for a command that ends without recording anything
 // else. A lock whose line has to come or go is written whole, like every
 // other lock; one that already agrees is not touched.
-func syncLockProvenance(noProvenance bool, edit func(*lockfile.Lockfile) bool) error {
-	lock, lockNode, err := readUninstallLockfile()
-	if err != nil || lock == nil {
-		return err
+func syncLockProvenance(lock *lockfile.Lockfile, lockNode *yamllib.Node, noProvenance bool, edit func(*lockfile.Lockfile) bool) error {
+	if lock == nil {
+		return nil
 	}
 	edited := edit != nil && edit(lock)
 	has := lockHasAPMVersion(lockNode)

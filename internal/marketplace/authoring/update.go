@@ -131,7 +131,7 @@ func ApplyPackageUpdates(dir string, updates []PackageUpdate, dryRun bool) error
 	if err != nil {
 		return err
 	}
-	src, err := os.ReadFile(path)
+	src, err := yamlcore.ReadFile(path, !dryRun)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

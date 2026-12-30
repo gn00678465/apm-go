@@ -88,7 +88,7 @@ func Migrate(dir string, opts MigrateOptions) (diff string, err error) {
 	// doing anything destructive -- mirrors Python's own
 	// load_marketplace_from_legacy_yml call, made before it ever reads
 	// apm.yml.
-	legacyRoot, err := loadYAMLRoot(legacyPath)
+	legacyRoot, err := loadYAMLRoot(legacyPath, !opts.DryRun)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +96,7 @@ func Migrate(dir string, opts MigrateOptions) (diff string, err error) {
 		return "", fmt.Errorf("marketplace.yml is invalid: %w", verr)
 	}
 
-	apmSrc, err := os.ReadFile(apmPath)
+	apmSrc, err := yamlcore.ReadFile(apmPath, !opts.DryRun)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", apmPath, err)
 	}
