@@ -56,7 +56,7 @@ func TestDoctor_ReportsSixKindsAndFixesOnlyTheFirstThree(t *testing.T) {
 	writeTree(t, outside, map[string]string{"keep.txt": "keep"})
 	stage := filepath.Join(filepath.Dir(user), ".apm-stage-123")
 	writeTree(t, filepath.Join(stage, "old"), map[string]string{"SKILL.md": "old copy"})
-	writeTree(t, stage, map[string]string{projector.StageMarker: ""})
+	writeTree(t, stage, map[string]string{projector.StageMarker: "apm-go projector staging directory\n"})
 	symlink(t, outside, filepath.Join(stage, "new"))
 	storeStage := filepath.Join(env.svc.Paths.StagingDir(), "stage-9")
 	writeTree(t, storeStage, map[string]string{"x": "x"})

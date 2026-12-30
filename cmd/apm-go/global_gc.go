@@ -9,6 +9,18 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func warnGC(rep globalskill.GCReport) {
+	verb := "Removed"
+	if rep.DryRun {
+		verb = "Would remove"
+	}
+	for _, o := range rep.Deleted {
+		if o.Fault == globalskill.ObjectModified || o.Fault == globalskill.ObjectUnreadable {
+			ux.Warn(os.Stdout, "%s %s revision %s with %s content at %s", verb, o.Skill, o.Rev, o.Fault, o.Path)
+		}
+	}
+}
+
 func globalGCCmd(d globalDeps) *cobra.Command {
 	var keep int
 	var dryRun bool
@@ -26,6 +38,7 @@ func globalGCCmd(d globalDeps) *cobra.Command {
 				return err
 			}
 			rep, err := svc.GC(keep, dryRun)
+			warnGC(rep)
 			if err != nil {
 				return err
 			}

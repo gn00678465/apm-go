@@ -18,6 +18,7 @@ type ObjectRef struct {
 	Skill SkillID
 	Rev   projector.Digest
 	Path  string
+	Fault ObjectFault
 }
 
 type GCFailure struct {
@@ -78,6 +79,7 @@ func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 			if kept[rev] || slices.ContainsFunc(referenced, func(p string) bool { return projector.SameLocation(p, ref.Path) }) {
 				continue
 			}
+			ref.Fault = objectFault(store.Check(id, rev))
 			if dryRun {
 				rep.Deleted = append(rep.Deleted, ref)
 				continue

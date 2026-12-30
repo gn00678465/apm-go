@@ -365,3 +365,48 @@ func TestInstall_AScratchThatStaysIsAWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalCopyPinsPackageRoot(t *testing.T) {
+	for kind, link := range dirLinkKinds() {
+		for _, op := range []string{"install", "upgrade"} {
+			t.Run(op+"/"+kind, func(t *testing.T) {
+				e := newSvcEnv(t, false)
+				inside := e.skillDir(t, "inside", map[string]string{"skills/b/SKILL.md": "one"})
+				outside := e.skillDir(t, "outside", map[string]string{"skills/b/SKILL.md": "outside"})
+				root := filepath.Join(e.src, "pkg")
+				link(t, inside, root)
+				src := Source{Type: SourceLocalCopy, Ref: root}
+				swapped := false
+				swap := func() {
+					if err := os.Remove(root); err != nil {
+						t.Fatal(err)
+					}
+					link(t, outside, root)
+					swapped = true
+				}
+				if op == "upgrade" {
+					src.Subpath = "skills/b"
+					e.install(t, src, "", tClaude)
+					e.svc.Fetchers[SourceLocalCopy] = swapAfterFetch{e.svc.Fetchers[SourceLocalCopy], swap}
+					_, _ = e.svc.Upgrade(UpgradeRequest{Skills: ids("b")})
+				} else {
+					_, _ = e.svc.Install(InstallRequest{Source: src, Skills: selection(t, "b"), Targets: on(tClaude), Notes: func(string) []string { swap(); return nil }})
+				}
+				if !swapped {
+					t.Fatal("root unchanged")
+				}
+				dirs, err := os.ReadDir(e.svc.Paths.SkillObjectsDir("b"))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				for _, dir := range dirs {
+					body := readSkill(t, filepath.Join(e.svc.Paths.SkillObjectsDir("b"), dir.Name()))
+					t.Logf("stored %q", body)
+					if body != "one" {
+						t.Errorf("stored %q from outside the package", body)
+					}
+				}
+			})
+		}
+	}
+}

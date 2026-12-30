@@ -35,6 +35,7 @@ func runGlobalUninstall(d globalDeps, ids []globalskill.SkillID, force bool) err
 	failed := 0
 	for _, id := range ids {
 		res, err := svc.Uninstall(id, force)
+		warnGC(res.GC)
 		if err != nil {
 			return err
 		}

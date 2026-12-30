@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/apm-go/apm/internal/gitops"
@@ -302,7 +303,11 @@ func (ss *session) leftovers(reg projector.TargetRegistry) (owned, unowned, kept
 			kept = append(kept, old)
 			continue
 		}
-		owned = append(owned, p)
+		if storeStage(p) {
+			owned = append(owned, p)
+		} else {
+			unowned = append(unowned, p)
+		}
 	}
 	return owned, unowned, kept, nil
 }
@@ -312,13 +317,26 @@ func isMissing(p string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+func validStageName(name, prefix string) bool {
+	suffix, ok := strings.CutPrefix(name, prefix)
+	n, err := strconv.ParseUint(suffix, 10, 32)
+	return ok && err == nil && strconv.FormatUint(n, 10) == suffix
+}
+
 func driverStage(dir string) bool {
+	if !validStageName(filepath.Base(dir), projector.StagePrefix) {
+		return false
+	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	marker, err := os.Lstat(filepath.Join(dir, projector.StageMarker))
-	if err != nil || !marker.Mode().IsRegular() {
+	p := filepath.Join(dir, projector.StageMarker)
+	marker, err := os.Lstat(p)
+	if err != nil || !marker.Mode().IsRegular() || marker.Size() != int64(len(projector.StageContents)) {
+		return false
+	}
+	if data, err := os.ReadFile(p); err != nil || string(data) != projector.StageContents {
 		return false
 	}
 	entries, err := os.ReadDir(dir)
@@ -326,11 +344,19 @@ func driverStage(dir string) bool {
 		return false
 	}
 	for _, e := range entries {
-		if e.Name() != "new" && e.Name() != "old" && e.Name() != projector.StageMarker {
+		if e.Name() != projector.StageMarker && e.Name() != "new" && e.Name() != "old" {
 			return false
 		}
 	}
 	return true
+}
+
+func storeStage(dir string) bool {
+	if !validStageName(filepath.Base(dir), "stage-") {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir()
 }
 
 func removeEntry(p string) error {

@@ -273,7 +273,7 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 		other, spare       bool
 		kept               []string
 	}{
-		"the record's place unreadable, the pending whole":         {unreadable: "old", kept: []string{"old", "moved"}},
+		"the record's place unreadable, the pending whole":         {unreadable: "old", spare: true, kept: []string{"moved"}},
 		"the record's place unreadable, the pending incomplete":    {unreadable: "old", broken: "moved", kept: []string{"old"}},
 		"the record's place incomplete, the pending unreadable":    {unreadable: "moved", broken: "old", kept: []string{"moved"}},
 		"the record's place whole, the pending unreadable":         {unreadable: "moved", spare: true, kept: []string{"old"}},
@@ -311,7 +311,7 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 			if !removed {
 				free()
 			} else if _, err := os.Lstat(x.places[c.unreadable]); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("%s: %v, want it removed, as the record's place is whole", x.places[c.unreadable], err)
+				t.Errorf("%s: %v, want it removed, as the other place is whole", x.places[c.unreadable], err)
 			}
 			for place, want := range before {
 				if got := homeSnapshot(x.places[place]); !mapsEqual(got, want) {
@@ -321,5 +321,50 @@ func TestForce_AnUnreadableCopyIsNotTakenForAnIncompleteOne(t *testing.T) {
 			x.env.svc.NewProjector = inner
 			x.wantConverged(t)
 		})
+	}
+}
+
+func TestForceWarnsAboutUnreadableMove(t *testing.T) {
+	for how, hide := range unreadableKinds() {
+		if how == "open elsewhere" {
+			continue
+		}
+		for _, dangling := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dangling=%v", how, dangling), func(t *testing.T) {
+				x := breakMove(t, brokenMove{pending: "moved", goal: "third"}, "copy", lacksHash{}, false)
+				if dangling {
+					symlink(t, filepath.Join(x.env.home, "gone"), filepath.Join(x.old, "a-link"))
+				}
+				file := filepath.Join(x.old, "SKILL.md")
+				if dangling {
+					file = filepath.Join(x.old, "notes", "keep.txt")
+				}
+				if !canHoldUnreadable(x.env.home) {
+					t.Skip("read permissions are not enforced")
+				}
+				free, err := hide(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if _, err := os.Stat(file); err == nil {
+						free()
+					}
+				}()
+				var warned []string
+				x.env.svc.WarnUnreadable = func(p string) { warned = append(warned, p) }
+				rep, err := x.force()
+				t.Logf("force: %+v, %v, warnings=%v", rep, err, warned)
+				if err != nil || len(rep.Problems()) != 0 || !slices.Equal(warned, []string{file}) {
+					t.Errorf("expected warning for %s and no failure", file)
+				}
+				if _, err := os.Stat(x.old); !os.IsNotExist(err) {
+					t.Errorf("old remains: %v", err)
+				}
+				if got := readSkill(t, x.goal); got != "A" {
+					t.Errorf("destination holds %q", got)
+				}
+			})
+		}
 	}
 }

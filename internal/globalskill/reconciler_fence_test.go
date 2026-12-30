@@ -279,8 +279,8 @@ func TestDoctor_LeavesAStagingDirectoryInsideTheStore(t *testing.T) {
 	a := env.skillDir(t, "a", map[string]string{"SKILL.md": "A"})
 	rev := env.install(t, Source{Type: SourceLocalCopy, Ref: a}, "demo", projector.TargetClaude).Skills[0].Rev
 	old := env.target(projector.TargetClaude, "demo")
-	stage := filepath.Join(env.svc.Paths.ObjectDir("demo", rev), "sub", projector.StagePrefix+"x")
-	writeTree(t, stage, map[string]string{projector.StageMarker: ""})
+	stage := filepath.Join(env.svc.Paths.ObjectDir("demo", rev), "sub", projector.StagePrefix+"123")
+	writeTree(t, stage, map[string]string{projector.StageMarker: projector.StageContents})
 	moveClaude(t, env, filepath.Join(old, "sub"))
 	before := homeSnapshot(env.svc.Paths.ObjectDir("demo", rev))
 	rep, err := env.svc.Doctor(true)
@@ -290,7 +290,7 @@ func TestDoctor_LeavesAStagingDirectoryInsideTheStore(t *testing.T) {
 	if got := homeSnapshot(env.svc.Paths.ObjectDir("demo", rev)); !maps.Equal(got, before) {
 		t.Errorf("Law 4 (Immutable Upgrade & Rollback): doctor --fix changed the object:\nbefore %v\nafter  %v", before, got)
 	}
-	if want := filepath.Join(old, "sub", projector.StagePrefix+"x"); !slices.Contains(rep.Unowned, want) || slices.Contains(rep.Leftovers, want) {
+	if want := filepath.Join(old, "sub", projector.StagePrefix+"123"); !slices.Contains(rep.Unowned, want) || slices.Contains(rep.Leftovers, want) {
 		t.Errorf("leftovers = %v, unowned = %v, want %s unowned", rep.Leftovers, rep.Unowned, want)
 	}
 }

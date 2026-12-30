@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -25,15 +26,16 @@ type Projector interface {
 }
 
 type Reconciler struct {
-	Paths        Paths
-	Home         string
-	Registry     projector.TargetRegistry
-	NewProjector func(projector.TargetRegistry) Projector
-	Policy       PolicyResolver
-	Now          func() time.Time
-	Commit       func(State) error
-	projector    Projector
-	chosen       map[SkillID]projector.Digest
+	Paths          Paths
+	Home           string
+	Registry       projector.TargetRegistry
+	NewProjector   func(projector.TargetRegistry) Projector
+	Policy         PolicyResolver
+	Now            func() time.Time
+	Commit         func(State) error
+	WarnUnreadable func(string)
+	projector      Projector
+	chosen         map[SkillID]projector.Digest
 }
 
 type Outcome string
@@ -359,13 +361,36 @@ func onlyPending(rec SkillProjection) (*SkillProjection, bool, error) {
 	return &p, held && !p.unproven(), nil
 }
 
+func (r Reconciler) warnUnreadable(dir string) {
+	if r.WarnUnreadable == nil {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			var f *os.File
+			f, err = os.Open(p)
+			if err == nil {
+				_, err = io.Copy(io.Discard, f)
+				f.Close()
+			}
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			r.WarnUnreadable(p)
+		}
+		return nil
+	})
+}
+
 func (r Reconciler) onlyPendingIsWhole(st State, rec SkillProjection, src string) (bool, error) {
 	main, err := r.whole(st, rec, src)
 	if main {
 		return false, nil
 	}
 	pending, perr := r.whole(st, rec.pendingRecord(), src)
-	if pending || perr != nil {
+	if pending {
+		return true, nil
+	}
+	if perr != nil {
 		return err == nil, err
 	}
 	return false, nil
@@ -511,6 +536,7 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			return failed(err)
 		}
 	}
+	retryMove := force && has && rec.Pending != nil
 	replacesPending := false
 	if has && rec.Pending != nil && !projector.SameLocation(rec.Pending.TargetPath, path) {
 		moved, held, err := onlyPending(rec)
@@ -557,6 +583,9 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 		return out, true, nil
 	}
 	retire := func(old SkillProjection) (bool, error) {
+		if retryMove {
+			r.warnUnreadable(old.TargetPath)
+		}
 		gone, res, err := r.unproject(*st, cfg, old, force)
 		if out.Leftover == "" {
 			out.Leftover = res.Leftover
@@ -655,6 +684,9 @@ func (r Reconciler) project(st *State, cfg Config, k ProjectionKey, force bool, 
 			claimErr = gitops.BeginWrite()
 		}
 		claimed = claimErr == nil
+		if claimed && retryMove && (inPlace || rec.Pending != nil && projector.SameLocation(rec.Pending.TargetPath, path)) {
+			r.warnUnreadable(path)
+		}
 		return claimErr
 	}
 	res, err := r.projector.Project(req)

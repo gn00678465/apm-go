@@ -551,3 +551,36 @@ func TestGlobalSkillNotInstalled(t *testing.T) {
 		})
 	}
 }
+
+func TestGlobalGCWarnsBeforeDiscardingEdits(t *testing.T) {
+	for _, op := range []string{"gc", "uninstall"} {
+		t.Run(op, func(t *testing.T) {
+			e := newGlobalEnv(t)
+			src := writeSkillPackage(t, filepath.Join(t.TempDir(), "demo"), map[string]string{"SKILL.md": skillDoc("demo", "v1")})
+			e.mustRun("global", "install", src, "--target", "claude")
+			rev := e.state().Skills["demo"].ActiveRev
+			dir := e.paths().ObjectDir("demo", rev)
+			writeTestFile(t, filepath.Join(src, "SKILL.md"), skillDoc("demo", "v2"))
+			e.mustRun("global", "upgrade", "demo")
+			writeTestFile(t, filepath.Join(dir, "notes"), "mine")
+			check := func(out string) {
+				t.Log(out)
+				if !strings.Contains(out, "modified") || !strings.Contains(out, dir) || !strings.Contains(out, "demo") {
+					t.Errorf("missing warning: %q", out)
+				}
+			}
+			if op == "gc" {
+				check(e.mustRun("global", "gc", "--keep", "0", "--dry-run"))
+				if _, err := os.Stat(dir); err != nil {
+					t.Fatal(err)
+				}
+				check(e.mustRun("global", "gc", "--keep", "0"))
+			} else {
+				check(e.mustRun("global", "uninstall", "demo"))
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatalf("object remains: %v", err)
+			}
+		})
+	}
+}
