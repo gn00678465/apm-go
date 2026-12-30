@@ -229,6 +229,11 @@ func Resolve(
 				}
 			}
 
+			if cfg.CheckDependency != nil {
+				if err := cfg.CheckDependency(subDep, key); err != nil {
+					return nil, err
+				}
+			}
 			childKey := bfsKey(subDep)
 			newChildKeys = append(newChildKeys, childKey)
 
