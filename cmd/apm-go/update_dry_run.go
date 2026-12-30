@@ -623,9 +623,9 @@ func (l checkoutCopyLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return m, atPath(err, moved.LocalSourcePath, source)
 	}
 	dir := deploy.DepRefDir(ref)
-	if dir != "" && !ref.IsLocal && ref.Source != "registry" && (ref.VirtualPath == "" || l.pins[dir].Locked) {
-		l.run.clones[dir] = ref.VirtualPath == ""
-		if l.pin != nil && !slices.Contains(l.cleared, dir) {
+	if dir != "" && !ref.IsLocal && ref.Source != "registry" {
+		l.run.clones[dir] = normalizeDeployPath(ref.VirtualPath) == "."
+		if l.pin != nil && (ref.VirtualPath == "" || l.pins[dir].Locked) && !slices.Contains(l.cleared, dir) {
 			if err := l.offerCheckout(dir, ref.Alias); err != nil {
 				return nil, err
 			}

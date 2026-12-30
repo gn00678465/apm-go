@@ -113,6 +113,14 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 		return nil
 	}
 
+	if lock == nil {
+		for _, d := range allDirectDeps(m) {
+			if id, ok := uninstallIdentity(d); ok && plan.removedIdentities[id] {
+				key := plan.removalKeyByIdentity[id]
+				warnUntrackedDeployment(*d, m.Target, plan.refresh[plan.declaredDirs[key]] != nil)
+			}
+		}
+	}
 	if opts.DryRun {
 		printUninstallDryRunPlan(plan, lock)
 		return nil
@@ -140,6 +148,7 @@ type uninstallPlan struct {
 	removedIdentities    map[string]bool
 	removedModuleKeys    map[string]bool
 	declaredDirs         map[string]string
+	keepDirs             []string
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
 	refresh        map[string][]*manifest.DependencyReference
@@ -246,7 +255,19 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		allRemovalKeys[k] = true
 	}
 
+	var keepDirs []string
+	if lock != nil {
+		for i := range lock.Dependencies {
+			d := &lock.Dependencies[i]
+			if !allRemovalKeys[d.UniqueKey()] {
+				keepDirs = append(keepDirs, moduleDirOf(d.ModuleDir()))
+			}
+		}
+	} else {
+		keepDirs = []string{"apm_modules"}
+	}
 	return &uninstallPlan{
+		keepDirs:             keepDirs,
 		resolution:           resolution,
 		apmTargets:           apmTargets,
 		mcpTargets:           mcpTargets,
@@ -897,7 +918,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(dir))); err == nil {
 			if survivors := plan.refresh[dir]; len(survivors) > 0 {
 				ux.Info(os.Stdout, "  - refresh %s in apm_modules/ for %d surviving declaration(s)", key, len(survivors))
-			} else {
+			} else if !plan.retainModule(dir) {
 				ux.Info(os.Stdout, "  - %s from apm_modules/", key)
 			}
 		}
@@ -943,6 +964,8 @@ func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, left
 		} else if removedModuleDirs[removalKey] {
 			fromModules++
 			ux.Info(os.Stdout, "Removed %s from apm_modules/", key)
+		} else if plan.retainModule(dir) && pathExists(moduleDirOf(dir)) {
+			ux.Info(os.Stdout, "Kept apm_modules/%s", dir)
 		} else if !leftModuleDirs[removalKey] && !plan.keeps(t.IdentityKey) {
 			ux.Warn(os.Stdout, "Package %s not found in apm_modules/", key)
 		}
