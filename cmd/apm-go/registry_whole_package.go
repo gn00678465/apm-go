@@ -93,10 +93,10 @@ func withoutReplacedRows(lock *lockfile.Lockfile) *lockfile.Lockfile {
 
 func deleteByHand(inUse []string) string {
 	if len(inUse) == 0 {
-		return "apm-go no longer uses that directory; check it for files of your own, then delete it by hand."
+		return "That directory is no longer used; check it for files of your own, then delete it by hand."
 	}
 	keep := "apm_modules/" + strings.Join(inUse, ", apm_modules/")
-	return "apm-go still uses " + keep + " and nothing else there; check the rest for files of your own, then delete it by hand, but keep " + keep + "."
+	return "Nothing there is still used except " + keep + "; check the rest for files of your own, then delete it by hand, but keep " + keep + "."
 }
 
 func holdsModuleDir(outer, inner string) bool {
@@ -191,5 +191,5 @@ func (r moduleRemoval) whyKept() string {
 }
 
 func (r moduleRemoval) keptLine(kept, why string) string {
-	return fmt.Sprintf("%s apm_modules/%s, the whole package %s installed by an earlier apm-go: %s. %s", kept, r.dir, r.whole.Label(), why, deleteByHand(r.inUse))
+	return fmt.Sprintf("%s apm_modules/%s, the whole package %s installed by an earlier apm-go: %s. %s", kept, r.dir, r.whole.Label(), strings.TrimSuffix(why, "."), deleteByHand(r.inUse))
 }

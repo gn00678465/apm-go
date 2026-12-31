@@ -62,12 +62,6 @@ func (r *packageRegistry) requests() int {
 	return r.served
 }
 
-func (r *packageRegistry) withdraw(key, version string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.archives[key], version)
-}
-
 func archiveDigest(body []byte) string {
 	sum := sha256.Sum256(body)
 	return "sha256:" + hex.EncodeToString(sum[:])

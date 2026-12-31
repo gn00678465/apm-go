@@ -210,10 +210,10 @@ func (p *dryRunProject) leavesWhole(command, dir string, inUse ...string) {
 	if res := p.run("update", "--dry-run"); res.code != 0 || strings.Contains(res.text(), root) {
 		p.t.Errorf("update --dry-run exit = %d\n%s", res.code, res.text())
 	}
-	want := " ! " + root + " " + holdsWhole + " apm-go no longer uses that directory; check it for files of your own, then delete it by hand.\n"
+	want := " ! " + root + " " + holdsWhole + " That directory is no longer used; check it for files of your own, then delete it by hand.\n"
 	if len(inUse) > 0 {
 		keep := "apm_modules/" + strings.Join(inUse, ", apm_modules/")
-		want = " ! " + root + " " + holdsWhole + " apm-go still uses " + keep + " and nothing else there; check the rest for files of your own, then delete it by hand, but keep " + keep + ".\n"
+		want = " ! " + root + " " + holdsWhole + " Nothing there is still used except " + keep + "; check the rest for files of your own, then delete it by hand, but keep " + keep + ".\n"
 	}
 	res := p.run(command)
 	if res.code != 0 || strings.Count(res.text(), want) != 1 {
@@ -348,6 +348,20 @@ func TestRegistryPath_UninstallKeepsAnOldDirectoryItCannotRead(t *testing.T) {
 	dry, res := p.run("uninstall", "--dry-run", "acme/lib/sub"), p.run("uninstall", "acme/lib/sub")
 	release()
 	p.keptWhole(before, "acme/lib", "acme/lib/sub", "it could not be read: ", dry, res)
+	if text := dry.text() + res.text(); strings.Contains(text, ".. That directory") {
+		t.Error(text)
+	}
+}
+
+func TestRegistryPath_KeptLineEndsTheReasonOnce(t *testing.T) {
+	t.Parallel()
+	r := moduleRemoval{dir: "acme/lib", whole: &lockfile.LockedDep{RepoURL: "acme/lib"}}
+	const want = "Kept apm_modules/acme/lib, the whole package acme/lib installed by an earlier apm-go: it is in use. That directory is no longer used; check it for files of your own, then delete it by hand."
+	for _, why := range []string{"it is in use", "it is in use."} {
+		if got := r.keptLine("Kept", why); got != want {
+			t.Errorf("reason %q:\n got %s\nwant %s", why, got, want)
+		}
+	}
 }
 
 func TestRegistryPath_UninstallOfAParentChecksTheOldDirectory(t *testing.T) {
@@ -502,6 +516,49 @@ func TestRegistryPath_InstallAndUpdateLeaveTheWholePackage(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestRegistryPath_WarnsOnceTheOldRowIsGone(t *testing.T) {
+	t.Parallel()
+	const agent = ".claude/agents/lib.md"
+	oldRow := func(p *dryRunProject) bool {
+		p.t.Helper()
+		return readLock113(p.t, filepath.Join(p.dir, "apm.lock.yaml")).FindByKey("acme/lib") != nil
+	}
+	for _, command := range []string{"install", "update"} {
+		for name, tc := range map[string]struct {
+			whole, dir string
+			inUse      []string
+			restore    bool
+		}{
+			"file deleted":           {whole: libDep, dir: "acme/lib", inUse: []string{"acme/lib/sub"}},
+			"file restored":          {whole: libDep, dir: "acme/lib", inUse: []string{"acme/lib/sub"}, restore: true},
+			"file deleted, an alias": {whole: libDep + "      alias: al\n", dir: "al"},
+		} {
+			t.Run(command+", "+name, func(t *testing.T) {
+				t.Parallel()
+				p, _ := wholeInstallThenPath(t, tc.whole, libSubDep)
+				deployed := p.file(agent)
+				p.write(map[string]string{agent: "mine\n"})
+				for range 2 {
+					res := p.run(command)
+					if res.code != 0 || !oldRow(p) || strings.Contains(res.text(), "apm_modules/") {
+						t.Errorf("%s with the edited file: exit = %d, old row %t, want the row and no warning\n%s", command, res.code, oldRow(p), res.text())
+					}
+				}
+				if tc.restore {
+					p.write(map[string]string{agent: deployed})
+				} else if err := os.Remove(filepath.Join(p.dir, filepath.FromSlash(agent))); err != nil {
+					t.Fatal(err)
+				}
+				p.leavesWhole(command, tc.dir, tc.inUse...)
+				if oldRow(p) {
+					t.Error(p.file("apm.lock.yaml"))
+				}
+				p.deleteAsWarned(tc.dir, tc.inUse...)
+			})
+		}
 	}
 }
 
