@@ -124,7 +124,7 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 				continue
 			}
 		}
-		if (dir != prev.dir || path == prev.path) && sameRepo && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
+		if (dir != prev.dir || path == prev.path) && sameRepo && (ref.Source != "registry" || old.Reference == ref.Reference) && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
 			continue
 		}
 		return fmt.Errorf("%s (apm_modules/%s) and %s (apm_modules/%s) overlap. Set distinct aliases in apm.yml or remove one dependency, then rerun apm-go install", prev.label(), old.ModuleDir(), next.label(), ref.ModuleDir())

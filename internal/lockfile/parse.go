@@ -329,6 +329,8 @@ func parseLockedDep(node *yaml.Node, idx int) (*LockedDep, error) {
 			d.TreeSHA256 = val.Value
 		case "content_hash":
 			d.ContentHash = val.Value
+		case "directory_hash":
+			d.DirectoryHash = val.Value
 		case "skill_subset":
 			if val.Kind == yaml.SequenceNode {
 				for _, s := range val.Content {

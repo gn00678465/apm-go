@@ -50,6 +50,10 @@ type Extracted struct {
 // ".." for path traversal, "link" for sym/hard links, "application/zip" for a
 // wrong container.
 func SafeExtract(r io.Reader, dest string, lim Limits) (*Extracted, error) {
+	return SafeExtractDir(r, dest, "", lim)
+}
+
+func SafeExtractDir(r io.Reader, dest, dir string, lim Limits) (*Extracted, error) {
 	lim = lim.normalize()
 
 	// Container check (req-sc-004a): peek the magic without consuming it.
@@ -88,12 +92,42 @@ func SafeExtract(r io.Reader, dest string, lim Limits) (*Extracted, error) {
 		return nil, err
 	}
 
+	from := stage
+	if dir != "" {
+		if files, err = filesBelow(files, dir); err != nil {
+			os.RemoveAll(stage)
+			return nil, err
+		}
+		from = filepath.Join(stage, filepath.FromSlash(dir))
+	}
+
 	os.RemoveAll(dest)
-	if err := os.Rename(stage, dest); err != nil {
+	if err := os.Rename(from, dest); err != nil {
 		os.RemoveAll(stage)
 		return nil, fmt.Errorf("archive: commit: %w", err)
 	}
+	if dir != "" {
+		if err := os.RemoveAll(stage); err != nil {
+			return nil, fmt.Errorf("archive: remove staging: %w", err)
+		}
+	}
 	return &Extracted{Files: files}, nil
+}
+
+func filesBelow(files []string, dir string) ([]string, error) {
+	var below []string
+	for _, f := range files {
+		if f == dir {
+			return nil, fmt.Errorf("path %q is a file of the package and not a directory", dir)
+		}
+		if rel, ok := strings.CutPrefix(f, dir+"/"); ok {
+			below = append(below, rel)
+		}
+	}
+	if len(below) == 0 {
+		return nil, fmt.Errorf("path %q is not in the package", dir)
+	}
+	return below, nil
 }
 
 func extractInto(tr *tar.Reader, stage string, lim Limits) ([]string, error) {

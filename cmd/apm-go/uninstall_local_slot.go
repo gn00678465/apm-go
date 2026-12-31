@@ -28,7 +28,7 @@ func localSurvivorsAt(dir string, m *manifest.Manifest, removedIdentities map[st
 		if !ok || removedIdentities[id] {
 			continue
 		}
-		if cmp.Or(d.Alias, uninstallRemovalKey(id, lock)) == dir {
+		if cmp.Or(d.Alias, uninstallRemovalKey(id, m, lock)) == dir {
 			survivors = append(survivors, d)
 		}
 	}
@@ -226,7 +226,7 @@ func (p *uninstallPlan) refreshedKeys(lock *lockfile.Lockfile) map[string]bool {
 	for _, survivors := range p.refresh {
 		for _, d := range survivors {
 			if id, ok := uninstallIdentity(d); ok {
-				keys[uninstallRemovalKey(id, lock)] = true
+				keys[uninstallRemovalKey(id, nil, lock)] = true
 			}
 		}
 	}

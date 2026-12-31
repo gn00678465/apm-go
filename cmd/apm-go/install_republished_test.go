@@ -23,6 +23,7 @@ type packageRegistry struct {
 	*httptest.Server
 	mu       sync.Mutex
 	archives map[string]map[string][]byte
+	served   int
 }
 
 func newPackageRegistry(t *testing.T) *packageRegistry {
@@ -31,6 +32,7 @@ func newPackageRegistry(t *testing.T) *packageRegistry {
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		r.served++
 		key, rest, _ := strings.Cut(strings.TrimPrefix(req.URL.Path, "/v1/packages/"), "/versions")
 		versions := r.archives[key]
 		if rest == "" && versions != nil {
@@ -52,6 +54,12 @@ func newPackageRegistry(t *testing.T) *packageRegistry {
 	}))
 	t.Cleanup(r.Close)
 	return r
+}
+
+func (r *packageRegistry) requests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.served
 }
 
 func archiveDigest(body []byte) string {

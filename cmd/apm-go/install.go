@@ -291,6 +291,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 	}
 
+	if err := m.RefuseRootParent(); err != nil {
+		return err
+	}
+
 	marketplaces, err := newMarketplaceResolver(m)
 	if err != nil {
 		return err
@@ -819,12 +823,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err)
 			}
 			if err := modules.place(destDir, func(into string) error {
-				_, err := archive.SafeExtract(bytes.NewReader(data), into, archive.Limits{
+				_, err := archive.SafeExtractDir(bytes.NewReader(data), into, dep.VirtualPath, archive.Limits{
 					MaxBytes: deps.maxArchiveBytes, MaxEntries: deps.maxEntries, KeepModes: true,
 				})
 				return err
 			}); err != nil {
-				return fmt.Errorf("frozen install: %w", err)
+				return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err)
 			}
 		}
 
@@ -856,7 +860,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if dep.IsInsecure {
 					ref.HTTPApproved = approvedHTTP[dep.UniqueKey()]
 				} else {
-					useDeclaredScheme(ref, &dep, m)
+					useDeclaredScheme(ref, &dep, m, existingLock)
 				}
 				// Frozen mode already has the authoritative locked commit;
 				// prefer it over resolved_ref (which may name a mutable
@@ -1034,7 +1038,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if source, ok := regLoader.Next.(interface{ SubdirCommit(string) string }); ok {
 			fetched.subdirCommit = source.SubdirCommit
 		}
-		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, marketplaces.config())
+		resolverCfg := marketplaces.config()
+		resolverCfg.LoadedCommit = loadedCommit(regLoader, "apm_modules")
+		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolverCfg)
 		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
@@ -1878,7 +1884,8 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			if ld.Host == "" {
 				ld.Host = "github.com"
 			}
-			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
+			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), "registry", dep.RepoURL, dep.VirtualPath)
+			ld.IsVirtual = dep.VirtualPath != ""
 		}
 
 		// mkt-032 (Go variant, see design.md's "mkt-032 修正" section):
@@ -1953,7 +1960,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 
 		if isGit {
 			ld.Version = gitDependencyVersion(dep, moduleDir, ld.ResolvedCommit)
-			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
+			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), "git", dep.RepoURL, dep.VirtualPath)
 			ld.IsVirtual = dep.VirtualPath != ""
 		}
 
@@ -1973,6 +1980,9 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			return nil, fmt.Errorf("content_hash for %s: %w", dep.Key, err)
 		}
 		ld.ContentHash = hash
+		if dep.Kind == resolver.KindRegistry && isVirtual {
+			ld.DirectoryHash = hash
+		}
 
 		newLock.Dependencies = append(newLock.Dependencies, ld)
 	}
@@ -2424,6 +2434,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
+	warnWholePackagesLeft(existingLock, newLock, result)
 	if failure != nil {
 		return failure
 	}
@@ -3757,7 +3768,7 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 		}
 		entry := lock.FindByKey(deploy.DepRefKey(ref))
 		if entry == nil || entry.Source != "registry" || entry.ResolvedHash == "" || entry.ContentHash == "" ||
-			entry.Version != version || lockedRefChanged(ref, entry) {
+			entry.Version != version || lockedRefChanged(ref, entry) || ref.VirtualPath != "" && !entry.HoldsDirectoryAlone() {
 			return registry.Resolution{}, false
 		}
 		dir := filepath.Join(modulesDir, filepath.FromSlash(ref.ModuleDir()))
@@ -3794,7 +3805,7 @@ func resolvingName(ref *manifest.DependencyReference) string {
 	case ref.LocalSourcePath != "":
 		return ref.LocalDeclaredPath
 	case ref.VirtualPath != "":
-		return manifest.VirtualPackageName(ref.RepoURL, ref.VirtualPath)
+		return manifest.VirtualDisplayName(ref.Source, ref.RepoURL, ref.VirtualPath)
 	}
 	return ref.RepoURL
 }
@@ -3919,6 +3930,24 @@ func clonedSubdirCommit(regLoader *registry.Loader, key string) string {
 	return ""
 }
 
+func loadedCommit(regLoader *registry.Loader, modulesDir string) func(*manifest.DependencyReference) string {
+	return func(ref *manifest.DependencyReference) string {
+		dir := deploy.DepRefDir(ref)
+		if ref.VirtualPath != "" {
+			return clonedSubdirCommit(regLoader, dir)
+		}
+		checkout := filepath.Join(modulesDir, filepath.FromSlash(dir))
+		if _, err := os.Lstat(filepath.Join(checkout, ".git")); err != nil {
+			return ""
+		}
+		commit, err := gitops.ResolveCommit(checkout)
+		if err != nil {
+			return ""
+		}
+		return commit
+	}
+}
+
 func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {
 	ref := &manifest.DependencyReference{
 		RepoURL:           d.RepoURL,
@@ -3926,7 +3955,7 @@ func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {
 		Port:              d.Port,
 		ArtifactoryPrefix: d.RegistryPrefix,
 		VirtualPath:       d.VirtualPath,
-		VirtualType:       manifest.VirtualTypeOf(d.VirtualPath),
+		VirtualType:       manifest.VirtualTypeIn(d.Source, d.VirtualPath),
 		Owner:             ownerFromRepoURL(d.RepoURL),
 		Repo:              repoFromRepoURL(d.RepoURL),
 		Source:            "git",

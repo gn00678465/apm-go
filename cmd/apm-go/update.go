@@ -102,6 +102,9 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if err != nil {
 		return fmt.Errorf("validate apm.yml: %w", err)
 	}
+	if err := m.RefuseRootParent(); err != nil {
+		return err
+	}
 	marketplaces, err := newMarketplaceResolver(m)
 	if err != nil {
 		return err
@@ -294,6 +297,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 		loader.pin = pinner.PinCheckout
 	}
 	resolverCfg := marketplaces.config()
+	resolverCfg.LoadedCommit = loadedCommit(regLoader, "apm_modules")
 	var result *resolver.ResolutionResult
 	if pkg == "" {
 		result, err = resolver.PlanFullUpdate(m, existingLock, tags, loader, resolverCfg)
