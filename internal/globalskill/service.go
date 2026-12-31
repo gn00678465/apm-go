@@ -866,7 +866,7 @@ func (ss *session) activate(id SkillID, src Source, got ingested, res FetchResul
 		}
 	}
 	sk.Revisions = revs
-	sk.ActiveRev, sk.ContentHash = rev.Rev, rev.Rev
+	sk.ActiveRev, sk.ContentHash, sk.RollbackFrom = rev.Rev, rev.Rev, ""
 	sk.SourceRevision, sk.RemoteRevision = revision, revision
 	sk.SourceRefResolved = res.ResolvedSource
 	sk.Status, sk.UpdateStatus = SkillOK, UpdateUpToDate
@@ -1166,7 +1166,7 @@ func (s Service) Rollback(id SkillID, to projector.Digest) (res RollbackResult, 
 			return fmt.Errorf("the revisions of skill %s come from %s %s and the config names %s %s; upgrade or install it first", id, from.Type, gitops.SafeURL(from.Ref), cfg.Source.Type, gitops.SafeURL(cfg.Source.Ref))
 		}
 		sk := ss.st.Skills[id]
-		res.From = sk.ActiveRev
+		res.From = cmp.Or(sk.RollbackFrom, sk.ActiveRev)
 		target, err := ss.rollbackTarget(id, sk, to)
 		if err != nil {
 			return err
@@ -1177,6 +1177,9 @@ func (s Service) Rollback(id SkillID, to projector.Digest) (res RollbackResult, 
 			}
 		} else {
 			ss.chosen = map[SkillID]projector.Digest{id: target.Rev}
+		}
+		if target.Rev != sk.ActiveRev {
+			sk.RollbackFrom = res.From
 		}
 		sk.ActiveRev, sk.ContentHash = target.Rev, target.Rev
 		sk.SourceRevision = target.Commit
@@ -1210,7 +1213,11 @@ func (ss *session) rollbackTarget(id SkillID, sk SkillState, to projector.Digest
 		}
 		return sk.Revisions[i], store.Check(id, to)
 	}
-	start := slices.IndexFunc(sk.Revisions, func(r SkillRevision) bool { return r.Rev == sk.ActiveRev }) + 1
+	active := slices.IndexFunc(sk.Revisions, func(r SkillRevision) bool { return r.Rev == sk.ActiveRev })
+	if sk.RollbackFrom != "" && active >= 0 {
+		return sk.Revisions[active], store.Check(id, sk.ActiveRev)
+	}
+	start := active + 1
 	for _, r := range sk.Revisions[start:] {
 		if r.Rev == sk.ActiveRev {
 			continue
@@ -1232,21 +1239,35 @@ type UninstallResult struct {
 func (s Service) Uninstall(id SkillID, force bool) (res UninstallResult, err error) {
 	res.ID = id
 	err = s.locked(func(ss *session) error {
-		if _, err := ss.skill(id); err != nil {
+		links, unproven, err := ss.unrecorded(id)
+		if err != nil {
 			return err
 		}
-		delete(ss.cfg.Skills, id)
-		for g, gc := range ss.cfg.Groups {
-			gc.Skills = without(gc.Skills, id)
-			ss.cfg.Groups[g] = gc
+		_, notInstalled := ss.skill(id)
+		if notInstalled != nil && len(links) == 0 {
+			left, err := ss.uninstallLeft(id)
+			if err != nil {
+				return err
+			}
+			if !left {
+				return notInstalled
+			}
 		}
-		for t, tc := range ss.cfg.Targets {
-			tc.Skills = without(tc.Skills, id)
-			tc.Exclude = without(tc.Exclude, id)
-			ss.cfg.Targets[t] = tc
+		for _, p := range unproven {
+			res.Warnings = append(res.Warnings, &UnprovenEntryError{Path: p})
 		}
-		if err := ss.saveConfig(); err != nil {
-			return err
+		if len(links) > 0 {
+			for _, rec := range links {
+				ss.st.Projections[rec.Key()] = rec
+			}
+			if err := ss.saveState(); err != nil {
+				return err
+			}
+		}
+		if notInstalled == nil {
+			if err := ss.dropFromConfig(id); err != nil {
+				return err
+			}
 		}
 		res.Reconcile, err = ss.reconcile(Scope{Skills: []SkillID{id}}, force)
 		if err != nil {
@@ -1263,4 +1284,61 @@ func (s Service) Uninstall(id SkillID, force bool) (res UninstallResult, err err
 		return nil
 	})
 	return res, err
+}
+
+func (ss *session) uninstallLeft(id SkillID) (bool, error) {
+	if _, ok := ss.st.Skills[id]; ok || deployed(ss.st, id) {
+		return true, nil
+	}
+	return ss.hasObjects(id)
+}
+
+func (ss *session) dropFromConfig(id SkillID) error {
+	delete(ss.cfg.Skills, id)
+	for g, gc := range ss.cfg.Groups {
+		gc.Skills = without(gc.Skills, id)
+		ss.cfg.Groups[g] = gc
+	}
+	for t, tc := range ss.cfg.Targets {
+		tc.Skills = without(tc.Skills, id)
+		tc.Exclude = without(tc.Exclude, id)
+		ss.cfg.Targets[t] = tc
+	}
+	return ss.saveConfig()
+}
+
+func (s Service) UnfinishedUninstalls() (left map[SkillID]SkillConfig, err error) {
+	left = map[SkillID]SkillConfig{}
+	if _, err := os.Stat(s.Paths.Root()); errors.Is(err, os.ErrNotExist) {
+		return left, nil
+	}
+	err = s.locked(func(ss *session) error {
+		objects, _, ok, err := NewObjectStore(s.Paths).realDir(false, "objects")
+		if err != nil {
+			return err
+		}
+		if ok {
+			entries, err := os.ReadDir(objects)
+			if err != nil {
+				return fmt.Errorf("read %s: %w", objects, err)
+			}
+			for _, e := range entries {
+				if id, err := ParseSkillID(e.Name()); err == nil {
+					left[id] = SkillConfig{}
+				}
+			}
+		}
+		for k := range ss.st.Projections {
+			left[k.Skill] = SkillConfig{}
+		}
+		for id, sk := range ss.st.Skills {
+			src, _ := sk.source()
+			left[id] = SkillConfig{Source: src}
+		}
+		for id := range ss.cfg.Skills {
+			delete(left, id)
+		}
+		return nil
+	})
+	return left, err
 }

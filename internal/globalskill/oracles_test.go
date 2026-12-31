@@ -1312,8 +1312,9 @@ func homeSnapshot(home string) map[string]string {
 
 type oLedger struct {
 	Skills map[string]struct {
-		ActiveRev string `json:"active_rev"`
-		Revisions []struct {
+		ActiveRev    string `json:"active_rev"`
+		RollbackFrom string `json:"rollback_from"`
+		Revisions    []struct {
 			Rev string `json:"rev"`
 		} `json:"revisions"`
 	} `json:"skills"`
@@ -1749,6 +1750,9 @@ func (w *oWorld) compareModel(led oLedger) []string {
 		var revs []int
 		for _, r := range sk.Revisions {
 			revs = append(revs, w.objectVersion(filepath.Join(w.objectsDir(), s, r.Rev), s))
+		}
+		if (sk.RollbackFrom != "") != msk.back {
+			bad("state.json has an unfinished rollback of %s: %v, the model expects %v", s, sk.RollbackFrom != "", msk.back)
 		}
 		if active != msk.active || !slices.Equal(revs, msk.revs) {
 			bad("skill %s has active v%d and revisions %v, the model expects v%d and %v", s, active, revs, msk.active, msk.revs)

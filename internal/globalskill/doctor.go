@@ -28,18 +28,22 @@ const (
 	FindingMissingObject       FindingKind = "missing-object"
 	FindingModifiedObject      FindingKind = "modified-object"
 	FindingUnreadableObject    FindingKind = "unreadable-object"
+	FindingStaleRevision       FindingKind = "stale-revision"
 )
 
 func (k FindingKind) Fixable() bool {
-	return k == FindingDanglingLink || k == FindingMissingProjection || k == FindingOrphanProjection
+	return k == FindingDanglingLink || k == FindingMissingProjection || k == FindingOrphanProjection || k == FindingStaleRevision
 }
 
 type Finding struct {
-	Kind   FindingKind
-	Key    ProjectionKey
-	Path   string
-	Detail string
+	Kind     FindingKind
+	Key      ProjectionKey
+	Path     string
+	Detail   string
+	Unproven bool
 }
+
+func (f Finding) Fixable() bool { return f.Kind.Fixable() && !f.Unproven }
 
 type DoctorReport struct {
 	Findings   []Finding
@@ -63,15 +67,24 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		if err != nil {
 			return err
 		}
+		dangling, owned, err := ss.danglingStoreLinks(reg)
+		if err != nil {
+			return err
+		}
+		rep.Findings = append(dangling, rep.Findings...)
 		leftovers, unowned, kept, err := ss.leftovers(reg)
 		if err != nil {
 			return err
 		}
 		rep.Leftovers, rep.Unowned, rep.Kept = leftovers, unowned, kept
 		if fix {
+			ss.chooseUnfinishedRollbacks()
 			var keys []ProjectionKey
 			for _, f := range rep.Findings {
-				if f.Kind.Fixable() && !slices.Contains(keys, f.Key) && !versionHeld(rep.Findings, f.Key) {
+				if f.Fixable() && !slices.Contains(keys, f.Key) && (ss.chosen[f.Key.Skill] != "" || !versionHeld(rep.Findings, f.Key)) {
+					if rec, ok := owned[f.Key]; ok {
+						ss.st.Projections[f.Key] = rec
+					}
 					keys = append(keys, f.Key)
 				}
 			}
@@ -84,6 +97,11 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 			}
 			if err := ss.fixObjectRecords(rep, faults); err != nil {
 				return err
+			}
+			if settleRollbacks(ss.svc.Paths, &ss.st, ss.policy().Desired(ss.cfg), Scope{}) {
+				if err := ss.saveState(); err != nil {
+					return err
+				}
 			}
 		}
 		discovered, err := ss.discover(reg)
@@ -161,6 +179,7 @@ func (ss *session) diagnose(reg projector.TargetRegistry) ([]Finding, map[string
 			out = append(out, Finding{Kind: FindingVersionMismatch, Key: k, Path: p, Detail: err.Error()})
 		}
 	}
+	out = append(out, ss.staleRevisions(desired)...)
 	damaged, faults := ss.damagedObjects()
 	out = append(out, damaged...)
 	var scanned []string

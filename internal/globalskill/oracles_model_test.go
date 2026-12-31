@@ -93,6 +93,7 @@ type mSkill struct {
 	src    int
 	revs   []int
 	active int
+	back   bool
 }
 
 type model struct {
@@ -264,7 +265,39 @@ func (m *model) reconcile(in func(mKey) bool, force bool) []mKey {
 			delete(m.st, s)
 		}
 	}
+	m.settleRollbacks(in)
 	return keys
+}
+
+func (m *model) settleRollbacks(in func(mKey) bool) {
+	for s, sk := range m.st {
+		covered, done := false, true
+		for _, t := range oTargets {
+			k := mKey{t, s}
+			rec, has := m.recs[k]
+			covered = covered || in(k)
+			if (has || m.desired(k)) && (!has || !m.desired(k) || rec.pend || rec.status != "ok" || rec.version != sk.active) {
+				done = false
+			}
+		}
+		if covered && done {
+			sk.back = false
+		}
+	}
+}
+
+func (m *model) stale(k mKey) bool {
+	rec, has := m.recs[k]
+	sk, ok := m.st[k.s]
+	return has && ok && k.s != oLinkSkill && m.desired(k) && (rec.version != sk.active || rec.pend && rec.pver != sk.active)
+}
+
+func (m *model) adoptable(k mKey) (mRec, bool) {
+	at := m.here(k)
+	e := m.disk[at]
+	_, has := m.recs[k]
+	return mRec{dir: at.d, version: e.version, mode: e.mode, status: "ok"},
+		!has && k.s != oLinkSkill && e.kind == eOurs && isLinkMode(e.mode) && m.allowed(k.t, e.mode)
 }
 
 func (m *model) deployed(s string) bool {
@@ -480,7 +513,7 @@ func (m *model) fetch(s string, fresh bool) {
 	}
 	sk.src = m.cfgSrc[s]
 	sk.revs = append([]int{v}, slices.DeleteFunc(slices.Clone(sk.revs), func(r int) bool { return r == v })...)
-	sk.active = v
+	sk.active, sk.back = v, false
 }
 
 func inScope(targets []string, skill string) func(mKey) bool {
@@ -550,7 +583,15 @@ func (m *model) install(op oOp) mResult {
 
 func (m *model) uninstall(s string, force bool) mResult {
 	var r mResult
-	if !m.cfg[s] {
+	_, known := m.st[s]
+	left := m.cfg[s] || known || m.deployed(s) || len(m.objects[s]) > 0
+	for _, t := range oTargets {
+		if rec, ok := m.adoptable(mKey{t, s}); ok {
+			m.recs[mKey{t, s}] = rec
+			left = true
+		}
+	}
+	if !left {
 		r.err = true
 		return r
 	}
@@ -625,6 +666,7 @@ func (m *model) apply(op oOp) mResult {
 			r.err = true
 			return r
 		}
+		sk.back = sk.back || sk.active != found
 		sk.active = found
 		r.scope = m.reconcile(inScope(nil, op.Skill), false)
 	case opUninstall:
@@ -667,8 +709,13 @@ func (m *model) apply(op oOp) mResult {
 		if op.Fix {
 			var flagged []mKey
 			for _, k := range m.allKeys() {
+				if rec, ok := m.adoptable(k); ok && !m.objects[k.s][rec.version] {
+					m.recs[k] = rec
+					flagged = append(flagged, k)
+					continue
+				}
 				_, has := m.recs[k]
-				if (m.desired(k) && m.disk[m.here(k)].kind == eAbsent) || (has && !m.desired(k)) || m.dangling(k) {
+				if (m.desired(k) && m.disk[m.here(k)].kind == eAbsent) || (has && !m.desired(k)) || m.dangling(k) || m.stale(k) {
 					flagged = append(flagged, k)
 				}
 			}
@@ -676,6 +723,7 @@ func (m *model) apply(op oOp) mResult {
 				r.scope = m.reconcile(func(k mKey) bool { return slices.Contains(flagged, k) }, false)
 			}
 			m.markDamaged(flagged)
+			m.settleRollbacks(func(mKey) bool { return true })
 		}
 		m.discovered = []string{}
 		for _, t := range oTargets {
@@ -703,6 +751,9 @@ func (m *model) shows(s string, e mEntry) bool {
 
 func (m *model) previous(s string) int {
 	sk := m.st[s]
+	if sk.back {
+		return sk.active
+	}
 	start := slices.Index(sk.revs, sk.active) + 1
 	for _, v := range sk.revs[start:] {
 		if v != sk.active && m.objects[s][v] {
@@ -828,6 +879,9 @@ func union(a, b []mKey) []mKey {
 
 func (m *model) gc(keep int) {
 	for _, s := range oSkills {
+		if _, ok := m.st[s]; m.cfg[s] && !ok {
+			continue
+		}
 		kept := map[int]bool{}
 		if sk, ok := m.st[s]; ok && !sk.link {
 			kept[sk.active] = true

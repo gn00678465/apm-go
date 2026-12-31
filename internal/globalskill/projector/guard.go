@@ -88,6 +88,8 @@ func Inspect(dst, source string) (Observation, error) {
 	return o, nil
 }
 
+func LinkMode(path string) (Mode, error) { return linkMode(path) }
+
 func linkTarget(link string) string {
 	t, err := os.Readlink(link)
 	if err != nil {

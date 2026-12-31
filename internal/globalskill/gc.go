@@ -73,6 +73,9 @@ func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 			rep.Failed = append(rep.Failed, GCFailure{Object: ObjectRef{Skill: id, Path: ss.svc.Paths.SkillObjectsDir(id)}, Err: err})
 			continue
 		}
+		if ss.lostRecord(id) {
+			continue
+		}
 		kept := ss.keptRevs(id, revs, keep)
 		for _, rev := range revs {
 			ref := ObjectRef{Skill: id, Rev: rev, Path: ss.svc.Paths.ObjectDir(id, rev)}
@@ -100,9 +103,7 @@ func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 			os.Remove(dir)
 		}
 	}
-	if len(deleted) == 0 {
-		return rep, nil
-	}
+	changed := false
 	for id, revs := range deleted {
 		sk, ok := ss.st.Skills[id]
 		if !ok {
@@ -110,8 +111,18 @@ func (ss *session) gc(keep int, dryRun bool) (GCReport, error) {
 		}
 		sk.Revisions = slices.DeleteFunc(slices.Clone(sk.Revisions), func(r SkillRevision) bool { return slices.Contains(revs, r.Rev) })
 		ss.st.Skills[id] = sk
+		changed = true
+	}
+	if !changed {
+		return rep, nil
 	}
 	return rep, ss.saveState()
+}
+
+func (ss *session) lostRecord(id SkillID) bool {
+	_, wanted := ss.cfg.Skills[id]
+	_, known := ss.st.Skills[id]
+	return wanted && !known
 }
 
 func (ss *session) revsOnDisk(id SkillID) ([]projector.Digest, error) {

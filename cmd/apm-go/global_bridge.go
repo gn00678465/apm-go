@@ -115,13 +115,41 @@ func runUpdateGlobalBridge(d globalDeps, args []string) error {
 }
 
 func runUninstallGlobalBridge(d globalDeps, args []string) error {
-	ids, err := resolveBridgeSkills(d, args)
+	ids, err := resolveBridgeUninstall(d, args)
 	if err != nil {
 		warnGlobalDeprecated(genericUninstallHint)
 		return err
 	}
 	warnGlobalDeprecated(uninstallHint(ids))
 	return runGlobalUninstall(d, ids, false)
+}
+
+func resolveBridgeUninstall(d globalDeps, args []string) ([]globalskill.SkillID, error) {
+	ids, err := resolveBridgeSkills(d, args)
+	if err == nil {
+		return ids, nil
+	}
+	home, herr := d.homeDir()
+	if herr != nil {
+		return nil, herr
+	}
+	svc, serr := d.newService(home)
+	if serr != nil {
+		return nil, serr
+	}
+	left, lerr := svc.UnfinishedUninstalls()
+	if lerr != nil {
+		return nil, lerr
+	}
+	ids = nil
+	for _, arg := range args {
+		id, merr := matchGlobalSkill(globalskill.Config{Skills: left}, home, arg)
+		if merr != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func resolveBridgeSkills(d globalDeps, args []string) ([]globalskill.SkillID, error) {

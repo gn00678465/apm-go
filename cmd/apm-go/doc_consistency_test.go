@@ -387,6 +387,7 @@ func TestDocs_GlobalDoctorHelpNamesEveryFindingKind(t *testing.T) {
 		"dangling-link":        `dangling links`,
 		"missing-projection":   `missing (and orphan )?projections`,
 		"orphan-projection":    `orphan projections`,
+		"stale-revision":       `projections of another revision than the active one`,
 		"cross-tool-shadow":    `~/\.agents/skills shadows`,
 		"degraded-copy":        `copy deploys`,
 		"unproven-copy":        `copies apm-go cannot prove it made`,

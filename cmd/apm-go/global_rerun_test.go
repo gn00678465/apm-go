@@ -1,0 +1,149 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/apm-go/apm/internal/globalskill"
+	"github.com/apm-go/apm/internal/globalskill/projector"
+)
+
+type failingProjector struct {
+	globalskill.Projector
+	fail map[projector.TargetKey]bool
+}
+
+func (p failingProjector) Project(r projector.Request) (projector.Result, error) {
+	if p.fail[r.Target] {
+		return projector.Result{}, errors.New("the directory cannot be written")
+	}
+	return p.Projector.Project(r)
+}
+
+func (p failingProjector) Remove(r projector.Request) (projector.Result, error) {
+	if p.fail[r.Target] {
+		return projector.Result{}, errors.New("the directory cannot be written")
+	}
+	return p.Projector.Remove(r)
+}
+
+func newRerunEnv(t *testing.T, versions ...string) (*globalEnv, string, map[projector.TargetKey]bool) {
+	t.Helper()
+	e := newGlobalEnv(t)
+	fail := map[projector.TargetKey]bool{}
+	newService := e.deps.newService
+	e.deps.newService = func(h string) (globalskill.Service, error) {
+		svc, err := newService(h)
+		inner := svc.NewProjector
+		svc.NewProjector = func(r projector.TargetRegistry) globalskill.Projector {
+			return failingProjector{Projector: inner(r), fail: fail}
+		}
+		return svc, err
+	}
+	src := filepath.Join(t.TempDir(), "demo")
+	for i, v := range versions {
+		writeSkillPackage(t, src, map[string]string{"SKILL.md": skillDoc("demo", v)})
+		if i == 0 {
+			e.mustRun("global", "install", src)
+		} else {
+			e.mustRun("global", "upgrade", "demo")
+		}
+	}
+	return e, src, fail
+}
+
+func TestGlobalRerun_RollbackEndsAtTheFirstRunsRevision(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		for _, way := range []string{"rerun", "doctor"} {
+			e, _, fail := newRerunEnv(t, "v1", "v2", "v3")
+			want, rollback := "v2", []string{"global", "rollback", "demo"}
+			if explicit {
+				want = "v1"
+				revs := e.state().Skills["demo"].Revisions
+				rollback = append(rollback, "--rev", string(revs[len(revs)-1].Rev))
+			}
+			fail[projector.TargetCodex] = true
+			e.runCode(1, rollback...)
+			e.assertSkill(projector.TargetCodex, "demo", skillDoc("demo", "v3"))
+			clear(fail)
+			out := e.runCode(1, "global", "doctor")
+			if !strings.Contains(out, "stale-revision: codex:demo") || strings.Contains(out, "stale-revision: claude:demo") {
+				t.Errorf("doctor after a partial rollback:\n%s", out)
+			}
+			if way == "rerun" {
+				e.mustRun(rollback...)
+			} else {
+				e.mustRun("global", "doctor", "--fix")
+			}
+			for _, tk := range projector.TargetKeys() {
+				e.assertSkill(tk, "demo", skillDoc("demo", want))
+			}
+			e.mustRun("global", "doctor")
+			if !explicit {
+				e.mustRun("global", "rollback", "demo")
+				e.assertSkill(projector.TargetCodex, "demo", skillDoc("demo", "v1"))
+			}
+		}
+	}
+}
+
+func TestGlobalRerun_UninstallFinishesByIDAndBySource(t *testing.T) {
+	for _, by := range []string{"id", "bridge id", "bridge source"} {
+		t.Run(by, func(t *testing.T) {
+			e, src, fail := newRerunEnv(t, "v1")
+			args := map[string][]string{"id": {"global", "uninstall", "demo"}, "bridge id": {"uninstall", "-g", "demo"}, "bridge source": {"uninstall", "-g", src}}[by]
+			fail[projector.TargetCodex] = true
+			e.runCode(1, args...)
+			clear(fail)
+			e.mustRun(args...)
+			for _, tk := range projector.TargetKeys() {
+				e.assertNoSkill(tk, "demo")
+			}
+			e.runCode(1, args...)
+			e.mustRun("global", "doctor")
+		})
+	}
+}
+
+func TestGlobalRerun_UninstallWithoutTheStateFile(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	mine := filepath.Join(e.skillPath(projector.TargetCodex, "demo"), "SKILL.md")
+	if err := os.RemoveAll(filepath.Dir(mine)); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, mine, "mine\n")
+	if err := os.Remove(filepath.Join(e.home, ".apm", "global", "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	out := e.mustRun("global", "uninstall", "demo")
+	if !strings.Contains(out, "left "+filepath.Dir(mine)+" as it is") {
+		t.Errorf("uninstall does not list the entry it left:\n%s", out)
+	}
+	if got := readTestFile(t, mine); got != "mine\n" {
+		t.Errorf("the user's file = %q", got)
+	}
+	if info, err := os.Lstat(e.skillPath(projector.TargetClaude, "demo")); !os.IsNotExist(err) {
+		t.Errorf("the link into the store is still there: %v %v", info, err)
+	}
+}
+
+func TestGlobalRerun_DoctorKeepsALinkItCannotProve(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	object := filepath.Join(e.home, ".apm", "global", "objects", "demo", string(e.state().Skills["demo"].ActiveRev))
+	mine := e.skillPath(projector.TargetClaude, "mine")
+	if err := os.Symlink(object, mine); err != nil {
+		t.Skipf("needs symlinks: %v", err)
+	}
+	e.mustRun("global", "uninstall", "demo")
+	for _, args := range [][]string{{"global", "doctor"}, {"global", "doctor", "--fix"}} {
+		if out := e.runCode(1, args...); !strings.Contains(out, "dangling-link") || !strings.Contains(out, unprovenLinkNote) {
+			t.Errorf("%v:\n%s", args, out)
+		}
+		if _, err := os.Lstat(mine); err != nil {
+			t.Fatalf("%v removed the user's link: %v", args, err)
+		}
+	}
+}
