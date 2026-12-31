@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,6 +173,62 @@ func TestResolve_OwnRepositoryRefusedBeforeItIsLoaded(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestResolve_CommitIsReadOnlyForPackagesOfTheSameRepository(t *testing.T) {
+	plain := &manifest.DependencyReference{RepoURL: "acme/plain", Owner: "acme", Repo: "plain", Source: "git"}
+	ranged := &manifest.DependencyReference{RepoURL: "acme/ranged", Owner: "acme", Repo: "ranged", Source: "git", Reference: "^1.0.0"}
+	leaf := &manifest.DependencyReference{RepoURL: "acme/leaf", Owner: "acme", Repo: "leaf", Source: "git", Reference: "main"}
+	whole := &manifest.DependencyReference{RepoURL: "acme/mono", Owner: "acme", Repo: "mono", Source: "git"}
+	local := &manifest.DependencyReference{IsLocal: true, LocalPath: "./pkg", RepoURL: "_local/pkg", Source: "local"}
+	localGit := &manifest.DependencyReference{RepoURL: "_local/repo", LocalSourcePath: "/src/repo", Source: "git", Reference: "v1.0.0"}
+	registry := &manifest.DependencyReference{RepoURL: "own/ga", Owner: "own", Repo: "ga", Source: "registry", Reference: "1.0.0"}
+
+	for _, tc := range []struct {
+		name     string
+		roots    []*manifest.DependencyReference
+		packages map[string][]*manifest.DependencyReference
+		want     []string
+	}{
+		{"local directory", []*manifest.DependencyReference{local}, map[string][]*manifest.DependencyReference{"./pkg": {leaf}}, nil},
+		{"local git repository", []*manifest.DependencyReference{localGit}, nil, nil},
+		{"registry", []*manifest.DependencyReference{registry}, map[string][]*manifest.DependencyReference{"own/ga": {leaf}}, nil},
+		{"git", []*manifest.DependencyReference{plain, ranged, plain}, map[string][]*manifest.DependencyReference{"acme/plain": {leaf}, "acme/ranged": {leaf}}, nil},
+		{"own repository at another ref", []*manifest.DependencyReference{whole}, map[string][]*manifest.DependencyReference{"acme/mono": {parentPath("b", "main")}}, nil},
+		{"own repository beside the others", []*manifest.DependencyReference{local, localGit, registry, plain, whole}, map[string][]*manifest.DependencyReference{"acme/plain": {leaf}, "acme/mono": {parentPath("b", "")}}, []string{"acme/mono", "acme/mono/b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var read, loads []string
+			loader := loaderFunc(func(ref *manifest.DependencyReference, _ string) (*manifest.Manifest, error) {
+				loads = append(loads, depKey(ref))
+				return &manifest.Manifest{Name: depKey(ref), ParsedDeps: tc.packages[depKey(ref)]}, nil
+			})
+			tags := &mockTagLister{tags: map[string][]semver.TagInfo{"acme/ranged": {{Name: "v1.0.0", Commit: commit1}}}}
+			cfg := ResolverConfig{LoadedCommit: func(ref *manifest.DependencyReference) string {
+				read = append(read, depKey(ref))
+				return commit1
+			}}
+
+			if _, err := Resolve(makeManifest("root", tc.roots...), nil, tags, loader, cfg); err != nil {
+				t.Fatal(err)
+			}
+
+			for key, deps := range tc.packages {
+				if !slices.Contains(loads, key) || len(deps) > 0 && len(loads) <= len(tc.packages) {
+					t.Fatalf("loaded %v, want %s and its dependencies", loads, key)
+				}
+			}
+			if !slices.Equal(read, tc.want) {
+				t.Errorf("read the commit of %v, want %v", read, tc.want)
+			}
+		})
+	}
+}
+
+type loaderFunc func(*manifest.DependencyReference, string) (*manifest.Manifest, error)
+
+func (f loaderFunc) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
+	return f(ref, resolvedRef)
 }
 
 func TestResolve_OwnRepositoryPackagesShareOneCommitProperty(t *testing.T) {

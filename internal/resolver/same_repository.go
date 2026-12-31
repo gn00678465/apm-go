@@ -52,7 +52,11 @@ func shallowest(entries []ConstraintEntry) ConstraintEntry {
 	return slices.MinFunc(entries, func(a, b ConstraintEntry) int { return a.Depth - b.Depth })
 }
 
-func checkPinnedCommits(key string, entries []ConstraintEntry, commit string) error {
+func (c ResolverConfig) checkPinnedCommits(key string, entries []ConstraintEntry, ref *manifest.DependencyReference) error {
+	if !slices.ContainsFunc(entries, func(e ConstraintEntry) bool { return e.Commit != "" }) {
+		return nil
+	}
+	commit := c.commitOf(ref)
 	for _, e := range entries {
 		if e.Commit != "" && !strings.EqualFold(e.Commit, commit) {
 			if commit == "" {

@@ -130,7 +130,7 @@ func Resolve(
 		}
 
 		if _, done := processed[key]; done && ce.Commit != "" {
-			if err := checkPinnedCommits(key, constraints[key], cfg.commitOf(loaded[key])); err != nil {
+			if err := cfg.checkPinnedCommits(key, constraints[key], loaded[key]); err != nil {
 				return nil, err
 			}
 			continue
@@ -201,7 +201,7 @@ func Resolve(
 			return nil, fmt.Errorf("loading package %s: %w", key, err)
 		}
 		loaded[key] = entry.ref
-		if err := checkPinnedCommits(key, constraints[key], cfg.commitOf(entry.ref)); err != nil {
+		if err := cfg.checkPinnedCommits(key, constraints[key], entry.ref); err != nil {
 			return nil, err
 		}
 		if pinnedBefore {
