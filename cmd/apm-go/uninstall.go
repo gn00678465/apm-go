@@ -128,7 +128,9 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 		for _, d := range allDirectDeps(m) {
 			if id, ok := uninstallIdentity(d); ok && plan.removedIdentities[id] {
 				key := plan.removalKeyByIdentity[id]
-				warnUntrackedDeployment(*d, m.Target, plan.refresh[plan.declaredDirs[key]] != nil)
+				if err := warnUntrackedDeployment(*d, m.Target, plan.refresh[plan.declaredDirs[key]] != nil); err != nil {
+					return err
+				}
 			}
 		}
 	}
