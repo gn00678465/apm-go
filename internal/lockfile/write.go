@@ -10,11 +10,6 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// entryFieldOrder is the key order of one dependencies entry: the order the
-// Oracle's LockedDependency.to_dict assigns them (deps/lockfile.py:351).
-// A field apm-go does not model is passed through from the original entry in
-// the same slot; tree_sha256 is apm-go's own field, which the Oracle would
-// replay after every field it knows.
 var entryFieldOrder = []string{
 	"repo_url", "materialization_repo_url", "alias", "name", "host", "host_type",
 	"port", "registry_prefix", "resolved_commit", "resolved_ref", "version",
@@ -25,7 +20,7 @@ var entryFieldOrder = []string{
 	"is_insecure", "allow_insecure", "skill_subset", "target_subset",
 	"resolved_url", "resolved_hash", "constraint", "resolved_tag", "resolved_at",
 	"declared_license", "exec_status",
-	"tree_sha256",
+	"tree_sha256", "directory_hash",
 }
 
 var topFieldOrder = []string{
@@ -193,6 +188,7 @@ func serializeEntry(dep *LockedDep, original *yaml.Node) *yaml.Node {
 		"resolved_at":             dep.ResolvedAt,
 		"tree_sha256":             dep.TreeSHA256,
 		"content_hash":            dep.ContentHash,
+		"directory_hash":          dep.DirectoryHash,
 	}
 
 	for _, key := range entryFieldOrder {
@@ -336,6 +332,7 @@ func depSemanticEqual(a, b *LockedDep) bool {
 		max(a.Depth, 1) == max(b.Depth, 1) &&
 		a.TreeSHA256 == b.TreeSHA256 &&
 		a.ContentHash == b.ContentHash &&
+		a.DirectoryHash == b.DirectoryHash &&
 		// Marketplace provenance (mkt-031) participates in semantic equality
 		// (mirrors the Python original's is_semantically_equivalent): a
 		// no-provenance rebuild is NOT a no-op against a provenance-bearing

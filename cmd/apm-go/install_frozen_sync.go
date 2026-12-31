@@ -89,6 +89,9 @@ func lockedRefChanged(dep *manifest.DependencyReference, entry *lockfile.LockedD
 	if (dep.Scheme == "http") != entry.IsInsecure {
 		return true
 	}
+	if dep.PinnedCommit != "" && !strings.EqualFold(dep.PinnedCommit, entry.ResolvedCommit) {
+		return true
+	}
 	if resolver.ClassifyReference(dep) == resolver.KindGitSemver {
 		return dep.Reference != entry.Constraint
 	}

@@ -38,6 +38,27 @@ func VirtualPackageName(repoURL, virtualPath string) string {
 	return path.Base(repoURL) + "-" + last
 }
 
+func VirtualTypeIn(source, virtualPath string) string {
+	if source == "registry" && virtualPath != "" {
+		return "subdirectory"
+	}
+	return VirtualTypeOf(virtualPath)
+}
+
+func VirtualDisplayName(source, repoURL, virtualPath string) string {
+	if VirtualTypeIn(source, virtualPath) == "file" {
+		return VirtualPackageName(repoURL, virtualPath)
+	}
+	return path.Base(repoURL) + "-" + virtualFileName(virtualPath)
+}
+
+func ModuleDirIn(source, repoURL, host, virtualPath, alias string) string {
+	if alias == "" && VirtualTypeIn(source, virtualPath) == "subdirectory" {
+		return repoURL + "/" + virtualPath
+	}
+	return PackageModuleDir(repoURL, host, virtualPath, alias)
+}
+
 func PackageModuleDir(repoURL, host, virtualPath, alias string) string {
 	switch {
 	case alias != "":

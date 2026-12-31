@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,7 +120,7 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 			return err
 		}
 		if lock != nil {
-			if err := claims.locked(lock); err != nil {
+			if err := claims.locked(withoutReplacedRows(lock)); err != nil {
 				return err
 			}
 		}
@@ -161,6 +162,9 @@ type uninstallPlan struct {
 	removedIdentities    map[string]bool
 	removedModuleKeys    map[string]bool
 	declaredDirs         map[string]string
+	asWhole              map[string]bool
+	oldWhole             map[string]bool
+	unsureWhole          map[string]bool
 	keepDirs             []string
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
@@ -184,7 +188,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 		apmTargets = append(apmTargets, t)
 		removedIdentities[t.IdentityKey] = true
-		moduleKeyByIdentity[t.IdentityKey] = uninstallRemovalKey(t.IdentityKey, lock)
+		moduleKeyByIdentity[t.IdentityKey] = uninstallRemovalKey(t.IdentityKey, m, lock)
 	}
 	var removed []*manifest.DependencyReference
 	for _, d := range allDirectDeps(m) {
@@ -209,13 +213,20 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	stays := requestsThatStay(m, removedIdentities, lock)
 	var kept []keptPackage
 	declaredDirs := map[string]string{}
+	asWhole := map[string]bool{}
 	refresh := map[string][]*manifest.DependencyReference{}
 	removalKeyByIdentity := map[string]string{}
 	for _, d := range removed {
 		id, _ := uninstallIdentity(d)
 		key := moduleKeyByIdentity[id]
+		whole := wholePackageRow(lock, d)
+		if whole != nil {
+			key, asWhole[id] = whole.UniqueKey(), true
+		}
 		dir := cmp.Or(d.Alias, key)
 		switch {
+		case whole != nil:
+			dir = whole.ModuleDir()
 		case d.Source == "marketplace":
 			dir = lockModuleDir(lock, key)
 		case !d.IsLocal:
@@ -260,6 +271,12 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 	}
 
+	for _, k := range leftWholePackages(removed, m, removedIdentities, stays, lock) {
+		if !removedModuleKeys[k] {
+			orphans[k] = true
+		}
+	}
+
 	allRemovalKeys := make(map[string]bool, len(removedModuleKeys)+len(orphans))
 	for k := range removedModuleKeys {
 		allRemovalKeys[k] = true
@@ -279,7 +296,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	} else {
 		keepDirs = []string{"apm_modules"}
 	}
-	return &uninstallPlan{
+	plan := &uninstallPlan{
 		keepDirs:             keepDirs,
 		resolution:           resolution,
 		apmTargets:           apmTargets,
@@ -289,16 +306,19 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		removedIdentities:    removedIdentities,
 		removedModuleKeys:    removedModuleKeys,
 		declaredDirs:         declaredDirs,
+		asWhole:              asWhole,
 		refresh:              refresh,
 		mcpNames:             mcpNames,
 		orphans:              orphans,
 		allRemovalKeys:       allRemovalKeys,
 		kept:                 kept,
 	}
+	plan.markOldWholePackages(lock, removed)
+	return plan
 }
 
 func (p *uninstallPlan) moduleKey(t uninstallAPMTarget) string {
-	if strings.HasPrefix(t.IdentityKey, marketplaceKeyPrefix) {
+	if strings.HasPrefix(t.IdentityKey, marketplaceKeyPrefix) || p.asWhole[t.IdentityKey] {
 		return t.IdentityKey
 	}
 	return p.moduleKeyByIdentity[t.IdentityKey]
@@ -323,12 +343,20 @@ func (p *uninstallPlan) moduleDir(lock *lockfile.Lockfile, key string) string {
 	return lockModuleDir(lock, key)
 }
 
-func uninstallRemovalKey(identity string, lock *lockfile.Lockfile) string {
+func uninstallRemovalKey(identity string, m *manifest.Manifest, lock *lockfile.Lockfile) string {
 	if row := lockedRowOfIdentity(lock, identity); row != nil {
 		return row.UniqueKey()
 	}
 	path, isLocal := strings.CutPrefix(identity, "local:")
 	if !isLocal {
+		for _, d := range allDirectDeps(m) {
+			if d.IdentityKey() != identity {
+				continue
+			}
+			if row := wholePackageRow(lock, d); row != nil && !declaresKey(m, row.RepoURL) {
+				return row.UniqueKey()
+			}
+		}
 		return identity
 	}
 	abs := resolveLocalSourceAbs(path)
@@ -586,7 +614,7 @@ func uninstallRemainingRootKeys(m *manifest.Manifest, removedIdentities map[stri
 	addRemaining := func(deps []*manifest.DependencyReference) {
 		for _, d := range deps {
 			if k, ok := uninstallIdentity(d); ok && !removedIdentities[k] {
-				remaining[uninstallRemovalKey(k, lock)] = true
+				remaining[uninstallRemovalKey(k, m, lock)] = true
 			}
 		}
 	}
@@ -918,14 +946,21 @@ func printUninstallArgument(plan *uninstallPlan, arg *uninstallResolution) {
 // (commands/uninstall/engine.py:745-810); a matched MCP server, which the
 // Oracle does not uninstall, gets a line of the same shape.
 func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
+	keeps := map[string]string{}
+	for _, r := range plan.moduleRemovals(lock, plan.allRemovalKeys) {
+		if why := r.whyKept(); why != "" {
+			keeps[r.key] = r.keptLine("Would keep", why)
+		}
+	}
 	ux.Info(os.Stdout, "Dry run: Would remove %d package(s):", len(plan.apmTargets)+len(plan.mcpTargets))
-	for _, t := range plan.apmTargets {
+	for i, t := range plan.apmTargets {
 		key := plan.moduleKey(t)
 		ux.Info(os.Stdout, "  - %s from apm.yml", key)
 		// A directory that leads out of apm_modules is not one the real run
 		// would remove; the Oracle leaves it out too (engine.py:751-767).
-		dir := plan.moduleDir(lock, plan.removalKeyByIdentity[t.IdentityKey])
-		if deploy.CheckModuleDir(".", dir) != nil {
+		removalKey := plan.removalKeyByIdentity[t.IdentityKey]
+		dir := plan.moduleDir(lock, removalKey)
+		if keeps[removalKey] != "" || plan.repeatsWhole(i) || deploy.CheckModuleDir(".", dir) != nil {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(dir))); err == nil {
@@ -952,6 +987,9 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 			ux.Info(os.Stdout, "    - %s", manifest.SafeSource(k))
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(keeps)) {
+		ux.Warn(os.Stderr, "%s", keeps[key])
+	}
 	ux.Success(os.Stdout, "Dry run complete - no changes made")
 }
 
@@ -964,7 +1002,10 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, leftModuleDirs map[string]bool, cleaned []uninstallCleaned, keptFiles []string, handedOver func()) {
 	fromModules := 0
 	refreshed := map[string]bool{}
-	for _, t := range plan.apmTargets {
+	for i, t := range plan.apmTargets {
+		if plan.repeatsWhole(i) {
+			continue
+		}
 		key := plan.moduleKey(t)
 		removalKey := plan.removalKeyByIdentity[t.IdentityKey]
 		if dir := plan.declaredDirs[removalKey]; plan.refresh[dir] != nil {

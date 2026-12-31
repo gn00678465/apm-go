@@ -48,6 +48,7 @@ type DependencyReference struct {
 	// LocalSourcePath.
 	LocalDeclaredRef string
 	IsParent         bool
+	PinnedCommit     string
 	// AllowInsecure is a git entry's `allow_insecure: true`, one of the two
 	// opt-ins an http:// dependency needs (install/insecure_policy.py).
 	AllowInsecure bool
@@ -1138,7 +1139,7 @@ func ParseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 	kv := make(map[string]string)
 	keys := make(map[string]bool)
-	var skillsNode, pathNode, targetsNode, aliasNode, insecureNode *yaml.Node
+	var skillsNode, pathNode, targetsNode, aliasNode, insecureNode, refNode *yaml.Node
 	for i := 0; i < len(entry.Content)-1; i += 2 {
 		k := entry.Content[i].Value
 		keys[k] = true
@@ -1153,6 +1154,8 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			aliasNode = entry.Content[i+1]
 		case "allow_insecure":
 			insecureNode = entry.Content[i+1]
+		case "ref":
+			refNode = entry.Content[i+1]
 		}
 		if entry.Content[i+1].Kind == yaml.ScalarNode {
 			kv[k] = entry.Content[i+1].Value
@@ -1227,7 +1230,7 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if err := rejectUnknownFields(entry, pathDepFields, "path"); err != nil {
 			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 		}
-		if pathNode.Kind != yaml.ScalarNode || pathNode.ShortTag() != "!!str" || strings.TrimSpace(pathNode.Value) == "" {
+		if !isNonEmptyString(pathNode) {
 			return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
 		}
 		p, ok := localPathOf(pathNode.Value)
@@ -1265,9 +1268,18 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			if !keys["path"] {
 				return nil, fmt.Errorf("dependency entry %d: git: parent requires a 'path' field", idx)
 			}
-			path := trimPathRoot(kv["path"])
-			if path == "" {
+			if !isNonEmptyString(pathNode) || trimPathRoot(pathNode.Value) == "" {
 				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
+			}
+			path, err := withinRepository.pathFromRoot(kv["path"])
+			if err != nil {
+				return nil, fmt.Errorf("dependency entry %d: 'git: parent' has the path %q, %w", idx, kv["path"], err)
+			}
+			ref := ""
+			if refNode != nil && refNode.ShortTag() != "!!null" {
+				if ref = strings.TrimSpace(kv["ref"]); ref == "" {
+					return nil, fmt.Errorf("dependency entry %d: 'ref' field must be a non-empty string", idx)
+				}
 			}
 			alias, err := ParseAliasField(aliasNode)
 			if err != nil {
@@ -1275,6 +1287,7 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			}
 			return &DependencyReference{
 				IsParent:    true,
+				Reference:   ref,
 				VirtualPath: path,
 				VirtualType: classifyVirtualPath(path),
 				Alias:       alias,
@@ -1336,9 +1349,20 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if err := rejectUnknownRegistryFields(entry); err != nil {
 			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 		}
+		path := ""
+		if pathNode != nil {
+			if !isNonEmptyString(pathNode) {
+				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
+			}
+			if path, err = withinRegistry.pathFromRoot(pathNode.Value); err != nil {
+				return nil, fmt.Errorf("dependency entry %d: registry package %q has the path %q, %w", idx, kv["id"], pathNode.Value, err)
+			}
+		}
 		return &DependencyReference{
 			RepoURL:      kv["id"],
 			Reference:    kv["version"],
+			VirtualPath:  path,
+			VirtualType:  VirtualTypeIn("registry", path),
 			RegistryName: kv["registry"],
 			Alias:        alias,
 			Source:       "registry",
@@ -1383,6 +1407,10 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 	}
 
 	return nil, fmt.Errorf("dependency entry %d has no source key (git, id, path, name, or marketplace)", idx)
+}
+
+func isNonEmptyString(n *yaml.Node) bool {
+	return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" && strings.TrimSpace(n.Value) != ""
 }
 
 // parseSkillsField validates and normalizes a dependency dict's `skills:`
@@ -1926,5 +1954,5 @@ func isDotSegment(s string) bool {
 }
 
 func (d *DependencyReference) ModuleDir() string {
-	return PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
+	return ModuleDirIn(d.Source, d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }

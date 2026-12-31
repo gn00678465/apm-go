@@ -85,22 +85,37 @@ func (p *uninstallPlan) manifestError(err error) error {
 type moduleRemoval struct {
 	key, dir string
 	keep     []string
+	whole    *lockfile.LockedDep
+	unsure   bool
+	inUse    []string
 }
 
 func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[string]bool) []moduleRemoval {
 	var keys []string
 	for _, t := range p.apmTargets {
-		keys = append(keys, p.removalKeyByIdentity[t.IdentityKey])
+		if key := p.removalKeyByIdentity[t.IdentityKey]; !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
 	}
 	for _, key := range sortedStringSet(removalKeys) {
 		if !p.removedModuleKeys[key] {
 			keys = append(keys, key)
 		}
 	}
-	var out []moduleRemoval
+	var whole, out []moduleRemoval
 	for _, key := range keys {
 		dir := p.moduleDir(lock, key)
-		if removalKeys[key] && p.refresh[dir] == nil && !p.retainModule(dir) {
+		if !removalKeys[key] || p.refresh[dir] != nil {
+			continue
+		}
+		if p.oldWhole[key] || p.unsureWhole[key] {
+			if row := lock.FindByKey(key); !partOfAnotherPackage(row, lock) {
+				locked := *row
+				whole = append(whole, moduleRemoval{key: key, dir: dir, whole: &locked, unsure: p.unsureWhole[key], inUse: moduleDirsInside(dir, lock, removalKeys)})
+			}
+			continue
+		}
+		if !p.retainModule(dir) {
 			r := moduleRemoval{key: key, dir: dir}
 			for _, keep := range p.keepDirs {
 				if archive.Within(moduleDirOf(dir), keep) {
@@ -110,7 +125,10 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 			out = append(out, r)
 		}
 	}
-	return out
+	out = slices.DeleteFunc(out, func(r moduleRemoval) bool {
+		return slices.ContainsFunc(whole, func(w moduleRemoval) bool { return w.unsure && holdsModuleDir(w.dir, r.dir) })
+	})
+	return append(whole, out...)
 }
 
 func (p *uninstallPlan) retainModule(dir string) bool {
@@ -166,15 +184,24 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 			return removed, left, err
 		}
 	}
-	var stuck []string
+	var stuck, cleared []string
 	for _, r := range removals {
 		if slices.Contains(stuck, r.dir) {
 			left[r.key] = true
 			continue
 		}
+		if slices.ContainsFunc(cleared, func(dir string) bool { return strings.HasPrefix(r.dir, dir+"/") }) {
+			removed[r.key] = true
+			continue
+		}
 		err := beforeProjectWrite("apm_modules/" + r.dir)
 		gone := false
 		if err == nil {
+			if why := r.whyKept(); why != "" {
+				left[r.key] = true
+				ux.Warn(os.Stderr, "%s", r.keptLine("Kept", why))
+				continue
+			}
 			if len(r.keep) > 0 {
 				err = pruneModule(r.dir, r.keep)
 				gone = err == nil
@@ -192,6 +219,9 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 			ux.Warn(os.Stderr, "Could not remove apm_modules/%s: %v. The package is uninstalled; delete that directory by hand.", r.dir, withoutPeriod(err))
 		} else if gone {
 			removed[r.key] = true
+			if r.whole != nil {
+				cleared = append(cleared, r.dir)
+			}
 		}
 	}
 	if journal != "" {

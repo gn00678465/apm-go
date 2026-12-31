@@ -37,6 +37,7 @@ type MarketplaceResolveFunc func(dep *manifest.DependencyReference, requiredBy s
 // ResolverConfig holds resolution configuration.
 type ResolverConfig struct {
 	CheckDependency func(*manifest.DependencyReference, string) error
+	LoadedCommit    func(*manifest.DependencyReference) string
 	MaxDepth        int // default 50 (req-rs-006)
 
 	// MarketplaceResolve resolves KindMarketplace dependencies (mkt-033).
@@ -96,7 +97,11 @@ func (d ResolvedDep) Identity() string {
 }
 
 func (d ResolvedDep) ModuleDir() string {
-	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
+	source := ""
+	if d.Kind == KindRegistry {
+		source = "registry"
+	}
+	return manifest.ModuleDirIn(source, d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }
 
 // ConstraintEntry records one constraint path to a package identity.
@@ -105,6 +110,7 @@ type ConstraintEntry struct {
 	Constraint string   // the ref/range for this entry
 	Depth      int
 	Skills     []string
+	Commit     string
 }
 
 // ResolutionResult is the output of the resolver.

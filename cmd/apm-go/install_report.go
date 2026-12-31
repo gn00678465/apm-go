@@ -443,6 +443,7 @@ func (r *installRun) finish(o installOutcome) error {
 			return err
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
+		warnWholePackagesLeft(o.existingLock, lock, o.result)
 	}
 	if err := gitops.Stopped(); err != nil {
 		return err

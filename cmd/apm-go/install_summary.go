@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path"
@@ -346,7 +347,7 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 	fetched := r.fetched[dep.Key]
 	name := dep.RepoURL
 	if dep.VirtualPath != "" {
-		host := dep.Host
+		host := cmp.Or(dep.Host, "github.com")
 		if dep.Port != 0 {
 			host = fmt.Sprintf("%s:%d", host, dep.Port)
 		}
@@ -358,7 +359,7 @@ func (r *installRun) blockHeader(dep resolver.ResolvedDep, newLock, oldLock *loc
 		if fetched && dep.ResolvedTag != "" {
 			declared = dep.ResolvedTag
 		}
-		if declared != "" {
+		if declared != "" && dep.Kind != resolver.KindRegistry {
 			name += "#" + declared
 		}
 		if dep.Alias != "" {

@@ -63,6 +63,10 @@ func randomLockfile(rng *rand.Rand) *Lockfile {
 		case "registry":
 			dep.Version = fmt.Sprintf("1.%d.%d", rng.IntN(5), rng.IntN(5))
 			dep.ResolvedHash = "sha256:" + randomHex(rng, 64)
+			dep.ContentHash = "sha256:" + randomHex(rng, 64)
+			if vpath != "" && rng.IntN(2) == 0 {
+				dep.DirectoryHash = dep.ContentHash
+			}
 		case "local":
 			dep.LocalPath = fmt.Sprintf("./local/p%d", i)
 		}

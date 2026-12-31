@@ -176,8 +176,8 @@ func isClaudePluginDir(dir string) bool {
 // file package is the apm.yml the Oracle synthesizes for it, named by
 // get_virtual_package_name. A package the Oracle refuses to install (a hook
 // package with no apm.yml) gets neither.
-func gitPackageIdentity(dir, modulesRel, repoURL, virtualPath string) (name, packageType string) {
-	if manifest.VirtualTypeOf(virtualPath) == "file" {
+func gitPackageIdentity(dir, modulesRel, source, repoURL, virtualPath string) (name, packageType string) {
+	if manifest.VirtualTypeIn(source, virtualPath) == "file" {
 		return manifest.VirtualPackageName(repoURL, virtualPath), lockfile.PackageTypeAPMPackage
 	}
 	apmYML, hasAPMYML := readPackageYAML(filepath.Join(dir, "apm.yml"))

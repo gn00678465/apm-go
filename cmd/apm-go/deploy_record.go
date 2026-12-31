@@ -147,4 +147,5 @@ func mergeOldRecords(newLock, prevLock, existingLock *lockfile.Lockfile, orphans
 			newLock.LocalDeployedFiles, newLock.LocalDeployedHashes)
 	}
 	newLock.Dependencies = append(newLock.Dependencies, orphans...)
+	newLock.Reindex()
 }
