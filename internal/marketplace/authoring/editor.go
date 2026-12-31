@@ -33,7 +33,7 @@ func locateEditableConfig(dir string) (path string, prefix []string, err error) 
 	if err != nil {
 		return "", nil, err
 	}
-	_, apmBlock, err := loadApmMarketplaceBlock(apmPath)
+	_, apmBlock, err := loadApmMarketplaceBlock(apmPath, false)
 	if err != nil {
 		return "", nil, err
 	}
@@ -154,7 +154,7 @@ func editPackagesFile(dir string, op yamlcore.SeqOp, idx int, newNode *yaml.Node
 		return false, err
 	}
 
-	src, err := os.ReadFile(path)
+	src, err := yamlcore.ReadFile(path, true)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -868,7 +868,7 @@ func AddPackage(dir, source string, opts AddOptions, lister RefLister) (name str
 		return "", false, err
 	}
 
-	cfg, _, err := LoadAuthoringConfig(dir)
+	cfg, _, err := loadAuthoringConfig(dir, true)
 	if err != nil {
 		return "", false, err
 	}
@@ -974,7 +974,7 @@ func SetPackage(dir, name string, opts SetOptions, lister RefLister) (fallbackUs
 		}
 	}
 
-	cfg, _, err := LoadAuthoringConfig(dir)
+	cfg, _, err := loadAuthoringConfig(dir, true)
 	if err != nil {
 		return false, err
 	}
@@ -1036,7 +1036,7 @@ func SetPackage(dir, name string, opts SetOptions, lister RefLister) (fallbackUs
 // confirmation gate is a CLI-layer (terminal) concern -- see
 // cmd/apm-go/marketplace_package.go -- not performed here.
 func RemovePackage(dir, name string) (fallbackUsed bool, err error) {
-	cfg, _, err := LoadAuthoringConfig(dir)
+	cfg, _, err := loadAuthoringConfig(dir, true)
 	if err != nil {
 		return false, err
 	}
