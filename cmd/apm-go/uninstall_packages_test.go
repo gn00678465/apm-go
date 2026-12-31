@@ -3,6 +3,8 @@ package main
 import (
 	"maps"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -142,5 +144,39 @@ func TestUninstallMissingLockUnknown(t *testing.T) {
 	out := mustRunCLI(t, "uninstall", "o/m")
 	if !strings.Contains(out, "Cannot determine") || !strings.Contains(out, "manually") {
 		t.Fatal(out)
+	}
+}
+
+func TestUninstallPruneModuleLinks(t *testing.T) {
+	links := map[string]func(string, string) error{"symlink": os.Symlink}
+	if runtime.GOOS == "windows" {
+		links["junction"] = makeJunction
+	}
+	for kind, link := range links {
+		for _, rel := range []string{"discard", "sub/pkg", "sub"} {
+			t.Run(kind+"/"+rel, func(t *testing.T) {
+				root := t.TempDir()
+				t.Chdir(root)
+				outside := t.TempDir()
+				writeCompileFile(t, outside, "sentinel", "safe")
+				name := filepath.Join(root, "apm_modules/o/m", rel)
+				if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := link(outside, name); err != nil {
+					t.Skip(err)
+				}
+				err := pruneModule("o/m", []string{moduleDirOf("o/m/sub/pkg")})
+				if (err != nil) != (rel == "sub") {
+					t.Fatalf("prune %s: %v", rel, err)
+				}
+				if _, err := os.Lstat(name); (rel == "discard" && !os.IsNotExist(err)) || (rel != "discard" && err != nil) {
+					t.Fatalf("unexpected link state %s: %v", rel, err)
+				}
+				if readTestFile(t, filepath.Join(outside, "sentinel")) != "safe" {
+					t.Fatal("changed external file")
+				}
+			})
+		}
 	}
 }
