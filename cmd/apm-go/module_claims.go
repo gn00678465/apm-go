@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
@@ -92,6 +93,7 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 	if dir == "" || ref.Source == "marketplace" {
 		return nil
 	}
+	dir = filepath.ToSlash(filepath.Clean(dir))
 	if c.fold {
 		dir = strings.ToLower(dir)
 	}
