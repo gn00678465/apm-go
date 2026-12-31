@@ -33,8 +33,6 @@ type replacedModules struct {
 	store   string
 	newRoot bool
 	steps   []moduleStep
-
-	unpackLocked unpackArchive
 }
 
 var afterModuleStep = func() {}

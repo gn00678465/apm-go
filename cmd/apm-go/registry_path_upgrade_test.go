@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -141,6 +142,16 @@ func TestRegistryPath_UninstallRightAfterTheUpgrade(t *testing.T) {
 		p.install()
 		p.holds("install after it", append([]string{".claude/agents/sub.md", "apm.lock.yaml"}, subModule...)...)
 	})
+	t.Run("the whole package and its directory, edited", func(t *testing.T) {
+		t.Parallel()
+		reg := newPackageRegistry(t)
+		reg.publish(t, "acme/lib", "1.0.0", libWithTwoDirs())
+		p := registryProject(t, reg, libDep+libSubDep)
+		p.install()
+		p.write(map[string]string{"apm_modules/acme/lib/notes.md": "mine\n"})
+		uninstall(p, "acme/lib", "acme/lib/sub")
+		p.holds("uninstall")
+	})
 	t.Run("another package needs the directory", func(t *testing.T) {
 		t.Parallel()
 		const topDep = "    - id: acme/top\n      registry: r\n      version: 1.0.0\n"
@@ -166,81 +177,330 @@ func TestRegistryPath_UninstallRightAfterTheUpgrade(t *testing.T) {
 	})
 }
 
-func TestRegistryPath_InstallAndUpdateRemoveTheWholePackage(t *testing.T) {
-	t.Parallel()
-	for _, command := range []string{"install", "update"} {
-		run := func(p *dryRunProject) childResult {
-			p.t.Helper()
-			res := p.run(command)
-			if res.code != 0 {
-				p.t.Fatalf("%s exit = %d\n%s", command, res.code, res.text())
+func (p *dryRunProject) below(dirs ...string) map[string]string {
+	p.t.Helper()
+	files := map[string]string{}
+	for _, dir := range dirs {
+		maps.Copy(files, treeOf(p.t, filepath.Join(p.dir, filepath.FromSlash(dir))))
+	}
+	return files
+}
+
+const holdsWhole = "holds the whole package acme/lib, installed by an earlier apm-go."
+
+func (p *dryRunProject) leavesWhole(command, dir string, inUse ...string) {
+	p.t.Helper()
+	root := "apm_modules/" + dir
+	left := func() map[string]string {
+		files := contentsOf(p.below(root))
+		for file := range files {
+			rel, err := filepath.Rel(filepath.Join(p.dir, "apm_modules"), file)
+			if err != nil {
+				p.t.Fatal(err)
 			}
-			return res
+			for _, d := range inUse {
+				if rel = filepath.ToSlash(rel); rel == d || strings.HasPrefix(rel, d+"/") {
+					delete(files, file)
+				}
+			}
 		}
+		return files
+	}
+	before := left()
+	if res := p.run("update", "--dry-run"); res.code != 0 || strings.Contains(res.text(), root) {
+		p.t.Errorf("update --dry-run exit = %d\n%s", res.code, res.text())
+	}
+	want := " ! " + root + " " + holdsWhole + " apm-go no longer uses that directory; check it for files of your own, then delete it by hand.\n"
+	if len(inUse) > 0 {
+		keep := "apm_modules/" + strings.Join(inUse, ", apm_modules/")
+		want = " ! " + root + " " + holdsWhole + " apm-go still uses " + keep + " and nothing else there; check the rest for files of your own, then delete it by hand, but keep " + keep + ".\n"
+	}
+	res := p.run(command)
+	if res.code != 0 || strings.Count(res.text(), want) != 1 {
+		p.t.Fatalf("%s exit = %d, want the warning\n%s\n%s", command, res.code, want, res.text())
+	}
+	if after := left(); !maps.Equal(before, after) {
+		p.t.Errorf("%s changed %s:\n  before %v\n  after  %v", command, root, before, after)
+	}
+	all := contentsOf(p.state())
+	for _, args := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}} {
+		if res := p.run(args...); res.code != 0 || strings.Contains(res.text(), holdsWhole) {
+			p.t.Errorf("%v after %s: exit = %d\n%s", args, command, res.code, res.text())
+		}
+		p.sameContents(strings.Join(args, " ")+" after "+command, all)
+	}
+}
+
+func (p *dryRunProject) deleteAsWarned(dir string, inUse ...string) {
+	p.t.Helper()
+	root := filepath.Join(p.dir, "apm_modules", filepath.FromSlash(dir))
+	for file := range treeOf(p.t, root) {
+		rel, err := filepath.Rel(filepath.Join(p.dir, "apm_modules"), file)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		rel = filepath.ToSlash(rel)
+		if !slices.ContainsFunc(inUse, func(d string) bool {
+			return strings.HasPrefix(rel+"/", d+"/") || strings.HasPrefix(d+"/", rel+"/")
+		}) {
+			if err := os.RemoveAll(file); err != nil {
+				p.t.Fatal(err)
+			}
+		}
+	}
+	for _, args := range [][]string{{"install", "--frozen"}, {"install"}, {"install", "--frozen"}} {
+		if res := p.run(args...); res.code != 0 {
+			p.t.Errorf("%v after the deletion: exit = %d\n%s", args, res.code, res.text())
+		}
+	}
+}
+
+func (p *dryRunProject) keptWhole(before map[string]string, dir, name, why string, dry, res childResult) {
+	p.t.Helper()
+	if after := p.below("apm_modules/" + dir); !maps.Equal(before, after) {
+		p.t.Errorf("uninstall changed apm_modules/%s:\n  before %v\n  after  %v", dir, before, after)
+	}
+	line := " apm_modules/" + dir + ", the whole package acme/lib installed by an earlier apm-go: " + why
+	if res.code != 0 || !strings.Contains(res.text(), " ! Kept"+line) || strings.Contains(res.text(), "from apm_modules/") || strings.Contains(res.text(), "not found in") {
+		p.t.Errorf("uninstall exit = %d, want %q\n%s", res.code, line, res.text())
+	}
+	if dry.code != 0 || !strings.Contains(dry.text(), " ! Would keep"+line) || strings.Contains(dry.stdout, name+" from apm_modules/") {
+		p.t.Errorf("uninstall --dry-run exit = %d, want %q\n%s", dry.code, line, dry.text())
+	}
+}
+
+func (p *dryRunProject) link(rel string, junction bool) {
+	p.t.Helper()
+	outside := filepath.Join(filepath.Dir(p.dir), "outside")
+	writeTestFile(p.t, filepath.Join(outside, "keep.md"), "keep\n")
+	at := filepath.Join(p.dir, filepath.FromSlash(rel))
+	make := os.Symlink
+	if junction {
+		make = makeJunction
+	}
+	if err := make(outside, at); err != nil {
+		p.t.Skipf("no link: %v", err)
+	}
+	p.t.Cleanup(func() {
+		if _, err := os.Stat(filepath.Join(outside, "keep.md")); err != nil {
+			p.t.Error(err)
+		}
+	})
+}
+
+func TestRegistryPath_UninstallKeepsAnOldDirectoryThatIsNotThePackage(t *testing.T) {
+	t.Parallel()
+	const changed = "its files are not the ones apm.lock.yaml records"
+	write := func(rel, body string) func(*dryRunProject, string) {
+		return func(p *dryRunProject, root string) { p.write(map[string]string{root + "/" + rel: body}) }
+	}
+	for name, tc := range map[string]struct {
+		edit func(p *dryRunProject, root string)
+		why  string
+	}{
+		"a file added":                  {write("notes.md", "mine\n"), changed},
+		"a file added in the directory": {write("sub/notes.md", "mine\n"), changed},
+		"a file changed":                {write("docs/guide.md", "mine\n"), changed},
+		"a file deleted": {func(p *dryRunProject, root string) {
+			if err := os.Remove(filepath.Join(p.dir, filepath.FromSlash(root), "docs", "guide.md")); err != nil {
+				p.t.Fatal(err)
+			}
+		}, changed},
+		"a symlink":       {func(p *dryRunProject, root string) { p.link(root+"/docs/link", false) }, "the content_hash in apm.lock.yaml does not cover ROOT/docs/link"},
+		"a junction":      {func(p *dryRunProject, root string) { p.link(root+"/docs/link", true) }, "the content_hash in apm.lock.yaml does not cover ROOT/docs/link"},
+		"a git directory": {write("docs/.git/HEAD", "mine\n"), "the content_hash in apm.lock.yaml does not cover ROOT/docs/.git"},
+		"a Python cache":  {write("docs/__pycache__/a.pyc", "mine\n"), "the content_hash in apm.lock.yaml does not cover ROOT/docs/__pycache__"},
+		"a pin":           {write(".apm-pin", "mine\n"), "the content_hash in apm.lock.yaml does not cover ROOT/.apm-pin"},
+		"no recorded hash": {func(p *dryRunProject, root string) {
+			hash := subdirLockEntry(p.t, p.dir, "acme/lib").ContentHash
+			p.write(map[string]string{"apm.lock.yaml": strings.ReplaceAll(p.file("apm.lock.yaml"), "  content_hash: "+hash+"\n", "")})
+		}, "apm.lock.yaml records no content_hash"},
+	} {
+		for dir, alias := range map[string]string{"acme/lib": "", "al": "      alias: al\n"} {
+			t.Run(name+"/"+dir, func(t *testing.T) {
+				t.Parallel()
+				p, reg := wholeInstallThenPath(t, libDep+alias, libSubDep+alias)
+				reg.Close()
+				root := "apm_modules/" + dir
+				tc.edit(p, root)
+				before := p.below(root)
+				state := p.state()
+				dry := p.run("uninstall", "--dry-run", "acme/lib/sub")
+				p.sameState("uninstall --dry-run", state)
+				res := p.run("uninstall", "acme/lib/sub")
+				p.keptWhole(before, dir, "acme/lib/sub", strings.Replace(tc.why, "ROOT", root, 1), dry, res)
+				if p.agents() != "" || strings.Contains(p.file("apm.yml"), "acme/lib") {
+					t.Errorf("agents %q left\n%s", p.agents(), p.file("apm.yml"))
+				}
+				if _, err := os.Lstat(filepath.Join(p.dir, "apm.lock.yaml")); !os.IsNotExist(err) {
+					t.Errorf("the lock is still there: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRegistryPath_UninstallKeepsAnOldDirectoryItCannotRead(t *testing.T) {
+	t.Parallel()
+	p, _ := wholeInstallThenPath(t, libDep, libSubDep)
+	before := p.below("apm_modules/acme/lib")
+	release := holdUnreadable(t, filepath.Join(p.dir, "apm_modules", "acme", "lib", "docs", "guide.md"))
+	dry, res := p.run("uninstall", "--dry-run", "acme/lib/sub"), p.run("uninstall", "acme/lib/sub")
+	release()
+	p.keptWhole(before, "acme/lib", "acme/lib/sub", "it could not be read: ", dry, res)
+}
+
+func TestRegistryPath_UninstallOfAParentChecksTheOldDirectory(t *testing.T) {
+	t.Parallel()
+	const topDep = "    - id: acme/top\n      registry: r\n      version: 1.0.0\n"
+	for _, tc := range []struct {
+		name, declared string
+		edited, kept   bool
+	}{
+		{"unchanged", libSubDep, false, false},
+		{"edited", libSubDep, true, true},
+		{"edited, taken whole", libDep, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reg := newPackageRegistry(t)
+			reg.publish(t, "acme/lib", "1.0.0", libWithTwoDirs())
+			top := packageWithAgent("top", "top")
+			top["apm.yml"] += "dependencies:\n  apm:\n" + libDep
+			reg.publish(t, "acme/top", "1.0.0", top)
+			p := registryProject(t, reg, topDep)
+			p.install()
+			p.write(map[string]string{"apm_modules/acme/top/apm.yml": strings.Replace(top["apm.yml"], libDep, tc.declared, 1)})
+			if tc.edited {
+				p.write(map[string]string{"apm_modules/acme/lib/notes.md": "mine\n"})
+			}
+			before := p.below("apm_modules/acme/lib")
+			dry, res := p.run("uninstall", "--dry-run", "acme/top"), p.run("uninstall", "acme/top")
+			if res.code != 0 || p.agents() != "" {
+				t.Fatalf("agents %q\n%s", p.agents(), res.text())
+			}
+			if !tc.kept {
+				p.holds("uninstall")
+				if strings.Contains(dry.text(), "Would keep") {
+					t.Error(dry.text())
+				}
+				return
+			}
+			if after := p.below("apm_modules/acme/lib"); !maps.Equal(before, after) || !strings.Contains(res.text(), " ! Kept apm_modules/acme/lib, ") || !strings.Contains(dry.text(), " ! Would keep apm_modules/acme/lib, ") {
+				t.Errorf("%v\n%s\n%s", after, dry.text(), res.text())
+			}
+		})
+	}
+}
+
+func TestRegistryPath_InstallAndUpdateLeaveTheWholePackage(t *testing.T) {
+	t.Parallel()
+	const al, AL, bl = "      alias: al\n", "      alias: AL\n", "      alias: bl\n"
+	aliased := func(dir string) []string {
+		return []string{"apm_modules/" + dir + "/.apm/agents/sub.agent.md", "apm_modules/" + dir + "/apm.yml"}
+	}
+	mine := func(dir string) map[string]string {
+		return map[string]string{"apm_modules/" + dir + "/notes.md": "mine\n", "apm_modules/" + dir + "/docs/guide.md": "mine\n"}
+	}
+	for _, command := range []string{"install", "update"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			for name, tc := range map[string]struct {
 				whole, now string
 				edit       map[string]string
+				dir        string
+				inUse      []string
 				want       []string
-				warns      string
 			}{
-				"one directory": {whole: libDep, now: libSubDep,
-					want: append([]string{".claude/agents/sub.md"}, subModule...)},
-				"two directories": {whole: libDep, now: libSubDep + libOtherDep,
-					want: append([]string{".claude/agents/sub.md", ".claude/agents/other.md", "apm_modules/acme/lib/other/.apm/agents/other.agent.md", "apm_modules/acme/lib/other/apm.yml"}, subModule...)},
+				"one directory": {whole: libDep, now: libSubDep, dir: "acme/lib", inUse: []string{"acme/lib/sub"},
+					want: append([]string{".claude/agents/sub.md"}, wholeModule...)},
+				"two directories": {whole: libDep, now: libSubDep + libOtherDep, dir: "acme/lib", inUse: []string{"acme/lib/other", "acme/lib/sub"},
+					want: append([]string{".claude/agents/sub.md", ".claude/agents/other.md"}, wholeModule...)},
+				"files of the user": {whole: libDep, now: libSubDep, edit: mine("acme/lib"), dir: "acme/lib", inUse: []string{"acme/lib/sub"},
+					want: append([]string{".claude/agents/sub.md", "apm_modules/acme/lib/notes.md"}, wholeModule...)},
+				"an alias only before": {whole: libDep + al, now: libSubDep, edit: mine("al"), dir: "al",
+					want: slices.Concat([]string{".claude/agents/sub.md", "apm_modules/al/notes.md"}, underAlias, subModule)},
+				"another alias": {whole: libDep + al, now: libSubDep + bl, edit: mine("al"), dir: "al",
+					want: slices.Concat([]string{".claude/agents/sub.md", "apm_modules/al/notes.md"}, underAlias, aliased("bl"))},
+				"an alias only now": {whole: libDep, now: libSubDep + al, edit: mine("acme/lib"), dir: "acme/lib",
+					want: slices.Concat([]string{".claude/agents/sub.md", "apm_modules/acme/lib/notes.md"}, wholeModule, aliased("al"))},
+				"the same alias": {whole: libDep + al, now: libSubDep + al,
+					want: append([]string{".claude/agents/sub.md"}, aliased("al")...)},
 				"the whole package too": {whole: libDep, now: libDep + libSubDep,
 					want: append([]string{".claude/agents/lib.md", ".claude/agents/sub.md"}, wholeModule...)},
-				"under an alias": {whole: libDep + "      alias: al\n", now: libSubDep + "      alias: al\n",
-					want: []string{".claude/agents/sub.md", "apm_modules/al/.apm/agents/sub.agent.md", "apm_modules/al/apm.yml"}},
-				"the whole package leaves its alias": {whole: libDep + "      alias: al\n", now: libDep + libSubDep,
+				"the whole package leaves its alias": {whole: libDep + al, now: libDep + libSubDep,
 					want: slices.Concat([]string{".claude/agents/lib.md", ".claude/agents/sub.md"}, wholeModule, underAlias)},
-				"an alias only before": {whole: libDep + "      alias: al\n", now: libSubDep,
-					want: append([]string{".claude/agents/sub.md"}, subModule...)},
-				"a file added to the package": {whole: libDep, now: libSubDep,
-					edit:  map[string]string{"apm_modules/acme/lib/notes.md": "mine\n"},
-					want:  append([]string{".claude/agents/sub.md", "apm_modules/acme/lib/notes.md"}, subModule...),
-					warns: "apm_modules/acme/lib/notes.md"},
-				"a file edited in the package": {whole: libDep, now: libSubDep,
-					edit:  map[string]string{"apm_modules/acme/lib/docs/guide.md": "mine\n"},
-					want:  append([]string{".claude/agents/sub.md", "apm_modules/acme/lib/docs/guide.md"}, subModule...),
-					warns: "apm_modules/acme/lib/docs/guide.md"},
 			} {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					p, _ := wholeInstallThenPath(t, tc.whole, tc.now)
 					p.write(tc.edit)
-					res := run(p)
+					if tc.dir != "" {
+						p.leavesWhole(command, tc.dir, tc.inUse...)
+					} else if res := p.run(command); res.code != 0 || strings.Contains(res.text(), holdsWhole) {
+						t.Fatalf("%s exit = %d\n%s", command, res.code, res.text())
+					}
 					p.holds(command, append([]string{"apm.lock.yaml"}, tc.want...)...)
 					for rel, body := range tc.edit {
 						if p.file(rel) != body {
 							t.Errorf("%s is %q, want %q", rel, p.file(rel), body)
 						}
 					}
-					if tc.warns != "" && !strings.Contains(res.text(), "were changed: "+tc.warns+"\n") {
-						t.Errorf("%s does not name %s:\n%s", command, tc.warns, res.text())
+					if tc.dir != "" {
+						p.deleteAsWarned(tc.dir, tc.inUse...)
 					}
-					after := contentsOf(p.state())
-					if res := p.run("install"); res.code != 0 {
-						t.Error(res.text())
-					}
-					p.sameContents("the next install", after)
 				})
 			}
-			t.Run("an edited deployed file", func(t *testing.T) {
+			t.Run("an alias in another case", func(t *testing.T) {
 				t.Parallel()
-				p, _ := wholeInstallThenPath(t, libDep, libSubDep)
-				p.write(map[string]string{".claude/agents/lib.md": "mine\n"})
-				res := run(p)
-				p.holds(command, append([]string{"apm.lock.yaml", ".claude/agents/lib.md", ".claude/agents/sub.md"}, subModule...)...)
-				if p.file(".claude/agents/lib.md") != "mine\n" || !strings.Contains(res.text(), ".claude/agents/lib.md") {
-					t.Errorf("the edited file is %q\n%s", p.file(".claude/agents/lib.md"), res.text())
+				reg := newPackageRegistry(t)
+				files := libWithTwoDirs()
+				files["shared.txt"], files["sub/shared.txt"] = "shared\n", "shared\n"
+				reg.publish(t, "acme/lib", "1.0.0", files)
+				p := registryProject(t, reg, libDep+al)
+				p.install()
+				p.write(map[string]string{"apm.yml": registryManifest(reg.URL, "p", libSubDep+AL)})
+				if _, err := os.Stat(filepath.Join(p.dir, "apm_modules", "AL")); err != nil {
+					p.leavesWhole(command, "al")
+				} else if res := p.run(command); res.code != 0 || strings.Contains(res.text(), "apm_modules/al") {
+					t.Errorf("%s exit = %d\n%s", command, res.code, res.text())
 				}
-				if res := p.run("uninstall", "acme/lib/sub"); res.code != 0 {
-					t.Fatal(res.text())
+				if got, want := p.moduleFiles("AL"), ".apm/agents/sub.agent.md apm.yml shared.txt"; got != want {
+					t.Errorf("the package holds %q, want %q", got, want)
 				}
-				p.holds("uninstall after it", ".claude/agents/lib.md")
+				if res := p.run("install", "--frozen"); res.code != 0 {
+					t.Error(res.text())
+				}
 			})
+			for name, tc := range map[string][2]string{
+				"acme/lib": {libDep, libSubDep}, "al": {libDep + al, libSubDep + al},
+				"another version": {libDep, strings.Replace(libSubDep, "1.0.0", "1.1.0", 1)},
+			} {
+				t.Run("an edited deployed file, "+name, func(t *testing.T) {
+					t.Parallel()
+					p, reg := wholeInstallThenPath(t, tc[0], tc[1])
+					reg.publish(t, "acme/lib", "1.1.0", libWithSub("two"))
+					p.write(map[string]string{".claude/agents/lib.md": "mine\n"})
+					res := p.run(command)
+					if res.code != 0 || p.file(".claude/agents/lib.md") != "mine\n" || !strings.Contains(res.text(), ".claude/agents/lib.md") {
+						t.Fatalf("the edited file is %q\n%s", p.file(".claude/agents/lib.md"), res.text())
+					}
+					res = p.run("uninstall", "acme/lib/sub")
+					if name == "another version" {
+						if res.code != 0 || !strings.Contains(res.text(), " ! Kept apm_modules/acme/lib, ") {
+							t.Fatal(res.text())
+						}
+						p.holds("uninstall after it", append([]string{".claude/agents/lib.md"}, slices.DeleteFunc(slices.Clone(wholeModule), func(f string) bool {
+							return strings.HasPrefix(f, "apm_modules/acme/lib/sub/")
+						})...)...)
+						return
+					}
+					if res.code != 0 || strings.Contains(res.text(), "Kept apm_modules") || strings.Contains(res.text(), "not found in") {
+						t.Fatal(res.text())
+					}
+					p.holds("uninstall after it", ".claude/agents/lib.md")
+				})
+			}
 		})
 	}
 }
@@ -275,9 +535,9 @@ func TestRegistryPath_WholePackageOfAnotherRequestStays(t *testing.T) {
 		if p.moduleFiles("acme/lib") == "" || !strings.Contains(p.file("apm.lock.yaml"), "repo_url: acme/lib") {
 			t.Error("update of acme/two removed the files of acme/lib")
 		}
-		p.install()
+		p.leavesWhole("install", "acme/lib", "acme/lib/sub")
 		p.holds("the next install", append([]string{"apm.lock.yaml", ".claude/agents/sub.md", ".claude/agents/two.md",
-			"apm_modules/acme/two/.apm/agents/two.agent.md", "apm_modules/acme/two/apm.yml"}, subModule...)...)
+			"apm_modules/acme/two/.apm/agents/two.agent.md", "apm_modules/acme/two/apm.yml"}, wholeModule...)...)
 	})
 	t.Run("a transitive whole package", func(t *testing.T) {
 		t.Parallel()
@@ -310,34 +570,31 @@ func TestRegistryPath_DirectoriesOfOtherPackagesInTheOldDirectoryStay(t *testing
 	t.Run("uninstall", func(t *testing.T) {
 		t.Parallel()
 		p := setup(t)
-		if res := p.run("uninstall", "acme/lib/sub"); res.code != 0 {
+		p.write(map[string]string{"apm_modules/acme/lib/notes.md": "mine\n"})
+		before := p.below("apm_modules/acme/lib")
+		dry := p.run("uninstall", "--dry-run", "acme/lib/sub")
+		res := p.run("uninstall", "acme/lib/sub")
+		if res.code != 0 {
 			t.Fatal(res.text())
 		}
-		p.holds("uninstall", append([]string{"apm.lock.yaml", ".claude/agents/other.md"}, otherModule...)...)
+		p.keptWhole(before, "acme/lib", "acme/lib/sub", "another package is installed in it", dry, res)
+		if !strings.Contains(res.text(), "but keep apm_modules/acme/lib/other.\n") {
+			t.Error(res.stderr)
+		}
+		if err := os.Remove(filepath.Join(p.dir, "apm_modules", "acme", "lib", "notes.md")); err != nil {
+			t.Fatal(err)
+		}
+		p.holds("uninstall", append([]string{"apm.lock.yaml", ".claude/agents/other.md"}, wholeModule...)...)
 	})
 	for _, command := range []string{"install", "update"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			p := setup(t)
-			if res := p.run(command); res.code != 0 {
-				t.Fatal(res.text())
-			}
-			p.holds(command, slices.Concat([]string{"apm.lock.yaml", ".claude/agents/other.md", ".claude/agents/sub.md"}, otherModule, subModule)...)
+			p.leavesWhole(command, "acme/lib", "acme/lib/other", "acme/lib/sub")
+			p.holds(command, slices.Concat([]string{"apm.lock.yaml", ".claude/agents/other.md", ".claude/agents/sub.md"}, wholeModule)...)
+			p.deleteAsWarned("acme/lib", "acme/lib/other", "acme/lib/sub")
+			p.holds("the deletion", slices.Concat([]string{"apm.lock.yaml", ".claude/agents/other.md", ".claude/agents/sub.md"}, otherModule, subModule)...)
 		})
-	}
-}
-
-func TestRegistryPath_WholePackageThatCannotBeComparedStays(t *testing.T) {
-	t.Parallel()
-	for _, command := range []string{"install", "update"} {
-		p, reg := wholeInstallThenPath(t, libDep, strings.Replace(libSubDep, "1.0.0", "1.1.0", 1))
-		reg.publish(t, "acme/lib", "1.1.0", libWithSub("two"))
-		reg.withdraw("acme/lib", "1.0.0")
-		res := p.run(command)
-		if res.code != 0 || !strings.Contains(res.text(), "Kept apm_modules/acme/lib: ") {
-			t.Errorf("%s exit = %d\n%s", command, res.code, res.text())
-		}
-		p.holds(command, append([]string{"apm.lock.yaml", ".claude/agents/sub.md"}, wholeModule...)...)
 	}
 }
 
@@ -346,10 +603,8 @@ func TestRegistryPath_AnotherVersionReplacesTheWholePackage(t *testing.T) {
 	for _, command := range []string{"install", "update"} {
 		p, reg := wholeInstallThenPath(t, libDep, strings.Replace(libSubDep, "1.0.0", "1.1.0", 1))
 		reg.publish(t, "acme/lib", "1.1.0", libWithSub("two"))
-		if res := p.run(command); res.code != 0 {
-			t.Fatal(res.text())
-		}
-		p.holds(command, append([]string{"apm.lock.yaml", ".claude/agents/sub.md"}, subModule...)...)
+		p.leavesWhole(command, "acme/lib", "acme/lib/sub")
+		p.holds(command, append([]string{"apm.lock.yaml", ".claude/agents/sub.md"}, wholeModule...)...)
 		if !strings.Contains(p.file(".claude/agents/sub.md"), "two") {
 			t.Errorf("%s deployed %q", command, p.file(".claude/agents/sub.md"))
 		}

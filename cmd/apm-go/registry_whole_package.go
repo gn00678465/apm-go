@@ -1,20 +1,18 @@
 package main
 
 import (
-	"bytes"
-	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
-	"github.com/apm-go/apm/internal/registry"
 	"github.com/apm-go/apm/internal/resolver"
 	"github.com/apm-go/apm/internal/ux"
 )
@@ -58,128 +56,142 @@ func leftWholePackages(removed []*manifest.DependencyReference, m *manifest.Mani
 	return left
 }
 
-type unpackArchive func(row *lockfile.LockedDep, into string) error
-
-func unpackLocked(m *manifest.Manifest, deps *installDeps) unpackArchive {
-	registries := m.Registries
-	limits := archive.Limits{MaxBytes: deps.maxArchiveBytes, MaxEntries: deps.maxEntries}
-	return func(row *lockfile.LockedDep, into string) error {
-		if row.ResolvedURL == "" || row.ResolvedHash == "" {
-			return errors.New("apm.lock.yaml does not record its archive")
-		}
-		client, err := registry.ClientForURL(row.ResolvedURL, registries)
-		if err != nil {
-			return err
-		}
-		body, _, err := client.FetchURL(row.ResolvedURL)
-		if err != nil {
-			return registry.RemediateFetchAuth(err, row.ResolvedURL, registries)
-		}
-		if err := lockfile.VerifyArchiveBytes(body, row.ResolvedHash); err != nil {
-			return err
-		}
-		_, err = archive.SafeExtract(bytes.NewReader(body), into, limits)
-		return err
-	}
-}
-
-func removeWholePackages(oldLock, newLock *lockfile.Lockfile, result *resolver.ResolutionResult, unpack unpackArchive) {
-	if oldLock == nil || result == nil || unpack == nil {
+func warnWholePackagesLeft(oldLock, newLock *lockfile.Lockfile, result *resolver.ResolutionResult) {
+	if oldLock == nil || result == nil || gitops.Stopped() != nil {
 		return
 	}
 	for i := range oldLock.Dependencies {
 		old := &oldLock.Dependencies[i]
-		if !isWholeRegistryPackage(old) {
-			continue
-		}
-		dir := old.ModuleDir()
-		taken := slices.ContainsFunc(result.Deps, func(d resolver.ResolvedDep) bool {
-			return d.Key == old.RepoURL || dir == d.ModuleDir() || strings.HasPrefix(dir, d.ModuleDir()+"/")
-		})
 		replaced := slices.ContainsFunc(result.Deps, func(d resolver.ResolvedDep) bool {
 			return d.Kind == resolver.KindRegistry && d.RepoURL == old.RepoURL
 		})
-		if taken || !replaced || deploy.CheckModuleDir(".", dir) != nil {
+		if !isWholeRegistryPackage(old) || !replaced || newLock.FindByKey(old.UniqueKey()) != nil {
 			continue
 		}
-		if there, err := present(moduleDirOf(dir)); err == nil && !there {
+		dir := old.ModuleDir()
+		there, err := present(moduleDirOf(dir))
+		if err == nil && !there || partOfAnotherPackage(old, newLock) {
 			continue
 		}
-		if len(dirsAround(dir, newLock, map[string]bool{old.RepoURL: true})) == 0 {
-			continue
-		}
-		kept, err := removeWholePackage(old, newLock, unpack)
-		switch {
-		case gitops.Stopped() != nil:
-			return
-		case err != nil:
-			ux.Warn(os.Stderr, "Kept apm_modules/%s: apm.yml now takes only a directory of %s, and the files there could not be compared with the package: %v. Delete that directory by hand and run 'apm-go install'.%s", dir, old.Label(), err, lockfile.InstallNote("apm-go install"))
-		case len(kept) > 0:
-			ux.Warn(os.Stderr, "Kept %d file(s) in apm_modules/%s that %s %s does not have or that were changed: %s", len(kept), dir, old.Label(), old.Version, strings.Join(kept, ", "))
-		}
+		ux.Warn(os.Stderr, "apm_modules/%s holds the whole package %s, installed by an earlier apm-go. %s", dir, old.Label(), deleteByHand(moduleDirsInside(dir, newLock, nil)))
 	}
 }
 
-func removeWholePackage(old *lockfile.LockedDep, newLock *lockfile.Lockfile, unpack unpackArchive) ([]string, error) {
-	scratch, err := os.MkdirTemp("", "apm-go-whole-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(scratch)
-	published := filepath.Join(scratch, "package")
-	if err := unpack(old, published); err != nil {
-		return nil, err
-	}
-	dir := old.ModuleDir()
-	inside := map[string]bool{}
-	for _, d := range newLock.Dependencies {
-		inside[d.ModuleDir()] = d.UniqueKey() != old.RepoURL
-	}
-	kept, err := removePublished(dir, published, inside)
-	for parent := path.Dir(dir); err == nil && parent != "." && os.Remove(moduleDirOf(parent)) == nil; {
-		parent = path.Dir(parent)
-	}
-	return kept, err
+func partOfAnotherPackage(old *lockfile.LockedDep, lock *lockfile.Lockfile) bool {
+	return slices.ContainsFunc(lock.Dependencies, func(d lockfile.LockedDep) bool {
+		return d.UniqueKey() != old.UniqueKey() && holdsModuleDir(d.ModuleDir(), old.ModuleDir())
+	})
 }
 
-func removePublished(rel, published string, inside map[string]bool) ([]string, error) {
-	entries, err := os.ReadDir(moduleDirOf(rel))
-	if err != nil {
-		return nil, err
-	}
-	var kept []string
-	for _, e := range entries {
-		child, counterpart := path.Join(rel, e.Name()), filepath.Join(published, e.Name())
-		switch {
-		case inside[child]:
-		case e.IsDir():
-			below, err := removePublished(child, counterpart, inside)
-			if err != nil {
-				return nil, err
-			}
-			kept = append(kept, below...)
-		case !e.Type().IsRegular() || !sameFile(moduleDirOf(child), counterpart):
-			kept = append(kept, "apm_modules/"+child)
-		default:
-			if err := beforeProjectWrite("apm_modules/" + child); err != nil {
-				return nil, err
-			}
-			if err := os.Remove(moduleDirOf(child)); err != nil {
-				return nil, err
-			}
-		}
-	}
-	_ = os.Remove(moduleDirOf(rel))
-	return kept, nil
+func withoutReplacedRows(lock *lockfile.Lockfile) *lockfile.Lockfile {
+	return &lockfile.Lockfile{Dependencies: slices.DeleteFunc(slices.Clone(lock.Dependencies), func(old lockfile.LockedDep) bool {
+		return isWholeRegistryPackage(&old) && slices.ContainsFunc(lock.Dependencies, func(d lockfile.LockedDep) bool {
+			return d.Source == "registry" && d.RepoURL == old.RepoURL && d.VirtualPath != "" && (d.ModuleDir() == old.ModuleDir() || holdsModuleDir(d.ModuleDir(), old.ModuleDir()))
+		})
+	})}
 }
 
-func sameFile(a, b string) bool {
-	x, err := os.ReadFile(a)
+func deleteByHand(inUse []string) string {
+	if len(inUse) == 0 {
+		return "apm-go no longer uses that directory; check it for files of your own, then delete it by hand."
+	}
+	keep := "apm_modules/" + strings.Join(inUse, ", apm_modules/")
+	return "apm-go still uses " + keep + " and nothing else there; check the rest for files of your own, then delete it by hand, but keep " + keep + "."
+}
+
+func holdsModuleDir(outer, inner string) bool {
+	root, err := os.Stat(moduleDirOf(outer))
 	if err != nil {
 		return false
 	}
-	y, err := os.ReadFile(b)
-	return err == nil && bytes.Equal(x, y)
+	for ; inner != "."; inner = path.Dir(inner) {
+		if info, err := os.Stat(moduleDirOf(inner)); err == nil && os.SameFile(root, info) {
+			return true
+		}
+	}
+	return false
+}
+
+func moduleDirsInside(dir string, lock *lockfile.Lockfile, going map[string]bool) []string {
+	var inside []string
+	for i := range lock.Dependencies {
+		row := &lock.Dependencies[i]
+		if !going[row.UniqueKey()] && holdsModuleDir(dir, row.ModuleDir()) {
+			inside = append(inside, row.ModuleDir())
+		}
+	}
+	slices.Sort(inside)
+	return slices.Compact(inside)
+}
+
+func (p *uninstallPlan) markOldWholePackages(lock *lockfile.Lockfile, removed []*manifest.DependencyReference) {
+	p.oldWhole = map[string]bool{}
+	if lock == nil {
+		return
+	}
+	requests := slices.Clone(removed)
+	for key := range p.allRemovalKeys {
+		deps, _ := deploy.LoadDependencyDeps(declaringPackage(lock, key), moduleDirOf(p.moduleDir(lock, key)))
+		requests = append(requests, deps...)
+	}
+	for _, d := range requests {
+		row := lock.FindByKey(d.RepoURL)
+		if d.Source == "registry" && d.VirtualPath != "" && row != nil && isWholeRegistryPackage(row) && p.allRemovalKeys[row.UniqueKey()] {
+			p.oldWhole[row.UniqueKey()] = true
+		}
+	}
+	for _, d := range requests {
+		delete(p.oldWhole, d.IdentityKey())
+	}
+}
+
+func (r moduleRemoval) whyKept() string {
+	if r.whole == nil {
+		return ""
+	}
+	dir := moduleDirOf(r.dir)
+	if there, err := present(dir); err == nil && !there {
+		return ""
+	}
+	if len(r.inUse) > 0 {
+		return "another package is installed in it"
+	}
+	if r.whole.ContentHash == "" {
+		return "apm.lock.yaml records no content_hash to compare it with"
+	}
+	unhashed := ""
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if name := d.Name(); name == ".git" || name == "__pycache__" || rel == ".apm-pin" || !d.IsDir() && !d.Type().IsRegular() {
+			unhashed = filepath.ToSlash(p)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if err == nil && unhashed != "" {
+		return "the content_hash in apm.lock.yaml does not cover " + unhashed
+	}
+	same := false
+	if err == nil {
+		same, err = hashesToLocked(dir, r.whole)
+	}
+	switch {
+	case err != nil:
+		return fmt.Sprintf("it could not be read: %v", err)
+	case !same:
+		return "its files are not the ones apm.lock.yaml records; some were added, changed or deleted"
+	}
+	return ""
+}
+
+func (r moduleRemoval) keptLine(kept, why string) string {
+	return fmt.Sprintf("%s apm_modules/%s, the whole package %s installed by an earlier apm-go: %s. %s", kept, r.dir, r.whole.Label(), why, deleteByHand(r.inUse))
 }
 
 func dirsAround(dir string, lock *lockfile.Lockfile, going map[string]bool) []string {

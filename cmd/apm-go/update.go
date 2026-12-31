@@ -240,7 +240,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if err := recoverStopped(m, existingLock); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
-	modules := &replacedModules{unpackLocked: unpackLocked(m, deps)}
+	modules := &replacedModules{}
 	defer modules.rollback()
 
 	// Composite loader: registry-sourced deps go through the HTTP consumer,

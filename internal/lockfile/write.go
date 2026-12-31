@@ -10,10 +10,6 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// entryFieldOrder is the key order of one dependencies entry: the order the
-// Oracle's LockedDependency.to_dict assigns them (deps/lockfile.py:351).
-// A field apm-go does not model is passed through from the original entry in
-// the same slot.
 var entryFieldOrder = []string{
 	"repo_url", "materialization_repo_url", "alias", "name", "host", "host_type",
 	"port", "registry_prefix", "resolved_commit", "resolved_ref", "version",

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,7 +120,7 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 			return err
 		}
 		if lock != nil {
-			if err := claims.locked(lock); err != nil {
+			if err := claims.locked(withoutReplacedRows(lock)); err != nil {
 				return err
 			}
 		}
@@ -152,6 +153,7 @@ type uninstallPlan struct {
 	removedModuleKeys    map[string]bool
 	declaredDirs         map[string]string
 	asWhole              map[string]bool
+	oldWhole             map[string]bool
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
 	refresh        map[string][]*manifest.DependencyReference
@@ -271,7 +273,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		allRemovalKeys[k] = true
 	}
 
-	return &uninstallPlan{
+	plan := &uninstallPlan{
 		resolution:           resolution,
 		apmTargets:           apmTargets,
 		mcpTargets:           mcpTargets,
@@ -287,6 +289,8 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		allRemovalKeys:       allRemovalKeys,
 		kept:                 kept,
 	}
+	plan.markOldWholePackages(lock, removed)
+	return plan
 }
 
 func (p *uninstallPlan) moduleKey(t uninstallAPMTarget) string {
@@ -918,14 +922,21 @@ func printUninstallArgument(plan *uninstallPlan, arg *uninstallResolution) {
 // (commands/uninstall/engine.py:745-810); a matched MCP server, which the
 // Oracle does not uninstall, gets a line of the same shape.
 func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
+	keeps := map[string]string{}
+	for _, r := range plan.moduleRemovals(lock, plan.allRemovalKeys) {
+		if why := r.whyKept(); why != "" {
+			keeps[r.key] = r.keptLine("Would keep", why)
+		}
+	}
 	ux.Info(os.Stdout, "Dry run: Would remove %d package(s):", len(plan.apmTargets)+len(plan.mcpTargets))
 	for _, t := range plan.apmTargets {
 		key := plan.moduleKey(t)
 		ux.Info(os.Stdout, "  - %s from apm.yml", key)
 		// A directory that leads out of apm_modules is not one the real run
 		// would remove; the Oracle leaves it out too (engine.py:751-767).
-		dir := plan.moduleDir(lock, plan.removalKeyByIdentity[t.IdentityKey])
-		if deploy.CheckModuleDir(".", dir) != nil {
+		removalKey := plan.removalKeyByIdentity[t.IdentityKey]
+		dir := plan.moduleDir(lock, removalKey)
+		if keeps[removalKey] != "" || deploy.CheckModuleDir(".", dir) != nil {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(dir))); err == nil {
@@ -951,6 +962,9 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 		for _, k := range sortedStringSet(plan.orphans) {
 			ux.Info(os.Stdout, "    - %s", manifest.SafeSource(k))
 		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(keeps)) {
+		ux.Warn(os.Stderr, "%s", keeps[key])
 	}
 	ux.Success(os.Stdout, "Dry run complete - no changes made")
 }

@@ -45,7 +45,6 @@ type installRun struct {
 	force          bool
 	manifestSource []byte
 	virtualBranch  func(dir string) string
-	unpackLocked   unpackArchive
 }
 
 func (r *installRun) noteDiagnostic() {
@@ -440,7 +439,7 @@ func (r *installRun) finish(o installOutcome) error {
 			return err
 		}
 		removeLegacyLocalModules(o.existingLock, lock)
-		removeWholePackages(o.existingLock, lock, o.result, r.unpackLocked)
+		warnWholePackagesLeft(o.existingLock, lock, o.result)
 	}
 	if err := gitops.Stopped(); err != nil {
 		return err

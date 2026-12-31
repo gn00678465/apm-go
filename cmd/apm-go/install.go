@@ -1148,7 +1148,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	err = deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader), unpackLocked: unpackLocked(m, deps)}, nil, nil)
+			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil, nil)
 	if err == nil {
 		err = marketplaces.recordInstalledRefs(newLock)
 	}
@@ -2061,11 +2061,6 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	targets, targetDiags := chosen.targets, chosen.diags
 	var only map[string]bool
 	if scoped {
-		if run != nil {
-			run.unpackLocked = nil
-		} else {
-			modules.unpackLocked = nil
-		}
 		only = listedDeps(result, named, true)
 		delete(only, "")
 	}
@@ -2462,7 +2457,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
-	removeWholePackages(existingLock, newLock, result, modules.unpackLocked)
+	warnWholePackagesLeft(existingLock, newLock, result)
 	if failure != nil {
 		return failure
 	}
