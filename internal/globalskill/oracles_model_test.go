@@ -123,6 +123,7 @@ type model struct {
 	disk       map[dKey]mEntry
 	src        map[string][]int
 	discovered []string
+	linked     map[string]bool
 }
 
 func newModel(windows, canSym bool) *model {
@@ -132,8 +133,8 @@ func newModel(windows, canSym bool) *model {
 		tEnabled: map[string]bool{}, dir: map[string]int{},
 		st: map[string]*mSkill{}, objects: map[string]map[int]bool{}, damaged: map[string]map[int]string{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
-		discovered: []string{},
-		groups:     map[string][]string{}, tGroups: map[string][]string{}, exclude: map[string]map[string]bool{}, sOff: map[string]bool{}, tOff: map[string]bool{},
+		discovered: []string{}, linked: map[string]bool{},
+		groups: map[string][]string{}, tGroups: map[string][]string{}, exclude: map[string]map[string]bool{}, sOff: map[string]bool{}, tOff: map[string]bool{},
 	}
 	for _, t := range oTargets {
 		m.enabled[t] = map[string]bool{}
@@ -296,8 +297,9 @@ func (m *model) adoptable(k mKey) (mRec, bool) {
 	at := m.here(k)
 	e := m.disk[at]
 	_, has := m.recs[k]
+	_, known := m.st[k.s]
 	return mRec{dir: at.d, version: e.version, mode: e.mode, status: "ok"},
-		!has && k.s != oLinkSkill && e.kind == eOurs && isLinkMode(e.mode) && m.allowed(k.t, e.mode)
+		!has && !known && !m.linked[k.s] && k.s != oLinkSkill && e.kind == eOurs && isLinkMode(e.mode) && m.allowed(k.t, e.mode)
 }
 
 func (m *model) deployed(s string) bool {
@@ -584,7 +586,7 @@ func (m *model) install(op oOp) mResult {
 func (m *model) uninstall(s string, force bool) mResult {
 	var r mResult
 	_, known := m.st[s]
-	left := m.cfg[s] || known || m.deployed(s) || len(m.objects[s]) > 0
+	left := m.cfg[s] || known || m.deployed(s) || m.stored(s)
 	for _, t := range oTargets {
 		if rec, ok := m.adoptable(mKey{t, s}); ok {
 			m.recs[mKey{t, s}] = rec
@@ -732,7 +734,7 @@ func (m *model) apply(op oOp) mResult {
 				rec, has := m.recs[k]
 				managed := has && (rec.dir == m.dir[t] || rec.pend && rec.pdir == m.dir[t])
 				e := m.disk[m.here(k)]
-				if (e.kind == eUser && e.userKind != "file" || e.kind == eOurs && m.shows(s, e)) && !managed {
+				if (e.kind == eUser && e.userKind != "file" && e.userKind != ownStoreLinkEntry || e.kind == eOurs && m.shows(s, e)) && !managed {
 					m.discovered = append(m.discovered, t+":"+s)
 				}
 			}
@@ -879,7 +881,7 @@ func union(a, b []mKey) []mKey {
 
 func (m *model) gc(keep int) {
 	for _, s := range oSkills {
-		if _, ok := m.st[s]; m.cfg[s] && !ok {
+		if _, ok := m.st[s]; m.cfg[s] && !ok || m.linked[s] {
 			continue
 		}
 		kept := map[int]bool{}
@@ -963,6 +965,7 @@ func (m *model) clone() *model {
 		c.src[s] = slices.Clone(v)
 	}
 	c.discovered = slices.Clone(m.discovered)
+	c.linked = cloneMap(m.linked)
 	return &c
 }
 

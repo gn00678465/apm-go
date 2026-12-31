@@ -1290,7 +1290,8 @@ func (ss *session) uninstallLeft(id SkillID) (bool, error) {
 	if _, ok := ss.st.Skills[id]; ok || deployed(ss.st, id) {
 		return true, nil
 	}
-	return ss.hasObjects(id)
+	stored, err := ss.storedSkills()
+	return slices.Contains(stored, id), err
 }
 
 func (ss *session) dropFromConfig(id SkillID) error {
@@ -1313,20 +1314,12 @@ func (s Service) UnfinishedUninstalls() (left map[SkillID]SkillConfig, err error
 		return left, nil
 	}
 	err = s.locked(func(ss *session) error {
-		objects, _, ok, err := NewObjectStore(s.Paths).realDir(false, "objects")
+		stored, err := ss.storedSkills()
 		if err != nil {
 			return err
 		}
-		if ok {
-			entries, err := os.ReadDir(objects)
-			if err != nil {
-				return fmt.Errorf("read %s: %w", objects, err)
-			}
-			for _, e := range entries {
-				if id, err := ParseSkillID(e.Name()); err == nil {
-					left[id] = SkillConfig{}
-				}
-			}
+		for _, id := range stored {
+			left[id] = SkillConfig{}
 		}
 		for k := range ss.st.Projections {
 			left[k.Skill] = SkillConfig{}

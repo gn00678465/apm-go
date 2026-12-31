@@ -65,6 +65,7 @@ const (
 	opEditConfig
 	opBatchInstall
 	opDamage
+	opOwnership
 )
 
 var opNames = map[opKind]string{
@@ -77,7 +78,7 @@ var opNames = map[opKind]string{
 	opEmptyPending: "pending-place-emptied", opLastCopy: "incomplete-copy-forced",
 	opGroupCreate: "group-create", opGroupDelete: "group-delete", opGroupAdd: "group-add", opGroupRemove: "group-remove",
 	opGroupEnable: "enable-group", opGroupDisable: "disable-group", opInstallGroup: "install-into-group",
-	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config", opBatchInstall: "batch-install", opDamage: "damage-object",
+	opInstallDefault: "install-on-default-targets", opEditConfig: "edit-config", opBatchInstall: "batch-install", opDamage: "damage-object", opOwnership: "change-what-proves-ownership",
 }
 
 type oOp struct {
@@ -220,6 +221,11 @@ func (o oOp) String() string {
 		s += fmt.Sprintf(" %s source %d -> v%d", o.Skill, o.Src, o.Version)
 	case opDamage:
 		s += fmt.Sprintf(" of %s: %s (the active one: %v, else pick %d)", o.Skill, o.Broken, o.On, o.Keep)
+	case opOwnership:
+		s += fmt.Sprintf(" of %s/%s: %s", o.Target, o.Skill, o.Edit)
+		if o.Junction {
+			s += " (junction)"
+		}
 	case opTamperDelete:
 		s += fmt.Sprintf(" %s/%s", o.Target, o.Skill)
 	case opTamperUser:
@@ -817,6 +823,8 @@ func (w *oWorld) applyEnv(op oOp) error {
 		w.m.src[op.Skill][op.Src] = op.Version
 	case opDamage:
 		return w.damageObject(op)
+	case opOwnership:
+		return w.ownership(op)
 	case opTamperDelete:
 		k := w.tamperAt(op)
 		p := w.pathAt(k)
@@ -1461,7 +1469,7 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 		}
 	}
 	after := w.targetSnapshot()
-	if op.Kind != opTamperDelete && op.Kind != opTamperUser {
+	if op.Kind != opTamperDelete && op.Kind != opTamperUser && op.Kind != opOwnership {
 		for _, name := range unionKeys(before, after) {
 			if before[name] != after[name] && !allowed[name] {
 				bad("Law 2 (Target Isolation): %s changed %s outside its targets and skill: %q -> %q", op, name, before[name], after[name])
@@ -1589,7 +1597,7 @@ func (w *oWorld) checkStep(op oOp, sutErr error, want mResult, before map[string
 			bad("Law 1 (Idempotence): %s links to %q, state.json records source_path %q", key, o.target, rec.SourcePath)
 		}
 	}
-	if op.Kind == opTargetFail || op.Kind == opTamperUser || op.Kind == opTamperDelete || op.Kind == opUpstream || op.Kind == opSymFail || op.Kind == opRemoveFail || op.Kind == opDamage {
+	if op.Kind == opTargetFail || op.Kind == opTamperUser || op.Kind == opTamperDelete || op.Kind == opUpstream || op.Kind == opSymFail || op.Kind == opRemoveFail || op.Kind == opDamage || op.Kind == opOwnership {
 		return append(v, w.compareModel(led)...)
 	}
 	if op.reconciles() && sutErr == nil && len(want.scope) > 0 {
@@ -1927,7 +1935,7 @@ func runHistory(parent string, h oHistory, nests map[string]int) (fail *oFailure
 			return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 		}
 		switch op.Kind {
-		case opUpstream, opTamperDelete, opTamperUser, opSymFail, opTargetFail, opRemoveFail, opDamage:
+		case opUpstream, opTamperDelete, opTamperUser, opSymFail, opTargetFail, opRemoveFail, opDamage, opOwnership:
 			if err := w.applyEnv(op); err != nil {
 				return nil, i, fmt.Errorf("step %d %s: %w", i, op, err)
 			}

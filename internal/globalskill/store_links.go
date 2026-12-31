@@ -35,13 +35,45 @@ func (ss *session) storeLinkTarget(p string) (string, bool) {
 	return o.LinkTarget, projector.Inside(ss.svc.Paths.ObjectsDir(), o.LinkTarget)
 }
 
+func entryName(p string) string {
+	entries, err := os.ReadDir(filepath.Dir(p))
+	if err != nil {
+		return ""
+	}
+	name := ""
+	for _, e := range entries {
+		if e.Name() == filepath.Base(p) {
+			return e.Name()
+		}
+		if strings.EqualFold(e.Name(), filepath.Base(p)) {
+			name = e.Name()
+		}
+	}
+	return name
+}
+
 func (ss *session) unrecordedLink(reg projector.TargetRegistry, t projector.TargetKey, p, target string) (SkillProjection, bool) {
 	id, err := ParseSkillID(filepath.Base(filepath.Dir(target)))
-	if err != nil || filepath.Base(p) != ss.skillName(id) {
+	if err != nil || entryName(p) != ss.skillName(id) {
 		return SkillProjection{}, false
 	}
-	rev, ok := NewObjectStore(ss.svc.Paths).revAt(id, target)
-	if _, recorded := ss.st.Projections[ProjectionKey{Target: t, Skill: id}]; !ok || recorded || ss.managedPath(p) {
+	if stored := entryName(filepath.Dir(target)); stored != "" && stored != string(id) {
+		return SkillProjection{}, false
+	}
+	_, known := ss.st.Skills[id]
+	_, recorded := ss.st.Projections[ProjectionKey{Target: t, Skill: id}]
+	if known || recorded || ss.managedPath(p) {
+		return SkillProjection{}, false
+	}
+	if raw, err := os.Readlink(p); err != nil || !filepath.IsAbs(raw) {
+		return SkillProjection{}, false
+	}
+	store := NewObjectStore(ss.svc.Paths)
+	rev, ok := store.revAt(id, target)
+	if !ok {
+		return SkillProjection{}, false
+	}
+	if _, _, _, err := store.realDir(false, "objects", string(id), string(rev)); err != nil {
 		return SkillProjection{}, false
 	}
 	profile, err := reg.Profile(t)
@@ -70,29 +102,48 @@ func (ss *session) unrecorded(id SkillID) (links []SkillProjection, unproven []s
 			return nil, nil, err
 		}
 		p := filepath.Join(dir, ss.skillName(id))
-		if target, ok := ss.storeLinkTarget(p); ok {
+		if _, err := os.Lstat(p); err != nil || ss.managedPath(p) {
+			continue
+		}
+		if name := entryName(p); name != "" {
+			p = filepath.Join(dir, name)
+		}
+		target, intoStore := ss.storeLinkTarget(p)
+		if intoStore {
 			if rec, ok := ss.unrecordedLink(reg, t, p, target); ok && rec.SkillID == id {
 				links = append(links, rec)
 				continue
 			}
 		}
-		if _, err := os.Lstat(p); err == nil && !known && !ss.managedPath(p) {
+		if !known || intoStore {
 			unproven = append(unproven, p)
 		}
 	}
 	return links, unproven, nil
 }
 
-func (ss *session) hasObjects(id SkillID) (bool, error) {
+func (ss *session) storedSkills() ([]SkillID, error) {
 	objects, _, ok, err := NewObjectStore(ss.svc.Paths).realDir(false, "objects")
 	if err != nil || !ok {
-		return false, err
+		return nil, err
 	}
 	entries, err := os.ReadDir(objects)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", objects, err)
+		return nil, fmt.Errorf("read %s: %w", objects, err)
 	}
-	return slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == string(id) }), nil
+	var out []SkillID
+	for _, e := range entries {
+		id, err := ParseSkillID(e.Name())
+		if err != nil || e.Type() != fs.ModeDir {
+			continue
+		}
+		revs, unread := ss.revsOnDisk(id)
+		inside, _ := os.ReadDir(ss.svc.Paths.SkillObjectsDir(id))
+		if unread != nil || len(revs) > 0 || len(inside) == 0 {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func (ss *session) danglingStoreLinks(reg projector.TargetRegistry) ([]Finding, map[ProjectionKey]SkillProjection, error) {

@@ -147,3 +147,45 @@ func TestGlobalRerun_DoctorKeepsALinkItCannotProve(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalRerun_UninstallOfAFileInTheStoreIsNotInstalled(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	mine := filepath.Join(e.home, ".apm", "global", "objects", "never")
+	writeTestFile(t, mine, "mine\n")
+	for args, want := range map[string]string{"global uninstall never": "skill never is not installed", "uninstall -g never": "never is not an installed global skill"} {
+		if out := e.runCode(1, strings.Fields(args)...); !strings.Contains(out, want) {
+			t.Errorf("%s:\n%s", args, out)
+		}
+	}
+	if got := readTestFile(t, mine); got != "mine\n" {
+		t.Errorf("the user's file = %q", got)
+	}
+}
+
+func TestGlobalRerun_UninstallListsALinkBehindALinkedStore(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	mine := e.skillPath(projector.TargetClaude, "demo")
+	if _, err := os.Readlink(mine); err != nil {
+		t.Skipf("needs symlinks: %v", err)
+	}
+	root := filepath.Join(e.home, ".apm", "global")
+	outside := filepath.Join(e.home, "outside")
+	if err := errors.Join(os.Remove(filepath.Join(root, "state.json")), os.Rename(filepath.Join(root, "objects"), outside), os.Symlink(outside, filepath.Join(root, "objects"))); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.mustRun("global", "uninstall", "demo"); !strings.Contains(out, "left "+mine+" as it is") {
+		t.Errorf("uninstall does not list the link it left:\n%s", out)
+	}
+	if _, err := os.Lstat(mine); err != nil {
+		t.Error(err)
+	}
+	if err := errors.Join(os.RemoveAll(outside), os.Mkdir(outside, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.runCode(1, "global", "doctor", "--fix"); !strings.Contains(out, mine) || !strings.Contains(out, unprovenLinkNote) {
+		t.Errorf("doctor --fix:\n%s", out)
+	}
+	if _, err := os.Lstat(mine); err != nil {
+		t.Error(err)
+	}
+}
