@@ -64,7 +64,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 // Split into prepareUninstallPlan (pure computation, safe to reuse for both
 // --dry-run and the real run) and applyUninstallPlan (every actual write).
 func runUninstall(args []string, opts uninstallOptions) (runErr error) {
-	data, node, m, err := readUninstallManifest()
+	data, node, m, err := readUninstallManifest(!opts.DryRun)
 	if err != nil {
 		return err
 	}
@@ -124,6 +124,16 @@ func runUninstall(args []string, opts uninstallOptions) (runErr error) {
 			}
 		}
 	}
+	if lock == nil {
+		for _, d := range allDirectDeps(m) {
+			if id, ok := uninstallIdentity(d); ok && plan.removedIdentities[id] {
+				key := plan.removalKeyByIdentity[id]
+				if err := warnUntrackedDeployment(*d, m.Target, plan.refresh[plan.declaredDirs[key]] != nil); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if opts.DryRun {
 		printUninstallDryRunPlan(plan, lock)
 		return nil
@@ -151,6 +161,7 @@ type uninstallPlan struct {
 	removedIdentities    map[string]bool
 	removedModuleKeys    map[string]bool
 	declaredDirs         map[string]string
+	keepDirs             []string
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
 	refresh        map[string][]*manifest.DependencyReference
@@ -257,7 +268,19 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		allRemovalKeys[k] = true
 	}
 
+	var keepDirs []string
+	if lock != nil {
+		for i := range lock.Dependencies {
+			d := &lock.Dependencies[i]
+			if !allRemovalKeys[d.UniqueKey()] {
+				keepDirs = append(keepDirs, moduleDirOf(d.ModuleDir()))
+			}
+		}
+	} else {
+		keepDirs = []string{"apm_modules"}
+	}
 	return &uninstallPlan{
+		keepDirs:             keepDirs,
 		resolution:           resolution,
 		apmTargets:           apmTargets,
 		mcpTargets:           mcpTargets,
@@ -511,8 +534,8 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 
 // readUninstallManifest reads and parses apm.yml (un-100: missing apm.yml is
 // a hard error, there is nothing to uninstall from).
-func readUninstallManifest() (data []byte, node *yamllib.Node, m *manifest.Manifest, err error) {
-	data, err = os.ReadFile("apm.yml")
+func readUninstallManifest(forEdit bool) (data []byte, node *yamllib.Node, m *manifest.Manifest, err error) {
+	data, err = yamlcore.ReadFile("apm.yml", forEdit)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil, nil, fmt.Errorf("apm.yml not found; nothing to uninstall")
@@ -908,7 +931,7 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(dir))); err == nil {
 			if survivors := plan.refresh[dir]; len(survivors) > 0 {
 				ux.Info(os.Stdout, "  - refresh %s in apm_modules/ for %d surviving declaration(s)", key, len(survivors))
-			} else {
+			} else if !plan.retainModule(dir) {
 				ux.Info(os.Stdout, "  - %s from apm_modules/", key)
 			}
 		}
@@ -954,6 +977,8 @@ func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, left
 		} else if removedModuleDirs[removalKey] {
 			fromModules++
 			ux.Info(os.Stdout, "Removed %s from apm_modules/", key)
+		} else if plan.retainModule(dir) && pathExists(moduleDirOf(dir)) {
+			ux.Info(os.Stdout, "Kept apm_modules/%s", dir)
 		} else if !leftModuleDirs[removalKey] && !plan.keeps(t.IdentityKey) {
 			ux.Warn(os.Stdout, "Package %s not found in apm_modules/", key)
 		}

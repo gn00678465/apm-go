@@ -225,6 +225,11 @@ func runInitCore(args []string, mode initMode, yes bool, targetFlag string, forc
 	// plugin.json (and mcp.json in agent mode) in the notice.
 	_, existsErr := os.Stat("apm.yml")
 	apmYmlExists := existsErr == nil
+	if apmYmlExists {
+		if _, err := yamlcore.ReadFile("apm.yml", true); err != nil {
+			return err
+		}
+	}
 	existingGenerated := existingGeneratedFiles(mode)
 
 	// Finding 4 (F09): gate on ANY generated file, not just apm.yml

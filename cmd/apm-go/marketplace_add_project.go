@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 
@@ -106,7 +105,7 @@ func (m projectMarketplace) check(src *marketplace.MarketplaceSource) (*marketpl
 }
 
 func readProjectMarketplaces() (content []byte, doc *yamllib.Node, err error) {
-	content, err = os.ReadFile("apm.yml")
+	content, err = yamlcore.ReadFile("apm.yml", true)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, errors.New("there is no apm.yml in this directory. Run 'apm-go init' to create one, or leave out --scope project to register the marketplace for you alone.")
 	}

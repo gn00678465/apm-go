@@ -129,6 +129,29 @@ func trialWrites() map[string]func(p *dryRunProject) {
 	}
 }
 
+func installedWithoutLock(p *dryRunProject) {
+	withInstalled(p)
+	if err := os.Remove(filepath.Join(p.dir, "apm.lock.yaml")); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func TestUninstallDryRunWithoutLockNeverBeginsToWrite(t *testing.T) {
+	t.Parallel()
+	p := newDryRunProject(t, nil)
+	installedWithoutLock(p)
+	args := []string{"uninstall", "./lib/a", "--dry-run"}
+	want := p.run(args...)
+	if want.code != 0 || !strings.Contains(want.stdout, ".claude/agents/a.md") {
+		t.Fatal(want.text())
+	}
+	for how := range interruptions {
+		if code, text := p.interruptedAt(finishLimit, "write", how, args...); code != 0 || text != want.text() {
+			t.Errorf("exit %d, want uninterrupted preview: %s", code, text)
+		}
+	}
+}
+
 func interruptedTrials() (reads []interruptedRead) {
 	for name, setup := range trialWrites() {
 		reads = append(reads, interruptedRead{"update --dry-run with " + name, setup, []string{"update", "--dry-run"}, []string{"proj/apm_modules/_local/a/apm.yml"}})
@@ -419,6 +442,8 @@ func interruptedLooks() []interruptedRead {
 		}, args("update", "--dry-run"), args("proj/lib/a/.apm/instructions/a.instructions.md")},
 		{"update --dry-run that compares the files", withInstalled, args("update", "--dry-run"), args("proj/apm_modules/_local/a/apm.yml")},
 		{"update --dry-run of MCP servers alone", withMCPServer, args("update", "--dry-run"), args("proj/.mcp.json")},
+		{"uninstall without lock", installedWithoutLock, args("uninstall", "./lib/a"), args("proj/apm_modules/_local/a/.apm/agents/a.agent.md")},
+		{"uninstall --dry-run without lock", installedWithoutLock, args("uninstall", "./lib/a", "--dry-run"), args("proj/apm_modules/_local/a/.apm/agents/a.agent.md")},
 		{"uninstall --dry-run", withInstalled, args("uninstall", "./lib/a", "--dry-run"), args("proj/apm.lock.yaml")},
 		{"global install of a package with notes", func(p *dryRunProject) {
 			withGlobalSkillOn("codex")(p)

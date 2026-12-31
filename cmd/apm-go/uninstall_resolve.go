@@ -160,6 +160,23 @@ func (r *uninstallResolution) unselected() int {
 	return n
 }
 
+func declaredPackage(m *manifest.Manifest, name string) (target uninstallAPMTarget, matches int) {
+	for i, deps := range [][]*manifest.DependencyReference{m.ParsedDeps, m.ParsedDevDeps} {
+		for _, d := range deps {
+			key := d.IdentityKey()
+			if key == "" || d.Source == "marketplace" {
+				continue
+			}
+			if key != name && (d.VirtualPath == "" || normalizeDeployPath(key) != name) {
+				continue
+			}
+			target = uninstallAPMTarget{Name: name, IdentityKey: key, IsDev: i == 1}
+			matches++
+		}
+	}
+	return target, matches
+}
+
 func resolveUninstallTarget(name string, m *manifest.Manifest, lock *lockfile.Lockfile, resolve marketplaceRegistryResolver, dryRun bool, res *uninstallResolution) {
 	plugin, mkt, ref, ok, err := marketplace.ParseRef(name)
 	if err != nil {
@@ -179,6 +196,14 @@ func resolveUninstallTarget(name string, m *manifest.Manifest, lock *lockfile.Lo
 // doesn't parse as a dependency string at all, or parses fine but matches no
 // existing apm.yml entry.
 func resolvePlainUninstallTarget(name string, m *manifest.Manifest, lock *lockfile.Lockfile, res *uninstallResolution) {
+	switch target, n := declaredPackage(m, name); {
+	case n == 1:
+		res.APMTargets = append(res.APMTargets, target)
+		return
+	case n > 1:
+		res.Ambiguous = append(res.Ambiguous, uninstallAmbiguous{Name: name, Matches: n})
+		return
+	}
 	if d, err := manifest.ParseDepString(name); err == nil {
 		if identity, ok := uninstallIdentity(d); ok {
 			switch isDev, matches := findManifestAPMTarget(m, identity); {
