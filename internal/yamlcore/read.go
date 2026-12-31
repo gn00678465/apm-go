@@ -9,8 +9,14 @@ import (
 
 func ReadFile(path string, forEdit bool) ([]byte, error) {
 	data, err := os.ReadFile(path)
-	if err != nil || !forEdit || utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+	if err != nil || !forEdit {
 		return data, err
+	}
+	if utf8.Valid(data) {
+		if bytes.IndexByte(data, 0) >= 0 {
+			return nil, fmt.Errorf("%s contains NUL bytes; if the file is UTF-16, save it as UTF-8, otherwise remove the NUL bytes and retry", path)
+		}
+		return data, nil
 	}
 	encoding := "not UTF-8"
 	switch {

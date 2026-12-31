@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -18,6 +19,43 @@ func checkRejectedEdit(t *testing.T, dir, command string, code int, reasons ...s
 		if !strings.Contains(out+stderr, reason) {
 			t.Errorf("%s: missing %q in %s%s", command, reason, out, stderr)
 		}
+	}
+}
+
+func TestInstallMCPReadOnlyRerun(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	var hits atomic.Int32
+	srv := countingMCPRegistry(t, &hits)
+	for _, args := range []string{"--registry " + srv.URL, "--no-provenance -- npx foo"} {
+		t.Run(args, func(t *testing.T) {
+			dir := chdirTemp(t)
+			writeCompileFile(t, dir, "apm.yml", "name: app\nversion: 1.0.0\ntargets: [claude]\n")
+			command := "install --mcp acme/server " + args
+			if out, stderr, code := runCompileCLI(t, strings.Fields(command)...); code != 0 {
+				t.Fatalf("setup: %s%s", out, stderr)
+			}
+			if strings.Contains(args, "npx") {
+				writeCompileFile(t, dir, "apm.lock.yaml", "lockfile_version: '1'\n")
+				writeCompileFile(t, dir, ".mcp.json", `{"mcpServers":{"acme/server":{"command":"other"}}}`)
+			}
+			if err := os.Chmod("apm.lock.yaml", 0444); err != nil {
+				t.Fatal(err)
+			}
+			checkRejectedEdit(t, dir, command, 0)
+			if strings.HasPrefix(args, "--registry") {
+				checkRejectedEdit(t, dir, command+" --no-provenance", 1, "permissions")
+			}
+		})
+	}
+}
+
+func TestManifestEditNUL(t *testing.T) {
+	dir := chdirTemp(t)
+	for _, data := range []string{"name: a\x00b\n", "n\x00a\x00m\x00e\x00:\x00 \x00x\x00"} {
+		writeCompileFile(t, dir, "apm.yml", data)
+		checkRejectedEdit(t, dir, "install --mcp srv -- npx", 1, "NUL", "remove", "UTF-8")
 	}
 }
 
