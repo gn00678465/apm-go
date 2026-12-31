@@ -193,34 +193,3 @@ func (r moduleRemoval) whyKept() string {
 func (r moduleRemoval) keptLine(kept, why string) string {
 	return fmt.Sprintf("%s apm_modules/%s, the whole package %s installed by an earlier apm-go: %s. %s", kept, r.dir, r.whole.Label(), why, deleteByHand(r.inUse))
 }
-
-func dirsAround(dir string, lock *lockfile.Lockfile, going map[string]bool) []string {
-	var inside []string
-	if lock != nil {
-		for i := range lock.Dependencies {
-			row := &lock.Dependencies[i]
-			if rel := row.ModuleDir(); !going[row.UniqueKey()] && strings.HasPrefix(rel, dir+"/") {
-				inside = append(inside, rel)
-			}
-		}
-	}
-	if len(inside) == 0 {
-		return []string{dir}
-	}
-	entries, err := os.ReadDir(filepath.Join("apm_modules", filepath.FromSlash(dir)))
-	if err != nil {
-		return nil
-	}
-	var around []string
-	for _, e := range entries {
-		rel := path.Join(dir, e.Name())
-		switch {
-		case slices.Contains(inside, rel):
-		case slices.ContainsFunc(inside, func(d string) bool { return strings.HasPrefix(d, rel+"/") }):
-			around = append(around, dirsAround(rel, lock, going)...)
-		default:
-			around = append(around, rel)
-		}
-	}
-	return around
-}

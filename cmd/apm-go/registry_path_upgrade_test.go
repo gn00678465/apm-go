@@ -598,6 +598,57 @@ func TestRegistryPath_DirectoriesOfOtherPackagesInTheOldDirectoryStay(t *testing
 	}
 }
 
+func TestRegistryPath_UninstallAroundADirectoryAnotherPackageNeeds(t *testing.T) {
+	t.Parallel()
+	const topDep = "    - id: acme/top\n      registry: r\n      version: 1.0.0\n"
+	other := []string{"apm_modules/acme/lib/other/.apm/agents/other.agent.md", "apm_modules/acme/lib/other/apm.yml"}
+	top := []string{".claude/agents/top.md", "apm_modules/acme/top/.apm/agents/top.agent.md", "apm_modules/acme/top/apm.yml"}
+	for _, tc := range []struct {
+		name, stays, now, remove string
+		files                    []string
+		old                      bool
+	}{
+		{"the old whole package, a direct one stays", libOtherDep, libSubDep, "acme/lib/sub", nil, true},
+		{"the old whole package, a transitive one stays", topDep, libSubDep, "acme/lib/sub", top, true},
+		{"the whole package, a direct one stays", libOtherDep, libDep, "acme/lib", nil, false},
+		{"the whole package, a transitive one stays", topDep, libDep, "acme/lib", top, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reg := newPackageRegistry(t)
+			reg.publish(t, "acme/lib", "1.0.0", libWithTwoDirs())
+			parent := packageWithAgent("top", "top")
+			parent["apm.yml"] += "dependencies:\n  apm:\n" + libOtherDep
+			reg.publish(t, "acme/top", "1.0.0", parent)
+			p := registryProject(t, reg, tc.stays+libDep)
+			p.install()
+			p.write(map[string]string{
+				"apm.yml":                        registryManifest(reg.URL, "p", tc.stays+tc.now),
+				"apm_modules/acme/lib/notes.md":  "mine\n",
+				"apm_modules/acme/lib/docs/a.md": "mine\n",
+			})
+			before := p.below("apm_modules/acme/lib")
+			needed := p.below("apm_modules/acme/lib/other")
+			dry, res := p.run("uninstall", "--dry-run", tc.remove), p.run("uninstall", tc.remove)
+			if res.code != 0 {
+				t.Fatal(res.text())
+			}
+			want := slices.Concat([]string{"apm.lock.yaml", ".claude/agents/other.md"}, tc.files, other)
+			if tc.old {
+				p.keptWhole(before, "acme/lib", tc.remove, "another package is installed in it", dry, res)
+				want = slices.Concat([]string{"apm.lock.yaml", ".claude/agents/other.md", "apm_modules/acme/lib/notes.md", "apm_modules/acme/lib/docs/a.md"}, tc.files, wholeModule)
+			}
+			p.holds("uninstall", want...)
+			if after := p.below("apm_modules/acme/lib/other"); !maps.Equal(needed, after) {
+				t.Errorf("the package that stays changed:\n  before %v\n  after  %v", needed, after)
+			}
+			if res := p.run("install", "--frozen"); res.code != 0 {
+				t.Error(res.text())
+			}
+		})
+	}
+}
+
 func TestRegistryPath_AnotherVersionReplacesTheWholePackage(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{"install", "update"} {

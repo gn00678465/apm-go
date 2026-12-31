@@ -58,7 +58,7 @@ func (r *RealPackageLoader) PinCheckout(dir string, pin Pin) {
 	if r.pins == nil {
 		r.pins = make(map[string]Pin)
 	}
-	r.pins[path.Clean(dir)] = pin
+	r.pins[path.Clean(filepath.ToSlash(dir))] = pin
 }
 
 func Reusable(installDir string, ref *manifest.DependencyReference, resolvedRef string, pin Pin) bool {
@@ -125,11 +125,11 @@ func isVirtualRef(ref *manifest.DependencyReference) bool {
 }
 
 func (r *RealPackageLoader) SubdirCommit(dir string) string {
-	return r.subdirCommits[path.Clean(dir)]
+	return r.subdirCommits[path.Clean(filepath.ToSlash(dir))]
 }
 
 func (r *RealPackageLoader) VirtualBranch(dir string) string {
-	return r.virtualBranches[path.Clean(dir)]
+	return r.virtualBranches[path.Clean(filepath.ToSlash(dir))]
 }
 
 func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
@@ -156,7 +156,7 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		return nil, err
 	}
 
-	pin := r.pins[path.Clean(ref.ModuleDir())]
+	pin := r.pins[path.Clean(filepath.ToSlash(ref.ModuleDir()))]
 	checkout := installDir
 	if pin.Checkout != "" {
 		checkout = pin.Checkout

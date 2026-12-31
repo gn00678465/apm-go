@@ -9,12 +9,6 @@ import (
 	"testing"
 )
 
-// Expected values in this file are Oracle 0.33.0's, measured for the review
-// of PR #171 (runs below /home/madao/.cache/apm-go-oracle-ref/B/: modified,
-// useredit, modagent, useragent, agentsame, nolock, empty, aliasslot and
-// multi). The Oracle's lines that apm-go leaves out by an existing deviation
-// are not expected.
-
 const (
 	sharedAgentB     = "---\nname: rb\ndescription: d\n---\nagent b\n"
 	sharedAgentHashB = "sha256:4f8f6347c801191f6709955c4360fd7d2291b8f285a73a792960fe404cfb5b4f"
@@ -140,6 +134,7 @@ func TestUninstall_SharedLocalSlot_NoLock(t *testing.T) {
 	}
 
 	want := " > Uninstalling 1 package(s)...\n + _local/dep - found in apm.yml\n" +
+		" ! Missing apm.lock.yaml. Cannot determine which deployed files belong to _local/dep. Check for leftover files and remove them manually.\n" +
 		" i Refreshed _local/dep in apm_modules/ for 1 surviving declaration(s)\n" +
 		" i Removed _local/dep from dependencies.apm in apm.yml\n" +
 		" + Updated " + filepath.Join(proj, "apm.yml") + " (removed 1 package(s))\n" +

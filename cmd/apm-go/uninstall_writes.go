@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/apm-go/apm/internal/archive"
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/lockfile"
@@ -82,6 +84,7 @@ func (p *uninstallPlan) manifestError(err error) error {
 
 type moduleRemoval struct {
 	key, dir string
+	keep     []string
 	whole    *lockfile.LockedDep
 	inUse    []string
 }
@@ -102,25 +105,66 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 		if !removalKeys[key] || p.refresh[dir] != nil {
 			continue
 		}
-		dirs := []string{dir}
-		if lock != nil {
-			if row := lock.FindByKey(key); row != nil && isWholeRegistryPackage(row) {
-				if p.oldWhole[key] {
-					if partOfAnotherPackage(row, lock) {
-						continue
-					}
-					locked := *row
-					whole = append(whole, moduleRemoval{key, dir, &locked, moduleDirsInside(dir, lock, removalKeys)})
-					continue
-				}
-				dirs = dirsAround(dir, lock, removalKeys)
+		if p.oldWhole[key] {
+			if row := lock.FindByKey(key); !partOfAnotherPackage(row, lock) {
+				locked := *row
+				whole = append(whole, moduleRemoval{key: key, dir: dir, whole: &locked, inUse: moduleDirsInside(dir, lock, removalKeys)})
 			}
+			continue
 		}
-		for _, dir := range dirs {
-			out = append(out, moduleRemoval{key: key, dir: dir})
+		if !p.retainModule(dir) {
+			r := moduleRemoval{key: key, dir: dir}
+			for _, keep := range p.keepDirs {
+				if archive.Within(moduleDirOf(dir), keep) {
+					r.keep = append(r.keep, keep)
+				}
+			}
+			out = append(out, r)
 		}
 	}
 	return append(whole, out...)
+}
+
+func (p *uninstallPlan) retainModule(dir string) bool {
+	return slices.ContainsFunc(p.keepDirs, func(keep string) bool { return archive.Within(keep, moduleDirOf(dir)) })
+}
+
+func pruneModule(dir string, keep []string) error {
+	if err := deploy.CheckModuleDir(".", dir); err != nil {
+		return err
+	}
+	root := moduleDirOf(dir)
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected directory at %s", root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		child := filepath.Join(dir, entry.Name())
+		full := moduleDirOf(child)
+		if slices.ContainsFunc(keep, func(k string) bool { return samePath(full, k) }) {
+			continue
+		}
+		if slices.ContainsFunc(keep, func(k string) bool { return archive.Within(full, k) }) {
+			if err := pruneModule(child, keep); err != nil {
+				return err
+			}
+		} else {
+			if err := deploy.BeforeWrite(); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(full); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[string]bool, err error) {
@@ -152,11 +196,20 @@ func removeUninstallModuleDirs(removals []moduleRemoval) (removed, left map[stri
 				ux.Warn(os.Stderr, "%s", r.keptLine("Kept", why))
 				continue
 			}
-			gone, err = deploy.SafeRemoveModuleDir(".", r.dir)
+			if len(r.keep) > 0 {
+				err = pruneModule(r.dir, r.keep)
+				gone = err == nil
+			} else {
+				gone, err = deploy.SafeRemoveModuleDir(".", r.dir)
+			}
 		}
 		if err != nil {
 			stuck = append(stuck, r.dir)
 			left[r.key] = true
+			if len(r.keep) > 0 {
+				ux.Warn(os.Stderr, "Could not clean apm_modules/%s around retained packages: %v", r.dir, err)
+				continue
+			}
 			ux.Warn(os.Stderr, "Could not remove apm_modules/%s: %v. The package is uninstalled; delete that directory by hand.", r.dir, withoutPeriod(err))
 		} else if gone {
 			removed[r.key] = true
