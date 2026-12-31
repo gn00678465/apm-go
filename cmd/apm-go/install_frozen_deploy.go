@@ -180,11 +180,6 @@ func copyMissingLocal(loader resolver.PackageLoader, marketplaces *marketplaceRe
 	return nil
 }
 
-// run deploys what the lock pins and verifies the result. It runs after the
-// registry and git sources of the lock are in apm_modules/. The deploy is
-// tried in a temporary directory first, so a deploy that would not reproduce
-// the lock fails with the deploy root as it was; the sources this run put in
-// apm_modules/ stay, as the source step leaves them.
 func (p *frozenDeployPlan) run(deps *installDeps, m *manifest.Manifest, lock *lockfile.Lockfile, targetFlag string) error {
 	// deploy.Run finds the transitive dependencies in this list.
 	result := &resolver.ResolutionResult{}

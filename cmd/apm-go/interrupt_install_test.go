@@ -33,6 +33,7 @@ func (p *restoreProject) interruptInstall(next string) {
 	srv := newSilentServer(p.t)
 	p.write(map[string]string{"apm.yml": next + "  mcp:\n    - io.example/demo\n"})
 	lock, deployed := p.file("apm.lock.yaml"), treeSnapshot(p.t, filepath.Join(p.dir, ".claude"))
+	modules := treeSnapshot(p.t, filepath.Join(p.dir, "apm_modules"))
 	cmd, stopped, out := p.runUntilReached(srv, childLocalRemotes, "install")
 	for _, interrupt := range interruptions {
 		if err := interrupt(cmd); err != nil {
@@ -48,11 +49,7 @@ func (p *restoreProject) interruptInstall(next string) {
 		p.t.Error("the interrupted install changed the lock")
 	}
 	sameTree(p.t, "the interrupted install", treeSnapshot(p.t, filepath.Join(p.dir, ".claude")), deployed)
-	for dir, text := range map[string]string{"acme/remote/.apm/agents/r.agent.md": "next", "acme/mono/skills/x/SKILL.md": "next", "acme/demo/apm.yml": "2.0.0", "_local/dep/.apm/agents/l.agent.md": "next"} {
-		if !strings.Contains(p.file("apm_modules/"+dir), text) {
-			p.t.Errorf("the interrupted install put %s back", dir)
-		}
-	}
+	sameTree(p.t, "the interrupted install", treeSnapshot(p.t, filepath.Join(p.dir, "apm_modules")), modules)
 }
 
 func TestInterrupt_InstallAgainEndsAsOneThatWasNotInterrupted(t *testing.T) {
@@ -93,10 +90,9 @@ func TestInterrupt_FrozenInstallAfterAnInstallDeploysWhatTheLockRecords(t *testi
 	p.interruptInstall(next)
 	p.write(map[string]string{"apm.yml": old, "dep/.apm/agents/l.agent.md": testAgentFile("l", "local")})
 	p.remove(claude)
-	if res := p.run("install", "--frozen"); res.code != 1 || !strings.Contains(res.text(), "content-integrity violation: .claude/agents/l.md") || pathExists(claude) {
-		t.Errorf("install --frozen with the changed copy of a local package: exit %d, want 1 and nothing deployed\n%s", res.code, res.text())
-	}
-
+	p.succeeds("install", "--frozen")
+	sameTree(t, "install --frozen after interruption", treeSnapshot(t, claude), deployed)
+	p.remove(claude)
 	p.remove(filepath.Join(p.dir, "apm_modules", "_local", "dep"))
 	p.succeeds("install", "--frozen")
 	sameTree(t, "install --frozen", treeSnapshot(t, claude), deployed)

@@ -215,6 +215,13 @@ func (r *replacedModules) commit() error {
 	return nil
 }
 
+func (r *replacedModules) keepCreated() {
+	r.steps = slices.DeleteFunc(r.steps, func(step moduleStep) bool {
+		there, err := present(step.dir)
+		return !step.replaced && there && err == nil
+	})
+}
+
 func (r *replacedModules) rollback() {
 	restored := true
 	for _, step := range slices.Backward(r.steps) {

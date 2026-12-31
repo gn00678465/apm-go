@@ -123,7 +123,7 @@ func interruptedWaits() []interruptedWait {
 				"apm.yml":       interruptHead + "dependencies:\n  apm:\n    - git: https://" + addr + "/o/r.git\n      ref: main\n",
 				"apm.lock.yaml": "lockfile_version: '1'\ndependencies:\n- repo_url: o/r\n  host: " + host + "\n  port: " + port + "\n  resolved_commit: " + interruptSHA + "\n  resolved_ref: main\n  package_type: apm_package\n",
 			})
-		}, args("install", "--frozen"), false, "proj/apm_modules/o"},
+		}, args("install", "--frozen"), false, "proj/apm_modules/.apm-install-backup-*/0/new"},
 		{"frozen install with a registry server", func(p *dryRunProject, _ string) {
 			withInstalled(p)
 			p.write(map[string]string{"apm.yml": interruptHead + "dependencies:\n" + interruptMCP})

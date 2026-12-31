@@ -211,8 +211,15 @@ func TestStoppedInstall_AfterModuleStep(t *testing.T) {
 		if strings.Contains(out, " i Restored apm_modules/acme/remote, which a stopped install had replaced\n") {
 			restored = true
 		}
-		if got := pInstall.head("acme/remote"); got != base.first["acme/remote"] {
-			t.Errorf("step %d: acme/remote is at %s, want %s", step, got, base.first["acme/remote"])
+		want := base.first["acme/remote"]
+		if len(scratch) > 0 && (strings.HasSuffix(scratch[0], backupDone) || isFile(filepath.Join(scratch[0], scratchDone))) {
+			want = second
+		}
+		if got := p.locked("acme/remote"); got != want {
+			t.Errorf("step %d: lock pins %s, want %s", step, got, want)
+		}
+		if got := pInstall.head("acme/remote"); got != want {
+			t.Errorf("step %d: acme/remote is at %s, want %s", step, got, want)
 		}
 
 		pUpdate := cloneProject(p, "update")

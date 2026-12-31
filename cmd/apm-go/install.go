@@ -701,6 +701,20 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 	}
 
+	modules := &replacedModules{prefix: installBackupPrefix}
+	if placer, ok := deps.loader.(interface {
+		PlaceWith(func(string, func(string) error) error)
+	}); ok {
+		placer.PlaceWith(modules.place)
+		defer placer.PlaceWith(nil)
+	}
+	defer func() {
+		if frozen && gitops.Interrupted() == nil {
+			modules.keepCreated()
+		}
+		modules.rollback()
+	}()
+
 	// 3. Frozen install (frozen mode was resolved up front, incl. CI default).
 	if frozen {
 		if existingLock == nil {
@@ -789,52 +803,36 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				return fmt.Errorf("frozen install: cannot materialize registry dependency %q (no local archive and no resolved_url)", dep.UniqueKey())
 			}
 
+			var data []byte
 			if hasLocal {
-				// Read once, then verify and extract the SAME in-memory bytes so a
-				// concurrent swap of the on-disk archive between hash and extract
-				// cannot slip unverified bytes through (no reopen -> no TOCTOU).
-				data, rErr := os.ReadFile(archivePath)
-				if rErr != nil {
-					return fmt.Errorf("frozen install: read archive %s: %w", archivePath, rErr)
+				data, err = os.ReadFile(archivePath)
+				if err != nil {
+					return fmt.Errorf("frozen install: read archive %s: %w", archivePath, err)
 				}
-				if err := lockfile.VerifyArchiveBytes(data, dep.ResolvedHash); err != nil {
-					return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err) // entry/expected/actual; no extraction
+			} else {
+				if err := experimental.RequireEnabled("registries"); err != nil {
+					return fmt.Errorf("frozen install: %w", err)
 				}
-				if _, exErr := archive.SafeExtract(bytes.NewReader(data), destDir, archive.Limits{
-					MaxBytes:   deps.maxArchiveBytes,
-					MaxEntries: deps.maxEntries,
-					KeepModes:  true,
-				}); exErr != nil {
-					return fmt.Errorf("frozen install: %w", exErr)
+				client, cErr := registry.ClientForURL(dep.ResolvedURL, m.Registries)
+				if cErr != nil {
+					return fmt.Errorf("frozen install: %w", cErr)
 				}
-				continue
+				data, _, err = client.FetchURL(dep.ResolvedURL)
+				if err != nil {
+					return fmt.Errorf("frozen install: fetch %s: %w", dep.UniqueKey(),
+						registry.RemediateFetchAuth(err, dep.ResolvedURL, m.Registries))
+				}
 			}
-
-			// Network replay from resolved_url (trust anchor). resolved_url is the
-			// trust anchor; re-verify bytes against the lockfile hash before extract.
-			// Live registry access is experimental (offline-archive extraction above
-			// is not gated — it needs no network).
-			if err := experimental.RequireEnabled("registries"); err != nil {
-				return fmt.Errorf("frozen install: %w", err)
-			}
-			client, cErr := registry.ClientForURL(dep.ResolvedURL, m.Registries)
-			if cErr != nil {
-				return fmt.Errorf("frozen install: %w", cErr)
-			}
-			body, _, dErr := client.FetchURL(dep.ResolvedURL)
-			if dErr != nil {
-				return fmt.Errorf("frozen install: fetch %s: %w", dep.UniqueKey(),
-					registry.RemediateFetchAuth(dErr, dep.ResolvedURL, m.Registries))
-			}
-			if err := lockfile.VerifyArchiveBytes(body, dep.ResolvedHash); err != nil {
+			if err := lockfile.VerifyArchiveBytes(data, dep.ResolvedHash); err != nil {
 				return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err)
 			}
-			if _, exErr := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
-				MaxBytes:   deps.maxArchiveBytes,
-				MaxEntries: deps.maxEntries,
-				KeepModes:  true,
-			}); exErr != nil {
-				return fmt.Errorf("frozen install: %w", exErr)
+			if err := modules.place(destDir, func(into string) error {
+				_, err := archive.SafeExtract(bytes.NewReader(data), into, archive.Limits{
+					MaxBytes: deps.maxArchiveBytes, MaxEntries: deps.maxEntries, KeepModes: true,
+				})
+				return err
+			}); err != nil {
+				return fmt.Errorf("frozen install: %w", err)
 			}
 		}
 
@@ -877,6 +875,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if resolvedRef == "" {
 					resolvedRef = dep.ResolvedRef
 				}
+				if pinner, ok := deps.loader.(interface{ PinCheckout(string, gitops.Pin) }); ok && dep.VirtualPath != "" {
+					pinner.PinCheckout(ref.ModuleDir(), gitops.Pin{Commit: dep.ResolvedCommit, ContentHash: dep.ContentHash})
+				}
 				if _, loadErr := deps.loader.LoadPackage(ref, resolvedRef); loadErr != nil {
 					return fmt.Errorf("frozen install: download %s: %w", dep.UniqueKey(), loadErr)
 				}
@@ -907,6 +908,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 
 		if err := gitops.Stopped(); err != nil {
+			return err
+		}
+		if err := modules.commit(); err != nil {
 			return err
 		}
 		ux.Success(os.Stdout, "Frozen install: all dependencies pinned and verified")
@@ -1014,13 +1018,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 
 		// Composite loader: registry-sourced deps go through the HTTP consumer
 		// (wiring credsec sc-003/005/007/008 + lk-013), everything else via git.
-		modules := &replacedModules{prefix: installBackupPrefix}
-		if placer, ok := deps.loader.(interface {
-			PlaceWith(func(string, func(string) error) error)
-		}); ok {
-			placer.PlaceWith(modules.place)
-			defer placer.PlaceWith(nil)
-		}
 		regLoader = &registry.Loader{
 			Place:           modules.place,
 			Registries:      m.Registries,
@@ -1052,11 +1049,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 		}()
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, marketplaces.config())
-		if err != nil {
-			modules.rollback()
-		} else {
-			modules.dropStore()
-		}
 		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
@@ -1142,7 +1134,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	err = deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil, nil)
+			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, modules, nil)
 	if err == nil {
 		err = marketplaces.recordInstalledRefs(newLock)
 	}
@@ -2396,7 +2388,8 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	}
 	if run != nil {
 		return run.finish(installOutcome{
-			node: node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
+			modules: modules,
+			node:    node, packages: packages, effectiveSubsets: effectiveSubsets, dev: dev,
 			result: result, targets: targets,
 			newLock: newLock, existingLock: existingLock, existingNode: existingNode,
 			apmInstalled: apmInstalled, mcpConfigured: mcpConfigured, apmPhase: apmPhase, mcpFailure: mcpFailure, unfinished: unfinished,

@@ -477,7 +477,7 @@ func (r *oldLockRun) wantModules(fx oldLockFixture) map[string]string {
 	for rel, content := range r.modulesBefore {
 		droppedStays := r.op.dropped != "" && strings.HasPrefix(rel, "apm_modules/"+r.op.dropped+"/")
 		legacyStays := frozen && r.kind == "moved" && strings.HasPrefix(rel, "apm_modules/"+recordedLegacyHouse+"/")
-		reused := r.op.args[0] == "install" && !frozen && rel == "apm_modules/acme/mono/skills/alpha/.apm-pin"
+		reused := r.op.args[0] == "install" && rel == "apm_modules/acme/mono/skills/alpha/.apm-pin"
 		if droppedStays || legacyStays || reused {
 			add(rel, content)
 		}
@@ -763,7 +763,7 @@ func TestOldLocks_ChangedFileIsFound(t *testing.T) {
 		{"apm-go-v0.3.0", "clean clone", frozen, nil, nil},
 		{"apm-go-v0.3.0", "moved", frozen, nil, []string{"_local/house/apm.yml", recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
 		{"oracle-0.33.0", "clean clone", frozen, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/tools-notify.json"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/SKILL.md"}},
-		{"oracle-0.33.0", "in place", frozen, []string{".mcp.json", ".github/mcp.json", ".claude/settings.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml"}},
+		{"oracle-0.33.0", "in place", frozen, []string{".mcp.json", ".github/mcp.json", ".claude/settings.json", ".github/hooks/tools-notify.json", ".gitignore"}, []string{"_local/house/apm.yml", "acme/tools/apm.yml", "acme/mono/skills/alpha/.apm-pin"}},
 		{"apm-go-v0.3.0", "moved", uninstallLocal, []string{".mcp.json", ".github/mcp-config.json", ".github/hooks/notify.json", ".gitignore", ".claude/agents/host.md"}, []string{recordedLegacyHouse + "/apm.yml", "acme/tools/apm.yml"}},
 	} {
 		t.Run(tc.producer+"/"+tc.kind+"/"+tc.op.name, func(t *testing.T) {
