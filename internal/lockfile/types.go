@@ -36,6 +36,7 @@ type LockedDep struct {
 	Depth          int
 	TreeSHA256     string
 	ContentHash    string // the Oracle's content_hash, ComputePackageHash of the package
+	DirectoryHash  string
 	SkillSubset    []string
 	TargetSubset   []string
 	DeployedFiles  []string
@@ -83,8 +84,12 @@ func (d *LockedDep) UniqueKey() string {
 
 func (d *LockedDep) Label() string { return manifest.SafeSource(d.UniqueKey()) }
 
+func (d *LockedDep) HoldsDirectoryAlone() bool {
+	return d.DirectoryHash != "" && d.DirectoryHash == d.ContentHash
+}
+
 func (d *LockedDep) ModuleDir() string {
-	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
+	return manifest.ModuleDirIn(d.Source, d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }
 
 // Lockfile represents the parsed apm.lock.yaml.

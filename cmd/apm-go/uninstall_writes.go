@@ -96,7 +96,20 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 	}
 	var out []moduleRemoval
 	for _, key := range keys {
-		if dir := p.moduleDir(lock, key); removalKeys[key] && p.refresh[dir] == nil {
+		dir := p.moduleDir(lock, key)
+		if !removalKeys[key] || p.refresh[dir] != nil {
+			continue
+		}
+		dirs := []string{dir}
+		if lock != nil {
+			if row := lock.FindByKey(key); row != nil && isWholeRegistryPackage(row) {
+				if same, err := hashesToLocked(moduleDirOf(dir), row); p.orphans[key] && (err != nil || !same) {
+					continue
+				}
+				dirs = dirsAround(dir, lock, removalKeys)
+			}
+		}
+		for _, dir := range dirs {
 			out = append(out, moduleRemoval{key, dir})
 		}
 	}

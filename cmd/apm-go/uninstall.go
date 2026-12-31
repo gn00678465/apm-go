@@ -151,6 +151,7 @@ type uninstallPlan struct {
 	removedIdentities    map[string]bool
 	removedModuleKeys    map[string]bool
 	declaredDirs         map[string]string
+	asWhole              map[string]bool
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
 	refresh        map[string][]*manifest.DependencyReference
@@ -173,7 +174,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 		apmTargets = append(apmTargets, t)
 		removedIdentities[t.IdentityKey] = true
-		moduleKeyByIdentity[t.IdentityKey] = uninstallRemovalKey(t.IdentityKey, lock)
+		moduleKeyByIdentity[t.IdentityKey] = uninstallRemovalKey(t.IdentityKey, m, lock)
 	}
 	var removed []*manifest.DependencyReference
 	for _, d := range allDirectDeps(m) {
@@ -198,13 +199,20 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 	stays := requestsThatStay(m, removedIdentities, lock)
 	var kept []keptPackage
 	declaredDirs := map[string]string{}
+	asWhole := map[string]bool{}
 	refresh := map[string][]*manifest.DependencyReference{}
 	removalKeyByIdentity := map[string]string{}
 	for _, d := range removed {
 		id, _ := uninstallIdentity(d)
 		key := moduleKeyByIdentity[id]
+		whole := wholePackageRow(lock, d)
+		if whole != nil {
+			key, asWhole[id] = whole.UniqueKey(), true
+		}
 		dir := cmp.Or(d.Alias, key)
 		switch {
+		case whole != nil:
+			dir = whole.ModuleDir()
 		case d.Source == "marketplace":
 			dir = lockModuleDir(lock, key)
 		case !d.IsLocal:
@@ -249,6 +257,12 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		}
 	}
 
+	for _, k := range leftWholePackages(removed, m, removedIdentities, stays, lock) {
+		if !removedModuleKeys[k] {
+			orphans[k] = true
+		}
+	}
+
 	allRemovalKeys := make(map[string]bool, len(removedModuleKeys)+len(orphans))
 	for k := range removedModuleKeys {
 		allRemovalKeys[k] = true
@@ -266,6 +280,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 		removedIdentities:    removedIdentities,
 		removedModuleKeys:    removedModuleKeys,
 		declaredDirs:         declaredDirs,
+		asWhole:              asWhole,
 		refresh:              refresh,
 		mcpNames:             mcpNames,
 		orphans:              orphans,
@@ -275,7 +290,7 @@ func prepareUninstallPlan(args []string, m *manifest.Manifest, lock *lockfile.Lo
 }
 
 func (p *uninstallPlan) moduleKey(t uninstallAPMTarget) string {
-	if strings.HasPrefix(t.IdentityKey, marketplaceKeyPrefix) {
+	if strings.HasPrefix(t.IdentityKey, marketplaceKeyPrefix) || p.asWhole[t.IdentityKey] {
 		return t.IdentityKey
 	}
 	return p.moduleKeyByIdentity[t.IdentityKey]
@@ -300,12 +315,20 @@ func (p *uninstallPlan) moduleDir(lock *lockfile.Lockfile, key string) string {
 	return lockModuleDir(lock, key)
 }
 
-func uninstallRemovalKey(identity string, lock *lockfile.Lockfile) string {
+func uninstallRemovalKey(identity string, m *manifest.Manifest, lock *lockfile.Lockfile) string {
 	if row := lockedRowOfIdentity(lock, identity); row != nil {
 		return row.UniqueKey()
 	}
 	path, isLocal := strings.CutPrefix(identity, "local:")
 	if !isLocal {
+		for _, d := range allDirectDeps(m) {
+			if d.IdentityKey() != identity {
+				continue
+			}
+			if row := wholePackageRow(lock, d); row != nil && !declaresKey(m, row.RepoURL) {
+				return row.UniqueKey()
+			}
+		}
 		return identity
 	}
 	abs := resolveLocalSourceAbs(path)
@@ -563,7 +586,7 @@ func uninstallRemainingRootKeys(m *manifest.Manifest, removedIdentities map[stri
 	addRemaining := func(deps []*manifest.DependencyReference) {
 		for _, d := range deps {
 			if k, ok := uninstallIdentity(d); ok && !removedIdentities[k] {
-				remaining[uninstallRemovalKey(k, lock)] = true
+				remaining[uninstallRemovalKey(k, m, lock)] = true
 			}
 		}
 	}

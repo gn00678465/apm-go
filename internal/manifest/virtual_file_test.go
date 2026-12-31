@@ -93,6 +93,28 @@ func TestPackageModuleDir(t *testing.T) {
 	}
 }
 
+func TestModuleDirIn_RegistryPathIsADirectory(t *testing.T) {
+	for _, tc := range []struct{ source, repo, host, vpath, alias, dir, name string }{
+		{"registry", "acme/tools", "", "in/x.prompt.md", "", "acme/tools/in/x.prompt.md", "tools-x.prompt.md"},
+		{"registry", "acme/tools", "github.com", "x.agent.md", "", "acme/tools/x.agent.md", "tools-x.agent.md"},
+		{"registry", "acme/tools", "", "x.instructions.md", "mine", "mine", "tools-x.instructions.md"},
+		{"registry", "acme/tools", "", "skills/x", "", "acme/tools/skills/x", "tools-x"},
+		{"", "acme/tools", "", "in/x.prompt.md", "", "acme/tools-x", "tools-x"},
+		{"git", "acme/tools", "", "x.agent.md", "", "acme/tools-x", "tools-x"},
+		{"git", "acme/tools", "", "skills/x", "", "acme/tools/skills/x", "tools-x"},
+	} {
+		if got := ModuleDirIn(tc.source, tc.repo, tc.host, tc.vpath, tc.alias); got != tc.dir {
+			t.Errorf("%+v is in %q", tc, got)
+		}
+		if got := VirtualDisplayName(tc.source, tc.repo, tc.vpath); got != tc.name {
+			t.Errorf("%+v is named %q", tc, got)
+		}
+	}
+	if got := ModuleDirIn("registry", "acme/tools", "", "", ""); got != "acme/tools" {
+		t.Errorf("the whole registry package is in %q", got)
+	}
+}
+
 func TestVirtualFileAPMPath(t *testing.T) {
 	for vpath, want := range map[string]string{
 		".github/prompts/review.prompt.md":             ".apm/prompts/review.prompt.md",

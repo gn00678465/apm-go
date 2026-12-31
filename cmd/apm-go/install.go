@@ -1148,7 +1148,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	err = deployAndFinalize(m, targetFlag, effectiveSubsets, skillSubset, requestedKeys, existing, persistPackages, deps.dev, len(requestedKeys) > 0, requestedKeys, result, newLock, existingLock, existingNode, node, false, deps.force,
 		&installRun{started: started, localDeclared: declaredPaths(marketplaces.localDeps(m)), targetFlag: targetFlag, noProvenance: noProvenance,
 			newPackages: newPackages, verbose: deps.verbose, manifestTargets: len(m.Target) > 0,
-			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader)}, nil, nil)
+			fetched: fetchedKeys(fetched), proxy: installProxy, force: deps.force, manifestSource: manifestSource, virtualBranch: virtualBranchOf(regLoader), unpackLocked: unpackLocked(m, deps)}, nil, nil)
 	if err == nil {
 		err = marketplaces.recordInstalledRefs(newLock)
 	}
@@ -1908,7 +1908,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			if ld.Host == "" {
 				ld.Host = "github.com"
 			}
-			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
+			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), "registry", dep.RepoURL, dep.VirtualPath)
 			ld.IsVirtual = dep.VirtualPath != ""
 		}
 
@@ -1984,7 +1984,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 
 		if isGit {
 			ld.Version = gitDependencyVersion(dep, moduleDir, ld.ResolvedCommit)
-			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
+			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), "git", dep.RepoURL, dep.VirtualPath)
 			ld.IsVirtual = dep.VirtualPath != ""
 		}
 
@@ -2004,6 +2004,9 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 			return nil, fmt.Errorf("content_hash for %s: %w", dep.Key, err)
 		}
 		ld.ContentHash = hash
+		if dep.Kind == resolver.KindRegistry && isVirtual {
+			ld.DirectoryHash = hash
+		}
 
 		newLock.Dependencies = append(newLock.Dependencies, ld)
 	}
@@ -2058,6 +2061,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	targets, targetDiags := chosen.targets, chosen.diags
 	var only map[string]bool
 	if scoped {
+		if run != nil {
+			run.unpackLocked = nil
+		} else {
+			modules.unpackLocked = nil
+		}
 		only = listedDeps(result, named, true)
 		delete(only, "")
 	}
@@ -2454,6 +2462,7 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 	// update rewrites a lock from before issue #50 too; the directories that
 	// lock named would otherwise stay with no lock entry to clean them (R16).
 	removeLegacyLocalModules(existingLock, newLock)
+	removeWholePackages(existingLock, newLock, result, modules.unpackLocked)
 	if failure != nil {
 		return failure
 	}
@@ -3821,7 +3830,7 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 		}
 		entry := lock.FindByKey(deploy.DepRefKey(ref))
 		if entry == nil || entry.Source != "registry" || entry.ResolvedHash == "" || entry.ContentHash == "" ||
-			entry.Version != version || lockedRefChanged(ref, entry) {
+			entry.Version != version || lockedRefChanged(ref, entry) || ref.VirtualPath != "" && !entry.HoldsDirectoryAlone() {
 			return registry.Resolution{}, false
 		}
 		dir := filepath.Join(modulesDir, filepath.FromSlash(ref.ModuleDir()))
@@ -3830,11 +3839,6 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 		}
 		if hash, err := lockfile.ComputePackageHash(dir); err != nil || hash != entry.ContentHash {
 			return registry.Resolution{}, false
-		}
-		if ref.VirtualPath != "" {
-			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(ref.VirtualPath))); !os.IsNotExist(err) {
-				return registry.Resolution{}, false
-			}
 		}
 		return registry.Resolution{ResolvedURL: entry.ResolvedURL, ResolvedHash: entry.ResolvedHash, Version: entry.Version}, true
 	}
@@ -3863,7 +3867,7 @@ func resolvingName(ref *manifest.DependencyReference) string {
 	case ref.LocalSourcePath != "":
 		return ref.LocalDeclaredPath
 	case ref.VirtualPath != "":
-		return manifest.VirtualPackageName(ref.RepoURL, ref.VirtualPath)
+		return manifest.VirtualDisplayName(ref.Source, ref.RepoURL, ref.VirtualPath)
 	}
 	return ref.RepoURL
 }
@@ -4013,7 +4017,7 @@ func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {
 		Port:              d.Port,
 		ArtifactoryPrefix: d.RegistryPrefix,
 		VirtualPath:       d.VirtualPath,
-		VirtualType:       manifest.VirtualTypeOf(d.VirtualPath),
+		VirtualType:       manifest.VirtualTypeIn(d.Source, d.VirtualPath),
 		Owner:             ownerFromRepoURL(d.RepoURL),
 		Repo:              repoFromRepoURL(d.RepoURL),
 		Source:            "git",

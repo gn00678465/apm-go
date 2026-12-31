@@ -193,19 +193,7 @@ func LoadDependencyMCP(depKey, modulePath string) ([]*manifest.MCPDependency, []
 	return loadDependencyMCP(depKey, readManifestLeniently(depKey, modulePath))
 }
 
-// LoadDependencyDeps reads a dependency's own apm.yml and returns the
-// identity keys (DependencyReference.IdentityKey(), the same key space as
-// LockedDep.UniqueKey()) of its own PROD dependencies.apm entries -- never
-// devDependencies, matching deploy.Run's own depth split, which never
-// follows a transitive dependency's devDependencies either. Mirrors
-// loadDependencyMCP's lenience exactly: a missing apm.yml is "no
-// dependencies" (nil, nil), and one that exists but fails to parse is a
-// diagnostic, not an error. Used by cmd/apm-go's uninstall orchestration
-// (reachableFromRemainingRoots) to walk the actual dependency graph declared
-// on disk, rather than trusting LockedDep.ResolvedBy -- which only records a
-// single parent and can't represent a diamond dependency shared by two root
-// packages.
-func LoadDependencyDeps(declarer *manifest.DependencyReference, modulePath string) ([]string, []string) {
+func LoadDependencyDeps(declarer *manifest.DependencyReference, modulePath string) ([]*manifest.DependencyReference, []string) {
 	depKey := DepRefKey(declarer)
 	data := readManifestLeniently(depKey, modulePath)
 	if data == nil {
@@ -219,16 +207,16 @@ func LoadDependencyDeps(declarer *manifest.DependencyReference, modulePath strin
 	if err != nil {
 		return nil, []string{fmt.Sprintf("deps: dependency %s has an invalid apm.yml, skipping its dependencies: %v", depKey, err)}
 	}
-	var keys []string
+	var refs []*manifest.DependencyReference
 	for _, d := range m.ParsedDeps {
 		if d.NamesOwnRepository() {
 			if d, err = d.InRepositoryOf(declarer); err != nil {
 				continue
 			}
 		}
-		if k := d.IdentityKey(); k != "" {
-			keys = append(keys, k)
+		if d.IdentityKey() != "" {
+			refs = append(refs, d)
 		}
 	}
-	return keys, nil
+	return refs, nil
 }

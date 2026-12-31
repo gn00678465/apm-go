@@ -38,6 +38,9 @@ func TestInRepositoryOf_TakesTheRepositoryAndNothingElseOfTheDeclarer(t *testing
 		{"git: parent\npath: tools/b\n", "tools/b", "", ""},
 		{"git: parent\npath: /tools/b/\nref: v2\nalias: other\n", "tools/b", "v2", "other"},
 		{"git: parent\npath: tools\\b\nref: null\n", "tools/b", "", ""},
+		{"git: parent\npath: '\\tools/b'\n", "tools/b", "", ""},
+		{"git: parent\npath: ' /tools/b '\n", "tools/b", "", ""},
+		{"path: ' ../b '\n", "pkgs/b", "", ""},
 		{"path: ../b\n", "pkgs/b", "", ""},
 		{"path: ../b\nalias: other\n", "pkgs/b", "", "other"},
 		{"path: ./b\n", "pkgs/a/b", "", ""},
@@ -124,18 +127,56 @@ func TestParseDepDict_PathFromTheRootOfAPackageIsRefused(t *testing.T) {
 			}
 		}
 	}
-	for value, want := range map[string]string{"/sub/": "sub", `a\b`: "a/b", "a//b": "a/b"} {
-		d, err := parsedEntry(t, "id: acme/lib\nversion: 1.0.0\npath: '"+value+"'\n")
-		if err != nil || d.VirtualPath != want || d.VirtualType != "subdirectory" {
-			t.Errorf("registry path %q: %+v, %v", value, d, err)
+}
+
+func TestParseDepDict_RegistryPath(t *testing.T) {
+	parse := func(line string) (*DependencyReference, error) {
+		return parsedEntry(t, "id: acme/lib\nversion: 1.0.0\n"+line)
+	}
+	if d, err := parse(""); err != nil || d.VirtualPath != "" || d.VirtualType != "" {
+		t.Errorf("no path: %+v, %v", d, err)
+	}
+	for value, want := range map[string]string{
+		"sub": "sub", "a/b": "a/b", "/sub": "sub", "//sub": "sub", "sub/": "sub", "/sub/": "sub", `\sub`: "sub", `\\sub`: "sub", `a\b`: "a/b",
+		`/a\b/`: "a/b", "a//b": "a/b", " sub ": "sub", " /sub ": "sub", "x.prompt.md": "x.prompt.md", "a/x.agent.md": "a/x.agent.md",
+		"x.instructions.md": "x.instructions.md", "é": "é", "null": "null",
+	} {
+		d, err := parse("path: '" + value + "'\n")
+		if err != nil || d.VirtualPath != want || d.VirtualType != "subdirectory" || d.ModuleDir() != "acme/lib/"+want {
+			t.Errorf("path %q: %+v, %v", value, d, err)
 		}
 	}
-	if d, err := parsedEntry(t, "id: acme/lib\nversion: 1.0.0\npath: null\n"); err != nil || d.VirtualPath != "" {
-		t.Errorf("registry path null: %+v, %v", d, err)
+	for _, line := range []string{"path:\n", "path: null\n", "path: ~\n", "path: ''\n", "path: '  '\n", "path: \"\\t\"\n", "path: 3\n", "path: true\n", "path: [a]\n", "path: {a: b}\n"} {
+		if d, err := parse(line); err == nil || !strings.Contains(err.Error(), "'path' field must be a non-empty string") {
+			t.Errorf("%q: %+v, %v", line, d, err)
+		}
 	}
-	for _, value := range []string{"3", "[a]", "{a: b}"} {
-		if _, err := parsedEntry(t, "id: acme/lib\nversion: 1.0.0\npath: "+value+"\n"); err == nil {
-			t.Errorf("registry path %s was taken", value)
+	for value, want := range map[string]string{
+		"/": "root of the registry package", `\`: "root of the registry package", ".": "'.' part", "./sub": "'.' part", "..": "outside", "/../x": "outside", `a\..\..\x`: "outside",
+		"~": "home directory", "/~/x": "home directory", `C:\x`: "not a directory name", "/C:/x": "not a directory name", "a. /b": "not a directory name", ".git": ".git directory",
+	} {
+		if d, err := parse("path: '" + value + "'\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("path %q: %+v, %v, want %q", value, d, err, want)
+		}
+	}
+}
+
+func TestInRepositoryOf_AbsoluteRelativePathsAreRefused(t *testing.T) {
+	for _, value := range []string{"/b", `\b`, " /b", ` \b`, `C:\b`, "C:/b", "C:b", "~", "~/b", `~\b`, `\\host\b`, "//host/b"} {
+		dep, err := parsedEntry(t, "path: '"+value+"'\n")
+		if err == nil {
+			dep, err = dep.InRepositoryOf(declarerAt("a"))
+		}
+		if err == nil {
+			t.Errorf("%q was taken as %q", value, dep.VirtualPath)
+		}
+	}
+}
+
+func TestParseDepDict_ParentPathIsANonEmptyString(t *testing.T) {
+	for _, value := range []string{"", "null", "~", "''", "' '", "3", "true", "[a]", "{a: b}"} {
+		if d, err := parsedEntry(t, "git: parent\npath: "+value+"\n"); err == nil || !strings.Contains(err.Error(), "'path' field") {
+			t.Errorf("path: %s: %+v, %v", value, d, err)
 		}
 	}
 }

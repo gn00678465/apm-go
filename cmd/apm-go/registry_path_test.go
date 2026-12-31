@@ -123,6 +123,42 @@ func TestRegistryPath_RefusalsChangeNothing(t *testing.T) {
 	}
 }
 
+func TestRegistryPath_WithoutAValueIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"", "null", "~", "''", "'  '", "3", "[sub]"} {
+		t.Run("path "+value, func(t *testing.T) {
+			t.Parallel()
+			reg := newPackageRegistry(t)
+			reg.publish(t, "acme/lib", "1.0.0", libWithSub("one"))
+			p := registryProject(t, reg, libSubDep)
+			p.install()
+			p.write(map[string]string{"apm.yml": registryManifest(reg.URL, "p", strings.Replace(libSubDep, "path: sub", "path: "+value, 1))})
+			for _, args := range [][]string{{"install"}, {"install", "--frozen"}, {"update"}, {"update", "--dry-run"}, {"uninstall", "acme/lib"}} {
+				p.refuses(args, "'path' field must be a non-empty string")
+			}
+		})
+	}
+}
+
+func TestRegistryPath_LeadingSeparatorIsDropped(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"/sub", `\sub`, " /sub/ "} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			reg := newPackageRegistry(t)
+			reg.publish(t, "acme/lib", "1.0.0", libWithSub("one"))
+			p := registryProject(t, reg, strings.Replace(libSubDep, "path: sub", "path: '"+value+"'", 1))
+			p.install()
+			if row := subdirLockEntry(t, p.dir, "acme/lib/sub"); p.agents() != "sub" || row.VirtualPath != "sub" {
+				t.Errorf("deployed %q, lock %+v", p.agents(), *row)
+			}
+			if res := p.run("install", "--frozen"); res.code != 0 {
+				t.Error(res.text())
+			}
+		})
+	}
+}
+
 func TestRegistryPath_UpgradesFromTheWholePackage(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) *dryRunProject {

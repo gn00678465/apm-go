@@ -1230,7 +1230,7 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 		if err := rejectUnknownFields(entry, pathDepFields, "path"); err != nil {
 			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 		}
-		if pathNode.Kind != yaml.ScalarNode || pathNode.ShortTag() != "!!str" || strings.TrimSpace(pathNode.Value) == "" {
+		if !isNonEmptyString(pathNode) {
 			return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
 		}
 		p, ok := localPathOf(pathNode.Value)
@@ -1268,7 +1268,7 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			if !keys["path"] {
 				return nil, fmt.Errorf("dependency entry %d: git: parent requires a 'path' field", idx)
 			}
-			if trimPathRoot(kv["path"]) == "" {
+			if !isNonEmptyString(pathNode) || trimPathRoot(pathNode.Value) == "" {
 				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
 			}
 			path, err := withinRepository.pathFromRoot(kv["path"])
@@ -1350,8 +1350,8 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			return nil, fmt.Errorf("dependency entry %d: %w", idx, err)
 		}
 		path := ""
-		if pathNode != nil && pathNode.ShortTag() != "!!null" {
-			if pathNode.Kind != yaml.ScalarNode || pathNode.ShortTag() != "!!str" || strings.TrimSpace(pathNode.Value) == "" {
+		if pathNode != nil {
+			if !isNonEmptyString(pathNode) {
 				return nil, fmt.Errorf("dependency entry %d: 'path' field must be a non-empty string", idx)
 			}
 			if path, err = withinRegistry.pathFromRoot(pathNode.Value); err != nil {
@@ -1362,7 +1362,7 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 			RepoURL:      kv["id"],
 			Reference:    kv["version"],
 			VirtualPath:  path,
-			VirtualType:  VirtualTypeOf(path),
+			VirtualType:  VirtualTypeIn("registry", path),
 			RegistryName: kv["registry"],
 			Alias:        alias,
 			Source:       "registry",
@@ -1407,6 +1407,10 @@ func parseDepDict(entry *yaml.Node, idx int) (*DependencyReference, error) {
 	}
 
 	return nil, fmt.Errorf("dependency entry %d has no source key (git, id, path, name, or marketplace)", idx)
+}
+
+func isNonEmptyString(n *yaml.Node) bool {
+	return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" && strings.TrimSpace(n.Value) != ""
 }
 
 // parseSkillsField validates and normalizes a dependency dict's `skills:`
@@ -1950,5 +1954,5 @@ func isDotSegment(s string) bool {
 }
 
 func (d *DependencyReference) ModuleDir() string {
-	return PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
+	return ModuleDirIn(d.Source, d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }

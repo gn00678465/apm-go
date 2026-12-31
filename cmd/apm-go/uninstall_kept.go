@@ -26,7 +26,7 @@ func requestsThatStay(m *manifest.Manifest, removedIdentities map[string]bool, l
 	marketplaceEntries := map[string]bool{}
 	for _, d := range allDirectDeps(m) {
 		if id, ok := uninstallIdentity(d); ok && d.Source == "marketplace" && !removedIdentities[id] {
-			marketplaceEntries[uninstallRemovalKey(id, lock)] = true
+			marketplaceEntries[uninstallRemovalKey(id, m, lock)] = true
 		}
 	}
 	stays := reachableFromRemainingRoots(uninstallRemainingRootKeys(m, removedIdentities, lock), lock, ".")
@@ -62,7 +62,11 @@ func reachableFromRemainingRoots(remainingRootKeys map[string]bool, lock *lockfi
 			queue = queue[1:]
 			deps, _ := deploy.LoadDependencyDeps(declaringPackage(lock, key), filepath.Join(projectDir, "apm_modules", filepath.FromSlash(lockModuleDir(lock, key))))
 			for _, dep := range deps {
-				visit(dep, key)
+				identity := dep.IdentityKey()
+				if row := wholePackageRow(lock, dep); row != nil {
+					identity = row.UniqueKey()
+				}
+				visit(identity, key)
 			}
 		}
 	}

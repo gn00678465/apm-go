@@ -224,7 +224,7 @@ func resolveScopeDeps(w io.Writer, dir string, insecureOnly bool) (rows []depsRo
 		creds := manifest.NoSchemeCredentialsForHost(e.RepoURL, e.Host)
 		key := placedKey(e.canonicalString())
 		physical := key
-		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeOf(e.VirtualPath) == "file" {
+		if e.Source != "local" && e.alias == "" && manifest.VirtualTypeIn(e.Source, e.VirtualPath) == "file" {
 			key = e.ModuleDir()
 			physical = key
 		}
@@ -373,7 +373,7 @@ func manifestDeclaredKey(ref *manifest.DependencyReference) string {
 		n = 3
 	}
 	repo := strings.Join(parts[:n], "/")
-	switch manifest.VirtualTypeOf(ref.VirtualPath) {
+	switch manifest.VirtualTypeIn(ref.Source, ref.VirtualPath) {
 	case "":
 		return repo
 	case "subdirectory":

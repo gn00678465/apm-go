@@ -312,7 +312,7 @@ func TestLoadDependencyDeps_ReturnsProdIdentityKeysIgnoringRefAndDev(t *testing.
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics, got %v", diags)
 	}
-	if len(keys) != 1 || keys[0] != "acme/child" {
+	if len(keys) != 1 || keys[0].IdentityKey() != "acme/child" {
 		t.Errorf("expected exactly [acme/child] (ref stripped, dev dep excluded), got %v", keys)
 	}
 }

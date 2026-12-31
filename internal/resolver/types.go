@@ -97,7 +97,11 @@ func (d ResolvedDep) Identity() string {
 }
 
 func (d ResolvedDep) ModuleDir() string {
-	return manifest.PackageModuleDir(d.RepoURL, d.Host, d.VirtualPath, d.Alias)
+	source := ""
+	if d.Kind == KindRegistry {
+		source = "registry"
+	}
+	return manifest.ModuleDirIn(source, d.RepoURL, d.Host, d.VirtualPath, d.Alias)
 }
 
 // ConstraintEntry records one constraint path to a package identity.
