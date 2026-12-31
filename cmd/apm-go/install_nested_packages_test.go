@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -296,5 +299,236 @@ func TestNestedPackages_ALocalCopyInsideAnAliasIsRefused(t *testing.T) {
 	for _, command := range []string{"install", "update"} {
 		failsNested(t, "overlap", command)
 		sameTree(t, command, nestedModules(t, "apm_modules"), before)
+	}
+}
+
+func filesOf(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for path, entry := range nestedModules(t, "apm_modules") {
+		path = strings.TrimPrefix(filepath.ToSlash(path), "apm_modules/")
+		if strings.HasPrefix(entry, "d") {
+			files[path+"/"] = ""
+			continue
+		}
+		files[path] = readTestFile(t, filepath.Join("apm_modules", filepath.FromSlash(path)))
+	}
+	return files
+}
+
+func withDirs(files map[string]string) map[string]string {
+	all := maps.Clone(files)
+	if len(files) > 0 {
+		all["apm_modules/"] = ""
+	}
+	for file := range files {
+		for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+			all[dir+"/"] = ""
+		}
+	}
+	return all
+}
+
+func sameFiles(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	for name, text := range want {
+		if was, ok := got[name]; !ok || was != text {
+			t.Errorf("%s = %q, there: %v; want %q", name, was, ok, text)
+		}
+	}
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("%s was left", name)
+		}
+	}
+}
+
+func TestNestedPackages_FailedMCPLeavesTheOuterPackageWhole(t *testing.T) {
+	const middle, child = "name: middle\nversion: 1.0.0\n", "name: child\nversion: 1.0.0\n"
+	const outer, deep = "name: remote\nversion: 1.0.0\n", "name: deep\nversion: 1.0.0\n"
+	for _, tc := range []struct {
+		name, deps string
+		want       map[string]string
+	}{
+		{"innermost, middle, outer with the middle", "    - acme/remote/child/deep#child\n    - acme/remote/child#child\n    - acme/remote#middle\n",
+			map[string]string{"apm.yml": outer, "README.md": "old\n", "child/apm.yml": middle}},
+		{"inner, outer with the inner", "    - acme/remote/child#child\n    - acme/remote#child\n",
+			map[string]string{"apm.yml": outer, "README.md": "old\n", "child/apm.yml": child, "child/deep/apm.yml": deep}},
+		{"outer, innermost, middle", "    - acme/remote#next\n    - acme/remote/child/deep#child\n    - acme/remote/child#middle\n",
+			map[string]string{"apm.yml": outer, "README.md": "new\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nestedPackages(t, nestedShapes[2])
+			if err := os.Remove("apm_modules/acme/remote/notes.txt"); err != nil {
+				t.Fatal(err)
+			}
+			repo := filepath.Join("acme", "remote")
+			gitCmd(t, repo, "checkout", "-q", "child")
+			commitChange(t, repo, "child/deep/apm.yml", deep)
+			gitCmd(t, repo, "checkout", "-q", "-b", "middle", "main")
+			commitChange(t, repo, "child/apm.yml", middle)
+			writeTestFile(t, "apm.yml", nestedManifest(tc.deps, nestedServer))
+			brokenMCPRegistry(t)
+			failsNested(t, "Could not reach MCP registry", "install")
+			want := map[string]string{}
+			for file, text := range tc.want {
+				want["acme/remote/"+file] = text
+			}
+			sameFiles(t, filesOf(t), withDirs(want))
+		})
+	}
+}
+
+type nestedCase struct {
+	order  []string
+	before []string
+	ships  map[string][]string
+}
+
+var nestedLayers = []string{"acme/remote", "acme/remote/child", "acme/remote/child/deep"}
+
+func subsetsOf(all []string) [][]string {
+	sets := [][]string{nil}
+	for _, one := range all {
+		for _, set := range sets {
+			sets = append(sets, append(slices.Clone(set), one))
+		}
+	}
+	return sets
+}
+
+func ordersOf(set []string) [][]string {
+	if len(set) == 0 {
+		return [][]string{nil}
+	}
+	var orders [][]string
+	for i, first := range set {
+		for _, rest := range ordersOf(slices.Delete(slices.Clone(set), i, i+1)) {
+			orders = append(orders, append([]string{first}, rest...))
+		}
+	}
+	return orders
+}
+
+func nestedCases() []nestedCase {
+	var cases []nestedCase
+	outer, middle, inner := nestedLayers[0], nestedLayers[1], nestedLayers[2]
+	for _, set := range subsetsOf(nestedLayers) {
+		if len(set) < 2 {
+			continue
+		}
+		outerShips, middleShips := [][]string{nil}, [][]string{nil}
+		if slices.Contains(set, outer) {
+			outerShips = subsetsOf([]string{middle, inner})
+		}
+		if slices.Contains(set, middle) {
+			middleShips = subsetsOf([]string{inner})
+		}
+		for _, order := range ordersOf(set) {
+			for _, before := range subsetsOf(nestedLayers) {
+				for _, o := range outerShips {
+					for _, m := range middleShips {
+						cases = append(cases, nestedCase{order, before, map[string][]string{outer: o, middle: m}})
+					}
+				}
+			}
+		}
+	}
+	return cases
+}
+
+func (c nestedCase) filesBefore() map[string]string {
+	files := map[string]string{}
+	if len(c.before) > 0 {
+		files["acme/other/apm.yml"] = "other"
+	}
+	for _, dir := range c.before {
+		files[dir+"/apm.yml"] = "old " + dir
+		files[dir+"/notes.txt"] = "mine"
+	}
+	return files
+}
+
+func (c nestedCase) filesOfPackage(dir string) map[string]string {
+	files := map[string]string{dir + "/apm.yml": "new " + dir, dir + "/docs/a.md": "new " + dir}
+	for _, inside := range c.ships[dir] {
+		files[inside+"/own.md"] = "from " + dir
+	}
+	return files
+}
+
+func (c nestedCase) wantAfterMCPFailure() map[string]string {
+	files := c.filesBefore()
+	stays := withDirs(files)
+	for i, dir := range c.order {
+		maps.DeleteFunc(files, func(file, _ string) bool { return strings.HasPrefix(file, dir+"/") })
+		maps.Copy(files, c.filesOfPackage(dir))
+		if !slices.ContainsFunc(c.order[i+1:], func(later string) bool { return strings.HasPrefix(dir, later+"/") }) {
+			for name := range withDirs(c.filesOfPackage(dir)) {
+				if strings.HasPrefix(name, dir+"/") && name != dir+"/" {
+					stays[name] = ""
+				}
+			}
+		}
+	}
+	maps.DeleteFunc(files, func(file, _ string) bool {
+		for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+			if _, ok := stays[dir+"/"]; !ok {
+				return true
+			}
+		}
+		return false
+	})
+	return files
+}
+
+func (c nestedCase) install(t *testing.T) *replacedModules {
+	t.Helper()
+	if err := os.RemoveAll("apm_modules"); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range c.filesBefore() {
+		writeTestFile(t, filepath.Join("apm_modules", filepath.FromSlash(file)), text)
+	}
+	r := &replacedModules{prefix: installBackupPrefix}
+	for _, dir := range c.order {
+		if err := r.place(filepath.Join("apm_modules", filepath.FromSlash(dir)), func(into string) error {
+			for file, text := range c.filesOfPackage(dir) {
+				writeTestFile(t, filepath.Join(into, filepath.FromSlash(strings.TrimPrefix(file, dir+"/"))), text)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+func TestNestedPackages_EveryOrder(t *testing.T) {
+	cases := nestedCases()
+	t.Logf("%d combinations", len(cases))
+	for name, finish := range map[string]func(*testing.T, *replacedModules){
+		"MCP failure": func(t *testing.T, r *replacedModules) {
+			if err := r.commit(); err != nil {
+				t.Fatal(err)
+			}
+			r.rollback()
+			r.removeMade()
+		},
+		"failure before the lock": func(_ *testing.T, r *replacedModules) { r.rollback() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			chdirTemp(t)
+			for _, c := range cases {
+				t.Run(fmt.Sprintf("%v before %v ships %v", c.order, c.before, c.ships), func(t *testing.T) {
+					want := c.filesBefore()
+					if name == "MCP failure" {
+						want = c.wantAfterMCPFailure()
+					}
+					finish(t, c.install(t))
+					sameFiles(t, filesOf(t), withDirs(want))
+				})
+			}
+		})
 	}
 }

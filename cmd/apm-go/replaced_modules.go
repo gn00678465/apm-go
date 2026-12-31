@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -33,7 +34,9 @@ type replacedModules struct {
 	store   string
 	newRoot bool
 	steps   []moduleStep
-	made    []moduleStep
+	fresh   map[string]bool
+	holds   map[string][]string
+	made    []string
 }
 
 var afterModuleStep = func() {}
@@ -96,6 +99,9 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 	}
 	moved, err := present(step.content())
 	if err != nil {
+		return err
+	}
+	if err := r.noteFresh(dir, step.incoming()); err != nil {
 		return err
 	}
 	if step.replaced && !moved {
@@ -163,6 +169,41 @@ func (r *replacedModules) makes(dir string, there bool) (bool, error) {
 		return !had, err
 	}
 	return !there, nil
+}
+
+func (r *replacedModules) noteFresh(dir, incoming string) error {
+	if r.fresh == nil {
+		r.fresh, r.holds = map[string]bool{}, map[string][]string{}
+	}
+	for _, absent := range absentParents(filepath.Join(dir, "content")) {
+		made, err := r.makes(absent, false)
+		if err != nil {
+			return err
+		}
+		r.fresh[absent] = made && !r.heldByOuter(absent)
+	}
+	inside := dir + string(filepath.Separator)
+	maps.DeleteFunc(r.fresh, func(d string, _ bool) bool { return strings.HasPrefix(d, inside) })
+	maps.DeleteFunc(r.holds, func(d string, _ []string) bool { return strings.HasPrefix(d, inside) })
+	held := []string{}
+	err := filepath.WalkDir(incoming, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == incoming {
+			return err
+		}
+		held = append(held, filepath.Join(dir, strings.TrimPrefix(path, incoming)))
+		return nil
+	})
+	r.holds[dir] = held
+	return err
+}
+
+func (r *replacedModules) heldByOuter(dir string) bool {
+	for _, held := range r.holds {
+		if slices.Contains(held, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *replacedModules) noteChangedAround(dir string) error {
@@ -234,29 +275,30 @@ func (r *replacedModules) commit() error {
 	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
-	for _, step := range r.steps {
-		if step.made {
-			r.made = append(r.made, step)
-		}
-	}
+	r.made = slices.Sorted(maps.Keys(r.fresh))
 	r.steps = nil
 	r.dropStore()
 	return nil
 }
 
 func (r *replacedModules) removeMade() {
-	for _, step := range slices.Backward(r.made) {
-		err := step.check()
-		if err == nil {
-			err = gitops.RemoveTemp(step.dir)
-		}
-		if err != nil {
-			ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(step.dir), err)
+	for _, dir := range slices.Backward(r.made) {
+		if _, placed := r.holds[dir]; !placed || !r.fresh[dir] {
+			removeEmpty([]string{dir})
 			continue
 		}
-		removeEmpty(step.parents)
+		err := moduleStep{dir: dir}.check()
+		if err == nil {
+			err = gitops.RemoveTemp(dir)
+		}
+		if err != nil {
+			ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(dir), err)
+		}
 	}
 	r.made = nil
+	if r.newRoot {
+		removeEmpty([]string{"apm_modules"})
+	}
 }
 
 func (r *replacedModules) keepCreated() {
