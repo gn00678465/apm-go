@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -33,6 +34,9 @@ type replacedModules struct {
 	store   string
 	newRoot bool
 	steps   []moduleStep
+	fresh   map[string]bool
+	holds   map[string][]string
+	made    []string
 }
 
 var afterModuleStep = func() {}
@@ -43,6 +47,7 @@ type moduleStep struct {
 	dir, entry string
 	lock       string
 	replaced   bool
+	made       bool
 	parents    []string
 	sources    []string
 	remotes    []string
@@ -96,6 +101,9 @@ func (r *replacedModules) place(dir string, write func(into string) error) error
 	if err != nil {
 		return err
 	}
+	if err := r.noteFresh(dir, step.incoming()); err != nil {
+		return err
+	}
 	if step.replaced && !moved {
 		err = os.Rename(dir, step.content())
 	} else {
@@ -131,7 +139,11 @@ func (r *replacedModules) stepFor(dir string) (moduleStep, error) {
 	if err != nil {
 		return moduleStep{}, err
 	}
-	step := moduleStep{dir: dir, replaced: there}
+	made, err := r.makes(dir, there)
+	if err != nil {
+		return moduleStep{}, err
+	}
+	step := moduleStep{dir: dir, replaced: there, made: made}
 	if !there {
 		step.parents = absentParents(dir)
 	}
@@ -139,6 +151,59 @@ func (r *replacedModules) stepFor(dir string) (moduleStep, error) {
 		return moduleStep{}, err
 	}
 	return r.steps[len(r.steps)-1], nil
+}
+
+func (r *replacedModules) makes(dir string, there bool) (bool, error) {
+	for _, step := range r.steps {
+		if slices.Contains(step.parents, dir) {
+			return true, nil
+		}
+		rel, err := filepath.Rel(step.dir, dir)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		if there || !step.replaced {
+			return !there, nil
+		}
+		had, err := present(filepath.Join(step.content(), rel))
+		return !had, err
+	}
+	return !there, nil
+}
+
+func (r *replacedModules) noteFresh(dir, incoming string) error {
+	if r.fresh == nil {
+		r.fresh, r.holds = map[string]bool{}, map[string][]string{}
+	}
+	for _, absent := range absentParents(filepath.Join(dir, "content")) {
+		made, err := r.makes(absent, false)
+		if err != nil {
+			return err
+		}
+		r.fresh[absent] = made && !r.heldByOuter(absent)
+	}
+	inside := dir + string(filepath.Separator)
+	maps.DeleteFunc(r.fresh, func(d string, _ bool) bool { return strings.HasPrefix(d, inside) })
+	maps.DeleteFunc(r.holds, func(d string, _ []string) bool { return strings.HasPrefix(d, inside) })
+	held := []string{}
+	err := filepath.WalkDir(incoming, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == incoming {
+			return err
+		}
+		held = append(held, filepath.Join(dir, strings.TrimPrefix(path, incoming)))
+		return nil
+	})
+	r.holds[dir] = held
+	return err
+}
+
+func (r *replacedModules) heldByOuter(dir string) bool {
+	for _, held := range r.holds {
+		if slices.Contains(held, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *replacedModules) noteChangedAround(dir string) error {
@@ -210,9 +275,37 @@ func (r *replacedModules) commit() error {
 	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
+	r.made = slices.Sorted(maps.Keys(r.fresh))
 	r.steps = nil
 	r.dropStore()
 	return nil
+}
+
+func (r *replacedModules) removeMade() {
+	for _, dir := range slices.Backward(r.made) {
+		if _, placed := r.holds[dir]; !placed || !r.fresh[dir] {
+			removeEmpty([]string{dir})
+			continue
+		}
+		err := moduleStep{dir: dir}.check()
+		if err == nil {
+			err = gitops.RemoveTemp(dir)
+		}
+		if err != nil {
+			ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(dir), err)
+		}
+	}
+	r.made = nil
+	if r.newRoot {
+		removeEmpty([]string{"apm_modules"})
+	}
+}
+
+func (r *replacedModules) keepCreated() {
+	r.steps = slices.DeleteFunc(r.steps, func(step moduleStep) bool {
+		there, err := present(step.dir)
+		return step.made && there && err == nil
+	})
 }
 
 func (r *replacedModules) rollback() {

@@ -85,7 +85,6 @@ func (r *marketplaceResolver) copyOf(dep *manifest.DependencyReference) error {
 	}
 	if r.copies[dep.RepoURL] == nil {
 		r.copies[dep.RepoURL] = dep
-		r.absent = append(r.absent, absentCopies(dep)...)
 	}
 	return nil
 }

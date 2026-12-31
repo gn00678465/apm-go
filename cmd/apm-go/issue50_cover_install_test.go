@@ -390,11 +390,20 @@ func TestInstall_LegacyLock_UnremovableOldDirectoryIsAWarning(t *testing.T) {
 // refusingLoader stands in for the loader of a local package that fails
 // after it made the copy.
 type refusingLoader struct {
+	place     func(dir string, write func(into string) error) error
 	afterCopy func(dir string)
 }
 
+func (l *refusingLoader) PlaceWith(place func(dir string, write func(into string) error) error) {
+	l.place = place
+}
+
 func (l *refusingLoader) LoadPackage(ref *manifest.DependencyReference, _ string) (*manifest.Manifest, error) {
-	l.afterCopy(filepath.Join("apm_modules", filepath.FromSlash(ref.RepoURL)))
+	dir := filepath.Join("apm_modules", filepath.FromSlash(ref.RepoURL))
+	if err := l.place(dir, func(into string) error { return os.MkdirAll(into, 0o755) }); err != nil {
+		return nil, err
+	}
+	l.afterCopy(dir)
 	return nil, errors.New("refused")
 }
 
@@ -410,6 +419,12 @@ func TestInstall_RefusedLocalPackage_UnremovableCopyIsAWarning(t *testing.T) {
 	}
 
 	stdout, err := runInstallCapturingStdout(t, deps, false, false, "", nil, nil)
+	t.Cleanup(func() {
+		left, _ := filepath.Glob(filepath.Join(dir, "apm_modules", ".apm-install-backup-*", "*", "new", "ro"))
+		for _, ro := range left {
+			os.Chmod(ro, 0o700)
+		}
+	})
 
 	if err == nil || !strings.Contains(err.Error(), "loading package _local/dep: refused") {
 		t.Errorf("err = %v, want the loader's refusal", err)
