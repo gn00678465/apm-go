@@ -164,6 +164,7 @@ type uninstallPlan struct {
 	declaredDirs         map[string]string
 	asWhole              map[string]bool
 	oldWhole             map[string]bool
+	unsureWhole          map[string]bool
 	keepDirs             []string
 	// refresh holds, by directory below apm_modules, the local declarations
 	// that stay and share the directory of a removed package.
@@ -952,14 +953,14 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 		}
 	}
 	ux.Info(os.Stdout, "Dry run: Would remove %d package(s):", len(plan.apmTargets)+len(plan.mcpTargets))
-	for _, t := range plan.apmTargets {
+	for i, t := range plan.apmTargets {
 		key := plan.moduleKey(t)
 		ux.Info(os.Stdout, "  - %s from apm.yml", key)
 		// A directory that leads out of apm_modules is not one the real run
 		// would remove; the Oracle leaves it out too (engine.py:751-767).
 		removalKey := plan.removalKeyByIdentity[t.IdentityKey]
 		dir := plan.moduleDir(lock, removalKey)
-		if keeps[removalKey] != "" || deploy.CheckModuleDir(".", dir) != nil {
+		if keeps[removalKey] != "" || plan.repeatsWhole(i) || deploy.CheckModuleDir(".", dir) != nil {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join("apm_modules", filepath.FromSlash(dir))); err == nil {
@@ -1001,7 +1002,10 @@ func printUninstallDryRunPlan(plan *uninstallPlan, lock *lockfile.Lockfile) {
 func printUninstallSummary(plan *uninstallPlan, orphans, removedModuleDirs, leftModuleDirs map[string]bool, cleaned []uninstallCleaned, keptFiles []string, handedOver func()) {
 	fromModules := 0
 	refreshed := map[string]bool{}
-	for _, t := range plan.apmTargets {
+	for i, t := range plan.apmTargets {
+		if plan.repeatsWhole(i) {
+			continue
+		}
 		key := plan.moduleKey(t)
 		removalKey := plan.removalKeyByIdentity[t.IdentityKey]
 		if dir := plan.declaredDirs[removalKey]; plan.refresh[dir] != nil {

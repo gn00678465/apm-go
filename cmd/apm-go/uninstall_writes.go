@@ -86,13 +86,16 @@ type moduleRemoval struct {
 	key, dir string
 	keep     []string
 	whole    *lockfile.LockedDep
+	unsure   bool
 	inUse    []string
 }
 
 func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[string]bool) []moduleRemoval {
 	var keys []string
 	for _, t := range p.apmTargets {
-		keys = append(keys, p.removalKeyByIdentity[t.IdentityKey])
+		if key := p.removalKeyByIdentity[t.IdentityKey]; !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
 	}
 	for _, key := range sortedStringSet(removalKeys) {
 		if !p.removedModuleKeys[key] {
@@ -105,10 +108,10 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 		if !removalKeys[key] || p.refresh[dir] != nil {
 			continue
 		}
-		if p.oldWhole[key] {
+		if p.oldWhole[key] || p.unsureWhole[key] {
 			if row := lock.FindByKey(key); !partOfAnotherPackage(row, lock) {
 				locked := *row
-				whole = append(whole, moduleRemoval{key: key, dir: dir, whole: &locked, inUse: moduleDirsInside(dir, lock, removalKeys)})
+				whole = append(whole, moduleRemoval{key: key, dir: dir, whole: &locked, unsure: p.unsureWhole[key], inUse: moduleDirsInside(dir, lock, removalKeys)})
 			}
 			continue
 		}
@@ -122,6 +125,9 @@ func (p *uninstallPlan) moduleRemovals(lock *lockfile.Lockfile, removalKeys map[
 			out = append(out, r)
 		}
 	}
+	out = slices.DeleteFunc(out, func(r moduleRemoval) bool {
+		return slices.ContainsFunc(whole, func(w moduleRemoval) bool { return w.unsure && holdsModuleDir(w.dir, r.dir) })
+	})
 	return append(whole, out...)
 }
 

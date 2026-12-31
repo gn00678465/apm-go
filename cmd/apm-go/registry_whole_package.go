@@ -125,7 +125,7 @@ func moduleDirsInside(dir string, lock *lockfile.Lockfile, going map[string]bool
 }
 
 func (p *uninstallPlan) markOldWholePackages(lock *lockfile.Lockfile, removed []*manifest.DependencyReference) {
-	p.oldWhole = map[string]bool{}
+	p.oldWhole, p.unsureWhole = map[string]bool{}, map[string]bool{}
 	if lock == nil {
 		return
 	}
@@ -140,9 +140,27 @@ func (p *uninstallPlan) markOldWholePackages(lock *lockfile.Lockfile, removed []
 			p.oldWhole[row.UniqueKey()] = true
 		}
 	}
+	declared := map[string]bool{}
 	for _, d := range requests {
 		delete(p.oldWhole, d.IdentityKey())
+		declared[d.IdentityKey()] = true
+		if row := lockedRowOfIdentity(lock, d.IdentityKey()); row != nil {
+			declared[row.UniqueKey()] = true
+		}
 	}
+	for key := range p.orphans {
+		if row := lock.FindByKey(key); row != nil && isWholeRegistryPackage(row) && !p.oldWhole[key] && !declared[key] {
+			p.unsureWhole[key] = true
+		}
+	}
+}
+
+func (p *uninstallPlan) repeatsWhole(i int) bool {
+	key := p.removalKeyByIdentity[p.apmTargets[i].IdentityKey]
+	same := func(t uninstallAPMTarget) bool { return p.removalKeyByIdentity[t.IdentityKey] == key }
+	return slices.IndexFunc(p.apmTargets, same) < i && slices.ContainsFunc(p.apmTargets, func(t uninstallAPMTarget) bool {
+		return same(t) && p.asWhole[t.IdentityKey]
+	})
 }
 
 func (r moduleRemoval) whyKept() string {
@@ -152,6 +170,9 @@ func (r moduleRemoval) whyKept() string {
 	dir := moduleDirOf(r.dir)
 	if there, err := present(dir); err == nil && !there {
 		return ""
+	}
+	if r.unsure {
+		return "no apm.yml that could be read in the removed packages declares " + r.whole.Label() + ", so it is unknown whether this is a whole package left by an earlier apm-go"
 	}
 	if len(r.inUse) > 0 {
 		return "another package is installed in it"
@@ -191,5 +212,8 @@ func (r moduleRemoval) whyKept() string {
 }
 
 func (r moduleRemoval) keptLine(kept, why string) string {
+	if r.unsure {
+		return fmt.Sprintf("%s apm_modules/%s: %s. %s", kept, r.dir, why, deleteByHand(r.inUse))
+	}
 	return fmt.Sprintf("%s apm_modules/%s, the whole package %s installed by an earlier apm-go: %s. %s", kept, r.dir, r.whole.Label(), strings.TrimSuffix(why, "."), deleteByHand(r.inUse))
 }

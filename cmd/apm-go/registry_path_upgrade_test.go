@@ -395,13 +395,183 @@ func TestRegistryPath_UninstallOfAParentChecksTheOldDirectory(t *testing.T) {
 			}
 			if !tc.kept {
 				p.holds("uninstall")
-				if strings.Contains(dry.text(), "Would keep") {
-					t.Error(dry.text())
+				if strings.Contains(dry.text(), "Would keep") || strings.Contains(res.text(), "Kept") {
+					t.Errorf("%s\n%s", dry.text(), res.text())
 				}
 				return
 			}
 			if after := p.below("apm_modules/acme/lib"); !maps.Equal(before, after) || !strings.Contains(res.text(), " ! Kept apm_modules/acme/lib, ") || !strings.Contains(dry.text(), " ! Would keep apm_modules/acme/lib, ") {
 				t.Errorf("%v\n%s\n%s", after, dry.text(), res.text())
+			}
+		})
+	}
+}
+
+const unsureLib = ": no apm.yml that could be read in the removed packages declares acme/lib, so it is unknown whether this is a whole package left by an earlier apm-go. "
+
+func topAndLib(t *testing.T, direct, declared string) *dryRunProject {
+	t.Helper()
+	reg := newPackageRegistry(t)
+	reg.publish(t, "acme/lib", "1.0.0", libWithTwoDirs())
+	top := packageWithAgent("top", "top")
+	top["apm.yml"] += "dependencies:\n  apm:\n" + declared
+	reg.publish(t, "acme/top", "1.0.0", top)
+	p := registryProject(t, reg, "    - id: acme/top\n      registry: r\n      version: 1.0.0\n"+direct)
+	p.install()
+	return p
+}
+
+func (p *dryRunProject) removeFrom(rel string) {
+	p.t.Helper()
+	if err := os.RemoveAll(filepath.Join(p.dir, filepath.FromSlash(rel))); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *dryRunProject) uninstallKeepsUnsure(dir, rest string) {
+	p.t.Helper()
+	root := "apm_modules/" + dir
+	before, state := p.below(root), p.state()
+	dry := p.run("uninstall", "--dry-run", "acme/top")
+	p.sameState("uninstall --dry-run", state)
+	res := p.run("uninstall", "acme/top")
+	if after := p.below(root); !maps.Equal(before, after) {
+		p.t.Errorf("uninstall changed %s:\n  before %v\n  after  %v", root, before, after)
+	}
+	line := root + unsureLib + rest + "\n"
+	if res.code != 0 || strings.Count(res.text(), " ! Kept "+line) != 1 || strings.Count(res.text(), "Kept") != 1 || strings.Contains(res.text(), "acme/lib from apm_modules/") {
+		p.t.Errorf("uninstall exit = %d, want %q\n%s", res.code, line, res.text())
+	}
+	if dry.code != 0 || strings.Count(dry.text(), " ! Would keep "+line) != 1 || strings.Count(dry.text(), "Would keep") != 1 || strings.Contains(dry.text(), "acme/lib from apm_modules/") {
+		p.t.Errorf("uninstall --dry-run exit = %d, want %q\n%s", dry.code, line, dry.text())
+	}
+}
+
+func TestRegistryPath_UninstallKeepsAWholePackageItCannotIdentify(t *testing.T) {
+	t.Parallel()
+	const topManifest = "apm_modules/acme/top/apm.yml"
+	const noLongerUsed = "That directory is no longer used; check it for files of your own, then delete it by hand."
+	edits := map[string]string{"notes.md": "mine\n", "docs/guide.md": "mine\n"}
+	for name, damage := range map[string]func(*dryRunProject){
+		"no apm.yml":          func(p *dryRunProject) { p.removeFrom(topManifest) },
+		"apm.yml is not YAML": func(p *dryRunProject) { p.write(map[string]string{topManifest: "name: [\n"}) },
+		"apm.yml no longer declares it": func(p *dryRunProject) {
+			p.write(map[string]string{topManifest: "name: top\nversion: 1.0.0\n"})
+		},
+		"no parent directory": func(p *dryRunProject) { p.removeFrom("apm_modules/acme/top") },
+	} {
+		for dir, alias := range map[string]string{"acme/lib": "", "al": "      alias: al\n"} {
+			for _, edited := range []bool{true, false} {
+				t.Run(name+"/"+dir+map[bool]string{true: "/edited", false: "/unchanged"}[edited], func(t *testing.T) {
+					t.Parallel()
+					p := topAndLib(t, "", libDep+alias)
+					damage(p)
+					want := slices.Clone(wholeModule)
+					if dir == "al" {
+						want = slices.Clone(underAlias)
+					}
+					if edited {
+						for rel, body := range edits {
+							p.write(map[string]string{"apm_modules/" + dir + "/" + rel: body})
+						}
+						want = append(want, "apm_modules/"+dir+"/notes.md")
+					}
+					p.uninstallKeepsUnsure(dir, noLongerUsed)
+					p.holds("uninstall", want...)
+				})
+			}
+		}
+	}
+	t.Run("another package in it stays", func(t *testing.T) {
+		t.Parallel()
+		p := topAndLib(t, libOtherDep, libDep)
+		p.removeFrom(topManifest)
+		p.uninstallKeepsUnsure("acme/lib", "Nothing there is still used except apm_modules/acme/lib/other; check the rest for files of your own, then delete it by hand, but keep apm_modules/acme/lib/other.")
+		p.holds("uninstall", append([]string{"apm.lock.yaml", ".claude/agents/other.md"}, wholeModule...)...)
+		if res := p.run("install", "--frozen"); res.code != 0 {
+			t.Error(res.text())
+		}
+	})
+	t.Run("the directory is gone", func(t *testing.T) {
+		t.Parallel()
+		p := topAndLib(t, "", libDep)
+		p.removeFrom(topManifest)
+		p.removeFrom("apm_modules/acme/lib")
+		dry, res := p.run("uninstall", "--dry-run", "acme/top"), p.run("uninstall", "acme/top")
+		if dry.code != 0 || res.code != 0 || strings.Contains(dry.text(), "Would keep") || strings.Contains(res.text(), "Kept") {
+			t.Errorf("%s\n%s", dry.text(), res.text())
+		}
+		p.holds("uninstall")
+	})
+	t.Run("another package in it goes too", func(t *testing.T) {
+		t.Parallel()
+		p := topAndLib(t, "", libDep+libOtherDep)
+		p.removeFrom(topManifest)
+		p.uninstallKeepsUnsure("acme/lib", noLongerUsed)
+		p.holds("uninstall", wholeModule...)
+	})
+}
+
+func TestRegistryPath_UninstallRemovesAWholePackageThatIsDeclared(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		declared string
+		lock     string
+	}{
+		"by its id":              {libDep, ""},
+		"by a marketplace entry": {"    - name: lib\n      marketplace: mp\n", "  discovered_via: mp\n  marketplace_plugin_name: lib\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := topAndLib(t, "", libDep)
+			p.write(map[string]string{
+				"apm_modules/acme/top/apm.yml":  "name: top\nversion: 1.0.0\ndependencies:\n  apm:\n" + tc.declared,
+				"apm_modules/acme/lib/notes.md": "mine\n",
+				"apm.lock.yaml":                 strings.Replace(p.file("apm.lock.yaml"), "- repo_url: acme/lib\n", "- repo_url: acme/lib\n"+tc.lock, 1),
+			})
+			dry, res := p.run("uninstall", "--dry-run", "acme/top"), p.run("uninstall", "acme/top")
+			if dry.code != 0 || res.code != 0 || strings.Contains(dry.text(), "Would keep") || strings.Contains(res.text(), "Kept") {
+				t.Errorf("%s\n%s", dry.text(), res.text())
+			}
+			p.holds("uninstall")
+		})
+	}
+}
+
+func TestRegistryPath_UninstallOfTwoEntriesHandlesTheOldDirectoryOnce(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, now string
+		args      []string
+		edited    bool
+	}{
+		{"two directories, edited", libSubDep + libOtherDep, []string{"acme/lib/sub", "acme/lib/other"}, true},
+		{"two directories", libSubDep + libOtherDep, []string{"acme/lib/sub", "acme/lib/other"}, false},
+		{"a directory and the whole package", libDep + libSubDep, []string{"acme/lib/sub", "acme/lib"}, false},
+		{"the whole package and a directory", libDep + libSubDep, []string{"acme/lib", "acme/lib/sub"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, _ := wholeInstallThenPath(t, libDep, tc.now)
+			dirs, files := 1, []string(nil)
+			if tc.edited {
+				p.write(map[string]string{"apm_modules/acme/lib/notes.md": "mine\n"})
+				dirs, files = 0, append([]string{"apm_modules/acme/lib/notes.md"}, wholeModule...)
+			}
+			before := p.state()
+			dry := p.run(append([]string{"uninstall", "--dry-run"}, tc.args...)...)
+			p.sameState("uninstall --dry-run", before)
+			res := p.run(append([]string{"uninstall"}, tc.args...)...)
+			p.holds("uninstall", files...)
+			if dry.code != 0 || strings.Count(dry.text(), " from apm_modules/") != dirs || strings.Count(dry.text(), "Would keep") != 1-dirs || !strings.Contains(dry.text(), "Would remove 2 package(s)") {
+				t.Errorf("uninstall --dry-run exit = %d\n%s", dry.code, dry.text())
+			}
+			end := "Uninstall complete: Removed 2 package(s) from apm.yml"
+			if !tc.edited {
+				end += ", Removed 1 package(s) from apm_modules/"
+			}
+			if res.code != 0 || !strings.Contains(res.text(), end+"\n") || strings.Count(res.text(), "Removed acme/lib") != 2+dirs || strings.Count(res.text(), "Kept") != 1-dirs || strings.Contains(res.text(), "not found in") {
+				t.Errorf("uninstall exit = %d\n%s", res.code, res.text())
 			}
 		})
 	}
