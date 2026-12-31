@@ -300,16 +300,29 @@ func TestUninstall_Issue69_HandOverOnlyToAllowedTarget(t *testing.T) {
 type issue69GitLoader struct {
 	t         *testing.T
 	checkouts map[string]string
+	place     func(dir string, write func(into string) error) error
+}
+
+func (l *issue69GitLoader) PlaceWith(place func(dir string, write func(into string) error) error) {
+	l.place = place
 }
 
 func (l *issue69GitLoader) LoadPackage(ref *manifest.DependencyReference, resolvedRef string) (*manifest.Manifest, error) {
 	checkout, ok := l.checkouts[ref.RepoURL]
 	if !ok {
-		return (&gitops.RealPackageLoader{ModulesDir: "apm_modules"}).LoadPackage(ref, resolvedRef)
+		local := &gitops.RealPackageLoader{ModulesDir: "apm_modules"}
+		local.PlaceWith(l.place)
+		return local.LoadPackage(ref, resolvedRef)
 	}
 	dest := filepath.Join("apm_modules", filepath.FromSlash(ref.RepoURL))
 	if _, err := os.Stat(dest); err != nil {
-		if err := os.CopyFS(dest, os.DirFS(checkout)); err != nil {
+		write := func(into string) error { return os.CopyFS(into, os.DirFS(checkout)) }
+		if l.place != nil {
+			err = l.place(dest, write)
+		} else {
+			err = write(dest)
+		}
+		if err != nil {
 			l.t.Fatal(err)
 		}
 	}

@@ -202,30 +202,20 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 	}
 	started := time.Now()
-	// newModuleDirs are the apm_modules directories of the packages this run
-	// fetched; an install the deploy refuses removes them.
-	var newModuleDirs []string
 	// manifestBefore is apm.yml as it was before the run, when it existed.
 	var manifestBefore []byte
 	defer func() {
 		if runErr != nil && gitops.Interrupted() != nil && !gitops.Writing() {
-			removeStoppedModuleDirs(newModuleDirs)
 			restoreManifest(manifestBefore)
 			return
 		}
 		var refused *installRefusedError
 		if errors.As(runErr, &refused) {
-			removeNewLocalCopies(newModuleDirs)
 			refused.printEnd()
 			runErr = withSilentExitCode(1, runErr)
 		}
-		var skillList *skillListError
-		if errors.As(runErr, &skillList) {
-			removeNewLocalCopies(newModuleDirs)
-		}
 		var mcpFailed *mcpFailedError
 		if errors.As(runErr, &mcpFailed) {
-			removeNewLocalCopies(newModuleDirs)
 			restoreManifest(manifestBefore)
 			mcpFailed.printEnd()
 			runErr = withSilentExitCode(1, runErr)
@@ -713,6 +703,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			modules.keepCreated()
 		}
 		modules.rollback()
+		var mcpFailed *mcpFailedError
+		if errors.As(runErr, &mcpFailed) {
+			modules.removeMade()
+		}
 	}()
 
 	// 3. Frozen install (frozen mode was resolved up front, incl. CI default).
@@ -757,8 +751,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if err != nil {
 			return err
 		}
-
-		newModuleDirs = absentLockedDirs(existingLock, m)
 
 		// (A2) Registry archives: verify bytes' SHA-256 before extraction
 		// (req-lk-013), then safe-extract enforcing path/link/size/entry guards
@@ -1030,7 +1022,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			LockedHash:      lockedArchiveHash(existingLock),
 		}
 
-		newLocalCopies := absentCopies(allDirectDeps(m)...)
 		insecure := &insecureLoader{next: regLoader, refs: map[string]*manifest.DependencyReference{},
 			policy: newInsecurePolicy(allDirectDeps(m), deps.allowInsecure, deps.allowInsecureHosts, m.DefaultHost)}
 		fetched = &fetchedDirsLoader{next: insecure, lock: existingLock, fetched: map[string]bool{}, proxy: newProxyTracker(),
@@ -1043,18 +1034,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if source, ok := regLoader.Next.(interface{ SubdirCommit(string) string }); ok {
 			fetched.subdirCommit = source.SubdirCommit
 		}
-		defer func() {
-			if newModuleDirs == nil {
-				newModuleDirs = fetched.keys
-			}
-		}()
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, marketplaces.config())
 		printHeldLines(heldLines)
 		if err == nil {
 			err = insecure.reportInsecure(result.Deps)
 		}
 		if err != nil {
-			removeNewLocalCopies(append(newLocalCopies, marketplaces.absent...))
 			if isSilentExit(err) {
 				return err
 			}
@@ -1064,7 +1049,6 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			}
 			return withoutPrefixOfMarketplaces("resolve", err)
 		}
-		newModuleDirs = fetched.keys
 		// A registry package downloaded again over its directory, because
 		// the cache no longer holds what the lock pins, is fetched, with no
 		// Resolving line, as Oracle 0.33.0 prints it (measured, A/p1-before).
@@ -3529,19 +3513,6 @@ func absentCopies(deps ...*manifest.DependencyReference) []string {
 	return absent
 }
 
-func removeStoppedModuleDirs(dirs []string) {
-	for _, dir := range dirs {
-		path := filepath.Join("apm_modules", filepath.FromSlash(dir))
-		if err := removeNewModuleDir(dir); err != nil {
-			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
-			continue
-		}
-		for parent := filepath.Dir(path); parent != "." && os.Remove(parent) == nil; {
-			parent = filepath.Dir(parent)
-		}
-	}
-}
-
 func removeNewModuleDir(dir string) error {
 	if err := deploy.CheckModuleDir(".", dir); err != nil {
 		return err
@@ -3549,28 +3520,8 @@ func removeNewModuleDir(dir string) error {
 	return gitops.RemoveTemp(filepath.Join("apm_modules", filepath.FromSlash(dir)))
 }
 
-func absentLockedDirs(lock *lockfile.Lockfile, m *manifest.Manifest) []string {
-	absent := absentCopies(allDirectDeps(m)...)
-	for i := range lock.Dependencies {
-		dir := lock.Dependencies[i].ModuleDir()
-		if _, err := os.Lstat(filepath.Join("apm_modules", filepath.FromSlash(dir))); os.IsNotExist(err) && !slices.Contains(absent, dir) {
-			absent = append(absent, dir)
-		}
-	}
-	return absent
-}
-
-func removeNewLocalCopies(dirs []string) {
-	for _, dir := range dirs {
-		if _, err := deploy.SafeRemoveModuleDir(".", dir); err != nil {
-			ux.Warn(os.Stderr, "could not remove apm_modules/%s: %v", dir, err)
-		}
-	}
-}
-
 type fetchedDirsLoader struct {
 	next         resolver.PackageLoader
-	keys         []string
 	lock         *lockfile.Lockfile
 	fetched      map[string]bool
 	proxy        *proxyTracker
@@ -3594,7 +3545,6 @@ func (l *fetchedDirsLoader) LoadPackage(ref *manifest.DependencyReference, resol
 		_, statErr := os.Lstat(dir)
 		absent := os.IsNotExist(statErr)
 		if absent {
-			l.keys = append(l.keys, rel)
 			l.proxy.recordFetched(ref)
 		}
 		// The Oracle checks the path before it prints the Resolving line

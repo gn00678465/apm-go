@@ -33,6 +33,7 @@ type replacedModules struct {
 	store   string
 	newRoot bool
 	steps   []moduleStep
+	made    []moduleStep
 }
 
 var afterModuleStep = func() {}
@@ -43,6 +44,7 @@ type moduleStep struct {
 	dir, entry string
 	lock       string
 	replaced   bool
+	made       bool
 	parents    []string
 	sources    []string
 	remotes    []string
@@ -131,7 +133,11 @@ func (r *replacedModules) stepFor(dir string) (moduleStep, error) {
 	if err != nil {
 		return moduleStep{}, err
 	}
-	step := moduleStep{dir: dir, replaced: there}
+	made, err := r.makes(dir, there)
+	if err != nil {
+		return moduleStep{}, err
+	}
+	step := moduleStep{dir: dir, replaced: there, made: made}
 	if !there {
 		step.parents = absentParents(dir)
 	}
@@ -139,6 +145,24 @@ func (r *replacedModules) stepFor(dir string) (moduleStep, error) {
 		return moduleStep{}, err
 	}
 	return r.steps[len(r.steps)-1], nil
+}
+
+func (r *replacedModules) makes(dir string, there bool) (bool, error) {
+	for _, step := range r.steps {
+		if slices.Contains(step.parents, dir) {
+			return true, nil
+		}
+		rel, err := filepath.Rel(step.dir, dir)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		if there || !step.replaced {
+			return !there, nil
+		}
+		had, err := present(filepath.Join(step.content(), rel))
+		return !had, err
+	}
+	return !there, nil
 }
 
 func (r *replacedModules) noteChangedAround(dir string) error {
@@ -210,15 +234,35 @@ func (r *replacedModules) commit() error {
 	if err := gitops.BeginWrite(); err != nil {
 		return err
 	}
+	for _, step := range r.steps {
+		if step.made {
+			r.made = append(r.made, step)
+		}
+	}
 	r.steps = nil
 	r.dropStore()
 	return nil
 }
 
+func (r *replacedModules) removeMade() {
+	for _, step := range slices.Backward(r.made) {
+		err := step.check()
+		if err == nil {
+			err = gitops.RemoveTemp(step.dir)
+		}
+		if err != nil {
+			ux.Warn(os.Stderr, "could not remove %s: %v", filepath.ToSlash(step.dir), err)
+			continue
+		}
+		removeEmpty(step.parents)
+	}
+	r.made = nil
+}
+
 func (r *replacedModules) keepCreated() {
 	r.steps = slices.DeleteFunc(r.steps, func(step moduleStep) bool {
 		there, err := present(step.dir)
-		return !step.replaced && there && err == nil
+		return step.made && there && err == nil
 	})
 }
 
