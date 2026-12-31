@@ -673,7 +673,7 @@ func (m *model) apply(op oOp) mResult {
 		sk.active = found
 		r.scope = m.reconcile(inScope(nil, op.Skill), false)
 	case opUninstall:
-		if op.Denied != "" && m.placed(op.Skill) {
+		if op.Denied == ownStoreDenied || op.Denied != "" && m.placed(op.Skill) {
 			r.err = true
 			return r
 		}

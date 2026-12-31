@@ -153,25 +153,25 @@ func (ss *session) stored(id SkillID) (bool, error) {
 		return false, err
 	}
 	dir := ss.svc.Paths.SkillObjectsDir(id)
+	name, err := entryName(dir)
+	if err != nil {
+		return false, err
+	}
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	name, err := entryName(dir)
-	if err != nil || name != string(id) || info.Mode().Type() != fs.ModeDir {
+	if err != nil || info.Mode().Type() != fs.ModeDir {
 		return false, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", dir, err)
 	}
-	return len(entries) == 0 || slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+	return name == string(id) && (len(entries) == 0 || slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
 		_, err := projector.ParseDigest(e.Name())
 		return err == nil && e.Type() == fs.ModeDir
-	}), nil
+	})), nil
 }
 
 func (ss *session) danglingStoreLinks(reg projector.TargetRegistry) (out []Finding, owned map[ProjectionKey]SkillProjection, unread []error, err error) {

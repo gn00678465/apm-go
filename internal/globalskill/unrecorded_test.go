@@ -445,6 +445,81 @@ func TestUnrecorded_OnlyTheSkillToRemoveMustBeReadable(t *testing.T) {
 	}
 }
 
+func TestUnrecorded_TheStoreIsReadBeforeAnythingIsRemoved(t *testing.T) {
+	folds := ignoresCase(t)
+	for how, hold := range unreadableKinds() {
+		for _, state := range []string{"another case", "missing", "never installed"} {
+			t.Run(how+"/"+state, func(t *testing.T) {
+				if state == "another case" && !folds {
+					t.Skip("this file system tells names apart by case, so objects/DEMO is another directory")
+				}
+				e := newSvcEnv(t, true)
+				e.install(t, Source{Type: SourceLocalCopy, Ref: e.skillDir(t, "demo", map[string]string{"SKILL.md": "v1"})}, "", projector.TargetClaude)
+				id, denied, dir := SkillID("demo"), e.svc.Paths.ObjectsDir(), e.svc.Paths.SkillObjectsDir("demo")
+				switch state {
+				case "another case":
+					denied = dir
+					if err := os.Rename(dir, filepath.Join(filepath.Dir(dir), "DEMO")); err != nil {
+						t.Fatal(err)
+					}
+				case "missing":
+					if err := os.RemoveAll(dir); err != nil {
+						t.Fatal(err)
+					}
+				case "never installed":
+					id = "never"
+				}
+				before := homeSnapshot(e.home)
+				var err error
+				whileUnreadable(t, hold, denied, func() { _, err = e.svc.Uninstall(id, false) })
+				wantReadError(t, err, denied)
+				if after := homeSnapshot(e.home); !maps.Equal(before, after) {
+					t.Errorf("uninstall changed the disk: %v, want %v", after, before)
+				}
+				_, err = e.svc.Uninstall(id, false)
+				if state == "never installed" {
+					if err == nil || !strings.Contains(err.Error(), "not installed") {
+						t.Errorf("uninstall of a skill that was never installed = %v", err)
+					}
+					return
+				}
+				if err != nil || !isMissing(e.target(projector.TargetClaude, "demo")) || !isMissing(dir) {
+					t.Errorf("uninstall once the store can be read = %v, and demo is still there", err)
+				}
+			})
+		}
+	}
+}
+
+func TestUnrecorded_AnotherSkillsDirectoryInUpperCaseBlocksNothing(t *testing.T) {
+	if ignoresCase(t) {
+		t.Skip("this file system ignores case, so objects/DEMO is the directory of demo")
+	}
+	for how, hold := range unreadableKinds() {
+		for _, gone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/content gone=%t", how, gone), func(t *testing.T) {
+				e := newSvcEnv(t, true)
+				e.install(t, Source{Type: SourceLocalCopy, Ref: e.skillDir(t, "demo", map[string]string{"SKILL.md": "v1"})}, "", projector.TargetClaude)
+				if gone {
+					if err := os.RemoveAll(e.svc.Paths.SkillObjectsDir("demo")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				other := e.svc.Paths.SkillObjectsDir("DEMO")
+				writeTree(t, other, map[string]string{"notes.txt": "mine"})
+				var err error
+				whileUnreadable(t, hold, other, func() { _, err = e.svc.Uninstall("demo", false) })
+				if err != nil || !isMissing(e.target(projector.TargetClaude, "demo")) {
+					t.Errorf("DEMO cannot be read, and uninstall of demo = %v", err)
+				}
+				if isMissing(filepath.Join(other, "notes.txt")) {
+					t.Error("uninstall of demo removed the content of DEMO")
+				}
+			})
+		}
+	}
+}
+
 func TestUnrecorded_AnUnreadableTargetDirectoryKeepsTheLink(t *testing.T) {
 	for how, hold := range unreadableKinds() {
 		t.Run(how, func(t *testing.T) {

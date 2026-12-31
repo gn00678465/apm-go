@@ -143,6 +143,8 @@ func TestOracles_FixedHistoriesWithoutARecord(t *testing.T) {
 			"objects denied, a link in another case":    append(slices.Clone(start), own(ownLedgerLost), own(ownOtherCase), denied(uninstall, ownStoreDenied), uninstall),
 			"objects denied, doctor":                    append(slices.Clone(start), own(ownLedgerLost), own(ownRevisionGone), denied(fix, ownStoreDenied), denied(uninstall, ownStoreDenied), uninstall),
 			"the skill's objects denied":                append(slices.Clone(start), denied(uninstall, ownSkillDenied), own(ownLedgerLost), denied(uninstall, ownSkillDenied), uninstall),
+			"the content deleted, objects denied":       append(slices.Clone(start), own(ownContentGone), denied(uninstall, ownStoreDenied), uninstall),
+			"never installed, objects denied":           append(slices.Clone(start), denied(oOp{Kind: opUninstall, Skill: "s1"}, ownStoreDenied), oOp{Kind: opUninstall, Skill: "s1"}),
 			"a link in objects":                         append(slices.Clone(start), never(ownLinkInObjects), oOp{Kind: opUninstall, Skill: "s1"}, oOp{Kind: opUninstall, Skill: "s1"}),
 		}
 		for _, name := range slices.Sorted(maps.Keys(histories)) {

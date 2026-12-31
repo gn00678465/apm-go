@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -210,6 +211,79 @@ func TestGlobalRerun_AnUnreadableSkillIsNotUninstalled(t *testing.T) {
 				}
 				if _, ok := e.state().Skills["demo"]; !ok {
 					t.Error("state.json lost demo")
+				}
+			})
+		}
+	}
+}
+
+func storeAndLinks(t *testing.T, e *globalEnv) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, tk := range projector.TargetKeys() {
+		p := e.skillPath(tk, "demo")
+		target, err := os.Readlink(p)
+		if err != nil {
+			t.Skipf("needs symlinks: %v", err)
+		}
+		out[p] = target
+	}
+	err := filepath.WalkDir(filepath.Join(e.home, ".apm", "global"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			out[p] = "directory"
+			return err
+		}
+		data, err := os.ReadFile(p)
+		out[p] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestGlobalRerun_TheStoreIsReadBeforeAnythingIsRemoved(t *testing.T) {
+	for _, args := range [][]string{{"global", "uninstall", "demo"}, {"uninstall", "-g", "demo"}} {
+		for _, state := range []string{"another case", "missing"} {
+			t.Run(strings.Join(args, " ")+"/"+state, func(t *testing.T) {
+				e, _, _ := newRerunEnv(t, "v1")
+				objects := filepath.Join(e.home, ".apm", "global", "objects")
+				dir, upper, denied := filepath.Join(objects, "demo"), filepath.Join(objects, "DEMO"), objects
+				if state == "missing" {
+					if err := os.Rename(dir, filepath.Join(e.home, "away")); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					denied = dir
+					if _, err := os.Lstat(upper); err != nil {
+						writeTestFile(t, filepath.Join(upper, "mine"), "mine\n")
+						makeUnreadable(t, upper)
+						e.mustRun(args...)
+						e.assertNoSkill(projector.TargetClaude, "demo")
+						return
+					}
+					if err := os.Rename(dir, upper); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := storeAndLinks(t, e)
+				t.Run("unreadable", func(t *testing.T) {
+					reason := makeUnreadable(t, denied)
+					out := e.runCode(1, args...)
+					if !strings.Contains(out, "read "+denied) || !strings.Contains(out, reason) || strings.Contains(out, "+ Uninstalled") {
+						t.Errorf("%v:\n%s", args, out)
+					}
+				})
+				if after := storeAndLinks(t, e); !maps.Equal(before, after) {
+					t.Errorf("%v changed the disk: %v, want %v", args, after, before)
+				}
+				e.mustRun(args...)
+				for _, tk := range projector.TargetKeys() {
+					e.assertNoSkill(tk, "demo")
+				}
+				if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+					t.Errorf("the content is still stored: %v", err)
 				}
 			})
 		}
