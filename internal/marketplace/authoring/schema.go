@@ -231,6 +231,14 @@ func ValidateOutputRequirements(cfg *AuthoringConfig) error {
 //     function itself performs no I/O beyond reading the config files.
 //   - Neither exists -> explicit error pointing at `apm marketplace init`.
 func LoadAuthoringConfig(dir string) (*AuthoringConfig, ConfigSource, error) {
+	return loadAuthoringConfig(dir, false)
+}
+
+func LoadForPackageUpdate(dir string, dryRun bool) (*AuthoringConfig, ConfigSource, error) {
+	return loadAuthoringConfig(dir, !dryRun)
+}
+
+func loadAuthoringConfig(dir string, forEdit bool) (*AuthoringConfig, ConfigSource, error) {
 	apmPath := filepath.Join(dir, apmYMLFilename)
 	legacyPath := filepath.Join(dir, legacyYMLFilename)
 
@@ -239,7 +247,7 @@ func LoadAuthoringConfig(dir string) (*AuthoringConfig, ConfigSource, error) {
 		return nil, 0, err
 	}
 
-	apmRoot, apmBlock, err := loadApmMarketplaceBlock(apmPath)
+	apmRoot, apmBlock, err := loadApmMarketplaceBlock(apmPath, forEdit && !legacyExists)
 	if err != nil {
 		return nil, ConfigSourceApmYML, asConfigValidationError(err)
 	}
@@ -263,7 +271,7 @@ func LoadAuthoringConfig(dir string) (*AuthoringConfig, ConfigSource, error) {
 		}
 		return cfg, ConfigSourceApmYML, nil
 	case legacyExists:
-		root, err := loadYAMLRoot(legacyPath)
+		root, err := loadYAMLRoot(legacyPath, forEdit)
 		if err != nil {
 			return nil, ConfigSourceLegacy, asConfigValidationError(err)
 		}
@@ -301,7 +309,7 @@ func fileExists(path string) (bool, error) {
 // semantics mkt-047 requires; root is nil under those same first two
 // conditions (apm.yml missing) but still populated when the key is merely
 // absent/null, since the file itself was read successfully.
-func loadApmMarketplaceBlock(apmPath string) (root, block *yaml.Node, err error) {
+func loadApmMarketplaceBlock(apmPath string, forEdit bool) (root, block *yaml.Node, err error) {
 	exists, err := fileExists(apmPath)
 	if err != nil {
 		return nil, nil, err
@@ -310,7 +318,7 @@ func loadApmMarketplaceBlock(apmPath string) (root, block *yaml.Node, err error)
 		return nil, nil, nil
 	}
 
-	data, err := os.ReadFile(apmPath)
+	data, err := yamlcore.ReadFile(apmPath, forEdit)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", apmPath, err)
 	}
@@ -336,8 +344,8 @@ func loadApmMarketplaceBlock(apmPath string) (root, block *yaml.Node, err error)
 // loadYAMLRoot reads and parses a standalone marketplace.yml (legacy),
 // returning its top-level mapping node (the legacy file holds the
 // marketplace block directly at the document root).
-func loadYAMLRoot(path string) (*yaml.Node, error) {
-	data, err := os.ReadFile(path)
+func loadYAMLRoot(path string, forEdit bool) (*yaml.Node, error) {
+	data, err := yamlcore.ReadFile(path, forEdit)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}

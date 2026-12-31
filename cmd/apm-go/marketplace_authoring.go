@@ -58,7 +58,7 @@ func marketplaceInitCmd() *cobra.Command {
 			w := cmd.OutOrStdout()
 			scaffoldedApmYML := false
 
-			src, err := os.ReadFile("apm.yml")
+			src, err := yamlcore.ReadFile("apm.yml", true)
 			if os.IsNotExist(err) {
 				src, err = []byte(authoring.RenderMinimalApmYMLShell(name)), nil
 				scaffoldedApmYML = true

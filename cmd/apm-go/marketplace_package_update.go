@@ -39,7 +39,7 @@ func marketplacePackageUpdateCmd() *cobra.Command {
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, src, err := authoring.LoadAuthoringConfig(".")
+			cfg, src, err := authoring.LoadForPackageUpdate(".", dryRun)
 			if err != nil {
 				return configLoadError(err)
 			}

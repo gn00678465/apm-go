@@ -107,6 +107,10 @@ func AddMCPServers(root, target string, prims []Primitive, force bool) (*AddedMC
 }
 
 func DeployMCPServers(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool) (files, written []string, changed map[string]bool, diags []string, err error) {
+	return DeployMCPServersWithCheck(root, target, prims, recorded, fields, force, nil)
+}
+
+func DeployMCPServersWithCheck(root, target string, prims []Primitive, recorded map[string]bool, fields map[string][]manifest.MCPField, force bool, beforeWrite func() error) (files, written []string, changed map[string]bool, diags []string, err error) {
 	adapter, t, ok := mcpWriterFor(target)
 	if !ok || len(prims) == 0 {
 		return nil, nil, nil, nil, nil
@@ -119,6 +123,11 @@ func DeployMCPServers(root, target string, prims []Primitive, recorded map[strin
 	write := primsNamed(prims, plan.same, plan.write, plan.refused)
 	if len(write) == 0 {
 		return nil, nil, nil, plan.diags, nil
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
+			return nil, nil, nil, plan.diags, err
+		}
 	}
 	files, written, _, err = adapter.WriteMCP(write, root)
 	return files, written, plan.write, plan.diags, err

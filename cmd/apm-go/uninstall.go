@@ -64,7 +64,7 @@ func newUninstallCmd(gd globalDeps) *cobra.Command {
 // Split into prepareUninstallPlan (pure computation, safe to reuse for both
 // --dry-run and the real run) and applyUninstallPlan (every actual write).
 func runUninstall(args []string, opts uninstallOptions) (runErr error) {
-	data, node, m, err := readUninstallManifest()
+	data, node, m, err := readUninstallManifest(!opts.DryRun)
 	if err != nil {
 		return err
 	}
@@ -511,8 +511,8 @@ func applyUninstallPlan(plan *uninstallPlan, data []byte, node *yamllib.Node, m 
 
 // readUninstallManifest reads and parses apm.yml (un-100: missing apm.yml is
 // a hard error, there is nothing to uninstall from).
-func readUninstallManifest() (data []byte, node *yamllib.Node, m *manifest.Manifest, err error) {
-	data, err = os.ReadFile("apm.yml")
+func readUninstallManifest(forEdit bool) (data []byte, node *yamllib.Node, m *manifest.Manifest, err error) {
+	data, err = yamlcore.ReadFile("apm.yml", forEdit)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil, nil, fmt.Errorf("apm.yml not found; nothing to uninstall")

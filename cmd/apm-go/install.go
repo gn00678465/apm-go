@@ -266,7 +266,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 	var m *manifest.Manifest
 	var node *yamllib.Node
 	var manifestSource []byte
-	data, err := os.ReadFile("apm.yml")
+	data, err := yamlcore.ReadFile("apm.yml", !frozen && len(packages) > 0)
 	if err == nil {
 		manifestBefore = data
 		manifestSource = data
