@@ -388,6 +388,7 @@ func pathTargets(newLock, existingLock *lockfile.Lockfile, targets []string) map
 
 // installOutcome is what deployAndFinalize hands to finish.
 type installOutcome struct {
+	modules                     *replacedModules
 	node                        *yamllib.Node
 	packages                    []newPackage
 	effectiveSubsets            map[string][]string
@@ -438,6 +439,9 @@ func (r *installRun) finish(o installOutcome) error {
 		if err := writeLockfileBytes(outBytes); err != nil {
 			return err
 		}
+		if err := o.modules.commit(); err != nil {
+			return err
+		}
 		removeLegacyLocalModules(o.existingLock, lock)
 		warnWholePackagesLeft(o.existingLock, lock, o.result)
 	}
@@ -472,6 +476,9 @@ func (r *installRun) finish(o installOutcome) error {
 		r.noteDiagnostic()
 	}
 	if err := gitops.Stopped(); err != nil {
+		return err
+	}
+	if err := o.modules.commit(); err != nil {
 		return err
 	}
 	r.printDiagnostics(o)

@@ -219,6 +219,9 @@ func TestInstallFrozen_Cold_SourceChangedAfterLock_Fails(t *testing.T) {
 	if code := exitCodeOf(err); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
+	if got := readTestFile(t, "apm_modules/_local/style/SKILL.md"); got != coldSkillMD+"extra\n" {
+		t.Errorf("new local copy = %q", got)
+	}
 	assertColdTree(t, project, before)
 }
 
