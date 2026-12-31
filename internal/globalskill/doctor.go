@@ -41,6 +41,7 @@ type Finding struct {
 	Path     string
 	Detail   string
 	Unproven bool
+	Err      error
 }
 
 func (f Finding) Fixable() bool { return f.Kind.Fixable() && !f.Unproven }
@@ -67,11 +68,11 @@ func (s Service) Doctor(fix bool) (rep DoctorReport, err error) {
 		if err != nil {
 			return err
 		}
-		dangling, owned, err := ss.danglingStoreLinks(reg)
+		dangling, owned, unread, err := ss.danglingStoreLinks(reg)
 		if err != nil {
 			return err
 		}
-		rep.Findings = append(dangling, rep.Findings...)
+		rep.Findings, rep.Warnings = append(dangling, rep.Findings...), unread
 		leftovers, unowned, kept, err := ss.leftovers(reg)
 		if err != nil {
 			return err

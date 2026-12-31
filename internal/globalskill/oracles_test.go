@@ -114,6 +114,7 @@ type oOp struct {
 	Broken   string
 	Lost     string
 	Faults   []string
+	Denied   string
 }
 
 var oAnchors = []string{"entry", "entry", "pending", "object", "link-source", "store"}
@@ -1152,6 +1153,9 @@ func (w *oWorld) editSource(op oOp) error {
 }
 
 func (w *oWorld) command(op oOp) error {
+	if op.Denied != "" {
+		defer w.denyStore(op)()
+	}
 	id := SkillID(op.Skill)
 	var err error
 	switch op.Kind {
@@ -1211,6 +1215,35 @@ func (w *oWorld) command(op oOp) error {
 		err = w.runGroupSUT(op)
 	}
 	return err
+}
+
+func (w *oWorld) denyStore(op oOp) (release func()) {
+	p := w.objectsDir()
+	if op.Denied == ownSkillDenied {
+		p = filepath.Join(p, op.Skill)
+	}
+	holds := unreadableKinds()
+	if runtime.GOOS != "windows" {
+		holds = map[string]func(string) (func() error, error){"no listing": func(p string) (func() error, error) {
+			return func() error { return os.Chmod(p, 0o755) }, os.Chmod(p, 0o311)
+		}}
+	}
+	for how, hold := range holds {
+		if how == "open elsewhere" {
+			continue
+		}
+		done, err := hold(p)
+		if err != nil {
+			w.lost = append(w.lost, "cannot deny reading: "+err.Error())
+			return func() {}
+		}
+		return func() {
+			if err := done(); err != nil {
+				w.lost = append(w.lost, "cannot allow reading again: "+err.Error())
+			}
+		}
+	}
+	return func() {}
 }
 
 func (op oOp) reconciles() bool {

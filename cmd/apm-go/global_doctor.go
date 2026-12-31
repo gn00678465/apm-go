@@ -16,6 +16,8 @@ import (
 
 const legacyGlobalNote = "a leftover of apm-go's earlier --global install (it links into ~/.apm/apm_modules); check it and remove it by hand, or take it over with 'apm-go global install --force'"
 
+const unreadLinkNote = "whether apm-go made this link cannot be checked: %v; make that readable and run the command again, or delete the link by hand if you do not need it"
+
 const unprovenLinkNote = "state.json has no record of this link, so apm-go cannot prove it made it; delete it by hand if you do not need it"
 
 var objectFaults = map[globalskill.FindingKind]globalskill.ObjectFault{
@@ -119,6 +121,9 @@ func globalDoctorReport(rep globalskill.DoctorReport, home string) globalDoctorO
 		row := globalDoctorFinding{Kind: f.Kind, Target: f.Key.Target, Skill: f.Key.Skill, Path: f.Path, Detail: f.Detail, Fixable: f.Fixable()}
 		if f.Unproven {
 			row.Note = unprovenLinkNote
+			if f.Err != nil {
+				row.Note = fmt.Sprintf(unreadLinkNote, f.Err)
+			}
 		}
 		if f.Kind == globalskill.FindingDiscoveredUnmanaged && linksIntoLegacyModules(f.Path, home) {
 			row.Legacy, row.Note = true, legacyGlobalNote

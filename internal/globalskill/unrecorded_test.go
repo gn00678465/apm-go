@@ -3,6 +3,7 @@ package globalskill
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -222,7 +223,7 @@ func TestUnrecorded_OnlyStoredContentIsAnUnfinishedUninstall(t *testing.T) {
 						t.Errorf("uninstall of a skill that was never installed = %v", err)
 					}
 				}
-				left, err := e.svc.UnfinishedUninstalls()
+				left, err := e.svc.UnfinishedUninstalls("never")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -243,7 +244,7 @@ func TestUnrecorded_AnEmptiedObjectDirectoryIsAnUnfinishedUninstall(t *testing.T
 	if err := os.MkdirAll(p, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if left, err := e.svc.UnfinishedUninstalls(); err != nil || len(left) != 1 {
+	if left, err := e.svc.UnfinishedUninstalls("demo"); err != nil || len(left) != 1 {
 		t.Errorf("unfinished uninstalls = %v %v", left, err)
 	}
 	if _, err := e.svc.Uninstall("demo", false); err != nil {
@@ -279,6 +280,214 @@ func TestUnrecorded_ALinkIntoTheStoreInAnotherCaseIsNoOtherSkill(t *testing.T) {
 			if after := linkText(t, dir, "DEMO"); after != before {
 				t.Errorf("the user's link names %s, want %s", after, before)
 			}
+		})
+	}
+}
+
+func whileUnreadable(t *testing.T, hold func(string) (func() error, error), p string, run func()) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("file modes do not bind root")
+	}
+	release, err := hold(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	}()
+	run()
+}
+
+func wantReadError(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("no error, although the stored content cannot be read")
+	}
+	if strings.Contains(err.Error(), "not installed") {
+		t.Errorf("the error hides that the content cannot be read: %v", err)
+	}
+	for _, part := range parts {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("the error does not name %s: %v", part, err)
+		}
+	}
+}
+
+func TestUnrecorded_AnUnreadableStoreKeepsTheLink(t *testing.T) {
+	names := []string{"demo"}
+	if ignoresCase(t) {
+		names = append(names, "DEMO")
+	}
+	for kind, link := range dirLinkKinds() {
+		for how, hold := range unreadableKinds() {
+			for _, name := range names {
+				for _, part := range []string{"objects", "skill"} {
+					if part == "skill" && name != "demo" {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/%s/%s/%s", kind, how, name, part), func(t *testing.T) {
+						e, object := lostLedgerFixture(t)
+						denied := map[string]string{"objects": e.svc.Paths.ObjectsDir(), "skill": filepath.Dir(object)}[part]
+						mine := filepath.Join(filepath.Dir(e.target(projector.TargetClaude, "demo")), name)
+						link(t, filepath.Join(e.svc.Paths.ObjectsDir(), name, filepath.Base(object)), mine)
+						before := homeSnapshot(e.home)
+						var err error
+						whileUnreadable(t, hold, denied, func() { _, err = e.svc.Uninstall(SkillID(name), false) })
+						wantReadError(t, err, denied)
+						if part == "objects" && !strings.Contains(err.Error(), mine) {
+							t.Errorf("the error does not list the link %s: %v", mine, err)
+						}
+						if after := homeSnapshot(e.home); !maps.Equal(before, after) {
+							t.Errorf("uninstall changed the disk: %v, want %v", after, before)
+						}
+						if part == "skill" {
+							return
+						}
+						if err := os.RemoveAll(object); err != nil {
+							t.Fatal(err)
+						}
+						text := linkText(t, filepath.Dir(mine), name)
+						for _, fix := range []bool{false, true} {
+							var rep DoctorReport
+							whileUnreadable(t, hold, denied, func() { rep, err = e.svc.Doctor(fix) })
+							if err != nil {
+								t.Fatal(err)
+							}
+							if after := linkText(t, filepath.Dir(mine), name); after != text {
+								t.Errorf("the link names %s, want %s", after, text)
+							}
+							if !strings.Contains(fmt.Sprint(rep.Warnings), mine) {
+								wantUnprovenLink(t, rep, mine)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestUnrecorded_TheUsersLinkOutlivesTheContent(t *testing.T) {
+	for kind, link := range dirLinkKinds() {
+		for _, name := range []string{"demo", "DEMO"} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				var e svcEnv
+				var object string
+				if name == "DEMO" {
+					if !ignoresCase(t) {
+						t.Skip("this file system tells names apart by case, so DEMO is not at the skill's place")
+					}
+					e, object = lostLedgerFixture(t)
+				} else {
+					e = newSvcEnv(t, true)
+					src := e.skillDir(t, "demo", map[string]string{"SKILL.md": "v1"})
+					object = e.svc.Paths.ObjectDir("demo", e.install(t, Source{Type: SourceLocalCopy, Ref: src}, "", projector.TargetCodex).Skills[0].Rev)
+				}
+				mine := filepath.Join(filepath.Dir(e.target(projector.TargetClaude, "demo")), name)
+				link(t, filepath.Join(e.svc.Paths.ObjectsDir(), name, filepath.Base(object)), mine)
+				before := linkText(t, filepath.Dir(mine), name)
+				if _, err := e.svc.Uninstall("demo", false); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.svc.GC(0, false); err != nil {
+					t.Fatal(err)
+				}
+				if !isMissing(e.svc.Paths.SkillObjectsDir("demo")) {
+					t.Fatal("the content is still stored, so the test shows nothing")
+				}
+				for range 2 {
+					rep, err := e.svc.Doctor(true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantUnprovenLink(t, rep, mine)
+				}
+				if _, err := e.svc.Uninstall(SkillID(name), false); err == nil || !strings.Contains(err.Error(), "not installed") || !strings.Contains(err.Error(), mine) {
+					t.Errorf("uninstall with only the link left = %v", err)
+				}
+				if after := linkText(t, filepath.Dir(mine), name); after != before {
+					t.Errorf("the user's link names %s, want %s", after, before)
+				}
+			})
+		}
+	}
+}
+
+func TestUnrecorded_OnlyTheSkillToRemoveMustBeReadable(t *testing.T) {
+	for how, hold := range unreadableKinds() {
+		for _, id := range []SkillID{"never", "demo"} {
+			t.Run(how+"/"+string(id), func(t *testing.T) {
+				e := newSvcEnv(t, true)
+				for _, name := range []string{"demo", "other"} {
+					e.install(t, Source{Type: SourceLocalCopy, Ref: e.skillDir(t, name, map[string]string{"SKILL.md": name})}, "", projector.TargetClaude)
+				}
+				writeTree(t, e.svc.Paths.SkillObjectsDir("never"), map[string]string{"notes.txt": "mine"})
+				dir := e.svc.Paths.SkillObjectsDir(id)
+				before := homeSnapshot(e.home)
+				var err error
+				whileUnreadable(t, hold, dir, func() { _, err = e.svc.Uninstall(id, false) })
+				wantReadError(t, err, dir)
+				if after := homeSnapshot(e.home); !maps.Equal(before, after) {
+					t.Errorf("uninstall changed the disk: %v, want %v", after, before)
+				}
+				whileUnreadable(t, hold, dir, func() { _, err = e.svc.Uninstall("other", false) })
+				if err != nil {
+					t.Errorf("%s cannot be read, and uninstall of other = %v", dir, err)
+				}
+				if !isMissing(e.target(projector.TargetClaude, "other")) || !isMissing(e.svc.Paths.SkillObjectsDir("other")) {
+					t.Error("other is still there")
+				}
+			})
+		}
+	}
+}
+
+func TestUnrecorded_AnUnreadableTargetDirectoryKeepsTheLink(t *testing.T) {
+	for how, hold := range unreadableKinds() {
+		t.Run(how, func(t *testing.T) {
+			e, object := lostLedgerFixture(t)
+			mine := e.target(projector.TargetClaude, "demo")
+			symlink(t, object, mine)
+			var res UninstallResult
+			var err error
+			whileUnreadable(t, hold, filepath.Dir(mine), func() { res, err = e.svc.Uninstall("demo", false) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantUnproven(t, res.Warnings, mine)
+			if !strings.Contains(fmt.Sprint(res.Warnings), "cannot check whether it made it") {
+				t.Errorf("the warnings hide that the directory cannot be read: %v", res.Warnings)
+			}
+			linkText(t, filepath.Dir(mine), "demo")
+		})
+	}
+}
+
+func TestUnrecorded_ALinkToContentThatCannotBeReadIsNotDangling(t *testing.T) {
+	for how, hold := range unreadableKinds() {
+		t.Run(how, func(t *testing.T) {
+			e, object := lostLedgerFixture(t)
+			mine := e.target(projector.TargetClaude, "demo")
+			symlink(t, object, mine)
+			var rep DoctorReport
+			var err, statErr error
+			whileUnreadable(t, hold, filepath.Dir(object), func() {
+				_, statErr = os.Stat(mine)
+				rep, err = e.svc.Doctor(true)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Kind == FindingDanglingLink }) {
+				t.Errorf("a link to content that is there is reported as dangling: %+v", rep.Findings)
+			}
+			if statErr != nil {
+				wantUnproven(t, rep.Warnings, mine)
+			}
+			linkText(t, filepath.Dir(mine), "demo")
 		})
 	}
 }

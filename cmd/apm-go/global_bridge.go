@@ -137,7 +137,7 @@ func resolveBridgeUninstall(d globalDeps, args []string) ([]globalskill.SkillID,
 	if serr != nil {
 		return nil, serr
 	}
-	left, lerr := svc.UnfinishedUninstalls()
+	left, lerr := svc.UnfinishedUninstalls(args...)
 	if lerr != nil {
 		return nil, lerr
 	}

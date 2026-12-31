@@ -124,6 +124,7 @@ type model struct {
 	src        map[string][]int
 	discovered []string
 	linked     map[string]bool
+	emptied    map[string]bool
 }
 
 func newModel(windows, canSym bool) *model {
@@ -133,7 +134,7 @@ func newModel(windows, canSym bool) *model {
 		tEnabled: map[string]bool{}, dir: map[string]int{},
 		st: map[string]*mSkill{}, objects: map[string]map[int]bool{}, damaged: map[string]map[int]string{},
 		recs: map[mKey]mRec{}, disk: map[dKey]mEntry{}, src: map[string][]int{},
-		discovered: []string{}, linked: map[string]bool{},
+		discovered: []string{}, linked: map[string]bool{}, emptied: map[string]bool{},
 		groups: map[string][]string{}, tGroups: map[string][]string{}, exclude: map[string]map[string]bool{}, sOff: map[string]bool{}, tOff: map[string]bool{},
 	}
 	for _, t := range oTargets {
@@ -299,7 +300,7 @@ func (m *model) adoptable(k mKey) (mRec, bool) {
 	_, has := m.recs[k]
 	_, known := m.st[k.s]
 	return mRec{dir: at.d, version: e.version, mode: e.mode, status: "ok"},
-		!has && !known && !m.linked[k.s] && k.s != oLinkSkill && e.kind == eOurs && isLinkMode(e.mode) && m.allowed(k.t, e.mode)
+		!has && !known && !m.linked[k.s] && m.placed(k.s) && k.s != oLinkSkill && e.kind == eOurs && isLinkMode(e.mode) && m.allowed(k.t, e.mode)
 }
 
 func (m *model) deployed(s string) bool {
@@ -672,6 +673,10 @@ func (m *model) apply(op oOp) mResult {
 		sk.active = found
 		r.scope = m.reconcile(inScope(nil, op.Skill), false)
 	case opUninstall:
+		if op.Denied != "" && m.placed(op.Skill) {
+			r.err = true
+			return r
+		}
 		return m.uninstall(op.Skill, op.Force)
 	case opMove:
 		if op.Fail {
@@ -711,7 +716,7 @@ func (m *model) apply(op oOp) mResult {
 		if op.Fix {
 			var flagged []mKey
 			for _, k := range m.allKeys() {
-				if rec, ok := m.adoptable(k); ok && !m.objects[k.s][rec.version] {
+				if rec, ok := m.adoptable(k); ok && op.Denied == "" && !m.objects[k.s][rec.version] {
 					m.recs[k] = rec
 					flagged = append(flagged, k)
 					continue
@@ -884,6 +889,7 @@ func (m *model) gc(keep int) {
 		if _, ok := m.st[s]; m.cfg[s] && !ok || m.linked[s] {
 			continue
 		}
+		delete(m.emptied, s)
 		kept := map[int]bool{}
 		if sk, ok := m.st[s]; ok && !sk.link {
 			kept[sk.active] = true
@@ -966,6 +972,7 @@ func (m *model) clone() *model {
 	}
 	c.discovered = slices.Clone(m.discovered)
 	c.linked = cloneMap(m.linked)
+	c.emptied = cloneMap(m.emptied)
 	return &c
 }
 

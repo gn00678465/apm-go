@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,5 +188,97 @@ func TestGlobalRerun_UninstallListsALinkBehindALinkedStore(t *testing.T) {
 	}
 	if _, err := os.Lstat(mine); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestGlobalRerun_AnUnreadableSkillIsNotUninstalled(t *testing.T) {
+	for _, args := range [][]string{{"global", "uninstall"}, {"uninstall", "-g"}} {
+		for _, id := range []string{"never", "demo"} {
+			t.Run(strings.Join(args, " ")+" "+id, func(t *testing.T) {
+				e, _, _ := newRerunEnv(t, "v1")
+				objects := filepath.Join(e.home, ".apm", "global", "objects")
+				writeTestFile(t, filepath.Join(objects, "never", "mine"), "mine\n")
+				t.Run("unreadable", func(t *testing.T) {
+					reason := makeUnreadable(t, filepath.Join(objects, id))
+					out := e.runCode(1, append(slices.Clone(args), id)...)
+					if !strings.Contains(out, "read "+filepath.Join(objects, id)) || !strings.Contains(out, reason) || strings.Contains(out, "+ Uninstalled") {
+						t.Errorf("%v %s:\n%s", args, id, out)
+					}
+				})
+				for _, tk := range projector.TargetKeys() {
+					e.assertSkill(tk, "demo", skillDoc("demo", "v1"))
+				}
+				if _, ok := e.state().Skills["demo"]; !ok {
+					t.Error("state.json lost demo")
+				}
+			})
+		}
+	}
+}
+
+func TestGlobalRerun_AnUnrelatedUnreadableSkillBlocksNothing(t *testing.T) {
+	for _, args := range [][]string{{"global", "uninstall", "demo"}, {"uninstall", "-g", "demo"}} {
+		e, _, fail := newRerunEnv(t, "v1")
+		never := filepath.Join(e.home, ".apm", "global", "objects", "never")
+		writeTestFile(t, filepath.Join(never, "mine"), "mine\n")
+		makeUnreadable(t, never)
+		fail[projector.TargetCodex] = true
+		e.runCode(1, args...)
+		clear(fail)
+		e.mustRun(args...)
+		for _, tk := range projector.TargetKeys() {
+			e.assertNoSkill(tk, "demo")
+		}
+	}
+}
+
+func TestGlobalRerun_LinksLeftAfterTheContentIsGoneAreListed(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	mine := e.skillPath(projector.TargetClaude, "demo")
+	if _, err := os.Readlink(mine); err != nil {
+		t.Skipf("needs symlinks: %v", err)
+	}
+	root := filepath.Join(e.home, ".apm", "global")
+	if err := errors.Join(os.Remove(filepath.Join(root, "state.json")), os.Remove(filepath.Join(root, "config.yaml")), os.RemoveAll(filepath.Join(root, "objects", "demo"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"global", "uninstall", "demo"}, {"uninstall", "-g", "demo"}} {
+		if out := e.runCode(1, args...); !strings.Contains(out, "not installed") || !strings.Contains(out, "left "+mine+" as it is") || !strings.Contains(out, "delete it by hand") {
+			t.Errorf("%v:\n%s", args, out)
+		}
+	}
+	for _, args := range [][]string{{"global", "doctor"}, {"global", "doctor", "--fix"}, {"global", "doctor", "--json"}} {
+		out := e.runCode(1, args...)
+		if !strings.Contains(out, "dangling-link") || !strings.Contains(out, unprovenLinkNote) || strings.Contains(out, "fixed") && !strings.Contains(out, `"fixed": []`) || strings.Contains(out, `"fixable": true`) {
+			t.Errorf("%v:\n%s", args, out)
+		}
+	}
+	if _, err := os.Lstat(mine); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestGlobalRerun_AnUnreadableStoreKeepsTheLinks(t *testing.T) {
+	e, _, _ := newRerunEnv(t, "v1")
+	mine := e.skillPath(projector.TargetClaude, "demo")
+	if _, err := os.Readlink(mine); err != nil {
+		t.Skipf("needs symlinks: %v", err)
+	}
+	root := filepath.Join(e.home, ".apm", "global")
+	revs, err := filepath.Glob(filepath.Join(root, "objects", "demo", "*"))
+	if err != nil || len(revs) != 1 {
+		t.Fatal(revs, err)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(root, "state.json")), os.Remove(filepath.Join(root, "config.yaml")), os.RemoveAll(revs[0])); err != nil {
+		t.Fatal(err)
+	}
+	reason := makeUnreadable(t, filepath.Join(root, "objects"))
+	for _, args := range [][]string{{"global", "uninstall", "demo"}, {"uninstall", "-g", "demo"}, {"global", "doctor"}, {"global", "doctor", "--fix"}} {
+		if out := e.runCode(1, args...); !strings.Contains(out, mine) || !strings.Contains(out, reason) || strings.Contains(out, "+ Uninstalled") || strings.Contains(out, "+ fixed") {
+			t.Errorf("%v:\n%s", args, out)
+		}
+		if _, err := os.Lstat(mine); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
 	}
 }

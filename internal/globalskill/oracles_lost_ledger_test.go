@@ -22,9 +22,15 @@ const (
 	ownFileInObjects  = "the user puts a file at the skill's place in objects"
 	ownLinkInObjects  = "the user puts a link at the skill's place in objects"
 	ownStoreLinkEntry = "link into the store"
+	ownContentGone    = "the skill's directory in objects is deleted"
+	ownRevisionGone   = "the revisions in the skill's directory in objects are deleted"
+	ownStoreDenied    = "objects cannot be read"
+	ownSkillDenied    = "the skill's directory in objects cannot be read"
 )
 
-func (m *model) stored(s string) bool { return len(m.objects[s]) > 0 && !m.linked[s] }
+func (m *model) placed(s string) bool { return len(m.objects[s]) > 0 || m.emptied[s] }
+
+func (m *model) stored(s string) bool { return m.placed(s) && !m.linked[s] }
 
 func (m *model) ownership(op oOp) {
 	switch op.Edit {
@@ -38,8 +44,9 @@ func (m *model) ownership(op oOp) {
 		}
 	case ownSkillLinked:
 		m.linked[op.Skill] = true
-	case ownLinkedEmptied:
+	case ownLinkedEmptied, ownContentGone, ownRevisionGone:
 		m.objects[op.Skill] = map[int]bool{}
+		m.emptied[op.Skill] = op.Edit != ownContentGone
 	}
 }
 
@@ -77,7 +84,9 @@ func (w *oWorld) ownership(op oOp) error {
 		return linkAway(w.objectsDir())
 	case ownSkillLinked:
 		return linkAway(place)
-	case ownLinkedEmptied:
+	case ownContentGone:
+		return os.RemoveAll(place)
+	case ownLinkedEmptied, ownRevisionGone:
 		revs, err := filepath.Glob(filepath.Join(place, "*"))
 		for _, p := range revs {
 			err = errors.Join(err, os.RemoveAll(p))
@@ -112,6 +121,7 @@ func TestOracles_FixedHistoriesWithoutARecord(t *testing.T) {
 		}
 		never := func(what string) oOp { op := own(what); op.Skill = "s1"; return op }
 		uninstall, fix := oOp{Kind: opUninstall, Skill: "s0"}, oOp{Kind: opDoctor, Fix: true}
+		denied := func(op oOp, what string) oOp { op.Denied = what; return op }
 		start := []oOp{{Kind: opInstall, Skill: "s2", Targets: oTargets}, {Kind: opInstall, Skill: "s0", Targets: oTargets}}
 		if junction {
 			start = slices.Insert(start, 0, oOp{Kind: opSymFail, On: true})
@@ -119,19 +129,29 @@ func TestOracles_FixedHistoriesWithoutARecord(t *testing.T) {
 		some := slices.Clone(start)
 		some[len(some)-1].Targets = []string{"codex"}
 		histories := map[string][]oOp{
-			"uninstall":                          append(slices.Clone(start), own(ownLedgerLost), uninstall, uninstall),
-			"a link in another case":             append(slices.Clone(start), own(ownLedgerLost), own(ownOtherCase), uninstall, uninstall),
-			"a link the ledger would have":       append(some, own(ownSameName), uninstall),
-			"objects linked":                     append(slices.Clone(start), own(ownLedgerLost), own(ownObjectsLinked), uninstall, uninstall),
-			"the skill's objects linked":         append(slices.Clone(start), own(ownLedgerLost), own(ownSkillLinked), uninstall, uninstall),
-			"the skill's objects linked, doctor": append(slices.Clone(start), own(ownLedgerLost), own(ownSkillLinked), uninstall, own(ownLinkedEmptied), fix),
-			"a file in objects":                  append(slices.Clone(start), never(ownFileInObjects), oOp{Kind: opUninstall, Skill: "s1"}, oOp{Kind: opUninstall, Skill: "s1"}),
-			"a link in objects":                  append(slices.Clone(start), never(ownLinkInObjects), oOp{Kind: opUninstall, Skill: "s1"}, oOp{Kind: opUninstall, Skill: "s1"}),
+			"uninstall":                                 append(slices.Clone(start), own(ownLedgerLost), uninstall, uninstall),
+			"a link in another case":                    append(slices.Clone(start), own(ownLedgerLost), own(ownOtherCase), uninstall, uninstall),
+			"a link the ledger would have":              append(slices.Clone(some), own(ownSameName), uninstall),
+			"objects linked":                            append(slices.Clone(start), own(ownLedgerLost), own(ownObjectsLinked), uninstall, uninstall),
+			"the skill's objects linked":                append(slices.Clone(start), own(ownLedgerLost), own(ownSkillLinked), uninstall, uninstall),
+			"the skill's objects linked, doctor":        append(slices.Clone(start), own(ownLedgerLost), own(ownSkillLinked), uninstall, own(ownLinkedEmptied), fix),
+			"a file in objects":                         append(slices.Clone(start), never(ownFileInObjects), oOp{Kind: opUninstall, Skill: "s1"}, oOp{Kind: opUninstall, Skill: "s1"}),
+			"a link in another case, then doctor":       append(slices.Clone(start), own(ownLedgerLost), own(ownOtherCase), uninstall, oOp{Kind: opGC}, fix, fix),
+			"a link the ledger would have, then doctor": append(slices.Clone(some), own(ownSameName), uninstall, oOp{Kind: opGC}, fix, uninstall),
+			"the content deleted too":                   append(slices.Clone(start), own(ownLedgerLost), own(ownContentGone), fix, uninstall, uninstall, fix),
+			"the revisions deleted too":                 append(slices.Clone(start), own(ownLedgerLost), own(ownRevisionGone), uninstall, uninstall, fix),
+			"objects denied, a link in another case":    append(slices.Clone(start), own(ownLedgerLost), own(ownOtherCase), denied(uninstall, ownStoreDenied), uninstall),
+			"objects denied, doctor":                    append(slices.Clone(start), own(ownLedgerLost), own(ownRevisionGone), denied(fix, ownStoreDenied), denied(uninstall, ownStoreDenied), uninstall),
+			"the skill's objects denied":                append(slices.Clone(start), denied(uninstall, ownSkillDenied), own(ownLedgerLost), denied(uninstall, ownSkillDenied), uninstall),
+			"a link in objects":                         append(slices.Clone(start), never(ownLinkInObjects), oOp{Kind: opUninstall, Skill: "s1"}, oOp{Kind: opUninstall, Skill: "s1"}),
 		}
 		for _, name := range slices.Sorted(maps.Keys(histories)) {
 			t.Run(fmt.Sprintf("junction=%t/%s", junction, name), func(t *testing.T) {
 				if strings.Contains(name, "case") && !folds {
 					t.Skip("this file system tells names apart by case")
+				}
+				if strings.Contains(name, "denied") && os.Geteuid() == 0 {
+					t.Skip("file modes do not bind root")
 				}
 				t.Parallel()
 				h := oHistory{ops: histories[name]}

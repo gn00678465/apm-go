@@ -1244,17 +1244,11 @@ func (s Service) Uninstall(id SkillID, force bool) (res UninstallResult, err err
 			return err
 		}
 		_, notInstalled := ss.skill(id)
-		if notInstalled != nil && len(links) == 0 {
-			left, err := ss.uninstallLeft(id)
-			if err != nil {
-				return err
-			}
-			if !left {
-				return notInstalled
-			}
+		if err := ss.removable(id, notInstalled, len(links) > 0, unproven); err != nil {
+			return err
 		}
-		for _, p := range unproven {
-			res.Warnings = append(res.Warnings, &UnprovenEntryError{Path: p})
+		for _, u := range unproven {
+			res.Warnings = append(res.Warnings, u)
 		}
 		if len(links) > 0 {
 			for _, rec := range links {
@@ -1286,12 +1280,36 @@ func (s Service) Uninstall(id SkillID, force bool) (res UninstallResult, err err
 	return res, err
 }
 
-func (ss *session) uninstallLeft(id SkillID) (bool, error) {
-	if _, ok := ss.st.Skills[id]; ok || deployed(ss.st, id) {
-		return true, nil
+func (ss *session) removable(id SkillID, notInstalled error, linked bool, unproven []*UnprovenEntryError) error {
+	_, known := ss.st.Skills[id]
+	left := notInstalled == nil || linked || known || deployed(ss.st, id)
+	stored, err := ss.stored(id)
+	unread := err != nil && !errors.As(err, new(*StoreDirError))
+	switch {
+	case unread:
+		err = fmt.Errorf("the stored content of skill %s cannot be read, so nothing was removed: %w", id, err)
+	case left:
+		return nil
+	case err == nil && stored:
+		return nil
+	case err == nil:
+		err = notInstalled
 	}
-	stored, err := ss.storedSkills()
-	return slices.Contains(stored, id), err
+	unrecorded := false
+	for _, u := range unproven {
+		switch {
+		case !u.mayBeALink():
+		case u.Err != nil && !unread:
+			err = fmt.Errorf("%w; %w", err, u)
+		default:
+			err = fmt.Errorf("%w; left %s as it is", err, u.Path)
+			unrecorded = !unread
+		}
+	}
+	if unrecorded {
+		err = fmt.Errorf("%w; state.json has no record of what is left, so apm-go cannot prove it made it; delete it by hand if you do not need it", err)
+	}
+	return err
 }
 
 func (ss *session) dropFromConfig(id SkillID) error {
@@ -1308,18 +1326,25 @@ func (ss *session) dropFromConfig(id SkillID) error {
 	return ss.saveConfig()
 }
 
-func (s Service) UnfinishedUninstalls() (left map[SkillID]SkillConfig, err error) {
+func (s Service) UnfinishedUninstalls(names ...string) (left map[SkillID]SkillConfig, err error) {
 	left = map[SkillID]SkillConfig{}
 	if _, err := os.Stat(s.Paths.Root()); errors.Is(err, os.ErrNotExist) {
 		return left, nil
 	}
 	err = s.locked(func(ss *session) error {
-		stored, err := ss.storedSkills()
-		if err != nil {
-			return err
-		}
-		for _, id := range stored {
-			left[id] = SkillConfig{}
+		for _, name := range names {
+			id, err := ParseSkillID(name)
+			if err != nil {
+				continue
+			}
+			links, unproven, err := ss.unrecorded(id)
+			if err != nil {
+				return err
+			}
+			stored, err := ss.stored(id)
+			if stored || err != nil || len(links) > 0 || slices.ContainsFunc(unproven, (*UnprovenEntryError).mayBeALink) {
+				left[id] = SkillConfig{}
+			}
 		}
 		for k := range ss.st.Projections {
 			left[k.Skill] = SkillConfig{}
