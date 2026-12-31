@@ -434,9 +434,19 @@ func lockedResolvedDep(d *lockfile.LockedDep) resolver.ResolvedDep {
 	}
 }
 
-func useDeclaredScheme(ref *manifest.DependencyReference, row *lockfile.LockedDep, m *manifest.Manifest) {
+func useDeclaredScheme(ref *manifest.DependencyReference, row *lockfile.LockedDep, m *manifest.Manifest, lock *lockfile.Lockfile) {
+	declares := func(d *manifest.DependencyReference, row *lockfile.LockedDep) bool {
+		return !d.SchemeUnknown && deploy.DepRefKey(d) == row.UniqueKey() && hostLabel(d) == hostLabel(ref)
+	}
+	for range lock.Dependencies {
+		parent := lock.FindByKey(row.ResolvedBy)
+		if row.ResolvedBy == "" || parent == nil || parent.RepoURL != row.RepoURL || slices.ContainsFunc(allDirectDeps(m), func(d *manifest.DependencyReference) bool { return declares(d, row) }) {
+			break
+		}
+		row = parent
+	}
 	for _, d := range allDirectDeps(m) {
-		if !d.SchemeUnknown && deploy.DepRefKey(d) == deploy.DepRefKey(ref) && hostLabel(d) == hostLabel(ref) {
+		if declares(d, row) {
 			if d.Scheme == "ssh" || d.Scheme == "git" {
 				ref.Scheme, ref.SSHUser = d.Scheme, d.SSHUser
 			}

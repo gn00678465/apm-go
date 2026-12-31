@@ -186,6 +186,9 @@ func (r *RealPackageLoader) LoadPackage(ref *manifest.DependencyReference, resol
 	if pin.Locked {
 		want.commit = pin.Commit
 	}
+	if ref.PinnedCommit != "" {
+		want.commit = ref.PinnedCommit
+	}
 	m, err := r.fetch(ref, installDir, want)
 	if err != nil && ref.SchemeUnknown {
 		overSSH := *ref

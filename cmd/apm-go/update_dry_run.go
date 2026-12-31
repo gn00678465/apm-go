@@ -133,6 +133,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 	}
 
 	resolverCfg := marketplaces.config()
+	resolverCfg.LoadedCommit = loadedCommit(regLoader, r.modulesDir)
 	var result *resolver.ResolutionResult
 	if r.pkg == "" {
 		result, err = resolver.PlanFullUpdate(r.m, r.existingLock, tags, loader, resolverCfg)

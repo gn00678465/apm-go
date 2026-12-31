@@ -29,6 +29,9 @@ func Resolve(
 	if err := checkNestRejection(rootManifest); err != nil {
 		return nil, err
 	}
+	if err := rootManifest.RefuseRootParent(); err != nil {
+		return nil, err
+	}
 
 	maxDepth := cfg.maxDepth()
 	result := &ResolutionResult{}
@@ -40,6 +43,7 @@ func Resolve(
 	depOrder := []string{}
 	depDepth := map[string]int{}
 	depRefs := map[string]*manifest.DependencyReference{}
+	loaded := map[string]*manifest.DependencyReference{}
 	// Track which keys were contributed by which parent pin
 	childrenOf := map[string][]string{} // parent key -> child keys added by current pin
 
@@ -98,14 +102,21 @@ func Resolve(
 			Constraint: entry.ref.Reference,
 			Depth:      entry.depth,
 			Skills:     entry.ref.OfferedSkills,
+			Commit:     entry.ref.PinnedCommit,
 		}
+		pinnedBefore := len(constraints[key]) > 0 && len(declaredConstraints(constraints[key])) == 0
 		constraints[key] = append(constraints[key], ce)
+		declared := declaredConstraints(constraints[key])
 
 		if _, exists := kinds[key]; !exists {
 			depOrder = append(depOrder, key)
 			kinds[key] = kind
 			depRefs[key] = entry.ref
+		} else if pinnedBefore && ce.Commit == "" {
+			kinds[key] = kind
+			depRefs[key] = entry.ref
 		} else if _, ok := depRefs[key]; !ok {
+			kinds[key] = kind
 			// mi-fix (MI6): depRefs is per-resolution state cleared by
 			// invalidateChildren, but its re-population was gated behind the
 			// first-seen kinds check, so a child shared by two independent
@@ -118,11 +129,18 @@ func Resolve(
 			depDepth[key] = entry.depth
 		}
 
+		if _, done := processed[key]; done && ce.Commit != "" {
+			if err := checkPinnedCommits(key, constraints[key], cfg.commitOf(loaded[key])); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
 		// Resolve pin — check lock replay first (req-rs-004)
 		var currentPin string
 		switch kind {
 		case KindGitSemver:
-			if pin, ok := lockedTag(depRefs[key], constraints[key], lock); ok {
+			if pin, ok := lockedTag(depRefs[key], declared, lock); ok {
 				pins[key] = pin
 				currentPin = pin.Name
 				break
@@ -139,19 +157,24 @@ func Resolve(
 			if err != nil {
 				return nil, fmt.Errorf("listing tags for %s: %w", entry.ref.RepoURL, err)
 			}
-			winner, err := pickHighestInIntersection(constraints[key], allTags)
+			winner, err := pickHighestInIntersection(declared, allTags)
 			if err != nil {
-				return nil, fmt.Errorf("%s", formatConflictDiagnostic(key, constraints[key]))
+				return nil, fmt.Errorf("%s", formatConflictDiagnostic(key, declared))
 			}
 			pins[key] = winner
 			currentPin = winner.Name
 
 		case KindGitLiteral:
-			ref, err := checkLiteralConflict(constraints[key])
-			if err != nil {
-				return nil, fmt.Errorf("%s", formatConflictDiagnostic(key, constraints[key]))
+			if ce.Commit != "" {
+				pinRefs[key] = ce.Constraint
+				currentPin = ce.Constraint
+				break
 			}
-			if ref != "" {
+			ref, err := checkLiteralConflict(declared)
+			if err != nil {
+				return nil, fmt.Errorf("%s", formatConflictDiagnostic(key, declared))
+			}
+			if ref != "" || pinnedBefore {
 				pinRefs[key] = ref
 			}
 			currentPin = pinRefs[key]
@@ -161,12 +184,12 @@ func Resolve(
 		}
 
 		// Check if this key was already processed with the same pin
-		if prevPin, done := processed[key]; done && prevPin == currentPin {
+		if prevPin, done := processed[key]; done && prevPin == currentPin && !pinnedBefore {
 			continue
 		}
 
 		// Pin changed (or first time): invalidate stale children
-		if _, done := processed[key]; done {
+		if _, done := processed[key]; done && !pinnedBefore {
 			invalidateChildren(key, childrenOf, depOrder, kinds, constraints, pins, pinRefs, depDepth, depRefs, processed)
 		}
 		processed[key] = currentPin
@@ -176,6 +199,13 @@ func Resolve(
 		subManifest, err := loader.LoadPackage(entry.ref, resolvedRef)
 		if err != nil {
 			return nil, fmt.Errorf("loading package %s: %w", key, err)
+		}
+		loaded[key] = entry.ref
+		if err := checkPinnedCommits(key, constraints[key], cfg.commitOf(entry.ref)); err != nil {
+			return nil, err
+		}
+		if pinnedBefore {
+			continue
 		}
 		if subManifest == nil {
 			continue // leaf package — no transitive deps
@@ -199,10 +229,16 @@ func Resolve(
 			// BEFORE the marketplace collapse below so a `marketplace:` ref that
 			// legitimately resolves to a user-registered local marketplace is not
 			// caught here (its raw Source is "marketplace", not local).
-			if isLocalFilesystemDep(subDep) {
+			if isLocalFilesystemDep(subDep) && (!subDep.IsLocal || isLocalPackage(entry.ref)) {
 				return nil, fmt.Errorf(
 					"transitive dependency of %q resolves to a local filesystem path (%q); local dependencies are only allowed in the root project's apm.yml, not in a downloaded package",
 					key, localDepPathOf(subDep))
+			}
+			if subDep.NamesOwnRepository() {
+				subDep, err = expandOwnRepository(entry.ref, subDep, resolvedRef, cfg)
+				if err != nil {
+					return nil, err
+				}
 			}
 			// mi-fix (MI1): a transitive marketplace dict dependency must be
 			// collapsed to its real ref HERE, before childKey is computed,
@@ -292,6 +328,12 @@ func Resolve(
 		if len(cs) > 0 {
 			dep.Constraint = cs[0].Constraint
 			dep.ResolvedBy = findTightestParent(cs)
+			if declared := declaredConstraints(cs); len(declared) < len(cs) {
+				if len(declared) > 0 {
+					dep.Constraint = declared[0].Constraint
+				}
+				dep.ResolvedBy = extractParentKey(shallowest(cs))
+			}
 			dep.OfferedSkills = offeredSkills(cs)
 		}
 

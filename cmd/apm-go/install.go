@@ -301,6 +301,10 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		}
 	}
 
+	if err := m.RefuseRootParent(); err != nil {
+		return err
+	}
+
 	marketplaces, err := newMarketplaceResolver(m)
 	if err != nil {
 		return err
@@ -800,12 +804,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if err := lockfile.VerifyArchiveBytes(data, dep.ResolvedHash); err != nil {
 					return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err) // entry/expected/actual; no extraction
 				}
-				if _, exErr := archive.SafeExtract(bytes.NewReader(data), destDir, archive.Limits{
+				if _, exErr := archive.SafeExtractDir(bytes.NewReader(data), destDir, dep.VirtualPath, archive.Limits{
 					MaxBytes:   deps.maxArchiveBytes,
 					MaxEntries: deps.maxEntries,
 					KeepModes:  true,
 				}); exErr != nil {
-					return fmt.Errorf("frozen install: %w", exErr)
+					return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), exErr)
 				}
 				continue
 			}
@@ -829,12 +833,12 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 			if err := lockfile.VerifyArchiveBytes(body, dep.ResolvedHash); err != nil {
 				return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), err)
 			}
-			if _, exErr := archive.SafeExtract(bytes.NewReader(body), destDir, archive.Limits{
+			if _, exErr := archive.SafeExtractDir(bytes.NewReader(body), destDir, dep.VirtualPath, archive.Limits{
 				MaxBytes:   deps.maxArchiveBytes,
 				MaxEntries: deps.maxEntries,
 				KeepModes:  true,
 			}); exErr != nil {
-				return fmt.Errorf("frozen install: %w", exErr)
+				return fmt.Errorf("frozen install: %s: %w", dep.UniqueKey(), exErr)
 			}
 		}
 
@@ -866,7 +870,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				if dep.IsInsecure {
 					ref.HTTPApproved = approvedHTTP[dep.UniqueKey()]
 				} else {
-					useDeclaredScheme(ref, &dep, m)
+					useDeclaredScheme(ref, &dep, m, existingLock)
 				}
 				// Frozen mode already has the authoritative locked commit;
 				// prefer it over resolved_ref (which may name a mutable
@@ -1051,7 +1055,9 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 				newModuleDirs = fetched.keys
 			}
 		}()
-		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, marketplaces.config())
+		resolverCfg := marketplaces.config()
+		resolverCfg.LoadedCommit = loadedCommit(regLoader, "apm_modules")
+		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolverCfg)
 		if err != nil {
 			modules.rollback()
 		} else {
@@ -1903,6 +1909,7 @@ func buildLockfile(result *resolver.ResolutionResult, existingLock *lockfile.Loc
 				ld.Host = "github.com"
 			}
 			ld.Name, ld.PackageType = gitPackageIdentity(moduleDir, dep.ModuleDir(), dep.RepoURL, dep.VirtualPath)
+			ld.IsVirtual = dep.VirtualPath != ""
 		}
 
 		// mkt-032 (Go variant, see design.md's "mkt-032 修正" section):
@@ -3824,6 +3831,11 @@ func lockedRegistryResolution(lock *lockfile.Lockfile, modulesDir string) func(*
 		if hash, err := lockfile.ComputePackageHash(dir); err != nil || hash != entry.ContentHash {
 			return registry.Resolution{}, false
 		}
+		if ref.VirtualPath != "" {
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(ref.VirtualPath))); !os.IsNotExist(err) {
+				return registry.Resolution{}, false
+			}
+		}
 		return registry.Resolution{ResolvedURL: entry.ResolvedURL, ResolvedHash: entry.ResolvedHash, Version: entry.Version}, true
 	}
 }
@@ -3974,6 +3986,24 @@ func clonedSubdirCommit(regLoader *registry.Loader, key string) string {
 		return source.SubdirCommit(key)
 	}
 	return ""
+}
+
+func loadedCommit(regLoader *registry.Loader, modulesDir string) func(*manifest.DependencyReference) string {
+	return func(ref *manifest.DependencyReference) string {
+		dir := deploy.DepRefDir(ref)
+		if ref.VirtualPath != "" {
+			return clonedSubdirCommit(regLoader, dir)
+		}
+		checkout := filepath.Join(modulesDir, filepath.FromSlash(dir))
+		if _, err := os.Lstat(filepath.Join(checkout, ".git")); err != nil {
+			return ""
+		}
+		commit, err := gitops.ResolveCommit(checkout)
+		if err != nil {
+			return ""
+		}
+		return commit
+	}
 }
 
 func lockedGitRef(d *lockfile.LockedDep) *manifest.DependencyReference {

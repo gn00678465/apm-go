@@ -277,7 +277,7 @@ func TestLoadDependencyMCP_MalformedFileDiagnosed(t *testing.T) {
 // LoadDependencyDeps: no apm.yml means "no dependencies", not an error.
 func TestLoadDependencyDeps_MissingFileIsSilent(t *testing.T) {
 	dir := t.TempDir()
-	keys, diags := LoadDependencyDeps("acme/none", filepath.Join(dir, "apm_modules", "acme/none"))
+	keys, diags := LoadDependencyDeps(&manifest.DependencyReference{RepoURL: "acme/none"}, filepath.Join(dir, "apm_modules", "acme/none"))
 	if keys != nil || diags != nil {
 		t.Errorf("missing apm.yml should be silent, got keys=%v diags=%v", keys, diags)
 	}
@@ -289,7 +289,7 @@ func TestLoadDependencyDeps_MalformedFileDiagnosed(t *testing.T) {
 	dir := t.TempDir()
 	modDir := filepath.Join(dir, "apm_modules", "acme/broken")
 	mkFile(t, modDir, "apm.yml", "not: [valid, yaml, manifest\n")
-	keys, diags := LoadDependencyDeps("acme/broken", modDir)
+	keys, diags := LoadDependencyDeps(&manifest.DependencyReference{RepoURL: "acme/broken"}, modDir)
 	if keys != nil {
 		t.Errorf("expected nil keys for malformed apm.yml, got %v", keys)
 	}
@@ -308,7 +308,7 @@ func TestLoadDependencyDeps_ReturnsProdIdentityKeysIgnoringRefAndDev(t *testing.
 	modDir := filepath.Join(dir, "apm_modules", "acme/parent")
 	mkFile(t, modDir, "apm.yml", "name: parent\nversion: 1.0.0\ndependencies:\n  apm:\n    - acme/child#v1.2.3\ndevDependencies:\n  apm:\n    - acme/dev-only\n")
 
-	keys, diags := LoadDependencyDeps("acme/parent", modDir)
+	keys, diags := LoadDependencyDeps(&manifest.DependencyReference{RepoURL: "acme/parent"}, modDir)
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics, got %v", diags)
 	}

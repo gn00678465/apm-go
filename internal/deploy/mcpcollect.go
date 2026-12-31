@@ -205,7 +205,8 @@ func LoadDependencyMCP(depKey, modulePath string) ([]*manifest.MCPDependency, []
 // on disk, rather than trusting LockedDep.ResolvedBy -- which only records a
 // single parent and can't represent a diamond dependency shared by two root
 // packages.
-func LoadDependencyDeps(depKey, modulePath string) ([]string, []string) {
+func LoadDependencyDeps(declarer *manifest.DependencyReference, modulePath string) ([]string, []string) {
+	depKey := DepRefKey(declarer)
 	data := readManifestLeniently(depKey, modulePath)
 	if data == nil {
 		return nil, nil
@@ -220,6 +221,11 @@ func LoadDependencyDeps(depKey, modulePath string) ([]string, []string) {
 	}
 	var keys []string
 	for _, d := range m.ParsedDeps {
+		if d.NamesOwnRepository() {
+			if d, err = d.InRepositoryOf(declarer); err != nil {
+				continue
+			}
+		}
 		if k := d.IdentityKey(); k != "" {
 			keys = append(keys, k)
 		}

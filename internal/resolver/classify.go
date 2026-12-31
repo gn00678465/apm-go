@@ -47,6 +47,9 @@ func ClassifyReference(ref *manifest.DependencyReference) ReferenceKind {
 	if ref.IsLocal {
 		return KindLocal
 	}
+	if ref.PinnedCommit != "" {
+		return KindGitLiteral
+	}
 	if ref.Source == "registry" {
 		return KindRegistry
 	}

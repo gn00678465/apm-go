@@ -37,6 +37,7 @@ type MarketplaceResolveFunc func(dep *manifest.DependencyReference, requiredBy s
 // ResolverConfig holds resolution configuration.
 type ResolverConfig struct {
 	CheckDependency func(*manifest.DependencyReference, string) error
+	LoadedCommit    func(*manifest.DependencyReference) string
 	MaxDepth        int // default 50 (req-rs-006)
 
 	// MarketplaceResolve resolves KindMarketplace dependencies (mkt-033).
@@ -105,6 +106,7 @@ type ConstraintEntry struct {
 	Constraint string   // the ref/range for this entry
 	Depth      int
 	Skills     []string
+	Commit     string
 }
 
 // ResolutionResult is the output of the resolver.

@@ -119,7 +119,7 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 			if !strings.HasPrefix(dir, prev.dir+"/") && !strings.HasPrefix(prev.dir, dir+"/") {
 				continue
 			}
-			if sameRepo && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
+			if sameRepo && (ref.Source != "registry" || old.Reference == ref.Reference) && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
 				continue
 			}
 		}

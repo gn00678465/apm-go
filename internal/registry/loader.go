@@ -149,12 +149,15 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 	}
 
 	extract := func(into string) error {
-		_, err := archive.SafeExtract(bytes.NewReader(body), into, archive.Limits{
+		_, err := archive.SafeExtractDir(bytes.NewReader(body), into, ref.VirtualPath, archive.Limits{
 			MaxBytes:   l.MaxBytes,
 			MaxEntries: l.MaxEntries,
 			KeepModes:  true,
 		})
-		return err
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", ref.RepoURL, chosen.Version, err)
+		}
+		return nil
 	}
 	if l.Place != nil {
 		err = l.Place(destDir, extract)

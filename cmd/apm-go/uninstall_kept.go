@@ -60,7 +60,7 @@ func reachableFromRemainingRoots(remainingRootKeys map[string]bool, lock *lockfi
 		for lock != nil && len(queue) > 0 {
 			key := queue[0]
 			queue = queue[1:]
-			deps, _ := deploy.LoadDependencyDeps(key, filepath.Join(projectDir, "apm_modules", filepath.FromSlash(lockModuleDir(lock, key))))
+			deps, _ := deploy.LoadDependencyDeps(declaringPackage(lock, key), filepath.Join(projectDir, "apm_modules", filepath.FromSlash(lockModuleDir(lock, key))))
 			for _, dep := range deps {
 				visit(dep, key)
 			}
@@ -83,6 +83,18 @@ func reachableFromRemainingRoots(remainingRootKeys map[string]bool, lock *lockfi
 		}
 	}
 	return stays
+}
+
+func declaringPackage(lock *lockfile.Lockfile, key string) *manifest.DependencyReference {
+	row := lock.FindByKey(key)
+	if row == nil {
+		return &manifest.DependencyReference{RepoURL: key}
+	}
+	ref := lockedGitRef(row)
+	if row.Source != "" {
+		ref.Source = row.Source
+	}
+	return ref
 }
 
 func (s *stayingRequests) needs(key string, removed *manifest.DependencyReference) bool {
