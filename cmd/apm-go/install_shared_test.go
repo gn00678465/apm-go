@@ -105,6 +105,109 @@ func TestSharedModuleAllowsRepositoryAndItsSubdirectory(t *testing.T) {
 	mustExist(t, "apm_modules/a/one/apm.yml", "apm_modules/a/one/child/apm.yml")
 }
 
+func TestSharedModuleTwoSpellings(t *testing.T) {
+	const plain, dotted, root = "{git: a/one, path: sub/one}", "{git: a/one, path: ./sub/one}", "{git: a/one, path: .}"
+	for _, tc := range []struct {
+		name, first, second, transitive string
+		uninstall                       map[string]string
+	}{
+		{"dotted then plain", dotted, plain, "", map[string]string{"a/one/./sub/one": plain}},
+		{"plain then dotted", plain, dotted, "", map[string]string{"a/one/./sub/one": plain}},
+		{"double slash", "{git: a/one, path: sub//one}", plain, "", map[string]string{"a/one/sub//one": plain}},
+		{"dotted, transitive plain", dotted, "", plain, map[string]string{"a/one/./sub/one": "a/lib", "a/lib": dotted}},
+		{"plain, transitive dotted", plain, "", dotted, map[string]string{"a/one/sub/one": "a/lib", "a/lib": plain}},
+		{"repository and dot", "a/one", root, "", map[string]string{"a/one/.": "a/one"}},
+		{"repository, transitive dot", "a/one", "", root, map[string]string{"a/one": "a/lib", "a/lib": "a/one"}},
+		{"dot, transitive repository", root, "", "a/one", map[string]string{"a/one/.": "a/lib", "a/lib": root}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remotes := remotesOn(t, "https://github.com/")
+			subdirGitRepo(t, remotes+"/a/a/one.git", map[string]string{
+				"apm.yml":                             "name: root\nversion: 1.0.0\n",
+				".apm/agents/root.agent.md":           summaryAgentFile("root", "root"),
+				"sub/one/apm.yml":                     "name: one\nversion: 1.0.0\n",
+				"sub/one/.apm/agents/nested.agent.md": summaryAgentFile("nested", "nested"),
+			})
+			deps := "    - " + tc.first + "\n"
+			if tc.second != "" {
+				deps += "    - " + tc.second + "\n"
+			} else {
+				subdirGitRepo(t, remotes+"/a/a/lib.git", map[string]string{"apm.yml": "name: lib\nversion: 1.0.0\ndependencies:\n  apm:\n    - " + tc.transitive + "\n"})
+				deps += "    - a/lib\n"
+			}
+			shared, agent := "apm_modules/a/one/sub/one/", "nested"
+			if strings.Contains(tc.first+tc.second+tc.transitive, "path: .}") {
+				shared, agent = "apm_modules/a/one/", "root"
+			}
+			needed := func(when string) {
+				t.Helper()
+				for _, file := range []string{shared + ".apm/agents/" + agent + ".agent.md", ".claude/agents/" + agent + ".md"} {
+					if !strings.Contains(readTestFile(t, file), agent) {
+						t.Errorf("%s: %s has other content", when, file)
+					}
+				}
+			}
+			writeDeclaring(t, "", deps)
+			wantRun(t, 0, "install")
+			needed("install")
+			installed := projectState(t)
+			same := func(argv ...string) {
+				t.Helper()
+				wantRun(t, 0, argv...)
+				if diff := diffTrees(projectState(t), installed); diff != "" {
+					t.Errorf("%v changed the project:\n%s", argv, diff)
+				}
+			}
+			same("install", "--frozen")
+			if err := os.RemoveAll("apm_modules"); err != nil {
+				t.Fatal(err)
+			}
+			same("install", "--frozen")
+			same("update")
+
+			project := t.TempDir()
+			copyDirectory(t, ".", project)
+			for name, kept := range tc.uninstall {
+				dir := t.TempDir()
+				copyDirectory(t, project, dir)
+				t.Chdir(dir)
+				wantRun(t, 0, "uninstall", name)
+				needed("uninstall " + name)
+				if manifest := readTestFile(t, "apm.yml"); !strings.HasSuffix(manifest, "  apm:\n    - "+kept+"\n") {
+					t.Errorf("uninstall %s left apm.yml\n%s\nwant\n%s", name, manifest, kept)
+				}
+				installed = projectState(t)
+				same("install", "--frozen")
+			}
+		})
+	}
+}
+
+func TestSharedModuleSpellingsRefused(t *testing.T) {
+	remotesOn(t, "https://github.com/", "https://gitlab.com/")
+	type pair struct{ first, second, want string }
+	pairs := []pair{
+		{"{git: a/one, path: ./sub/one, alias: slot}", "{git: a/one, path: sub/one, alias: slot}", "overlap"},
+		{"{git: a/one, path: ./sub/one, alias: one}", "{git: b/two, path: sub/one, alias: one}", "overlap"},
+		{"{git: a/one, path: ./x/doc.agent.md}", "{git: a/one, path: x/doc.agent.md}", "overlap"},
+		{"{git: a/one, path: ./sub/one}", "{git: https://gitlab.com/a/one, path: sub/one}", "share the lock name a/one"},
+		{"{git: a/one, path: ./two}", "{git: https://github.com/a/one/two}", "overlap"},
+	}
+	writeDeclaring(t, "", "")
+	if _, err := os.Stat("APM.YML"); err == nil {
+		pairs = append(pairs, pair{"{git: a/one, path: Sub/one}", "{git: a/one, path: sub/one}", "overlap"})
+	}
+	for _, tc := range pairs {
+		for range 2 {
+			writeDeclaring(t, "", "    - "+tc.first+"\n    - "+tc.second+"\n")
+			for _, args := range [][]string{{"install"}, {"update"}} {
+				wantRefusalOutput(t, tc.want, args...)
+			}
+			tc.first, tc.second = tc.second, tc.first
+		}
+	}
+}
+
 func TestSharedModuleCaseAndSource(t *testing.T) {
 	remotesOn(t, "https://github.com/")
 	writeDeclaring(t, "", "    - {git: a/one, alias: Al}\n    - {git: b/two, alias: al}\n")

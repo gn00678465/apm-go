@@ -565,11 +565,9 @@ func TestPathRules_ChangedLockRemovesNoOtherPackage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			known := &lostSiblings
-			if repoURL == "acme" {
-				known = nil
+			if got := uninstallState(t, res.code, before, after); got != "exit 1" {
+				t.Errorf("uninstall acme/x with repo_url %q: got %s, want exit 1 without changes", repoURL, got)
 			}
-			checkKnown(t, "undecided: uninstall acme/x with repo_url "+repoURL+" in the lock", uninstallState(t, res.code, before, after), "exit 1", known)
 			if t.Failed() {
 				t.Log(res.text())
 			}
