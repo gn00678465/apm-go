@@ -143,7 +143,11 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	// PlanScopedUpdate's depKey(dep)==packageName lookup would report
 	// "package not found" for a dependency that IS present.
 	if pkg != "" {
-		if ref, perr := manifest.ParseDepString(pkg); perr == nil && ref.IsLocal {
+		if target, n := declaredPackage(m, pkg); n > 1 {
+			return fmt.Errorf("Ambiguous dependency '%s': it matches %d declarations", pkg, n)
+		} else if n == 1 {
+			pkg = target.IdentityKey
+		} else if ref, perr := manifest.ParseDepString(pkg); perr == nil && ref.IsLocal {
 			pkg = localModulesKey(resolveLocalSourceAbs(ref.LocalPath))
 		}
 		// The Oracle takes a dependency's alias for it too

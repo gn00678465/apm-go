@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/apm-go/apm/internal/deploy"
@@ -14,6 +15,7 @@ import (
 type moduleClaim struct {
 	ref    *manifest.DependencyReference
 	parent string
+	path   string
 	dir    string
 }
 
@@ -92,10 +94,12 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 	if dir == "" || ref.Source == "marketplace" {
 		return nil
 	}
+	path := filepath.ToSlash(filepath.Clean(dir))
+	dir = path
 	if c.fold {
 		dir = strings.ToLower(dir)
 	}
-	next := moduleClaim{ref, parent, dir}
+	next := moduleClaim{ref, parent, path, dir}
 	key := deploy.DepRefKey(ref)
 	identity := manifest.CanonicalRepoIdentity(ref)
 	for _, prev := range c.entries {
@@ -119,9 +123,9 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 			if !strings.HasPrefix(dir, prev.dir+"/") && !strings.HasPrefix(prev.dir, dir+"/") {
 				continue
 			}
-			if sameRepo && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
-				continue
-			}
+		}
+		if (dir != prev.dir || path == prev.path) && sameRepo && old.Alias == "" && ref.Alias == "" && old.VirtualType != "file" && ref.VirtualType != "file" {
+			continue
 		}
 		return fmt.Errorf("%s (apm_modules/%s) and %s (apm_modules/%s) overlap. Set distinct aliases in apm.yml or remove one dependency, then rerun apm-go install", prev.label(), old.ModuleDir(), next.label(), ref.ModuleDir())
 	}
