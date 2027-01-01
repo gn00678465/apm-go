@@ -14,13 +14,20 @@
   "fix_commits": "^fix(?:\\([^)]*\\))?!?:",
   "ran_nothing": "no tests to run|no test files",
   "ran_something": "^ok\\s+\\S+\\s+(?:[\\d.]+s|\\(cached\\))\\s*(?:coverage:.*)?$",
+  "modules": ["internal/*", "cmd/*"],
+  "low_risk": [
+    {
+      "why": "a mistake here stays inside one command and the tests show it; what these packages offer to others is in cross_module",
+      "paths": ["internal/compile/**", "internal/experimental/**", "internal/globalskill/**", "internal/localbundle/**", "internal/marketplace/**", "internal/mcpregistry/**", "internal/pack/**", "internal/pluginjson/**", "internal/registry/**", "internal/resolver/**", "internal/semver/**", "internal/version/**"]
+    }
+  ],
   "protected_tests": [
     {"path": "cmd/apm-go/testdata/contract/**", "why": "recorded output of the commands"},
     {"path": "cmd/apm-go/contract_*_test.go", "why": "compares the commands with the recorded output"},
     {"path": "cmd/apm-go/*_e2e_test.go", "why": "runs the built program end to end"},
     {"path": "tools/realexec.sh", "why": "pins stdout, stderr, exit code and files of the built program"},
     {"path": "spec/conformance/**", "why": "the schema the tests read"},
-    {"path": "**/testdata/fuzz/**", "why": "inputs that broke the program before"}
+    {"path": "**/testdata/fuzz/**", "why": "inputs that broke the program before; go test writes them here", "may_be_empty": true}
   ],
   "required_proofs": [
     {

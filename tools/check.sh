@@ -319,6 +319,9 @@ run_triage() {
   if [ -n "$rule_hits" ]; then
     record "note  rule-governing files changed (human decision required):$rule_hits"
   fi
+  sed -n 's/^warn: //p' "$out/classify.log" | while IFS= read -r line; do
+    record "note  $line"
+  done
   sed -n '/^reliability_hit: R-/p' "$tlog" | while IFS= read -r line; do
     record "note  $line"
   done

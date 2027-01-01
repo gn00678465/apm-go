@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -157,6 +158,7 @@ exit 0
 		}
 		writeTextFile(t, filepath.Join(repo, "verification", name), string(text), 0o644)
 	}
+	writeOneFilePerPattern(t, repo, "config.json")
 	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n\tt.Error(2)\n}\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "spec", "conformance", "a.md"), "spec\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "internal", "rootfs", "a.go"), "package rootfs\n", 0o644)
@@ -386,7 +388,11 @@ func TestCheckSH_EachRuleFileAloneIsForAPersonToDecide(t *testing.T) {
 				if err != nil {
 					t.Fatalf("read %s: %v", rel, err)
 				}
-				if err := os.WriteFile(full, append(orig, []byte("\n# touch\n")...), 0o644); err != nil {
+				touch := "\n# touch\n"
+				if filepath.Ext(rel) == ".json" {
+					touch = "\n"
+				}
+				if err := os.WriteFile(full, append(orig, []byte(touch)...), 0o644); err != nil {
 					t.Fatalf("write %s: %v", rel, err)
 				}
 				_, _, outDir := runCheckSH(t, shPath, repo, env)
@@ -406,6 +412,58 @@ func TestCheckSH_EachRuleFileAloneIsForAPersonToDecide(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func writeOneFilePerPattern(t *testing.T, repo, name string) {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(repo, "verification", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings any
+	if err := json.Unmarshal(text, &settings); err != nil {
+		t.Fatal(err)
+	}
+	var visit func(key string, value any)
+	visit = func(key string, value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			for k, inner := range v {
+				visit(k, inner)
+			}
+		case []any:
+			for _, inner := range v {
+				visit(key, inner)
+			}
+		case string:
+			if key != "path" && key != "paths" && key != "always" {
+				return
+			}
+			rel := strings.NewReplacer("**/", "", "**", "keep.txt", "*", "x").Replace(v)
+			full := filepath.Join(repo, filepath.FromSlash(rel))
+			if _, err := os.Stat(full); err != nil {
+				writeTextFile(t, full, "", 0o644)
+			}
+		}
+	}
+	visit("", settings)
+}
+
+func TestCheckSH_SettingsThatMatchNothingFailTheGate(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	runGit(t, repo, env, "mv", "internal/credsec", "internal/secrets")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	for _, want := range []string{"fix: verification/config.json: risk.security names internal/credsec/**", "warn: internal/secrets is in no risk category"} {
+		if !strings.Contains(triage, want) {
+			t.Errorf("triage lacks %q:\n%s", want, triage)
+		}
+	}
+	if rc != 1 || !strings.Contains(out, "FAIL  triage") || !strings.Contains(out, "note  internal/secrets is in no risk category") {
+		t.Errorf("a moved package: rc=%d\n%s", rc, out)
 	}
 }
 
@@ -615,7 +673,9 @@ func TestCheckSH_AWeakenedTestFailsTheGateUntilACommitSaysWhy(t *testing.T) {
 	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
 	weaker := "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n}\n"
 	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), weaker, 0o644)
-	writeTextFile(t, filepath.Join(repo, "verification", "config.json"), "{}\n", 0o644)
+	config := filepath.Join(repo, "verification", "config.json")
+	weakest := regexp.MustCompile(`"assertions": \[.*\]`).ReplaceAllString(readFileOrEmpty(config), `"assertions": []`)
+	writeTextFile(t, config, weakest, 0o644)
 	runGit(t, repo, env, "commit", "-q", "-a", "-m", "weaken")
 	rc, out, outDir := runCheckSH(t, shPath, repo, env)
 	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
@@ -650,6 +710,7 @@ func TestCheckSH_ARepeatedMistakeFailsTheGateUntilATestIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTextFile(t, filepath.Join(repo, "verification", "replay.json"), string(text), 0o644)
+	writeOneFilePerPattern(t, repo, "replay.json")
 	runGit(t, repo, env, "add", "-A")
 	runGit(t, repo, env, "commit", "-q", "-m", "register")
 	runGit(t, repo, env, "branch", "-f", "main")
@@ -711,9 +772,19 @@ for f in "$@"; do
   if grep -q BAD "$f"; then printf '%s\n' "$f"; fi
 done
 `, 0o755)
-	names := []string{"a.go", "internal/archive/clean.go", "internal/archive/clean_test.go", "internal/rootfs/a.go", "中文.go", "two words.go", "[a].go"}
-	for _, name := range names[4:] {
+	for _, name := range []string{"中文.go", "two words.go", "[a].go"} {
 		changeFrom(t, repo, env, "committed", name, "package fake\n")
+	}
+	var names []string
+	err := filepath.WalkDir(repo, func(full string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(full) == ".go" {
+			rel, relErr := filepath.Rel(repo, full)
+			names, err = append(names, filepath.ToSlash(rel)), relErr
+		}
+		return err
+	})
+	if err != nil || len(names) < 7 {
+		t.Fatalf("%d .go files: %v", len(names), err)
 	}
 	_, out, outDir := runCheckSH(t, shPath, repo, env)
 	if !strings.Contains(out, "ok    gofmt\n") {

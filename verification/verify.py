@@ -141,6 +141,14 @@ class Change:
             return read_blobs(self.commit, paths)
         return {p: decode(Path(p).read_bytes()) for p in paths if Path(p).is_file()}
 
+    def files(self) -> list[str]:
+        if self.commit:
+            listing = git("ls-tree", "-r", "-z", "--name-only", self.commit)
+        else:
+            listing = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        names = sorted({f.decode("utf-8", "surrogateescape") for f in listing.split(b"\0") if f})
+        return names if self.commit else [n for n in names if Path(n).exists()]
+
 
 def load_json(text: str, source: str) -> dict[str, Any]:
     try:
@@ -166,7 +174,7 @@ def validate(cfg: dict[str, Any], source: str) -> None:
             fail(f"risk.{name} needs a why")
         if not rule.get("none") and not rule.get("paths") and not rule.get("removed_lines"):
             fail(f"risk.{name} needs paths or removed_lines, or none: true when the project has no such surface")
-    for key in ("protected_tests", "required_proofs"):
+    for key in ("protected_tests", "required_proofs", "low_risk"):
         for entry in cfg.get(key, []):
             if not entry.get("why"):
                 fail(f"each {key} entry needs a why")
@@ -288,6 +296,51 @@ def check_register(change: Change, cfg: dict[str, Any], register: dict[str, Any]
             except re.error as exc:
                 problems.append(f"the rule of class {name}: {exc}")
     return problems
+
+
+def named_paths(cfg: dict[str, Any], register: dict[str, Any]) -> list[tuple[str, str]]:
+    named = [(f"{CONFIG}: protected_tests", e["path"]) for e in cfg.get("protected_tests", []) if not e.get("may_be_empty")]
+    for key in ("required_proofs", "low_risk"):
+        named += [(f"{CONFIG}: {key}", p) for e in cfg.get(key, []) for p in e.get("paths", [])]
+    for name, rule in cfg["risk"].items():
+        named += [(f"{CONFIG}: risk.{name}", p) for p in rule.get("paths", [])]
+        named += [(f"{CONFIG}: risk.{name}", p) for r in rule.get("removed_lines", []) for p in r["paths"]]
+    for name, rule in rules_of(register).items():
+        named += [(f"{REPLAY}: the rule of class {name}", p) for p in rule.get("paths", []) + rule.get("always", [])]
+    return list(dict.fromkeys(named))
+
+
+def check_drift(change: Change, register: dict[str, Any]) -> dict[str, list[str]]:
+    texts = change.read([CONFIG, TEMPLATE])
+    if CONFIG not in texts:
+        gone = change.status.get(CONFIG) == "D"
+        return {"problems": [f"this change deletes {CONFIG}"] if gone else [], "warnings": []}
+    cfg = load_json(texts[CONFIG], CONFIG)
+    validate(cfg, CONFIG)
+    files = change.files()
+    problems = [f"{where} names {p}, and no file matches it; write where the code is now, or remove it"
+                for where, p in named_paths(cfg, register) if not any(glob_regex(p).match(f) for f in files)]
+    for key in ("test_files", "source_files"):
+        if cfg["tamper"][key] and not any(matches(f, cfg["tamper"][key]) for f in files):
+            problems.append(f"{CONFIG}: tamper.{key} matches no file")
+    block = re.search(r"^```protected-tests[ \t]*\n(.*?)^```", texts.get(TEMPLATE, ""), re.M | re.S)
+    if block and not PLACEHOLDER.search(block.group(1)):
+        listed = {line.strip() for line in block.group(1).splitlines() if line.strip()}
+        wanted = {e["path"] for e in cfg.get("protected_tests", [])}
+        problems += [f"{CONFIG}: protected_tests has {p}, but {TEMPLATE} does not list it" for p in sorted(wanted - listed)]
+        problems += [f"{TEMPLATE} lists {p}, but protected_tests does not have it" for p in sorted(listed - wanted)]
+    sorted_out = [p for rule in cfg["risk"].values() for p in rule.get("paths", [])] + [p for e in cfg.get("low_risk", []) for p in e["paths"]]
+    product = [f for f in files if not matches(f, cfg["tamper"]["test_files"])]
+    modules: dict[str, bool] = {}
+    for pattern in cfg.get("modules", []):
+        depth = pattern.count("/") + 1
+        for f in product:
+            parts = f.split("/")
+            name = "/".join(parts[:depth])
+            if len(parts) > depth and glob_regex(pattern).match(name):
+                modules[name] = modules.get(name, False) or matches(f, sorted_out)
+    warnings = [f"{name} is in no risk category; add it to one in {CONFIG}, or to low_risk with a why" for name, known in sorted(modules.items()) if not known]
+    return {"problems": problems, "warnings": warnings}
 
 
 def find_recurring(change: Change, cfg: dict[str, Any], register: dict[str, Any]) -> list[dict[str, Any]]:
@@ -608,15 +661,17 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
     recurring = find_recurring(change, cfg, register)
     faults = check_register(change, cfg, own)
     escape = check_escape(change, cfg, before, own)
+    drift = check_drift(change, own)
     tier = "high" if why else "low"
     probe = list(why) + [f"{h['class']} is not covered by a test: {h['answer']}" for h in recurring if h["answer"] and not h["test"]] + (["asked for with --probe"] if args.probe else [])
     result = {
         "base": change.base, "merge_base": change.merge_base, "commit": change.head, "rules": source,
         "tamper_check": tamper, "risk": {"tier": tier, "categories": [h["category"] for h in hits], "reasons": why},
         "probe": {"required": bool(probe), "reasons": probe},
-        "recurring": recurring, "register": {"problems": faults, "unregistered_fix": escape},
+        "recurring": recurring, "register": {"problems": faults, "unregistered_fix": escape}, "drift": drift,
         "rule_files": [p for p in sorted(change.status) if p.startswith("verification/")],
-        "pass": not tamper["missing_reasons"] and all(h["answer"] for h in recurring) and not faults and not escape,
+        "pass": not tamper["missing_reasons"] and all(h["answer"] for h in recurring) and not faults and not escape
+        and not drift["problems"],
     }
     return result, cfg
 
@@ -642,6 +697,10 @@ def report(result: dict[str, Any]) -> None:
     if result["register"]["unregistered_fix"]:
         print(f"fix: {result['register']['unregistered_fix']}. Add the problem to {REPLAY}, or commit with the line: "
               "Escaped: <id of its case>, or Escaped: none -- <why it never reached the base branch>")
+    for problem in result["drift"]["problems"]:
+        print(f"fix: {problem}")
+    for warning in result["drift"]["warnings"]:
+        print(f"warn: {warning}")
     for path in result["rule_files"]:
         print(f"rule_file: {path} (a person decides)")
     print(f"probe: {'required' if result['probe']['required'] else 'not required'}")
@@ -697,7 +756,7 @@ def test_command(cfg: dict[str, Any], test: dict[str, str]) -> str:
 
 
 def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: str, folder: Path) -> dict[str, Any]:
-    fixed, broken = resolve(case.get("fixed_commit") or fixed), resolve(case.get("broken_commit") or broken)
+    fixed, broken = (resolve(case[key]) if case.get(key) else other for key, other in (("fixed_commit", fixed), ("broken_commit", broken)))
     tree = folder / "tree"
     logs = folder / "logs"
     logs.mkdir(parents=True)
@@ -742,9 +801,20 @@ def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: s
     return out
 
 
+def merged_fixes(change: Change) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for sha in git_text("log", "--first-parent", "--reverse", "--format=%H", resolve(change.base), "--", REPLAY).split():
+        for case in read_register(read_blobs(sha, [REPLAY]).get(REPLAY), f"{sha[:9]}:{REPLAY}")["cases"]:
+            if case.get("status") == "fixed" and case.get("id"):
+                found.setdefault(case["id"], sha)
+    return found
+
+
 def replay_all(cases: list[dict[str, Any]], cfg: dict[str, Any], change: Change, jobs: int) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, ThreadPoolExecutor(jobs) as pool:
-        made = [pool.submit(replay_case, c, cfg, change.head, change.merge_base, Path(tmp) / str(i)) for i, c in enumerate(cases)]
+        merged = merged_fixes(change)
+        commits = [(merged[c["id"]], f"{merged[c['id']]}^1") if c["id"] in merged else (change.head, change.merge_base) for c in cases]
+        made = [pool.submit(replay_case, c, cfg, resolve(good), resolve(bad), Path(tmp) / str(i)) for i, (c, (good, bad)) in enumerate(zip(cases, commits))]
         results = []
         for job in made:
             results.append(job.result())
@@ -818,7 +888,7 @@ def cmd_prove(args: argparse.Namespace) -> int:
         "finished_at": None, "contract": {"sha256": contract["sha256"], "problems": contract["problems"]},
         "static_check": None, "contract_e2e": None, "ui_evidence": None,
         "tamper_check": result["tamper_check"], "risk": result["risk"], "probe": result["probe"],
-        "recurring": result["recurring"], "register": result["register"], "replay": None, "pass": False,
+        "recurring": result["recurring"], "register": result["register"], "drift": result["drift"], "replay": None, "pass": False,
     }
     write_json(str(target), proof)
 
