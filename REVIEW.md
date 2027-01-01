@@ -1,12 +1,12 @@
-# apm-go 審查流程
+# apm-go 驗證流程
 
-本檔定義一個 PR 從開出到合併的驗證關卡與停損規則。
+本檔定義一個改動從開工到合併後的關卡。
 
-改動合併前依風險等級（T0／T1／T2）通過對應關卡：**G0 契約 → G1 機器檢查 → G2 跨模型審查 → 人類審查**。前一關沒過，不進下一關。任務完成時，實作者逐關對照本檔，確認每一關都照做；沒做的關卡和做法不同的地方，直接寫在 PR 描述。
+**G0 驗收條件（開工前）→ G1 機器檢查 → G2 跨模型檢查（高風險才做，合併前最後一步）→ 人類審查 → 合併後的安全網**。前一關沒過，不進下一關。設定寫在 `VERIFY.yaml` 和 `verification/`。檢查引擎在 [agent-home](https://github.com/gn00678465/agent-home) 的 `superagent` skill，這裡不放副本，用 `sh tools/engine.sh <子命令>` 執行。任務完成時，實作者逐關對照本檔，確認每一關都照做；沒做的關卡和做法不同的地方，直接寫在 PR 描述。
 
 所有功能與修補分支的合併目標分支（`<base>`）皆為 `main`。
 
-本檔只管閘門和停損。產品行為看 `PRODUCT.md`，架構邊界看 `ARCHITECTURE.md`，工程慣例和 Promoted rules 看 `AGENTS.md`，用語看 `GLOSSARY.md`。`spec/conformance/openapm-v0.1.md` 只在 `PRODUCT.md` 或 `ARCHITECTURE.md` 引用它的範圍內算依據（YAML 安全子集）；兩邊衝突時以 `PRODUCT.md` 為準。本檔引用這些文件的章節名稱，不引用行號，也不重述內容。
+本檔只管關卡。產品行為看 `PRODUCT.md`，架構邊界看 `ARCHITECTURE.md`，工程慣例和 Promoted rules 看 `AGENTS.md`，用語看 `GLOSSARY.md`。`spec/conformance/openapm-v0.1.md` 只在 `PRODUCT.md` 或 `ARCHITECTURE.md` 引用它的範圍內算依據（YAML 安全子集）；兩邊衝突時以 `PRODUCT.md` 為準。本檔引用這些文件的章節名稱，不引用行號，也不重述內容。
 
 ## 用語
 
@@ -14,108 +14,94 @@
 - **性質測試（property test）**：用大量產生的輸入檢查一條必須成立的行為。檔名用 `*_property_test.go`，Go fuzz target 用 `Fuzz*`，放在 `*_fuzz_test.go`。寫法見「性質測試的觸發條件與寫法」。
 - **Law**：這個 PR 承諾成立的一條可觀察行為，附上它在權威文件裡的出處。
 - **Limit**：這個 PR 刻意不處理的輸入、平台或延後項目。
-- **見證（witness）**：能在 PR head 上證明缺陷的最小證據（定義見「嚴重度與阻擋要件」）。
+- **證明檔**：`prove` 每次執行寫出的 JSON，記錄哪個 commit 通過了哪些檢查。
 
-## 風險分流（依影響半徑，不依行數）
+## 風險分流
 
-開工前先標定本次改動的風險等級；影響半徑跨多模組或涉及高危邊界時，從高認定。
+風險只有 `low` 和 `high`。`classify` 依 `VERIFY.yaml` 和引擎內建的 Go 設定計算，實作者在 G0 也要標一次，兩者取高的。
 
-| 等級 | 適用範圍 | 必經關卡 |
+| 等級 | 什麼情況 | 關卡 |
 |---|---|---|
-| **T0** | 一般文案、非權威文件、設定微調或單純膠水碼。 | G1 → 人類確認（免 G2 對抗審查；PR 描述仍須勾選 Promoted rules）。 |
-| **T1** | 一般新功能、純邏輯變更、一般錯誤修正、權威文件（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、`REVIEW.md`）、`install.sh`、`tools/*`、`.github/workflows/*`，以及「原則」列出的判定規則檔案。這些檔案的改動不得列為 T0、不能跳過 G2。 | G0 → G1 → G2（最多 2 輪）→ 人類審查。 |
-| **T2** | 安全邊界、憑證／機密、狀態機、併發／去重／鎖定、解析器、檔案系統封限、依賴解析與鎖檔、遠端 Git 操作。 | G0 → G1 ＋ 變異閘門（按需／夜間）＋ 特種挖蟲機（按需）→ G2（必附呼叫端上下文，最多 2 輪）→ 人類審查。 |
+| `low` | 下面都沒有 | G0 → G1 → 人類審查 |
+| `high` | 改到處理憑證的檔案（`high_risk_paths`）；移除公開函式、旗標或子命令；既有測試被改弱；受保護的測試被改；G0 標 `high` | G0 → G1 → G2 → 人類審查 |
 
-**本專案 T2 高危路徑清單**（diff 命中任一路徑即認定為 T2）：
+只改內部邏輯並補測試的修正是 `low`，改在哪個目錄都一樣。
 
-- `internal/resolver/**`
-- `internal/lockfile/**`
-- `internal/semver/**`
-- `internal/security/**`
-- `internal/credsec/**`
-- `internal/rootfs/**`
-- `internal/deploy/**`
-- `internal/gitops/**`
-- `internal/yamlcore/**`
+公開函式和旗標只看名稱：刪掉、改名或搬到別的套件才算。程式看不出來的由實作者在 G0 標 `high`：改了函式的參數、指令的輸出，`apm.yml` 或 `apm.lock.yaml` 的欄位，或新增旗標、子命令。會刪除或覆寫使用者內容的改動不必標，由「同類錯誤」的規則和測試把關。
 
 ## 原則
 
 - **依證據判斷。** gate 日誌、測試、重播指令與實機輸出才算證據。「看起來沒問題」不算。
-- **改動不能改寫判定它的規則。** 審查者一律讀目標分支上的本檔：`git show origin/<base>:REVIEW.md`。PR 分支改了本檔時，改動要等合併後才生效（目標分支尚無本檔時例外）。
+- **改動不能改寫判定它的規則。** 本檔、`VERIFY.yaml` 和 `verification/` 一律讀目標分支上的版本，例如 `git show origin/<base>:REVIEW.md`。PR 分支改了它們時，合併後才生效（目標分支還沒有時例外）。引擎的版本用 agent-home 的完整 commit SHA 釘在 `ci.yml` 和 `post-merge.yml`，`tools/engine.sh` 讀 `ci.yml` 的那一個。這兩個檔案用的是 PR 自己的版本，所以改了 SHA 一定要由人看過。
   - PR 疊在未合併的分支上時，仍讀 `origin/main` 的本檔。
   - 子目錄的 `REVIEW.md` 只能加嚴，不能放寬本檔。
   - 改動下列**判定規則檔案**時，必須在 PR 描述顯眼列出並交給人類決定：
     - `REVIEW.md`
+    - `VERIFY.yaml`
+    - `verification/**`
+    - `.github/CODEOWNERS`
     - `staticcheck.conf`
     - `.github/workflows/ci.yml`
     - `.github/workflows/mutation.yml`
+    - `.github/workflows/post-merge.yml`
     - `tools/check.sh`
+    - `tools/engine.sh`
     - `tools/realexec.sh`
+    - `tools/newcomments/**`
     - `spec/conformance/**`
     - `.apm/skills/verify-apm-go/scripts/verify.sh`（來源）及 `.agents/skills/verify-apm-go/scripts/verify.sh`、`.claude/skills/verify-apm-go/scripts/verify.sh`（部署副本）
     - `.apm/skills/verify-globalskill/scripts/mutants.py`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
     - `.apm/skills/verify-deploy-ownership/scripts/check.py`、`.apm/skills/verify-deploy-ownership/model/**`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
-  - 刪除、跳過或放寬既有測試／不變量檢查時，也必須列給人類決定。
-- **G1 與 G2 嚴格互斥。** 編譯、格式、vet、staticcheck、單元／性質測試、競態檢查、實機輸出與漏洞掃描全歸 G1；G2 審查 prompt 不塞入 G1 警告，也不重複挑 G1 已覆蓋的純語法或風格問題。
-- **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試（需要實機驗證 CLI 行為時，搭配 `verify-apm-go` skill 在獨立沙盒中留下證據；此為代理操作手冊，不取代 G1 的 CI 測試）。
-- **每一輪都是獨立審查。** 審查者只讀 diff、相連的程式（呼叫端與被呼叫端）與本檔，不讀實作者的對話過程。唯一例外是第 1 輪的審查表原文與作者的評估帳本。
-- **安全審查不過度防護。** 只擋有實際攻擊路徑或明確違反安全不變量的問題。極少見的理論邊界記成 P3，不擋合併，也不為它寫大量防護碼。
+- **既有測試不能悄悄改弱。** 刪掉斷言、加上跳過或停用檢查的標記、改動受保護的測試，`classify` 都會標出來：退回修正，並把這個改動升為 `high`，之後不再降回。確實需要改時，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>` 才通過。
+- **G1 與 G2 不重複。** 指令查得到的都歸 G1，G2 只找測試沒蓋到的問題。
+- **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試。需要實機驗證 CLI 行為時，用 `verify-apm-go` skill 在沙盒留下證據。
 
 ## 角色
 
 | 角色 | 做什麼 |
 |---|---|
-| 實作者 | 標定風險等級、寫 G0 契約、實作功能與對應檢查、跑 G1（與 T2 閘門）、填寫評估帳本並修正 G2 確認的問題。 |
-| 審查者 | 獨立 session 的另一個模型／agent。持有 PR head 唯讀 checkout，可跑測試與 `apm-go` 命令建立見證，不改檔、不提交。 |
-| 人類 | 最後一關。裁決判定規則修改、`design-decision`、T2 風險取捨與無法收斂的爭議。 |
+| 實作者 | 寫 G0、實作功能和測試、反覆跑 G1 到通過、修正 G2 擋下的問題。 |
+| 跨模型檢查者 | 獨立 session 的另一個模型。只讀驗收條件、diff 和證明檔，回報一次，不改檔、不提交。 |
+| 人類 | 最後一關。決定規則檔的修改、沒有權威依據的取捨、跨模型檢查擋下的問題是否已解決，以及是否合併。 |
 
-## 嚴重度與阻擋要件
+## 什麼會擋合併
 
-每一條 **P0、P1、P2** 都必須同時具備兩項要件，**缺一者一律降級為 P3（不擋合併）**；缺 Authority 而需要人決定的標為 `design-decision`：
+G2 只有三種問題會擋：
 
-1. **權威依據（Authority）**：違反哪一份權威文件的哪一條（`PRODUCT.md`、`ARCHITECTURE.md`、`AGENTS.md`、`GLOSSARY.md`、G0 契約，或被引用範圍內的 `spec/conformance/openapm-v0.1.md`），或違反 Go 記憶體安全／造成資料損毀／panic／安全破口。下列理由**不算** Authority：「可以寫得更好看」、「理論上某個極端情況可能出錯」、「和 Oracle 不一樣」。
-2. **見證（Witness）**（三擇一，且不落在 G0 Limits 內；只靠推測內部 helper 行為的不算）：
-   - 一條 `apm-go` 命令與輸入，在 PR head 上重現錯誤結果與實際輸出；
-   - 一個呼叫套件函式的 `go test`，在 PR head 上失敗；
-   - 靜態契約或流程違規路徑（精確標出 `file:line` 與呼叫端／不變量衝突，或能重現違規的檢查命令如 `go list`、`gh issue view`）。
+1. **弄丟資料**：刪除、覆寫或寫壞使用者的內容。
+2. **安全漏洞**：有具體攻擊路徑、憑證外洩、寫到 `rootfs` 限制的目錄之外、放行 YAML 安全子集禁止的語法。
+3. **嚴重破壞契約**：G0 或權威文件寫明的行為不成立，使用者因此不能用，或程式 panic。
 
-| 等級 | 意義 | 處理 |
-|---|---|---|
-| **P0** | 安全漏洞、資料遺失／靜默寫壞、機密外洩、權限繞過、寫到 `rootfs` 限制目錄之外、放行 YAML 安全子集禁止的語法、panic、主要功能完全無法使用、偽造驗收證據（例如沿用舊 commit 的輸出，寫成目前 head 的結果）、讓測試失去判定力（從 production 程式碼複製期望值、吞掉錯誤、濾掉會失敗的輸入）。 | **必擋**；任何輪次立即修正，G0 Limits 不得豁免。 |
-| **P1** | 違反權威文件或 G0 契約、功能錯誤、跨檔呼叫端破壞、違反 `AGENTS.md` 強制規則（Promoted rules、No code comments、Git、YAML、UX 規則）、安全審查 HIGH。 | **必擋**；立即修正。 |
-| **P2** | 有具體觸發路徑的邊界缺陷、高風險程式缺測試、沒有告訴使用者的失敗或略過、安全審查 MEDIUM。 | **僅在第 1 輪擋**；第 2 輪不對未改動程式新開 P2。 |
-| **P3** | 命名、可讀性、風格偏好、缺見證或無具體路徑的防禦建議。 | **不擋合併**；記下即可，絕不為 P3 開新一輪。命名、可讀性和風格類每輪最多列 2 條；改動前就存在的問題標 `Pre-existing`。 |
+每一條都要附在 PR head 上會失敗的測試，缺測試就只算建議。G0 的 Limits 不能排除這三種。
 
-每個 P0–P2 的修正都要有回歸測試（暫時拿掉修正時，測試必須失敗）；無對應程式碼行為的修正（只改文件、靜態規則或流程規則），改附修改位置和檢查命令。
+其他發現都是建議，不擋合併，記在 PR 的已知問題。和 Oracle 不同、風格、命名、理論上的極端情況都不算問題。
 
-## G0：契約（T1／T2 必寫，寫在 PR 描述開頭）
+## G0：開工前的驗收條件
 
-開寫產品碼前先定下簡短契約，避免實作後靠對抗審查反覆改規格。T1／T2 PR 缺少此區塊時，不派 G2：
+寫程式之前，填好驗收條件：輸入和輸出、檢查指令、風險等級、受保護的測試、反覆發生的錯誤，再加上 [`verification/contract-extra.md`](verification/contract-extra.md) 的依據、Limits 和 Promoted rules。用 `superagent` 開工時，範本會自動帶入。自己填時，複製 `.verify-engine/.apm/skills/superagent/references/PROOF_CONTRACT.template.md`，再把 `contract-extra.md` 接在後面。缺任何一段就不能開工：
 
-```markdown
-### G0 Contract
-- **Risk Tier**: `<T0 | T1 | T2>`（T2 需註明命中的高危路徑）
-- **Laws**:
-  1. `<一條可觀察的行為>` — Authority: `<PRODUCT.md / ARCHITECTURE.md / AGENTS.md 的章節或條目>`
-- **Limits**:
-  - `<刻意不處理的輸入、平台或延後項目>`
-- **T2 Context Files**（僅 T2 必填）:
-  - `<受本次介面或資料結構變更影響的呼叫端檔案清單>`
-- **Promoted rules**:
-  - [ ] Promoted 1：本機能跑的檢查都跑過；列在 Not verified 的項目附上失敗的命令
-  - [ ] Promoted 2：既有使用者升級後看得到的改變，已寫進下一版 release-notes issue
-  - [ ] Promoted 3：寫到 Oracle 的行為都實跑過 Oracle 0.33.0 或引用 file:line；寫到 PRODUCT.md 都引用原文
-  - [ ] Promoted 4：修補缺陷或回應審查時，已列出共用同一前提的所有路徑並一起修完（新功能第一次開 PR 標 N/A）
+```sh
+sh tools/engine.sh contract --contract <檔案>
 ```
 
-只改文件的 PR 不填 Laws、Limits 與 T2 Context Files，但仍須勾選 Promoted rules。
+開 PR 時把同一份貼在描述開頭，連同 Laws、Limits 和逐條勾選的 Promoted rules。
 
-落在 Limits 裡的邊界，審查者不開 P0、P1、P2。審查者認為某條 Limit 不合理時，標成 `design-decision` 交給人決定，不擋這一輪。Limits 有兩個例外：
+- 落在 Limits 裡的情況，檢查者不算問題。認為某條 Limit 不合理時交給人決定。
+- Limits 不得排除「什麼會擋合併」的三種問題，也不得排除權威文件已經寫明的行為。要改那條行為，先改那份文件。
 
-- 不得排除 P0 類缺陷（安全漏洞、資料損毀、panic、寫到 `rootfs` 限制目錄之外、放行 YAML 安全子集禁止的語法）。
-- 不得排除權威文件已經寫明的行為。要改那條行為，先改那份文件。
+`AGENTS.md` 的 Promoted rules 由實作者逐條勾選並附證據，人類合併前看。它們要看實際做法才能判斷，沒有指令能代替。「No code comments」有指令能查，由 G1 的 `comments` 擋。
 
 ## G1：機器檢查
+
+### 改完程式就跑
+
+```sh
+sh tools/engine.sh prove --contract <檔案>
+```
+
+第一次執行時會從 GitHub 取得引擎，放在 `.verify-engine/`（不進版控）。需要 Python 3.10 以上。
+
+它依序檢查驗收條件、既有測試有沒有改弱、這次有沒有碰到反覆發生的錯誤、格式和靜態檢查，再跑驗收條件裡的指令，和 `VERIFY.yaml` 依改到的路徑加上的測試（`contract_e2e`）。自動判定為 `high` 時，再加跑性質測試（`robust`）。新登記的問題會重播：測試在修正後要通過，拿掉修正要失敗。失敗時印出原因，改好再跑。每次都在 `.verify-evidence/proof/<分支>/` 留下一份證明檔。**最後一次要在 commit 之後跑**，證明檔才對得上 PR head。
 
 ### 每個 PR 都跑
 
@@ -136,8 +122,9 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 | `build` | `go build ./...`（以 `go.mod` 的 `go` 版本編譯全倉庫） |
 | `test` | `go test -count=1 -shuffle=<seed> [-race]`，分兩次跑，用同一個 seed：先跑其他所有套件，用預設逾時；再跑 `cmd/apm-go` 和 `internal/globalskill`，加 `-timeout 30m`。任一次失敗就算失敗（亂序執行單元與性質測試；CI 必帶 `--race`，本機跑不了 `--race` 時以 CI `g1-gate` 為準，並在 PR 描述附上本機失敗命令） |
 | `realexec` | `tools/realexec.sh`（鎖定 `apm-go` 實機 stdout、stderr、exit code 與檔案樹） |
+| `comments` | `go run ./tools/newcomments <base>`（改動不新增程式碼註解，見 `AGENTS.md`「No code comments」） |
 | `govulncheck` | `govulncheck ./...`（只回報不讓檢查失敗；離線時加 `--offline` 跳過） |
-| `triage` | 比對 diff 自動標定風險等級（T0／T1／T2）、判定規則檔案異動與命中的可靠性項目（`R-01`–`R-03`） |
+| `triage` | 用 `tools/engine.sh` 執行 `classify`：算出風險，既有測試被改弱又沒寫理由就失敗。另外列出改到的判定規則檔案和命中的可靠性項目（`R-01`–`R-03`） |
 
 - G1 有紅燈時 PR 退回實作者。
 - `tools/check.sh` 的 `test` 步驟若僅因單一套件超過逾時（`cmd/apm-go`、`internal/globalskill` 30 分鐘，其他套件預設 10 分鐘）而失敗，用同一個 shuffle seed 單獨重跑該套件：
@@ -149,15 +136,15 @@ sh tools/check.sh --race     # 含競態檢查（CI 的 g1-gate 固定執行此�
 
 ### 修補 PR 的本機範圍（2026-12-20 核准，2026-12-23 修改）
 
-修補 PR 不在本機跑完整 `tools/check.sh`。本機只跑改到的套件：`go test -count=1 -race <改到的套件>`。
+修補 PR 不在本機跑完整 `tools/check.sh`，只跑上面的 `prove`。競態檢查由 CI 執行。
 
 發現契約測試沒有涵蓋的錯誤時，把它加進情境。
 
-完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。上一節的逾時重跑例外不適用於這兩次 run：一次失敗時，重跑那次 run 到 SUCCESS 為止。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。
+完整 G1 以 PR 最終 head 的 CI `g1-gate`（Linux，`tools/check.sh --race`）為準：push 和 pull_request 兩次 run 都要 SUCCESS。上一節的逾時重跑例外不適用於這兩次 run：一次失敗時，重跑那次 run 到 SUCCESS 為止。PR 描述寫明 G1 用這個做法，附兩次 run 的連結。自動開的退回 PR 只有 `pull_request` 那次 run，因為用 `GITHUB_TOKEN` 推送不會觸發 `push` 的 CI；有寫入權限的人要先在 PR 上核准，它才開始跑。
 
 ### 調查任務（主人 2026-12-19 同意）
 
-沒有程式 diff 的調查任務不跑完整 G1，以 `main` 最新 commit 的 CI `g1-gate` 結果當 G1 證據；CLI 的實機驗證用 `verify-apm-go` skill。調查找到要修的 bug 時，修補 PR 照本檔走完整的 G0 → G1 → G2，G1 照上一節。
+沒有程式 diff 的調查任務不跑完整 G1，以 `main` 最新 commit 的 CI `g1-gate` 結果當 G1 證據；CLI 的實機驗證用 `verify-apm-go` skill。調查找到要修的 bug 時，修補 PR 照本檔走，G1 照上一節。
 
 ### 性質測試的觸發條件與寫法
 
@@ -181,15 +168,15 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 3. **零外部測試依賴**：只用 Go 標準工具（`testing.F` 與固定種子亂數產生的表格測試）。不用 `testing/quick`，不引入 Go 標準庫以外的測試套件。
 4. fuzz 找到失敗輸入時，Go 會將縮小後的輸入寫進 `testdata/fuzz/<FuzzName>/`，必須連同該檔一起 commit 作為回歸測試。
 
-### 變異閘門（僅 T2 或夜間排程，不塞入秒級 PR）
+### 變異測試（夜間排程或手動）
 
-針對 T2 高危套件驗證「測試真的會抓到錯誤邏輯」，不放進日常快速 G1，改於 T2 合併前按需或夜間排程執行：
+驗證「測試真的會抓到錯誤邏輯」，不放進每個 PR 的 G1：
 
-- 工具：`gremlins unleash --diff` 或 `gooze --diff`（安裝在 `go.mod` 之外）。`.github/workflows/mutation.yml` 用 gremlins，夜間或手動執行，只對 T2 高危路徑套用變異分數門檻。
+- 工具：`gremlins unleash --diff` 或 `gooze --diff`（安裝在 `go.mod` 之外）。`.github/workflows/mutation.yml` 用 gremlins，夜間或手動執行，套件清單在該檔裡。
 
-## 特種挖蟲機（僅 T2 按需觸發，不進日常 CI）
+## 特種挖蟲機（按需，不進日常 CI）
 
-當 T2 改動涉及「併發／多步驟狀態轉移」或「極複雜純演算法／安全邊界」，才按需啟用，不把重型證明綁進日常 PR：
+當高風險改動涉及「併發／多步驟狀態轉移」或「極複雜純演算法／安全邊界」，才按需啟用，不把重型證明綁進日常 PR：
 
 1. **狀態機與原子部署（`pstack`）**：針對 `internal/deploy`、`internal/gitops`、`internal/lockfile` 的多步驟寫入與回滾，按需用 `/create-formal-verification-skill` 建 TLA+ 模型並透過 `sync commit` 追蹤漂移；不為單純無狀態的純輸入函式手寫模型。已有模型的範圍直接跑該 skill：
    - `verify-deploy-ownership`：專案的 `install`、`update`、`uninstall` 寫入部署檔案、`apm.lock.yaml`、`apm.yml` 的順序，以及檔案歸屬規則。改動碰到它「What the model covers」列出的函式時就跑，結果附進 PR 描述。
@@ -197,155 +184,98 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 2. **單點演算法／安全邊界深挖（`code-proof` `breeze`）**：輸出留於 `.code-proof/breeze/<name>/`（已加入 `.git/info/exclude`，不進版控），並以 `repro_original.sh`（範本見 `tools/repro_original.sh.example`，跑 `go test -run <TestRepro>`，命中缺陷回傳 `exit 42`）完成真實程式碼重播，才算確認缺陷。
 3. **反例升級鐵律**：特種挖蟲機確認的每一個缺陷，修補時**不能只補一筆單一輸入的單元測試**，必須把被打破的不變量升級進 **G1 的 `*_property_test.go`**，防止日後重構出現變體回歸。
 
-## G2：跨模型審查
+## G2：跨模型檢查（高風險才做）
 
-審查在全新的獨立 session 執行，模型與實作者不同，審查者看不到實作者的對話紀錄。審查者拿到：
+`classify` 印出 `probe: required` 才做，也可以用 `--probe` 手動指定。`low` 一律不做。
 
-1. 目標分支上的 `REVIEW.md`（`git show origin/<base>:REVIEW.md`）
-2. PR 描述（含 G0 區塊）與 `git diff origin/<base>...HEAD`
-3. G1 每一步的實際結果與命中之可靠性項目驗證結果
-4. PR head 的唯讀 checkout（T2 另附 `context_files` 清單）
+- **時機**：G1 全部通過、CI 全綠之後，合併之前。這是最後一步。
+- **檢查者**：全新的獨立 session，模型和實作者不同，看不到實作者的對話紀錄。
+- **輸入**：`.verify-engine/.apm/skills/superagent/references/BLIND_SPOT_PROBE.template.md`、目標分支上的 [`verification/probe-extra.md`](verification/probe-extra.md)、驗收條件、`git diff origin/<base>...<head>`、證明檔摘要。
+- **只做一次。** 檢查者回報一次就結束，不來回討論。要多做時，在 `VERIFY.yaml` 用 `max_probe_rounds` 調高。
 
-審查結果與作者評估帳本存在 repo 之外的 `D:/Projects/documents/apm-go-evidence/pr-reviews/pr-<N>.md`，每個 PR 一個檔。不貼成 PR comment，也不寫進 PR 描述。
+| 結果 | 接著做什麼 |
+|---|---|
+| 沒有擋合併的問題 | 交給人類審查 |
+| 有 | 先確認附上的測試在 PR head 上真的失敗，重現不了就改記成建議。確認後退回修正，補上這個測試，登記到 `verification/replay.json`（見「讓同樣的錯誤不再發生」），依 Promoted 4 一起修掉同一前提的其他路徑，重跑 G1，再交給人類決定 |
 
-### 程式審查
+交給人類之前，跑 `sh tools/engine.sh classify --since <檢查時的 commit>`。修正沒有動到測試，或沒有登記問題時，它不通過。
 
-1. 邏輯正確性、錯誤處理、跨檔呼叫端契約與 `ARCHITECTURE.md` 依賴規則是否一致。
-2. 測試與獨立模型是否誠實（未偷弱化斷言、未縮窄輸入範圍、未讓 model 偷匯入或重算 production 邏輯）。
-3. 命中的可靠性項目，實作者的驗證結果是否成立。
-4. 回歸測試是否有效（暫時拿掉修正會失敗）。
-5. `AGENTS.md` 的強制規則（No code comments、Promoted rules 1–4、Git、YAML、UX 規則）。
+檢查結果存在 repo 之外的 `D:/Projects/documents/apm-go-evidence/pr-reviews/pr-<N>.md`，每個 PR 一個檔。不貼成 PR comment，也不寫進 PR 描述。
 
-**性質測試：不能被打破的約束**
+### 安全範圍
 
-- 改到有不變條件的邏輯（編解碼、狀態機、權限、去重、排序、路徑正規化）時，撰寫 `*_property_test.go` 或 `*_fuzz_test.go`，測試名稱直接寫出約束本身。
+apm-go 是本機命令列工具。外部 Git 倉庫的內容、registry 和 marketplace 的回應、壓縮檔、`apm.yml` 與來自版控的 `apm.lock.yaml` 都是不可信輸入。命令列參數可信，但由它算出的寫入路徑仍受 `rootfs` 和路徑驗證約束。
 
-**E2E 測試**
+重點是路徑穿越、symlink 和 Windows junction 越界、命令與 Git 參數注入、URL rewrite 注入、憑證外洩、繞過 YAML 安全子集、繞過檔案大小和數量上限。
 
-- 使用者看得到的 CLI 改動，透過 `tools/realexec.sh` 或 `verify-apm-go` 沙盒走過真實路徑，對照實際 stdout、stderr、exit code 與檔案樹。
+不回報：阻斷服務和資源耗盡（`PRODUCT.md` 明訂的上限除外）、沒有攻擊路徑的強化建議、只影響測試或文件的問題、`govulncheck` 已涵蓋的套件漏洞。
 
-**互動規則**
+### 互動規則
 
-動到詢問、覆寫、刪除或狀態訊息時，在實機上逐條確認。違反時依「嚴重度與阻擋要件」定級，Authority 引用右欄。
+動到詢問、覆寫、刪除或狀態訊息時，實作者在實機上逐條確認，結果寫進 PR。
 
 | 確認 | 依據 |
 |---|---|
 | 沒有終端機可以詢問時不等待輸入。需要使用者同意的覆寫或刪除，沒有旗標就以非零 exit code 結束，不改既有檔案。 | `PRODUCT.md` 該命令的條目（例如 `install --mcp`） |
-| 覆寫或刪除前的詢問，預設選項是 No。選 No 或中斷時不改既有檔案。 | `init`、`marketplace remove`、`install --mcp` 的現況。沒有權威條文，要改變時標 `design-decision` |
+| 覆寫或刪除前的詢問，預設選項是 No。選 No 或中斷時不改既有檔案。 | `init`、`marketplace remove`、`install --mcp` 的現況。沒有權威條文，要改變時交給人決定 |
 | 略過使用者的檔案時，印出略過的數量和覆寫的方法。 | `PRODUCT.md`「Files the user put where a primitive deploys」 |
 | 印出的完成訊息和磁碟上的結果一致。 | `PRODUCT.md` 該訊息的條目（例如 `Updated apm.yml with <N> new package(s)`） |
 | `--yes`、沒有 TTY、CI 三種情況印出同樣的成功內容和符號。 | `PRODUCT.md`「Terminal UI design」 |
-
-**差異測試與契約對照**
-
-- 契約測試以 `spec/conformance/` 為準（在 `PRODUCT.md` 與 `ARCHITECTURE.md` 引用範圍內）。和 Oracle 的差異見「用語」。
-
-### 安全審查
-
-只審這次改動新引入的問題；改動前就存在的問題記成 P3、標 `Pre-existing`，交給人類。
-
-**本專案信任邊界與範圍**
-
-本專案為本機 CLI 工具；外部 Git 倉庫內容、遠端 registry／marketplace 回應、壓縮檔（tar／zip）、`apm.yml` 與來自版控的 `apm.lock.yaml` 皆視為不可信輸入。重點檢查：路徑穿越與 symlink／Windows junction 越界、命令與 Git 參數／URL rewrite 注入、憑證與機密外洩、YAML 安全子集繞過、檔案大小／數量上限繞過。
-
-**不回報**
-
-- 阻斷服務、資源耗盡、頻率限制（除非 G0 或 `PRODUCT.md` 明確要求，例如 `internal/archive/` 的既有上限）。
-- 缺少強化措施但無具體攻擊路徑的假設性建議。
-- 僅測試用檔案、文件，以及已由 G1 `govulncheck` 涵蓋的第三方套件漏洞。
-- T0／T1 改動中的純理論競態或時序猜測（**T2 併發／鎖定／檔案系統模組不適用此豁免**）。
-- 本機命令列參數本身（視為可信使用者輸入，但衍生出的目標寫入路徑仍受 `rootfs` 與路徑驗證規則約束）。
-
-**做法**
-
-1. 先讀專案既有安全實作（`internal/rootfs/`、`internal/security/`、`internal/credsec/`、`internal/gitops/`、`internal/yamlcore/`、`internal/archive/`）。
-2. 追蹤不可信輸入到敏感操作的完整路徑。
-3. 每個疑似問題二次確認是否誤報，給 1–10 信心分數；**只回報信心 8 以上**（HIGH 記 P1、MEDIUM 記 P2，符合 P0 定義者記 P0）。
-4. 每項寫出：位置、類別、權威依據、攻擊情境／見證、最小修正建議。
-
-## 審查迴圈（硬性 2 輪封頂，無第 3 輪）
-
-1. **第 1 輪（完整審查）**：實作者通過 G0、G1 後，依下方「範本 A」交辦審查者。
-2. **作者評估帳本與修正**：實作者對第 1 輪每一條意見依「範本 B」標記處置並附證據，修正全部確認的 P0–P2，每項補回歸測試並重跑 G1：
-
-| 處置 | 意思和動作 |
-|---|---|
-| `fixed-now` | 確認是缺陷。照「嚴重度與阻擋要件」先補回歸測試；依 Promoted 4 列出共用同一前提的所有路徑並同一輪全部修完。 |
-| `refuted` | 審查者讀錯程式碼，或見證在 PR head 上重現不出來。附上實跑命令或 `file:line`，不改程式碼。 |
-| `accepted-design` | 落在 G0 Limits，或權威文件已寫明的刻意取捨。引用原文結案，不改程式碼。 |
-| `design-decision` | 沒有現成 Authority，是產品或架構選擇。交給人決定，不進修正迴圈。 |
-| `duplicate` | 和帳本另一條同一個根因，合併追蹤。 |
-| `P3` | 不擋合併的建議，記下後結案。 |
-
-3. **第 2 輪（補丁限定複審）**：審查者依「範本 C」**僅審查 `<round1_head>..HEAD` 的修正 diff**，確認每一條 `fixed-now` 已解決且有回歸測試，且修正 diff 未引入新 P0／P1。
-   - **禁止**對未改動程式碼開新的 P2。
-   - **禁止**重啟已附具體證據的 `refuted`、`accepted-design` 或 `design-decision`。
-   - 實機驗證不受這個範圍限制：修正有新 commit 時，重新建置 binary，重跑這個 PR 附為證據的每一個實機步驟。
-4. **收斂或升級**：
-   - 無未決 P0／P1 → 結論為 `APPROVED`，重跑完整 G1（修補 PR 看最終 head 的 CI `g1-gate`）後交給人類。
-   - 仍有未決 P0／P1、修正 diff 引入新 P0／P1、或仍有爭議／`design-decision` → **立即停止，結論為 `ESCALATE_TO_HUMAN`，絕不開第 3 輪**。
 
 ## 人類審查
 
 人類是最後一關。實作者交出：
 
-- 風險等級（T0／T1／T2）、G0 契約與 G1 證據路徑（`.verify-evidence/<run>/gates/`，含 T2 變異閘門或特種挖蟲結果；修補 PR 附最終 head 的兩次 CI run）。
-- 逐關對照本檔的結果：沒做的關卡、和本檔不同的做法。
-- 命中的可靠性項目與逐項結果。
-- G2 各輪摘要（各嚴重度數量、評估帳本、是否觸發 `ESCALATE_TO_HUMAN`）和審查紀錄檔的路徑。直接回報給人，不放在 PR 上。
-- 未解決的 P3、動到判定規則檔案或放寬測試的改動、本次未驗證的範圍（依 Promoted 1 附失敗命令）。
+- 風險等級和原因、驗收條件、最後一份證明檔、PR head 的兩次 CI run。
+- 改弱測試的標記和理由，改到的判定規則檔案。
+- 勾選好的 Promoted rules 和證據，命中的可靠性項目與逐項結果。
+- 有做 G2 時，每次的結論和紀錄檔路徑。直接回報給人，不放在 PR 上。
+- 沒做的關卡、已知問題、沒有驗證的範圍（依 Promoted 1 附失敗命令）。
 
-Agent 的核准不算人類核准。T2 在人類核准後又有新 commit 時，要重新核准。
+Agent 的核准不算人類核准。高風險改動在人類核准後又有新 commit 時，要重新核准。
 
-人類核准後，照 `AGENTS.md`「Merging a PR」合併（`--match-head-commit` 用第 2 輪審過的 head）。
+人類核准後，照 `AGENTS.md`「Merging a PR」合併。
 
-## 交辦範本
+## 合併後的安全網
 
-### 範本 A：第 1 輪審查 prompt
+`.github/workflows/post-merge.yml` 在每次合併後執行，它不會合併任何東西。
 
-```text
-你是 apm-go 的獨立程式碼審查者。審查 origin/<base>...<分支> 的改動（風險等級：<T1|T2>，第 1 輪）。
-先讀目標分支上的 REVIEW.md（`git show origin/<base>:REVIEW.md`），嚴格照它的規則審查。你有 PR head 的唯讀 checkout，可以跑測試和 apm-go 命令，不能改檔、不能提交。
+- **逐步發布**：新的子命令和新的套件來源先放在 `internal/experimental/` 的功能開關後面。修 bug 和安全檢查不放，用預覽版標籤驗證。
+- **實跑**：在 Linux、Windows、macOS 各編譯一次，在暫存的 HOME 裡執行 `tools/realexec.sh`。
+- **異常**：`main` 的 CI 或實跑連續失敗兩次才算。單次失敗只留下紀錄，夜間的變異測試不列入。
+- **退回**：前一個 `main` commit 是好的，才自動開退回 PR，並開一個 `[Incident]` issue。合併退回 PR 要人類當下同意。它會刪掉原 PR 的測試，所以照一般規則要做 G2。
+- **已發布的版本不會因為退回而改變**。需要時發新版。
 
-- G0 契約在 PR 描述；G1 已通過，結果與命中之可靠性項目驗證結果附於 PR 描述。
-  （T2 呼叫端上下文檔案：<檔案清單>。）
-- 嚴格遵守 G1/G2 互斥：不重複評論 gofmt、go vet、staticcheck 或 govulncheck 已涵蓋項目。
-- Oracle（microsoft/apm）是參考，不是合約；和它不同不算缺陷。
-- 落在 G0 Limits 裡的邊界不開 P0、P1、P2（P0 類缺陷不受 Limits 排除）。
-- 每條 P0–P2 必同時具備「Authority」（檔名與章節或條目）與「見證」（重播指令、失敗測試、或 file:line 契約違反路徑）；缺 Authority 而需人決定的標 design-decision，其餘缺要件者一律記 P3。
-- 安全審查只報信心 8 以上且有具體攻擊路徑的問題；罕見理論邊界記 P3。
-- 命名、可讀性和風格類的 P3 最多列 2 條；改動前就存在的問題標 `Pre-existing`。
-- 檢查 AGENTS.md 的 No code comments、Promoted rules 1 到 4，以及 Git 與 YAML 規則。
-- 只輸出一張表（編號 | 嚴重度 | 類別 | 位置 | Authority | 見證 | 最小修正 | 信心分數）和結論（APPROVED / CHANGES_REQUESTED）。
+## 讓同樣的錯誤不再發生
+
+這是整套流程的重點。**合併後才發現的問題**，和 **G2 擋下的問題**，都登記在 `verification/replay.json`。合併後發現的先開 `[Incident]` issue，`main` 壞掉時程式會自己開。
+
+| 步驟 | 做什麼 | 沒做會怎樣 |
+|---|---|---|
+| 1. 登記 | 在 `cases` 加一條：哪個 PR 造成（查不到寫 `unknown`）、怎麼發現、什麼類型。還沒修的寫 `"status": "open"` | 帶有 `fix:` commit 的 PR，`classify` 不通過。問題沒進過 `main` 時，在 commit 寫 `Escaped: none -- <原因>` |
+| 2. 補測試 | 寫一條會失敗的測試，再修。把測試填進同一條 | `classify` 不通過。`prove` 拿掉修正重跑，測試仍通過也算不通過 |
+| 3. 擋下同類 | 同一類有第二條時，在 `classes` 替它寫 `rule`，之後的驗收條件會自動帶入它的問題 | `classify` 不通過。同一個 PR 的不同輪也算第二條 |
+| 4. 關閉 issue | 修正合併後才關 | 登記簿沒有對應的條目、測試和類型時，issue 會自動重開 |
+
+`rule` 有四個欄位：看哪些路徑（`paths`）、新增了什麼樣的程式碼（`added_lines`，可省略）、要回答的問題（`ask`）、要加跑的測試（`run`）。之後的改動碰到它時：
+
+- 開工前，驗收條件要先回答這個問題。
+- 改完後，commit 要寫 `Recurrence-Check: <類型> -- <測試名稱>`，`prove` 會跑這條測試。真的碰不到時改寫原因，這時一定要做 G2。
+- 已登記的條目和 `rule` 不能無聲刪掉，規則和改弱測試相同。
+
+```sh
+sh tools/engine.sh register             # 列出類型、次數和還沒修的問題
+sh tools/engine.sh replay --jobs 4      # 重播每一條：修正後通過，拿掉修正會失敗
 ```
 
-### 範本 B：作者評估帳本
+更新引擎的 SHA 或改了流程時，跑一次 `replay`，確認每一條仍然抓得到。
 
-```markdown
-### Round 1 Evaluate-Review Ledger
-| 編號 | 原等級 | 處置 | 證據 / 共用同一前提的路徑（Promoted 4） |
-|---|---|---|---|
-| R1-1 | P1 | `fixed-now` | 修正前失敗的測試：`<test name>`；同類路徑：`<file:func>`、`<file:func>`；G1 全綠 |
-| R1-2 | P2 | `refuted` | 實跑 `<command>`，在 PR head 上得到正確結果，見證重現不出來 |
-| R1-3 | P2 | `accepted-design` | 落在 G0 Limits 第 1 條；或 PRODUCT.md「<條目>」已記載 |
-| R1-4 | P2 | `design-decision` | 權威文件沒有規定，交給人決定 |
-```
+## 設定過時時
 
-### 範本 C：第 2 輪審查 prompt
+`classify` 每次都檢查 `VERIFY.yaml` 和登記簿是否還對得到檔案。搬移或改名的 PR 要在同一個 PR 改好設定。
 
-```text
-你是 apm-go 的第 2 輪審查者。你有 PR head 的唯讀 checkout，不能改檔、不能提交。
-輸入：
-(1) 第 1 輪的審查表原文
-(2) 第 1 輪的 Evaluate-Review Ledger
-(3) 第 1 輪之後的修正 diff（`<round1_head>..HEAD`）與最新 G1 結果
-
-規則：
-- 僅審查 `<round1_head>..HEAD` 的修正 diff：確認每一條 `fixed-now` 都修完並有回歸測試（無對應程式碼行為者看修改位置與檢查命令），且修正 diff 未引入新的 P0 或 P1。
-- 禁止對未改動程式碼開新的 P2；禁止推翻已附證據的 `refuted`、`accepted-design`、`design-decision`。
-- 不同意帳本、仍有未決 P0／P1、或修正 diff 引入新 P0／P1 時，立即停止並標 `ESCALATE_TO_HUMAN`，不開第 3 輪。
-只輸出結論：`APPROVED`，或 `ESCALATE_TO_HUMAN` 加上剩下的阻擋項。
-```
+- **擋下**：`VERIFY.yaml` 或類型規則指到不存在的路徑；登記的測試不見了。
+- **查不出來**：路徑還在但用途變了；處理憑證的新套件沒有列進 `high_risk_paths`；`-run` 列的測試名稱有一部分不存在。大幅重構後用 `verification-setup` skill 重新核對。
 
 ## 可靠性項目
 

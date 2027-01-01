@@ -15,7 +15,7 @@ Four files are the project's long-term memory. Read the relevant one before desi
 
 Each topic lives in exactly one of them; reference, do not restate. When a change alters a fact recorded there, update that file in the same change.
 
-**`REVIEW.md`** defines the gates a PR passes before it merges (the G0 contract, the machine checks, the cross-model review), which version of it a review follows, and the two-round limit of a review.
+**`REVIEW.md`** defines the gates a change passes: the proof contract before work starts, the machine checks, the cross-model check of a high-risk change, and what runs after the merge. **`VERIFY.yaml`** and **`verification/`** hold the settings the checks read; the engine itself comes from agent-home and runs through `tools/engine.sh`. Before writing code, fill in the proof contract (REVIEW.md "G0") and run `sh tools/engine.sh contract --contract <file>`; after each change run `sh tools/engine.sh prove --contract <file>`.
 
 ## Build & test
 
@@ -60,7 +60,7 @@ The body of a GitHub Release is the list `release.yml` generates (`gh release cr
 
 **Commits and PRs.** Make every commit by calling the `commit` skill with the Skill tool, and open every PR by calling the `pull-request` skill with the Skill tool; do not run `git commit` or `gh pr create` by hand in their place.
 
-**Problems found while fixing a batch of issues.** While a batch of issues is being fixed, open no new issue other than the release-notes issue Promoted rule 2 asks for. A problem the batch caused is fixed in the batch; one with the same root cause as the batch is folded into it; any other goes into the PR's known issues for the owner to decide, and into its G0 Limits where REVIEW.md "G0" lets a Limit exclude it (a P0 defect or a behaviour an authoritative document already states cannot be one). When behaviour and a document differ, name the source: an authoritative document that contradicts itself or leaves the case out is a design error, and code that does not do what the document says is a code problem.
+**Problems found while fixing a batch of issues.** While a batch of issues is being fixed, open no new issue other than the release-notes issue Promoted rule 2 asks for. A problem the batch caused is fixed in the batch; one with the same root cause as the batch is folded into it; any other goes into the PR's known issues for the owner to decide, and into its Limits where REVIEW.md "G0" lets a Limit exclude it (a problem that blocks a merge or a behaviour an authoritative document already states cannot be one). When behaviour and a document differ, name the source: an authoritative document that contradicts itself or leaves the case out is a design error, and code that does not do what the document says is a code problem.
 
 **Merging a PR.** Merge with `gh pr merge <N> --merge --match-head-commit <reviewed head> --delete-branch`, so the head branch is deleted on GitHub in the same step; then remove the local branch and its worktree. A branch whose PR has not merged is not deleted.
 
@@ -84,7 +84,7 @@ Schema sync tests (`internal/marketplace/build/`, `internal/pack/bundle/`) depen
 
 ## Promoted rules
 
-These rules are mandatory: every PR description and every review checks each one, and a PR that breaks one is not ready.
+These rules are mandatory: the author ticks each one in the PR description with its evidence, the owner reads them before the merge, and a PR that breaks one is not ready.
 
 1. **Run every check this machine can run before you list it under "Not verified".** The Windows sandbox, a local fake registry, a local-directory marketplace and an installed agent CLI all count. Before writing "cannot be verified here", try it once and write the command that failed. (Promoted 2026-10-17.)
 2. **When a PR changes what an existing user sees after upgrading, add one line for it to the release-notes issue of the next tag in the same step that opens the PR**; open that issue (`Release notes: vX.Y.Z`) when none exists. A PR's Risks section alone is not a record. (Promoted 2026-10-17.)

@@ -1,8 +1,4 @@
-name: T2 Mutation Gate (Nightly)
-
-# Layer 1 extension: runs gremlins mutation testing ONLY on T2 high-risk
-# packages defined in REVIEW.md. Never triggered on pull_request so fast PR G1
-# stays unaffected. Does not modify go.mod.
+name: Mutation tests (nightly)
 
 on:
   schedule:
@@ -10,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       diff_ref:
-        description: 'Optional git ref for gremlins --diff (empty runs full T2 packages)'
+        description: 'Optional git ref for gremlins --diff (empty runs the full packages)'
         required: false
         default: ''
       threshold_efficacy:
@@ -36,7 +32,7 @@ jobs:
       - name: Install gremlins CLI (outside go.mod)
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.1
 
-      - name: Run gremlins unleash on T2 packages
+      - name: Run gremlins unleash on the packages below
         shell: bash
         env:
           DIFF_REF: ${{ inputs.diff_ref }}
