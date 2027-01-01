@@ -1,87 +1,154 @@
 {
   "version": 1,
+  "classes": {
+    "deletes-what-it-did-not-write": {
+      "mistake": "apm-go deletes, moves or overwrites a file, directory, link or setting that it did not write",
+      "rule": {
+        "paths": [
+          "cmd/apm-go/**",
+          "internal/**"
+        ],
+        "added_lines": "\\b(?:os|root)\\.(?:Remove|RemoveAll|Rename|WriteFile|Truncate)\\(|\\.(?:MoveAside|PutBack|SetAside|WriteFileAtomic|WriteFileAtomicMode|ReplaceFile)\\(",
+        "always": [
+          "cmd/apm-go/replaced_modules.go",
+          "cmd/apm-go/uninstall*.go",
+          "cmd/apm-go/registry_whole_package.go",
+          "internal/deploy/uninstall*.go",
+          "internal/globalskill/store_links.go",
+          "internal/globalskill/gc.go",
+          "internal/globalskill/doctor.go",
+          "internal/globalskill/object_store.go"
+        ],
+        "ask": "How does the code know that apm-go wrote what it removes or replaces here, and what is left when the command is interrupted or another program changes it in between?",
+        "run": "go test -count=1 -run 'Keeps|Leaves|Stays|Deletes|Unrecorded|User' ./cmd/apm-go ./internal/deploy ./internal/rootfs ./internal/globalskill"
+      }
+    },
+    "compares-a-lossy-copy": {
+      "mistake": "two values are compared after a conversion that drops part of them, so a different value counts as the same",
+      "rule": {
+        "paths": [
+          "cmd/apm-go/mcp*.go",
+          "cmd/apm-go/hook*.go",
+          "internal/deploy/mcp*.go",
+          "internal/deploy/hook*.go",
+          "internal/rootfs/**",
+          "internal/pack/**",
+          "internal/globalskill/**"
+        ],
+        "added_lines": "\\bfloat64\\b|strconv\\.(?:ParseFloat|FormatFloat)|reflect\\.DeepEqual\\(|strings\\.(?:EqualFold|ToLower)\\(",
+        "ask": "Which two different values become equal here: a large number, a precise float, a name in another case, or a list in another order?",
+        "run": "go test -count=1 -run 'Exact|Number|Case' ./cmd/apm-go ./internal/deploy ./internal/rootfs"
+      }
+    },
+    "takes-a-failed-read-for-absence": {
+      "mistake": "something that could not be read or looked up is treated as not there, and the command goes on",
+      "rule": {
+        "paths": [
+          "cmd/apm-go/uninstall*.go",
+          "cmd/apm-go/global*.go",
+          "cmd/apm-go/replaced_modules.go",
+          "cmd/apm-go/registry_whole_package.go",
+          "internal/deploy/uninstall*.go",
+          "internal/globalskill/**"
+        ],
+        "added_lines": "\\bos\\.IsNotExist\\(|ErrNotExist\\b|\\berr == nil \\{|, _ :?= \\S*(?:Read|Load|Stat|Open|Resolve|Parse)\\w*\\(",
+        "ask": "When this read or lookup fails for another reason than absence, such as a denied permission or a broken file, does the command stop or warn?",
+        "run": "go test -count=1 -run 'Unreadable|CannotRead|BeforeAnything' ./cmd/apm-go ./internal/globalskill"
+      }
+    },
+    "lock-differs-from-what-is-installed": {
+      "mistake": "what is installed and what apm.lock.yaml records are not the same package or commit",
+      "rule": {
+        "paths": [
+          "internal/resolver/**",
+          "cmd/apm-go/module_claims.go"
+        ],
+        "ask": "Does every declared package still have one lock entry with the commit that is on the disk, when a package is resolved again or one repository is declared in two ways?",
+        "run": "go test -count=1 ./internal/resolver ./internal/lockfile"
+      }
+    },
+    "crashes-on-input": {
+      "mistake": "an input makes the program panic instead of printing an error"
+    }
+  },
   "cases": [
     {
-      "id": "259-3",
-      "pull_request": 259,
-      "problem": "removing a package deletes files the user edited in the directory of an indirect dependency",
-      "broken_commit": "4b2a0a6339dee06d23a7658f881f606d0089e119",
+      "id": "238-3",
+      "pull_request": 238,
+      "class": "crashes-on-input",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a tag followed by a rare line break crashes every command that reads the file",
+      "broken_commit": "a762f6a01aecd05ff5a4fb7157ec904130cbc346",
+      "fixed_commit": "1beff35fe9d4a919792cd0f2d88abc7d53272b67",
       "tests": [
         {
-          "path": "cmd/apm-go/registry_path_upgrade_test.go",
-          "name": "TestRegistryPath_UninstallKeepsAWholePackageItCannotIdentify"
+          "path": "internal/yamlcore/safe_test.go",
+          "name": "TestSafeLoad_ATagEndsAtAnyLineBreak"
+        },
+        {
+          "path": "internal/yamlcore/safe_test.go",
+          "name": "TestTagEnd_StaysOnTheLineOfTheTag"
         }
       ]
     },
     {
-      "id": "240-3",
-      "pull_request": 240,
-      "problem": "a large integer is compared as a float, and the MCP server of the user is overwritten",
-      "broken_commit": "8f79bc9c282e29abea6871ae78915440ef7c3ae9",
+      "id": "239-1",
+      "pull_request": 239,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "installing a bundle overwrites the tool settings of the user",
+      "broken_commit": "6d99c0c59776e8997e6d7893f316babc6d7a6836",
+      "fixed_commit": "3abb3aa176835070ff6de0330efaaf8cc9a9b74c",
       "tests": [
         {
-          "path": "internal/deploy/mcp_numbers_test.go",
-          "name": "TestDeployMCPServers_ComparesTheExactNumber"
+          "path": "cmd/apm-go/install_hook_bundles_test.go",
+          "name": "TestInstallHookBundles_OrdinaryFileOnAHookFile"
         }
       ]
     },
     {
-      "id": "240-4",
-      "pull_request": 240,
-      "problem": "a TOML float is compared by its short text, and the MCP server of the user is overwritten",
-      "broken_commit": "4125205990b5700d2675939ee2a2b31f4efa3337",
+      "id": "239-1b",
+      "pull_request": 239,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "after its record is edited, apm-go removes the hook of the user and leaves its own",
+      "broken_commit": "3abb3aa176835070ff6de0330efaaf8cc9a9b74c",
+      "fixed_commit": "23a7db1767123b80125e491018101e68b007fdb4",
       "tests": [
         {
-          "path": "cmd/apm-go/mcp_numbers_test.go",
-          "name": "TestMCPUserServer_ATOMLFloatIsComparedExactly"
+          "path": "cmd/apm-go/install_hook_ownership_test.go",
+          "name": "TestInstallHooks_AnEditedRecordKeepsTheHooks"
         }
       ]
     },
     {
-      "id": "241-3",
-      "pull_request": 241,
-      "problem": "putting the old output back deletes what another program added",
-      "broken_commit": "d0106226011e6c285c69dd654a00ca0d6e90ea5b",
+      "id": "239-1c",
+      "pull_request": 239,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "removing a package deletes the settings file when the user gave a hook the same key twice",
+      "broken_commit": "3abb3aa176835070ff6de0330efaaf8cc9a9b74c",
+      "fixed_commit": "23a7db1767123b80125e491018101e68b007fdb4",
       "tests": [
         {
-          "path": "cmd/apm-go/pack_undo_test.go",
-          "name": "TestPackDeletesOnlyWhatItWroteWhenItPutsOutputsBack"
+          "path": "cmd/apm-go/install_hook_ownership_test.go",
+          "name": "TestInstallHooks_AKeyGivenTwice"
         }
       ]
-    },
-    {
-      "id": "241-4a",
-      "pull_request": 241,
-      "problem": "a file whose name differs only in case is taken for the file pack wrote, and deleted",
-      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
-      "tests": [
-        {
-          "path": "internal/rootfs/swap_delete_property_test.go",
-          "name": "TestBuiltTakesANameInAnotherCaseOnlyWhenItIsTheSameFile"
-        }
-      ]
-    },
-    {
-      "id": "241-4b",
-      "pull_request": 241,
-      "problem": "a file another program puts into the temporary directory of pack is overwritten",
-      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
-      "tests": [],
-      "accepted": "the owner decided not to fix it; it is a known limit of pull request 241"
-    },
-    {
-      "id": "241-4c",
-      "pull_request": 241,
-      "problem": "a file that holds the name of a directory pack is about to make is deleted",
-      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
-      "tests": [],
-      "accepted": "the owner decided not to fix it; it is a known limit of pull request 241"
     },
     {
       "id": "239-3",
       "pull_request": 239,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
       "problem": "putting back an older hook record deletes the hooks of the user",
       "broken_commit": "a45f0b3864e777825fe22132cef5e0bc0f8f601b",
+      "fixed_commit": "a6e6d96ff404134ee80db4bef3e90837de781199",
       "tests": [
         {
           "path": "internal/deploy/hook_records_test.go",
@@ -94,20 +161,335 @@
       ]
     },
     {
-      "id": "238-3",
-      "pull_request": 238,
-      "problem": "a tag followed by a rare line break crashes every command that reads the file",
-      "broken_commit": "a762f6a01aecd05ff5a4fb7157ec904130cbc346",
+      "id": "240-1",
+      "pull_request": 240,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "installing an MCP server drops the fields the user added to it by hand",
+      "broken_commit": "1fdc090304219100c739b2186a1fbd13d537654e",
+      "fixed_commit": "f415485adb9df3057f96549d36aba32ef2fcae5a",
       "tests": [
         {
-          "path": "internal/yamlcore/safe_test.go",
-          "name": "TestSafeLoad_ATagEndsAtAnyLineBreak"
+          "path": "cmd/apm-go/mcp_field_owner_test.go",
+          "name": "TestMCPFields_BundleLeavesTheUsersField"
         },
         {
-          "path": "internal/yamlcore/safe_test.go",
-          "name": "TestTagEnd_StaysOnTheLineOfTheTag"
+          "path": "cmd/apm-go/mcp_field_owner_test.go",
+          "name": "TestMCPFields_InstallMCPReplacesOnlyWhatTheToolTook"
         }
       ]
+    },
+    {
+      "id": "240-3",
+      "pull_request": 240,
+      "class": "compares-a-lossy-copy",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a large integer is compared as a float, and the MCP server of the user is overwritten",
+      "broken_commit": "8f79bc9c282e29abea6871ae78915440ef7c3ae9",
+      "fixed_commit": "99b1221cd16b47f06113ecd6fe1b9b9ada4ea611",
+      "tests": [
+        {
+          "path": "internal/deploy/mcp_numbers_test.go",
+          "name": "TestDeployMCPServers_ComparesTheExactNumber"
+        },
+        {
+          "path": "cmd/apm-go/mcp_numbers_test.go",
+          "name": "TestMCPUserServer_ALargeNumberIsComparedExactly"
+        }
+      ]
+    },
+    {
+      "id": "240-4",
+      "pull_request": 240,
+      "class": "compares-a-lossy-copy",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a TOML float is compared by its short text, and the MCP server of the user is overwritten",
+      "broken_commit": "4125205990b5700d2675939ee2a2b31f4efa3337",
+      "fixed_commit": "dd27691fcd6c925c9abf95af0ec72bb1fedabd95",
+      "tests": [
+        {
+          "path": "cmd/apm-go/mcp_numbers_test.go",
+          "name": "TestMCPUserServer_ATOMLFloatIsComparedExactly"
+        }
+      ]
+    },
+    {
+      "id": "241-1",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "pack drops a source field the user wrote into marketplace.json",
+      "broken_commit": "041421e80699b8eed21fd2a1c446a5d3dd5dadb1",
+      "fixed_commit": "fe8fead7ce28f22bf0837af19fcf616f2eb8bf8c",
+      "tests": [
+        {
+          "path": "cmd/apm-go/pack_marketplace_guard_test.go",
+          "name": "TestPackStopsAtAHandWrittenValueInAPluginSource"
+        }
+      ]
+    },
+    {
+      "id": "241-1b",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "pack takes a directory with an invalid file list for its own output and replaces it",
+      "broken_commit": "fe8fead7ce28f22bf0837af19fcf616f2eb8bf8c",
+      "fixed_commit": "0f6539d6e610b9aefbff69cbdee4e2fbb76fa9bc",
+      "tests": [
+        {
+          "path": "cmd/apm-go/pack_bad_record_test.go",
+          "name": "TestPackTakesNoBadRecordForItsOwn"
+        }
+      ]
+    },
+    {
+      "id": "241-2",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "putting the old output back deletes what changed while pack ran",
+      "broken_commit": "f71d8a55b4ca58adc01f57423e16d9d7bcebaea4",
+      "fixed_commit": "78fb7b077018b8714289460b395689126934dd19",
+      "tests": [
+        {
+          "path": "cmd/apm-go/pack_undo_test.go",
+          "name": "TestPackThatStopsKeepsWhatChangedInTheOutputsItWrote"
+        },
+        {
+          "path": "cmd/apm-go/pack_undo_test.go",
+          "name": "TestPackThatCannotPutAnOutputBackKeepsBoth"
+        }
+      ]
+    },
+    {
+      "id": "241-3",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "putting the old output back deletes what another program added",
+      "broken_commit": "d0106226011e6c285c69dd654a00ca0d6e90ea5b",
+      "fixed_commit": "d40066ef61ff9221a0e5087cb68f8ac37ff35007",
+      "tests": [
+        {
+          "path": "cmd/apm-go/pack_undo_test.go",
+          "name": "TestPackDeletesOnlyWhatItWroteWhenItPutsOutputsBack"
+        }
+      ]
+    },
+    {
+      "id": "241-4a",
+      "pull_request": 241,
+      "class": "compares-a-lossy-copy",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a file whose name differs only in case is taken for the file pack wrote, and deleted",
+      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
+      "fixed_commit": "aaf707a1447f40c6c8fde1acdc07874fd0890057",
+      "tests": [
+        {
+          "path": "internal/rootfs/swap_delete_property_test.go",
+          "name": "TestBuiltTakesANameInAnotherCaseOnlyWhenItIsTheSameFile"
+        }
+      ]
+    },
+    {
+      "id": "241-4b",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "accepted",
+      "problem": "a file another program puts into the temporary directory of pack is overwritten",
+      "note": "the owner decided not to fix it; it is a known limit of pull request 241",
+      "tests": []
+    },
+    {
+      "id": "241-4c",
+      "pull_request": 241,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "accepted",
+      "problem": "a file that holds the name of a directory pack is about to make is deleted",
+      "note": "the owner decided not to fix it; it is a known limit of pull request 241",
+      "tests": []
+    },
+    {
+      "id": "242-1",
+      "pull_request": 242,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "putting back what a stopped command replaced deletes directories it did not write",
+      "broken_commit": "966c78c82fa732007dc0984050e2ef7093b7fb1f",
+      "fixed_commit": "8563f7f46d5f7352a3db1f87aed2cbb2ab34de88",
+      "tests": [
+        {
+          "path": "cmd/apm-go/update_stopped_test.go",
+          "name": "TestStoppedUpdate_WhatIsNoLongerDeclaredStays"
+        }
+      ]
+    },
+    {
+      "id": "243-1",
+      "pull_request": 243,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "adding a marketplace named ref renames an entry of the user in apm.yml",
+      "broken_commit": "a199bb202e0a32e4986dd1ccba315c16894c6284",
+      "fixed_commit": "c5f7675243fb528e31f8399967b613613590eca6",
+      "tests": [
+        {
+          "path": "cmd/apm-go/marketplace_add_project_property_test.go",
+          "name": "TestAddToMarketplaces_ANameThatIsAFieldName"
+        }
+      ]
+    },
+    {
+      "id": "254-1",
+      "pull_request": 194,
+      "class": "deletes-what-it-did-not-write",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "gc and uninstall delete stored content the user edited, without a warning",
+      "broken_commit": "e17d6adde357ee1a1893481a60599cf6c5cbcdad",
+      "fixed_commit": "d49a339e40580c37c5296d479beeae7481b6beda",
+      "tests": [
+        {
+          "path": "cmd/apm-go/global_cmd_test.go",
+          "name": "TestGlobalGCWarnsBeforeDiscardingEdits"
+        }
+      ]
+    },
+    {
+      "id": "258-1",
+      "pull_request": 258,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "an install that fails or is interrupted deletes files the user added to a nested package",
+      "broken_commit": "52108aa58e3d10c04387e451e6f4c3ce5bf7a00f",
+      "fixed_commit": "7baae52ad1a77be9275124a5cfb45cbe6e12d54b",
+      "tests": [
+        {
+          "path": "cmd/apm-go/install_nested_packages_test.go",
+          "name": "TestNestedPackages_InstallFailurePutsBackWhatWasThere"
+        }
+      ]
+    },
+    {
+      "id": "259-2",
+      "pull_request": 259,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "removing a package deletes an old directory with files of the user",
+      "broken_commit": "55183c54ae9d85d7bc89458e887cec92c1a1db2e",
+      "fixed_commit": "9100a9f6d959fce2576aa9f44b4d63f0626ad1a5",
+      "tests": [
+        {
+          "path": "cmd/apm-go/registry_path_upgrade_test.go",
+          "name": "TestRegistryPath_UninstallKeepsAnOldDirectoryThatIsNotThePackage"
+        }
+      ]
+    },
+    {
+      "id": "259-3",
+      "pull_request": 259,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "removing a package deletes files the user edited in the directory of an indirect dependency",
+      "broken_commit": "4b2a0a6339dee06d23a7658f881f606d0089e119",
+      "fixed_commit": "2ba14a6d48c72d5be3041386fe7587a56de61745",
+      "tests": [
+        {
+          "path": "cmd/apm-go/registry_path_upgrade_test.go",
+          "name": "TestRegistryPath_UninstallKeepsAWholePackageItCannotIdentify"
+        }
+      ]
+    },
+    {
+      "id": "260-1",
+      "pull_request": 260,
+      "class": "deletes-what-it-did-not-write",
+      "found": "review",
+      "status": "fixed",
+      "problem": "removing a skill without a record deletes a link the user made",
+      "broken_commit": "88ea57e96eca68b21631bd828f1f8d1cfcc54d81",
+      "fixed_commit": "7347268e3891a4feff621e8cfb64d49019c4d699",
+      "tests": [
+        {
+          "path": "internal/globalskill/unrecorded_test.go",
+          "name": "TestUnrecorded_ALinkApmGoWouldHaveRecordedStays"
+        }
+      ]
+    },
+    {
+      "id": "260-2",
+      "pull_request": 260,
+      "class": "takes-a-failed-read-for-absence",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a store that cannot be read counts as empty, and the links of the user are deleted",
+      "broken_commit": "7347268e3891a4feff621e8cfb64d49019c4d699",
+      "fixed_commit": "e0f0b4d28c254d6ce3a6b6987a0b5a4057328710",
+      "tests": [
+        {
+          "path": "cmd/apm-go/global_rerun_test.go",
+          "name": "TestGlobalRerun_AnUnreadableStoreKeepsTheLinks"
+        }
+      ]
+    },
+    {
+      "id": "260-3",
+      "pull_request": 260,
+      "class": "takes-a-failed-read-for-absence",
+      "found": "review",
+      "status": "fixed",
+      "problem": "stored content that cannot be read is skipped, the links are deleted and the command reports success",
+      "broken_commit": "ea1557e50d94390718f1a1f739fa2428f5cd45b9",
+      "fixed_commit": "1a5af1a3f3547c27082b437656a16c997f68fe6c",
+      "tests": [
+        {
+          "path": "cmd/apm-go/global_rerun_test.go",
+          "name": "TestGlobalRerun_TheStoreIsReadBeforeAnythingIsRemoved"
+        }
+      ]
+    },
+    {
+      "id": "declared-package-not-locked",
+      "pull_request": "unknown",
+      "class": "lock-differs-from-what-is-installed",
+      "found": "later_work",
+      "status": "open",
+      "problem": "a package that the project and another package both need can be missing from apm.lock.yaml after it is resolved again, and install still succeeds",
+      "tests": []
+    },
+    {
+      "id": "one-repository-two-refs",
+      "pull_request": "unknown",
+      "class": "lock-differs-from-what-is-installed",
+      "found": "later_work",
+      "status": "open",
+      "problem": "a subdirectory package declared before its whole repository at another ref gets the content of the other ref, and the lock records its own",
+      "tests": []
+    },
+    {
+      "id": "uninstall-unreadable-parent",
+      "pull_request": "unknown",
+      "class": "takes-a-failed-read-for-absence",
+      "found": "later_work",
+      "status": "open",
+      "problem": "uninstall removes a package that another package still needs when the apm.yml of that package cannot be read",
+      "tests": []
     }
   ]
 }

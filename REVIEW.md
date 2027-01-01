@@ -73,7 +73,7 @@ G2 只有三種問題會擋：
 
 ## G0：開工前的驗收條件
 
-寫程式之前，照 [`verification/proof-contract.md`](verification/proof-contract.md) 填好驗收條件：輸入和輸出、檢查指令、風險等級、受保護的測試。缺任何一段就不能開工：
+寫程式之前，照 [`verification/proof-contract.md`](verification/proof-contract.md) 填好驗收條件：輸入和輸出、檢查指令、風險等級、受保護的測試、反覆發生的錯誤。缺任何一段就不能開工：
 
 ```sh
 python3 verification/verify.py contract --contract <檔案>
@@ -94,7 +94,7 @@ python3 verification/verify.py contract --contract <檔案>
 python3 verification/verify.py prove --contract <檔案>
 ```
 
-它依序檢查驗收條件、既有測試有沒有改弱、格式和靜態檢查，再跑驗收條件裡的指令，和 `config.json` 依改到的路徑加上的測試（`required_proofs`）。失敗時印出原因，改好再跑。每次都在 `.verify-evidence/proof/<分支>/` 留下一份證明檔。**最後一次要在 commit 之後跑**，證明檔才對得上 PR head。
+它依序檢查驗收條件、既有測試有沒有改弱、這次有沒有碰到反覆發生的錯誤、格式和靜態檢查，再跑驗收條件裡的指令，和 `config.json` 依改到的路徑加上的測試（`required_proofs`）。新登記的問題會重播：測試在修正後要通過，拿掉修正要失敗。失敗時印出原因，改好再跑。每次都在 `.verify-evidence/proof/<分支>/` 留下一份證明檔。**最後一次要在 commit 之後跑**，證明檔才對得上 PR head。
 
 ### 每個 PR 都跑
 
@@ -189,10 +189,10 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 | 結果 | 接著做什麼 |
 |---|---|
 | 沒有擋合併的問題 | 交給人類審查 |
-| 第一次有 | 先確認附上的測試在 PR head 上真的失敗，重現不了就改記成建議。確認後退回修正，補上這個測試，依 Promoted 4 一起修掉同一前提的其他路徑，重跑 G1，再做第二次檢查 |
+| 第一次有 | 先確認附上的測試在 PR head 上真的失敗，重現不了就改記成建議。確認後退回修正，補上這個測試，登記到 `verification/replay.json`（見「讓同樣的錯誤不再發生」），依 Promoted 4 一起修掉同一前提的其他路徑，重跑 G1，再做第二次檢查 |
 | 第二次仍有 | 停下來交給人類決定，不做第三次 |
 
-第二次只看第一次之後的改動。修正沒有動到任何測試時不能做第二次（`verify.py classify --since <第一次檢查的 commit>`）。
+第二次只看第一次之後的改動。修正沒有動到測試，或沒有登記問題時，不能做第二次（`verify.py classify --since <第一次檢查的 commit>`）。
 
 檢查結果存在 repo 之外的 `D:/Projects/documents/apm-go-evidence/pr-reviews/pr-<N>.md`，每個 PR 一個檔。不貼成 PR comment，也不寫進 PR 描述。
 
@@ -238,8 +238,31 @@ Agent 的核准不算人類核准。高風險改動在人類核准後又有新 c
 - **實跑**：在 Linux、Windows、macOS 各編譯一次，在暫存的 HOME 裡執行 `tools/realexec.sh`。
 - **異常**：`main` 的 CI 或實跑連續失敗兩次才算。單次失敗只留下紀錄，夜間的變異測試不列入。
 - **退回**：前一個 `main` commit 是好的，才自動開退回 PR，並開一個 `[Incident]` issue。合併退回 PR 要人類當下同意。它會刪掉原 PR 的測試，所以照一般規則要做 G2。
-- **事故變測試**：`[Incident]` issue 要填回歸測試才能關閉。會弄丟資料或有安全漏洞的，同時加進 `verification/replay.json`。
 - **已發布的版本不會因為退回而改變**。需要時發新版。
+
+## 讓同樣的錯誤不再發生
+
+這是整套流程的重點。**合併後才發現的問題**，和 **G2 擋下的問題**，都登記在 `verification/replay.json`。合併後發現的先開 `[Incident]` issue，`main` 壞掉時程式會自己開。
+
+| 步驟 | 做什麼 | 沒做會怎樣 |
+|---|---|---|
+| 1. 登記 | 在 `cases` 加一條：哪個 PR 造成（查不到寫 `unknown`）、怎麼發現、什麼類型。還沒修的寫 `"status": "open"` | 帶有 `fix:` commit 的 PR，`classify` 不通過。問題沒進過 `main` 時，在 commit 寫 `Escaped: none -- <原因>` |
+| 2. 補測試 | 寫一條會失敗的測試，再修。把測試填進同一條 | `classify` 不通過。`prove` 拿掉修正重跑，測試仍通過也算不通過 |
+| 3. 擋下同類 | 同一類有第二條時，在 `classes` 替它寫 `rule`，並在驗收條件範本加一行 | `classify` 不通過。同一個 PR 的不同輪也算第二條 |
+| 4. 關閉 issue | 修正合併後才關 | 登記簿沒有對應的條目、測試和類型時，issue 會自動重開 |
+
+`rule` 有四個欄位：看哪些路徑（`paths`）、新增了什麼樣的程式碼（`added_lines`，可省略）、要回答的問題（`ask`）、要加跑的測試（`run`）。之後的改動碰到它時：
+
+- 開工前，驗收條件要先回答這個問題。
+- 改完後，commit 要寫 `Recurrence-Check: <類型> -- <測試名稱>`，`prove` 會跑這條測試。真的碰不到時改寫原因，這時一定要做 G2。
+- 已登記的條目和 `rule` 不能無聲刪掉，規則和改弱測試相同。
+
+```sh
+python3 verification/verify.py register             # 列出類型、次數和還沒修的問題
+python3 verification/verify.py replay --jobs 4      # 重播每一條：修正後通過，拿掉修正會失敗
+```
+
+改了 `verify.py` 或流程時，跑一次 `replay`，確認每一條仍然抓得到。
 
 ## 可靠性項目
 

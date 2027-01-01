@@ -1,10 +1,12 @@
 # 開工前的驗收條件
 
-把「Proof Contract」以下複製到工作說明，填完再寫程式。四段缺一段，`python3 verification/verify.py contract --contract <檔案>` 就不通過，不能開工。開 PR 時整份貼在描述開頭。
+把「Proof Contract」以下複製到工作說明，填完再寫程式。缺一段，`python3 verification/verify.py contract --contract <檔案>` 就不通過，不能開工。開 PR 時整份貼在描述開頭。
 
 - **檢查指令**一行一個，每個都能單獨執行，而且只有過或不過。修 bug 時，第一個指令要先在修正前失敗。
 - **風險**只能往上調。檢查程式另外依改動的路徑計算，兩者取高的。路徑看不出來的風險在這裡標 `high`，例如改動會刪除或覆寫使用者的內容。
 - **受保護的測試**從 `verification/config.json` 的 `protected_tests` 逐行抄來，可以加、不能減。
+
+- **反覆發生的錯誤**每一類寫一行答案。類別和問題來自 `verification/replay.json` 的 `classes`，都是 apm-go 犯過兩次以上的錯。這次碰不到就寫碰不到的原因。
 
 開工後這一節就固定。要改時先問負責人。
 
@@ -30,6 +32,13 @@ cmd/apm-go/*_e2e_test.go
 tools/realexec.sh
 spec/conformance/**
 **/testdata/fuzz/**
+```
+
+```recurring-mistakes
+deletes-what-it-did-not-write: <填寫：這次會刪除、搬移或覆寫什麼？怎麼確定是 apm-go 寫的？中斷或同時被別人改過時會怎樣？>
+compares-a-lossy-copy: <填寫：這次比較哪些值？轉換後會不會少掉精度、大小寫或順序？>
+takes-a-failed-read-for-absence: <填寫：這次讀取或查詢失敗時，和「不存在」有沒有分開處理？>
+lock-differs-from-what-is-installed: <填寫：磁碟上的內容和 apm.lock.yaml 怎麼保持一致？同一個倉庫被寫成兩種方式時呢？>
 ```
 
 ## Promoted rules

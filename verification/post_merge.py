@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -11,9 +10,7 @@ import time
 from typing import Any
 
 PREFIX = "[Incident]"
-TEST_FIELD = "Regression test"
 POLL_SECONDS = 60
-EMPTY = {"", "_No response_", "TBD", "N/A"}
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -73,11 +70,14 @@ def merged_pull(repo: str, sha: str) -> int | None:
     return next((p["number"] for p in pulls if p.get("merge_commit_sha") == sha), None)
 
 
+def verify(*args: str) -> subprocess.CompletedProcess[str]:
+    return run(sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify.py"), *args)
+
+
 def reasons_for_tests(base: str, title: str) -> str:
-    verify = os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify.py")
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "result.json")
-        run(sys.executable, verify, "classify", "--base", base, "--commit", "HEAD", "--json", out)
+        verify("classify", "--base", base, "--commit", "HEAD", "--json", out)
         if not os.path.exists(out):
             return ""
         with open(out, encoding="utf-8") as result:
@@ -85,7 +85,7 @@ def reasons_for_tests(base: str, title: str) -> str:
     return "".join(f"\nTest-Change-Reason: {path} -- {title}" for path in paths)
 
 
-def push_revert(branch: str, sha: str, title: str) -> str | None:
+def push_revert(branch: str, sha: str, title: str, issue: str) -> str | None:
     base = must("git", "rev-parse", "HEAD")
     parents = must("git", "rev-list", "--parents", "-n", "1", sha).split()[1:]
     must("git", "switch", "-C", branch)
@@ -93,7 +93,7 @@ def push_revert(branch: str, sha: str, title: str) -> str | None:
     if done.returncode:
         run("git", "revert", "--abort")
         return "the revert has conflicts with later changes"
-    must("git", "commit", "--amend", "-q", "-m", f"{title}\n\nThis reverts commit {sha}.\n{reasons_for_tests(base, title)}")
+    must("git", "commit", "--amend", "-q", "-m", f"{title}\n\nThis reverts commit {sha}.\n\nEscaped: none -- it is recorded as {issue}{reasons_for_tests(base, title)}")
     pushed = run("git", "push", "origin", branch)
     return None if pushed.returncode == 0 else f"the branch could not be pushed: {pushed.stderr.strip()[-300:]}"
 
@@ -108,6 +108,11 @@ def anomaly(repo: str, sha: str, reason: str, url: str, workflow: str) -> int:
         say(f"{source} is already recorded: {seen}")
         return 1
 
+    found = "a run of the real program" if workflow.endswith("post-merge.yml") else "CI on main"
+    fields = {"Caused by": source, "How it was found": found, "First bad version": "not released yet, unless a tag holds this commit",
+              "What went wrong": f"{reason}. Run: {url}", "Kind of mistake": "_No response_"}
+    issue = must("gh", "issue", "create", "--repo", repo, "--title", title, "--body", "\n\n".join(f"### {k}\n\n{v}" for k, v in fields.items()))
+
     parent = must("git", "rev-parse", f"{sha}^1")
     step = None
     if not previous_was_good(repo, parent, workflow):
@@ -115,37 +120,34 @@ def anomaly(repo: str, sha: str, reason: str, url: str, workflow: str) -> int:
     else:
         branch = f"revert/{f'pr-{pull}' if pull else sha[:9]}"
         revert_title = f"revert: {source}"
-        problem = None if run("git", "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0 else push_revert(branch, sha, revert_title)
+        problem = None if run("git", "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0 else push_revert(branch, sha, revert_title, issue)
         if problem:
             step = f"No revert was prepared: {problem}."
         else:
             body = f"{source} made main fail: {reason}. Run: {url}\n\nThis puts back the state before {source}. A person decides whether to merge it. " \
-                   "A version that is already released keeps the change until a new version is released."
+                   f"A version that is already released keeps the change until a new version is released.\n\nRecord: {issue}. It stays open after this merge, " \
+                   "until the mistake has a test and a class in `verification/replay.json`."
             made = run("gh", "pr", "create", "--repo", repo, "--head", branch, "--base", os.environ.get("BASE_BRANCH", "main"), "--title", revert_title, "--body", body)
             link = f"https://github.com/{repo}/compare/{os.environ.get('BASE_BRANCH', 'main')}...{branch}?expand=1"
             step = f"Revert pull request: {made.stdout.strip()}" if made.returncode == 0 else \
                 f"The revert is on the branch `{branch}`. Open its pull request here: {link}"
-    fields = {"Caused by": source, "First bad version": "not released yet, unless a tag holds this commit", "What went wrong": f"{reason}. Run: {url}\n\n{step}",
-              TEST_FIELD: "_No response_"}
-    issue = must("gh", "issue", "create", "--repo", repo, "--title", title, "--body", "\n\n".join(f"### {k}\n\n{v}" for k, v in fields.items()))
+    must("gh", "issue", "comment", issue, "--body", step)
     say(f"{source} broke main: {reason}. {step} Record: {issue}")
     return 1
-
-
-def regression_test(body: str) -> str:
-    found = re.search(rf"^### {TEST_FIELD}[ \t]*\n(.*?)(?=^### |\Z)", body.replace("\r\n", "\n"), re.M | re.S)
-    return found.group(1).strip() if found else ""
 
 
 def incident_closed(repo: str, event: dict[str, Any]) -> int:
     issue = event["issue"]
     if not issue["title"].startswith(PREFIX) or issue.get("state_reason") == "not_planned":
         return 0
-    if regression_test(issue.get("body") or "") not in EMPTY:
+    done = verify("register", "--base", "HEAD", "--commit", "HEAD", "--incident", str(issue["number"]))
+    if done.returncode == 0:
         return 0
+    missing = [line.removeprefix("fix: ") for line in done.stdout.splitlines() if line.startswith("fix: ")] or [done.stderr.strip()]
     must("gh", "issue", "reopen", str(issue["number"]), "--repo", repo, "--comment",
-         f"Write the name of the test that now catches this problem under \"{TEST_FIELD}\", then close the issue. Close it as not planned when it is no incident.")
-    say(f"Issue #{issue['number']} names no regression test; it is open again.")
+         "This problem can come back: " + "; ".join(missing) + ".\n\nMerge a change that adds a case to `verification/replay.json` with "
+         f"`\"incident\": {issue['number']}`, a class, and a test that fails without the fix. Then close this issue. Close it as not planned when it is no incident.")
+    say(f"Issue #{issue['number']} is open again: {'; '.join(missing)}")
     return 0
 
 
@@ -161,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--reason", required=True)
     sub.add_argument("--url", required=True)
     sub.add_argument("--workflow", required=True, help="the workflow file whose run must have passed on the commit before")
-    subs.add_parser("incident-closed", help="Open a closed incident again when it names no regression test.")
+    subs.add_parser("incident-closed", help="Open a closed incident again while the register has no finished case for it.")
     args = parser.parse_args(argv)
     if args.command == "watch":
         return watch(args.repo, args.run_id, args.limit_minutes * 60)

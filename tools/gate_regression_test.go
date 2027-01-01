@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -629,6 +630,48 @@ func TestCheckSH_AWeakenedTestFailsTheGateUntilACommitSaysWhy(t *testing.T) {
 	rc, out, _ = runCheckSH(t, shPath, repo, env)
 	if rc != 0 || !strings.Contains(out, "ok    triage: risk_tier=high, probe required") {
 		t.Fatalf("with a reason: rc=%d\n%s", rc, out)
+	}
+}
+
+func TestCheckSH_ARepeatedMistakeFailsTheGateUntilATestIsNamed(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	text, err := os.ReadFile(filepath.Join(repoRoot(t), "verification", "replay.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var register map[string]any
+	if err := json.Unmarshal(text, &register); err != nil {
+		t.Fatal(err)
+	}
+	register["cases"] = []any{}
+	if text, err = json.Marshal(register); err != nil {
+		t.Fatal(err)
+	}
+	writeTextFile(t, filepath.Join(repo, "verification", "replay.json"), string(text), 0o644)
+	runGit(t, repo, env, "add", "-A")
+	runGit(t, repo, env, "commit", "-q", "-m", "register")
+	runGit(t, repo, env, "branch", "-f", "main")
+
+	writeTextFile(t, filepath.Join(repo, "cmd", "apm-go", "tidy.go"), "package main\n\nfunc tidy(dir string) error { return os.RemoveAll(dir) }\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "cmd", "apm-go", "tidy_test.go"), "package main\n\nfunc TestTidyKeepsTheUsersFiles(t *testing.T) {\n\tt.Error(1)\n}\n", 0o644)
+	runGit(t, repo, env, "add", "-A")
+	runGit(t, repo, env, "commit", "-q", "-m", "tidy")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=low") || !strings.Contains(triage, "recurring: deletes-what-it-did-not-write") || !strings.Contains(triage, "answer: MISSING") {
+		t.Fatalf("a new delete: rc=%d, triage:\n%s\noutput:\n%s", rc, triage, out)
+	}
+
+	for trailer, want := range map[string]string{
+		"TestTidyKeepsTheUsersFiles":  "ok    triage: risk_tier=low, probe not required",
+		"it removes its own work dir": "ok    triage: risk_tier=low, probe required",
+	} {
+		runGit(t, repo, env, "commit", "-q", "--amend", "-m", "tidy\n\nRecurrence-Check: deletes-what-it-did-not-write -- "+trailer)
+		if rc, out, _ = runCheckSH(t, shPath, repo, env); rc != 0 || !strings.Contains(out, want) {
+			t.Errorf("answered with %q: rc=%d, want %q\n%s", trailer, rc, want, out)
+		}
 	}
 }
 
