@@ -3,7 +3,7 @@
 把「Proof Contract」以下複製到工作說明，填完再寫程式。缺一段，`python3 verification/verify.py contract --contract <檔案>` 就不通過，不能開工。開 PR 時整份貼在描述開頭。
 
 - **檢查指令**一行一個，每個都能單獨執行，而且只有過或不過。修 bug 時，第一個指令要先在修正前失敗。
-- **風險**只能往上調。檢查程式另外依改動的路徑計算，兩者取高的。路徑看不出來的風險在這裡標 `high`，例如改動會刪除或覆寫使用者的內容。
+- **風險**只能往上調。檢查程式另外看改動有沒有改掉對外契約，兩者取高的。程式看不出來的在這裡標 `high`：新增旗標或子命令，或 `apm.yml`、`apm.lock.yaml` 多接受一種寫法。
 - **受保護的測試**從 `verification/config.json` 的 `protected_tests` 逐行抄來，可以加、不能減。
 
 - **反覆發生的錯誤**每一類寫一行答案。類別和問題來自 `verification/replay.json` 的 `classes`，都是 apm-go 犯過兩次以上的錯。這次碰不到就寫碰不到的原因。
@@ -31,6 +31,9 @@ cmd/apm-go/contract_*_test.go
 cmd/apm-go/*_e2e_test.go
 tools/realexec.sh
 spec/conformance/**
+internal/rootfs/rel_property_test.go
+internal/rootfs/rootwriter_test.go
+internal/archive/*_test.go
 **/testdata/fuzz/**
 ```
 

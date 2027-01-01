@@ -17,8 +17,16 @@
   "modules": ["internal/*", "cmd/*"],
   "low_risk": [
     {
-      "why": "a mistake here stays inside one command and the tests show it; what these packages offer to others is in cross_module",
-      "paths": ["internal/compile/**", "internal/experimental/**", "internal/globalskill/**", "internal/localbundle/**", "internal/marketplace/**", "internal/mcpregistry/**", "internal/pack/**", "internal/pluginjson/**", "internal/registry/**", "internal/resolver/**", "internal/semver/**", "internal/version/**"]
+      "why": "a mistake inside these packages is for the tests to show; what they offer to others, and the fields they read and write, is in risk",
+      "paths": ["cmd/apm-go/**", "internal/compile/**", "internal/deploy/**", "internal/experimental/**", "internal/globalskill/**", "internal/localbundle/**", "internal/lockfile/**", "internal/marketplace/**", "internal/mcpregistry/**", "internal/pack/**", "internal/pluginjson/**", "internal/registry/**", "internal/resolver/**", "internal/semver/**", "internal/selfupdate/**", "internal/ux/**", "internal/version/**", "internal/yamlcore/**"]
+    },
+    {
+      "why": "protected_tests holds the tests that no path leaves its directory and no archive passes its limits",
+      "paths": ["internal/archive/**", "internal/rootfs/**"]
+    },
+    {
+      "why": "the scan of installed content fails closed, and its tests show it",
+      "paths": ["internal/security/**"]
     }
   ],
   "protected_tests": [
@@ -27,6 +35,9 @@
     {"path": "cmd/apm-go/*_e2e_test.go", "why": "runs the built program end to end"},
     {"path": "tools/realexec.sh", "why": "pins stdout, stderr, exit code and files of the built program"},
     {"path": "spec/conformance/**", "why": "the schema the tests read"},
+    {"path": "internal/rootfs/rel_property_test.go", "why": "no path leaves the allowed directory"},
+    {"path": "internal/rootfs/rootwriter_test.go", "why": "no write leaves the allowed directory, also through a link"},
+    {"path": "internal/archive/*_test.go", "why": "an archive cannot write outside its directory or pass the size and count limits"},
     {"path": "**/testdata/fuzz/**", "why": "inputs that broke the program before; go test writes them here", "may_be_empty": true}
   ],
   "required_proofs": [
@@ -53,26 +64,33 @@
   ],
   "risk": {
     "security": {
-      "why": "secrets, the limits on where files go, and git transport",
-      "paths": ["internal/security/**", "internal/credsec/**", "internal/rootfs/**", "internal/gitops/**", "internal/archive/**"]
+      "why": "who may connect, and secrets that must not be stored, sent or printed",
+      "paths": ["internal/credsec/**", "internal/gitops/sanitize.go", "internal/gitops/secure_env.go", "internal/registry/auth.go", "internal/manifest/source_credentials.go"]
     },
     "schema": {
-      "why": "apm-go has no database; these packages own the format of the files on the user's disk",
-      "paths": ["internal/lockfile/**", "internal/manifest/**", "internal/yamlcore/**"]
+      "why": "apm-go has no database; these lines name the fields of apm.yml, apm.lock.yaml and its other files on the user's disk",
+      "removed_lines": [
+        {"paths": ["internal/lockfile/*.go", "internal/manifest/*.go"], "pattern": "^\\s*case \"[\\w-]+\"|^\\s*(?:\"[\\w-]+\", ?)+$|^\\s*\"[\\w-]+\":\\s"},
+        {"paths": ["internal/**/*.go"], "pattern": "(?:json|yaml):\"[^-]"}
+      ]
     },
     "cross_module": {
       "why": "other packages compile against these",
-      "paths": ["internal/deploy/adapter.go", "internal/deploy/deploy.go"],
       "removed_lines": [{"paths": ["internal/**/*.go"], "pattern": "^func (?:\\([^)]*\\) )?[A-Z]\\w*[\\[(]|^type [A-Z]\\w*[ \\[]"}]
     },
     "public_api": {
-      "why": "commands and flags that scripts call, the installers, and the published schema",
-      "paths": ["install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1", "spec/conformance/**", "internal/selfupdate/**"],
-      "removed_lines": [{"paths": ["cmd/**/*.go"], "pattern": "\\.(?:Persistent)?Flags\\(\\)\\.|\\bUse:\\s"}]
+      "why": "commands, flags and JSON output that scripts read, and the options of the installers",
+      "removed_lines": [
+        {"paths": ["cmd/**/*.go"], "pattern": "^\\s*\\w+\\.(?:Persistent)?Flags\\(\\)\\.(?:\\w+VarP?|Bool|String|Int)\\(|^\\s*Use:\\s|json:\"[^-]"},
+        {"paths": ["install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1"], "pattern": "\\bAPM_\\w+|^\\s*--?\\w[\\w|-]*\\)|^\\s*\\[(?:string|switch)\\]"}
+      ]
     },
     "core_ui": {
-      "why": "the interactive screens of init, plugin init and install --mcp, and everything that prints",
-      "paths": ["cmd/apm-go/init.go", "cmd/apm-go/plugin.go", "cmd/apm-go/mcp_prompt.go", "internal/ux/**"]
+      "why": "what init, plugin init and install --mcp ask the user, and how",
+      "removed_lines": [
+        {"paths": ["cmd/**/*.go"], "pattern": "\\bck\\.(?:Confirm|Form|MultiSelect)\\(|\\bux\\.(?:Confirm|InputText|InputForm|MultiSelect)\\("},
+        {"paths": ["internal/ux/*.go"], "pattern": "\\bhuh\\.New\\w+\\("}
+      ]
     }
   },
   "tamper": {

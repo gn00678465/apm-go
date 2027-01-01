@@ -313,7 +313,7 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repoRen, "internal", "other"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, repoRen, envRen, "mv", "internal/rootfs/a.go", "internal/other/a.go")
+	runGit(t, repoRen, envRen, "mv", "internal/credsec/keep.txt", "internal/other/keep.txt")
 	runGit(t, repoRen, envRen, "mv", "staticcheck.conf", "other.conf")
 	writeTextFile(t, filepath.Join(repoRen, "staticcheck.conf"), "checks = [\"all\"]\n", 0o644)
 	runGit(t, repoRen, envRen, "commit", "-q", "-m", "rename")
@@ -322,7 +322,7 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 		t.Fatalf("unexpected failure in rename test (rc=%d):\n%s", rc, out)
 	}
 	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	if !strings.Contains(triage, "risk_tier: high") || !strings.Contains(triage, "risk_reason: security: internal/rootfs/a.go") {
+	if !strings.Contains(triage, "risk_tier: high") || !strings.Contains(triage, "risk_reason: security: internal/credsec/keep.txt") {
 		t.Fatalf("rename did not keep the risk of the old path:\n%s", triage)
 	}
 	if !strings.Contains(triage, "rule_files_require_human_decision:") || !strings.Contains(triage, "staticcheck.conf") {
@@ -374,7 +374,7 @@ func TestCheckSH_EachRuleFileAloneIsForAPersonToDecide(t *testing.T) {
 		"verification/config.json",
 		"verification/verify.py",
 	}
-	tiers := map[string]string{"install.sh": "high", "spec/conformance/a.md": "high", "tools/realexec.sh": "high"}
+	tiers := map[string]string{"spec/conformance/a.md": "high", "tools/realexec.sh": "high"}
 
 	const groups = 4
 	for g := range groups {
@@ -561,11 +561,7 @@ func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
 		changeFrom(t, repo, env, source, rel, "changed\n")
 		_, out, outDir := runCheckSH(t, shPath, repo, env)
 		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-		tier := "risk_tier: low"
-		if ruleDirs[i] == "spec/conformance/" {
-			tier = "risk_tier: high"
-		}
-		if triageLine(triage, "risk_tier") != tier {
+		if triageLine(triage, "risk_tier") != "risk_tier: low" {
 			t.Errorf("%s %s alone got triage:\n%s", source, rel, triage)
 			continue
 		}
@@ -657,12 +653,53 @@ func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
 
 	repo, _, env = setupQuotepathRepo(t, "")
 	lock := "internal/lockfile/鎖定 檔.go"
+	secret := "internal/credsec/遮蔽 檔.go"
 	changeFrom(t, repo, env, "staged", lock, "package lockfile\n")
+	changeFrom(t, repo, env, "staged", secret, "package credsec\n")
 	_, _, outDir = runCheckSH(t, shPath, repo, env)
 	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	for _, line := range []string{"risk_tier: high", "risk_reason: schema: " + lock, "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
+	for _, line := range []string{"risk_tier: high", "risk_reason: security: " + secret, "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
 		if !strings.Contains(triage, line+"\n") {
 			t.Errorf("triage lacks %q:\n%s", line, triage)
+		}
+	}
+}
+
+func TestCheckSH_OnlyAChangedContractIsHighRisk(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	command := "package main\n\nfunc f() {\n\tcmd.Flags().BoolVar(&all, \"all\", false, \"every one\")\n\tcheck(1)\n}\n"
+	fields := "package lockfile\n\nfunc read(k string) {\n\tswitch k {\n\tcase \"depth\":\n\t\tset(1)\n\t}\n}\n"
+	links := "package deploy\n\nfunc Link(a string) error {\n\treturn try(a, 1)\n}\n"
+	files := map[string]string{"cmd/apm-go/list.go": command, "internal/lockfile/read.go": fields, "internal/deploy/link.go": links}
+	runGit(t, repo, env, "checkout", "-q", "main")
+	for rel, text := range files {
+		writeTextFile(t, filepath.Join(repo, filepath.FromSlash(rel)), text, 0o644)
+	}
+	runGit(t, repo, env, "add", "-A")
+	runGit(t, repo, env, "commit", "-q", "-m", "base")
+	runGit(t, repo, env, "checkout", "-q", "feat")
+	runGit(t, repo, env, "merge", "-q", "--no-edit", "main")
+	for _, c := range []struct{ rel, old, new, reason string }{
+		{"cmd/apm-go/list.go", "check(1)", "check(2)", ""},
+		{"cmd/apm-go/list.go", "\"all\", false", "\"every\", false", "public_api: "},
+		{"internal/lockfile/read.go", "set(1)", "set(2)", ""},
+		{"internal/lockfile/read.go", "case \"depth\"", "case \"level\"", "schema: "},
+		{"internal/deploy/link.go", "(a, 1)", "(a, 2)", ""},
+		{"internal/deploy/link.go", "Link(a string)", "Link(a, b string)", "cross_module: "},
+	} {
+		full := filepath.Join(repo, filepath.FromSlash(c.rel))
+		writeTextFile(t, full, strings.Replace(files[c.rel], c.old, c.new, 1), 0o644)
+		_, _, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		writeTextFile(t, full, files[c.rel], 0o644)
+		tier := "risk_tier: low"
+		if c.reason != "" {
+			tier = "risk_tier: high"
+		}
+		if triageLine(triage, "risk_tier") != tier || c.reason != "" && !strings.Contains(triage, "risk_reason: "+c.reason) {
+			t.Errorf("%s with %q got triage:\n%s", c.rel, c.new, triage)
 		}
 	}
 }
