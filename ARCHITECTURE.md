@@ -31,6 +31,7 @@ graph TD
   resolver --> lockfile & manifest & semver
   selfupdate --> semver & version
   parity[tools/parity] --> gitops & ux
+  newcomments[tools/newcomments] --> gitops
 ```
 
 Leaves (import nothing in-module): `archive`, `credsec`, `experimental`, `pack`, `rootfs`, `security`, `semver`, `ux`, `version`, `yamlcore`.
@@ -375,6 +376,14 @@ The command layer of the global skill store. It prints through `internal/ux`, ma
 **CI detection pin.** `cmd/apm-go/main_testmain_test.go:53` and `internal/ux/ux_testmain_test.go:21` are the two `TestMain`s AGENTS.md describes; the production branches they protect are `install.go:233` (frozen under CI) and `ux.isCI`.
 
 ## 5. Checks
+
+**Verification of a change (`verification/`).** `verify.py` has three commands that pass or fail: `contract` (is the proof contract complete), `classify` (the risk, and whether an existing test was weakened) and `prove` (both, the static checks, the commands of the contract and the `required_proofs` of the changed paths; it writes one proof file per run). REVIEW.md says when each runs.
+- It reads `config.json` and `replay.json` from the base branch, and `tools/check.sh` takes `verify.py` itself from there, so a change cannot relax the rules that judge it. Where the base has no `config.json` yet, the one of the change is used and the output says so.
+- A test is compared function by function: fewer assertion lines, more skip lines, or a function that is gone from every test file is a flag. The tests named in `replay.json` and the paths in `protected_tests` are compared by content. A proof that was flagged keeps the risk high for every later proof in the same directory, also after the test is put back.
+- `go test -run` with a pattern that matches nothing exits 0, so `ran_nothing` and `ran_something` in `config.json` tell such an output from a test run.
+- `replay.json` lists severe problems that an earlier process found only at the third review or later, with the commit that had each one and the test that fails there.
+- `post_merge.py`, called by `.github/workflows/post-merge.yml`, runs a failed `main` run once more, prepares the revert of a merge that fails twice, and opens a closed incident again when it names no test. It never merges. GitHub does not say whether a rerun started with `GITHUB_TOKEN` starts another workflow, so one job starts the rerun and waits for it.
+- `tools/newcomments` lists the comments a change adds to Go files; a comment that only moved does not count.
 
 **`go test ./...`** verifies Go-level correctness. Injection seams: `installDeps` `cmd/apm-go/install.go:39`, `beforeProjectWrite` `project_writes.go:19` (called before each project file `install`, `update` and `uninstall` write and before `uninstall` removes a deployed file or a directory of `apm_modules/`, so a test can make that write fail), `newGitPackageLoader` and `newTagLister` `install.go:3818,3813` (the loader and the tag lister the `install` and `update` commands build, which a test replaces to clone `owner/repo`, and list its tags, from a path), `gitops.SetBeginWriteHookForTest` `internal/gitops/testhooks.go:27` (called when a run is marked as writing, so a test can interrupt it there), `doctorDeps` `doctor.go:35`, `globalDeps` `global.go:20` (the home directory and the `globalskill.Service` of the `global` commands and the `--global` bridge, which a test points at a temporary home and gives fetchers of its own), `ux.SetPromptSeamsForTest` / `SetTTYSeamsForTest` `internal/ux/testhooks.go:31,67`, `ux.SetOutputRecorderForTest` `:11` (the kind, the stream written to and the text of each output that goes through `emit` `internal/ux/printer.go:199`; what writes without it, `Clack`, the forms and the spinner animation, is listed with its reason in `writesWithoutRecorder` `internal/ux/record_coverage_test.go:14`), `authoring.SetTempWriteForTest` `internal/marketplace/authoring/testhooks.go:5` (the write of the temporary file that replaces an `apm.yml`), `pluginjson.SetCommitHookForTest` `internal/pluginjson/testhooks.go:10`, `selfupdate.SetReleasesForTest` `internal/selfupdate/testhooks.go:7` (the releases API base and the binary `Apply` replaces).
 

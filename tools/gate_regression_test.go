@@ -149,6 +149,14 @@ exit 0
 	writeTextFile(t, filepath.Join(repo, "README.md"), "readme\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "install.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, "REVIEW.md"), "review\n", 0o644)
+	for _, name := range []string{"verify.py", "config.json"} {
+		text, err := os.ReadFile(filepath.Join(root, "verification", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTextFile(t, filepath.Join(repo, "verification", name), string(text), 0o644)
+	}
+	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n\tt.Error(2)\n}\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "spec", "conformance", "a.md"), "spec\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "internal", "rootfs", "a.go"), "package rootfs\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean.go"), "package archive\n", 0o644)
@@ -265,7 +273,7 @@ exit 0
 		writeTextFile(t, filepath.Join(fakeBin, "git"), "#!/bin/sh\n"+record+"exec '"+filepath.ToSlash(realGit)+"' \"$@\"\n", 0o755)
 		_, out, _ := runCheckSH(t, shPath, repo, env)
 		got := "\n" + readFileOrEmpty(calls)
-		for _, want := range []string{"git ls-files -z *.go", "git diff --no-renames --name-only -z", "gofmt -l", "go vet ./...", "go test -count=1", "go run golang.org/x/vuln/cmd/govulncheck@", "staticcheck -checks"} {
+		for _, want := range []string{"git ls-files -z *.go", "git diff --no-renames --name-only -z", "gofmt -l", "go vet ./...", "go run ./tools/newcomments main", "go test -count=1", "go run golang.org/x/vuln/cmd/govulncheck@", "staticcheck -checks"} {
 			if !strings.Contains(got, "\n"+want) {
 				t.Errorf("%s: check.sh did not call the fake %q; calls:%s\noutput:\n%s", shPath, want, got, out)
 			}
@@ -311,8 +319,8 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 		t.Fatalf("unexpected failure in rename test (rc=%d):\n%s", rc, out)
 	}
 	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	if !strings.Contains(triage, "risk_tier: T2") || !strings.Contains(triage, "internal/rootfs/a.go") {
-		t.Fatalf("rename did not preserve T2 old path:\n%s", triage)
+	if !strings.Contains(triage, "risk_tier: high") || !strings.Contains(triage, "risk_reason: security: internal/rootfs/a.go") {
+		t.Fatalf("rename did not keep the risk of the old path:\n%s", triage)
 	}
 	if !strings.Contains(triage, "rule_files_require_human_decision:") || !strings.Contains(triage, "staticcheck.conf") {
 		t.Fatalf("rename did not flag staticcheck.conf:\n%s", triage)
@@ -336,7 +344,7 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 	}
 }
 
-func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
+func TestCheckSH_EachRuleFileAloneIsForAPersonToDecide(t *testing.T) {
 	parallelOnWindows(t)
 	shPath := requireSH(t)
 	sensitive := []string{
@@ -360,7 +368,10 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		"tools/realexec.sh",
 		".github/workflows/ci.yml",
 		".github/workflows/mutation.yml",
+		"verification/config.json",
+		"verification/verify.py",
 	}
+	tiers := map[string]string{"install.sh": "high", "spec/conformance/a.md": "high", "tools/realexec.sh": "high"}
 
 	const groups = 4
 	for g := range groups {
@@ -382,8 +393,12 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 				if err := os.WriteFile(full, orig, 0o644); err != nil {
 					t.Fatalf("restore %s: %v", rel, err)
 				}
-				if !strings.Contains(triage, "risk_tier: T1") {
-					t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
+				want := tiers[rel]
+				if want == "" {
+					want = "low"
+				}
+				if got := triageLine(triage, "risk_tier"); got != "risk_tier: "+want {
+					t.Fatalf("%s alone got %q, want %s:\n%s", rel, got, want, triage)
 				}
 				if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
 					t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
@@ -487,7 +502,11 @@ func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
 		changeFrom(t, repo, env, source, rel, "changed\n")
 		_, out, outDir := runCheckSH(t, shPath, repo, env)
 		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-		if triageLine(triage, "risk_tier") != "risk_tier: T1" {
+		tier := "risk_tier: low"
+		if ruleDirs[i] == "spec/conformance/" {
+			tier = "risk_tier: high"
+		}
+		if triageLine(triage, "risk_tier") != tier {
 			t.Errorf("%s %s alone got triage:\n%s", source, rel, triage)
 			continue
 		}
@@ -582,10 +601,34 @@ func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
 	changeFrom(t, repo, env, "staged", lock, "package lockfile\n")
 	_, _, outDir = runCheckSH(t, shPath, repo, env)
 	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	for _, line := range []string{"risk_tier: T2", "t2_paths: '" + lock + "'", "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
+	for _, line := range []string{"risk_tier: high", "risk_reason: schema: " + lock, "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
 		if !strings.Contains(triage, line+"\n") {
 			t.Errorf("triage lacks %q:\n%s", line, triage)
 		}
+	}
+}
+
+func TestCheckSH_AWeakenedTestFailsTheGateUntilACommitSaysWhy(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	weaker := "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n}\n"
+	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), weaker, 0o644)
+	writeTextFile(t, filepath.Join(repo, "verification", "config.json"), "{}\n", 0o644)
+	runGit(t, repo, env, "commit", "-q", "-a", "-m", "weaken")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=high") || !strings.Contains(triage, "tamper: removed_assertion internal/archive/clean_test.go") {
+		t.Fatalf("a removed assertion: rc=%d, triage:\n%s\noutput:\n%s", rc, triage, out)
+	}
+	if !strings.Contains(triage, "rules: origin/main:") && !strings.Contains(triage, "rules: main:") {
+		t.Errorf("the rules do not come from the base branch:\n%s", triage)
+	}
+
+	runGit(t, repo, env, "commit", "-q", "--allow-empty", "-m", "why\n\nTest-Change-Reason: internal/archive/clean_test.go -- the second case is gone")
+	rc, out, _ = runCheckSH(t, shPath, repo, env)
+	if rc != 0 || !strings.Contains(out, "ok    triage: risk_tier=high, probe required") {
+		t.Fatalf("with a reason: rc=%d\n%s", rc, out)
 	}
 }
 
@@ -625,8 +668,8 @@ for f in "$@"; do
   if grep -q BAD "$f"; then printf '%s\n' "$f"; fi
 done
 `, 0o755)
-	names := []string{"a.go", "internal/archive/clean.go", "internal/rootfs/a.go", "中文.go", "two words.go", "[a].go"}
-	for _, name := range names[3:] {
+	names := []string{"a.go", "internal/archive/clean.go", "internal/archive/clean_test.go", "internal/rootfs/a.go", "中文.go", "two words.go", "[a].go"}
+	for _, name := range names[4:] {
 		changeFrom(t, repo, env, "committed", name, "package fake\n")
 	}
 	_, out, outDir := runCheckSH(t, shPath, repo, env)

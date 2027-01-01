@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "259-3",
+      "pull_request": 259,
+      "problem": "removing a package deletes files the user edited in the directory of an indirect dependency",
+      "broken_commit": "4b2a0a6339dee06d23a7658f881f606d0089e119",
+      "tests": [
+        {
+          "path": "cmd/apm-go/registry_path_upgrade_test.go",
+          "name": "TestRegistryPath_UninstallKeepsAWholePackageItCannotIdentify"
+        }
+      ]
+    },
+    {
+      "id": "240-3",
+      "pull_request": 240,
+      "problem": "a large integer is compared as a float, and the MCP server of the user is overwritten",
+      "broken_commit": "8f79bc9c282e29abea6871ae78915440ef7c3ae9",
+      "tests": [
+        {
+          "path": "internal/deploy/mcp_numbers_test.go",
+          "name": "TestDeployMCPServers_ComparesTheExactNumber"
+        }
+      ]
+    },
+    {
+      "id": "240-4",
+      "pull_request": 240,
+      "problem": "a TOML float is compared by its short text, and the MCP server of the user is overwritten",
+      "broken_commit": "4125205990b5700d2675939ee2a2b31f4efa3337",
+      "tests": [
+        {
+          "path": "cmd/apm-go/mcp_numbers_test.go",
+          "name": "TestMCPUserServer_ATOMLFloatIsComparedExactly"
+        }
+      ]
+    },
+    {
+      "id": "241-3",
+      "pull_request": 241,
+      "problem": "putting the old output back deletes what another program added",
+      "broken_commit": "d0106226011e6c285c69dd654a00ca0d6e90ea5b",
+      "tests": [
+        {
+          "path": "cmd/apm-go/pack_undo_test.go",
+          "name": "TestPackDeletesOnlyWhatItWroteWhenItPutsOutputsBack"
+        }
+      ]
+    },
+    {
+      "id": "241-4a",
+      "pull_request": 241,
+      "problem": "a file whose name differs only in case is taken for the file pack wrote, and deleted",
+      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
+      "tests": [
+        {
+          "path": "internal/rootfs/swap_delete_property_test.go",
+          "name": "TestBuiltTakesANameInAnotherCaseOnlyWhenItIsTheSameFile"
+        }
+      ]
+    },
+    {
+      "id": "241-4b",
+      "pull_request": 241,
+      "problem": "a file another program puts into the temporary directory of pack is overwritten",
+      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
+      "tests": [],
+      "accepted": "the owner decided not to fix it; it is a known limit of pull request 241"
+    },
+    {
+      "id": "241-4c",
+      "pull_request": 241,
+      "problem": "a file that holds the name of a directory pack is about to make is deleted",
+      "broken_commit": "80bc59345d76fdbd716e4fcc26a51076e9e636d3",
+      "tests": [],
+      "accepted": "the owner decided not to fix it; it is a known limit of pull request 241"
+    },
+    {
+      "id": "239-3",
+      "pull_request": 239,
+      "problem": "putting back an older hook record deletes the hooks of the user",
+      "broken_commit": "a45f0b3864e777825fe22132cef5e0bc0f8f601b",
+      "tests": [
+        {
+          "path": "internal/deploy/hook_records_test.go",
+          "name": "TestReconcileHooks_AnEarlierRecordWithTheHooksInAnotherOrder"
+        },
+        {
+          "path": "internal/deploy/hook_records_test.go",
+          "name": "TestReconcileHooks_AnEarlierRecordAfterTheLockMovedOn"
+        }
+      ]
+    },
+    {
+      "id": "238-3",
+      "pull_request": 238,
+      "problem": "a tag followed by a rare line break crashes every command that reads the file",
+      "broken_commit": "a762f6a01aecd05ff5a4fb7157ec904130cbc346",
+      "tests": [
+        {
+          "path": "internal/yamlcore/safe_test.go",
+          "name": "TestSafeLoad_ATagEndsAtAnyLineBreak"
+        },
+        {
+          "path": "internal/yamlcore/safe_test.go",
+          "name": "TestTagEnd_StaysOnTheLineOfTheTag"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "evidence_dir": ".verify-evidence/proof",
+  "timeout_sec": 1800,
+  "ci_jobs": ["g1-gate", "windows-tests"],
+  "static_checks": [
+    {"name": "gofmt", "run": "out=$(git ls-files -z '*.go' | xargs -0 gofmt -l) && echo \"$out\" && [ -z \"$out\" ]"},
+    {"name": "vet", "run": "go vet ./..."},
+    {"name": "staticcheck", "run": "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod) go run honnef.co/go/tools/cmd/staticcheck@$(sed -n 's/^STATICCHECK_VERSION=//p' tools/check.sh) -checks \"$(sed -n 's/^checks *= *\\[\\(.*\\)\\].*/\\1/p' staticcheck.conf | tr -d ' \"')\" ./..."},
+    {"name": "build", "run": "go build ./..."}
+  ],
+  "ran_nothing": "no tests to run|no test files",
+  "ran_something": "^ok\\s+\\S+\\s+(?:[\\d.]+s|\\(cached\\))\\s*(?:coverage:.*)?$",
+  "protected_tests": [
+    {"path": "cmd/apm-go/testdata/contract/**", "why": "recorded output of the commands"},
+    {"path": "cmd/apm-go/contract_*_test.go", "why": "compares the commands with the recorded output"},
+    {"path": "cmd/apm-go/*_e2e_test.go", "why": "runs the built program end to end"},
+    {"path": "tools/realexec.sh", "why": "pins stdout, stderr, exit code and files of the built program"},
+    {"path": "spec/conformance/**", "why": "the schema the tests read"},
+    {"path": "**/testdata/fuzz/**", "why": "inputs that broke the program before"}
+  ],
+  "required_proofs": [
+    {
+      "why": "apm-go deleted or overwrote content it did not write (replay.json)",
+      "paths": ["internal/deploy/**"],
+      "run": "go test -count=1 -run 'Hook|MCP|Property|Any|User' ./internal/deploy"
+    },
+    {
+      "why": "apm-go deleted or overwrote content it did not write (replay.json)",
+      "paths": ["internal/rootfs/**", "internal/pack/bundle/**"],
+      "run": "go test -count=1 ./internal/rootfs ./internal/pack/bundle"
+    },
+    {
+      "why": "apm-go deleted or overwrote content it did not write (replay.json)",
+      "paths": ["cmd/apm-go/install*.go", "cmd/apm-go/uninstall*.go", "cmd/apm-go/update*.go", "cmd/apm-go/pack*.go", "cmd/apm-go/registry*.go", "cmd/apm-go/mcp*.go"],
+      "run": "go test -count=1 -run '^(TestRegistryPath_Uninstall|TestMCPUserServer|TestPackDeletes|TestPackKeeps|TestUninstallKeeps)' ./cmd/apm-go"
+    },
+    {
+      "why": "an input with a rare line break crashed every command that reads apm.yml (replay.json)",
+      "paths": ["internal/yamlcore/**", "internal/manifest/**", "internal/lockfile/**"],
+      "run": "go test -count=1 ./internal/yamlcore ./internal/manifest ./internal/lockfile"
+    }
+  ],
+  "risk": {
+    "security": {
+      "why": "secrets, the limits on where files go, and git transport",
+      "paths": ["internal/security/**", "internal/credsec/**", "internal/rootfs/**", "internal/gitops/**", "internal/archive/**"]
+    },
+    "schema": {
+      "why": "apm-go has no database; these packages own the format of the files on the user's disk",
+      "paths": ["internal/lockfile/**", "internal/manifest/**", "internal/yamlcore/**"]
+    },
+    "cross_module": {
+      "why": "other packages compile against these",
+      "paths": ["internal/deploy/adapter.go", "internal/deploy/deploy.go"],
+      "removed_lines": [{"paths": ["internal/**/*.go"], "pattern": "^func (?:\\([^)]*\\) )?[A-Z]\\w*[\\[(]|^type [A-Z]\\w*[ \\[]"}]
+    },
+    "public_api": {
+      "why": "commands and flags that scripts call, the installers, and the published schema",
+      "paths": ["install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1", "spec/conformance/**", "internal/selfupdate/**"],
+      "removed_lines": [{"paths": ["cmd/**/*.go"], "pattern": "\\.(?:Persistent)?Flags\\(\\)\\.|\\bUse:\\s"}]
+    },
+    "core_ui": {
+      "why": "the interactive screens of init, plugin init and install --mcp, and everything that prints",
+      "paths": ["cmd/apm-go/init.go", "cmd/apm-go/plugin.go", "cmd/apm-go/mcp_prompt.go", "internal/ux/**"]
+    }
+  },
+  "tamper": {
+    "test_files": ["**/*_test.go", "**/testdata/**", "tools/realexec.sh"],
+    "source_files": ["**/*.go"],
+    "functions": ["^func (?:\\([^)]*\\) )?(\\w+)[\\[(]"],
+    "assertions": ["\\b[tbf]\\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\\("],
+    "skips": ["\\b[tbf]\\.(?:Skip|Skipf|SkipNow)\\("],
+    "suppressions": ["//\\s*nolint", "//\\s*lint:ignore", "//\\s*#nosec"]
+  }
+}

@@ -5,8 +5,7 @@
 #
 # Runs every G1 gate in order, continues after failures so one run reports
 # everything that is wrong, and writes all logs into .verify-evidence/<run>/gates/
-# (or --out DIR). Also classifies diff risk tier (T0/T1/T2), rule-governing
-# files, and REVIEW.md reliability items (R-XX).
+# (or --out DIR).
 set -eu
 
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -32,7 +31,7 @@ while [ $# -gt 0 ]; do
     --base) [ $# -ge 2 ] || die "--base requires a ref"; base=$2; base_explicit=1; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out requires a directory"; out=$2; shift 2 ;;
     -h|--help)
-      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown option: $1 (usage: tools/check.sh [--race] [--offline] [--base REF] [--out DIR])" ;;
@@ -179,6 +178,20 @@ run_realexec() {
   [ "$rc" -eq 0 ] && grep -q '^real-execution:' "$out/realexec.out" && ! grep -q '^FAIL' "$out/realexec.out"
 }
 
+run_comments() {
+  silent go run ./tools/newcomments "$base"
+}
+
+run_classify() {
+  py=
+  for name in python3 python; do
+    if "$name" -c '' >/dev/null 2>&1; then py=$name; break; fi
+  done
+  [ -n "$py" ] || { echo "error: no python3 on PATH"; return 2; }
+  git show "$base:verification/verify.py" > "$out/verify.py" 2>/dev/null || cp verification/verify.py "$out/verify.py" || return 2
+  "$py" "$out/verify.py" classify --base "$base" --json "$out/classify.json"
+}
+
 file_added_lines() {
   f=$1
   if ! git --literal-pathspecs ls-files --error-unmatch "$f" >/dev/null 2>&1; then
@@ -234,50 +247,29 @@ run_triage() {
     return 0
   fi
 
-  tier=T0
-  t2_hits=""
-  rule_hits=""
-  auth_hits=""
+  classify_rc=0
+  run_classify > "$out/classify.log" 2>&1 || classify_rc=$?
+  tier=$(sed -n 's/^risk_tier: //p' "$out/classify.log")
 
+  rule_hits=""
   while IFS= read -r f; do
     case "$f" in
-      internal/resolver/*|internal/lockfile/*|internal/semver/*|internal/security/*|internal/credsec/*|internal/rootfs/*|internal/deploy/*|internal/gitops/*|internal/yamlcore/*)
-        tier=T2
-        t2_hits="$t2_hits $(shown_name "$f")"
-        ;;
-    esac
-    case "$f" in
-      REVIEW.md|staticcheck.conf|\
-      .github/workflows/ci.yml|.github/workflows/mutation.yml|\
+      REVIEW.md|staticcheck.conf|verification/*|tools/newcomments/*|\
+      .github/workflows/ci.yml|.github/workflows/mutation.yml|.github/workflows/post-merge.yml|\
       tools/check.sh|tools/realexec.sh|spec/conformance/*|\
       .apm/skills/verify-apm-go/scripts/verify.sh|.agents/skills/verify-apm-go/scripts/verify.sh|.claude/skills/verify-apm-go/scripts/verify.sh|\
       .apm/skills/verify-globalskill/scripts/mutants.py|.agents/skills/verify-globalskill/scripts/mutants.py|.claude/skills/verify-globalskill/scripts/mutants.py|\
       .apm/skills/verify-deploy-ownership/scripts/check.py|.agents/skills/verify-deploy-ownership/scripts/check.py|.claude/skills/verify-deploy-ownership/scripts/check.py|\
       .apm/skills/verify-deploy-ownership/model/*|.agents/skills/verify-deploy-ownership/model/*|.claude/skills/verify-deploy-ownership/model/*)
         rule_hits="$rule_hits $(shown_name "$f")"
-        [ "$tier" = "T0" ] && tier=T1
-        ;;
-    esac
-    case "$f" in
-      PRODUCT.md|ARCHITECTURE.md|AGENTS.md|GLOSSARY.md|REVIEW.md)
-        auth_hits="$auth_hits $f"
-        [ "$tier" = "T0" ] && tier=T1
-        ;;
-      install.sh|*.go|go.mod|go.sum|tools/*|.github/workflows/*)
-        [ "$tier" = "T0" ] && tier=T1
         ;;
     esac
   done < "$changed"
 
   {
     echo "base: $base"
-    echo "risk_tier: $tier"
-    if [ -n "$t2_hits" ]; then
-      printf '%s\n' "t2_paths:$t2_hits"
-    fi
-    if [ -n "$auth_hits" ]; then
-      echo "authority_docs:$auth_hits"
-    fi
+    [ -n "$tier" ] || echo "risk_tier: unknown"
+    cat "$out/classify.log"
     if [ -n "$rule_hits" ]; then
       printf '%s\n' "rule_files_require_human_decision:$rule_hits"
     fi
@@ -317,7 +309,13 @@ run_triage() {
     fi
   } > "$tlog"
 
-  record "info  triage: tier=$tier (log: $tlog)"
+  if [ "$classify_rc" -eq 0 ]; then
+    record "ok    triage: risk_tier=$tier, $(sed -n 's/^probe: /probe /p' "$out/classify.log")"
+  else
+    record "FAIL  triage: risk_tier=${tier:-unknown} (rc=$classify_rc; log: $tlog)"
+    grep -E '^(tamper|fix|verify|error): ' "$out/classify.log" | sed 's/^/      /'
+    fail=1
+  fi
   if [ -n "$rule_hits" ]; then
     record "note  rule-governing files changed (human decision required):$rule_hits"
   fi
@@ -333,6 +331,7 @@ step gofmt run_gofmt
 step vet run_vet
 step staticcheck run_staticcheck
 step build go build ./...
+[ -z "$base" ] || step comments run_comments
 step test run_test
 step realexec run_realexec
 
