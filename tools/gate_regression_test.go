@@ -584,6 +584,63 @@ func TestEngineSH_RunsThePinnedCommit(t *testing.T) {
 	}
 }
 
+func TestPostMerge_OnlyTwoFailuresOfTheProgramMakeAnIncident(t *testing.T) {
+	shPath := requireSH(t)
+	text, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "post-merge.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct{ Run string }
+		}
+	}
+	if err := yaml.Unmarshal(text, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	script := func(job string) string {
+		for _, step := range workflow.Jobs[job].Steps {
+			if step.Run != "" {
+				return step.Run
+			}
+		}
+		t.Fatalf("post-merge.yml has no script in %s", job)
+		return ""
+	}
+	for _, c := range []struct {
+		name                string
+		failBuild, failRun  int
+		wantExit, wantTwice bool
+	}{
+		{"all is well", 0, 0, false, false},
+		{"one build fails", 1, 0, false, false},
+		{"one run fails", 0, 1, false, false},
+		{"a build and then a run fail", 1, 2, true, true},
+		{"both builds fail", 2, 0, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			temp := t.TempDir()
+			dir := filepath.Join(temp, "smoke", "smoke-linux")
+			writeTextFile(t, filepath.Join(dir, "tools", "realexec.sh"), fmt.Sprintf("echo x >> runs\n[ $(wc -l < runs) -gt %d ]\n", c.failRun-c.failBuild), 0o755)
+			fakes := fmt.Sprintf("go() { [ \"$1\" = build ] || return 0; echo x >> builds; [ $(wc -l < builds) -gt %d ]; }\n", c.failBuild)
+			run := func(where, script string) (string, error) {
+				cmd := exec.Command(shPath, "-e", "-c", script)
+				cmd.Dir, cmd.Env = where, append(os.Environ(), "RUNNER_TEMP="+filepath.ToSlash(temp))
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}
+			out, err := run(dir, fakes+script("smoke"))
+			if (err != nil) != c.wantExit {
+				t.Errorf("the smoke step: %v\n%s", err, out)
+			}
+			told, err := run(temp, "git() { :; }\npython3() { echo an incident; }\n"+script("smoke-failed"))
+			if err != nil || strings.Contains(told, "an incident") != c.wantTwice {
+				t.Errorf("smoke-failed: %v, want an incident: %v\n%s", err, c.wantTwice, told)
+			}
+		})
+	}
+}
+
 func TestWorkflows_PinOneEngine(t *testing.T) {
 	pin := regexp.MustCompile(`repository: gn00678465/agent-home\r?\n\s+ref: (\S+)`)
 	commits := map[string]int{}

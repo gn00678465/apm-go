@@ -35,14 +35,14 @@ jobs:
         shell: bash
         run: |
           bin="$PWD/bin/apm-go$(go env GOEXE)"
-          go build -o "$bin" ./cmd/apm-go
           for attempt in 1 2; do
-            if REALEXEC_ART="$PWD/smoke-$attempt" REALEXEC_BIN="$bin" sh tools/realexec.sh > "smoke-$attempt.log" 2>&1; then
+            if { go build -o "$bin" ./cmd/apm-go && REALEXEC_ART="$PWD/smoke-$attempt" REALEXEC_BIN="$bin" sh tools/realexec.sh; } > "smoke-$attempt.log" 2>&1; then
               tail -1 "smoke-$attempt.log"
               exit 0
             fi
             cat "smoke-$attempt.log"
           done
+          echo "both attempts failed" > smoke-failed-twice
           exit 1
       - uses: actions/upload-artifact@v4
         if: always()
@@ -75,10 +75,19 @@ jobs:
           path: .verify-engine
           sparse-checkout: .apm/skills/superagent
           persist-credentials: false
+      - name: Get the logs of the run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: smoke-*
+          path: ${{ runner.temp }}/smoke
       - name: Record the incident and prepare the revert
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! find "$RUNNER_TEMP/smoke" -name smoke-failed-twice | grep .; then
+            echo "No system ran the program and failed twice, so nothing is recorded. Look at the failed job and run it again."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge anomaly --sha "$GITHUB_SHA" --reason "the run of the real program failed" \
