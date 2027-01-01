@@ -1,0 +1,39 @@
+name: Incident
+description: A problem that was found after the change that caused it was merged
+title: "[Incident] "
+body:
+  - type: input
+    id: caused-by
+    attributes:
+      label: Caused by
+      description: The pull request that brought the problem in, for example #123, or "unknown"
+    validations:
+      required: true
+  - type: dropdown
+    id: found
+    attributes:
+      label: How it was found
+      options:
+        - CI on main
+        - a run of the real program
+        - later work on the code
+        - a user reported it
+    validations:
+      required: true
+  - type: input
+    id: first-bad-version
+    attributes:
+      label: First bad version
+      description: The first release that has the problem, or "not released"
+  - type: textarea
+    id: what-went-wrong
+    attributes:
+      label: What went wrong
+      description: The command, its output, and what the user lost
+    validations:
+      required: true
+  - type: input
+    id: kind
+    attributes:
+      label: Kind of mistake
+      description: A name from "classes" in verification/replay.json, or a new one. The issue opens again when it is closed before replay.json on main has a case with this issue number, a class and a test.

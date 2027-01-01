@@ -60,3 +60,5 @@ CLAUDE.local.md
 .scratch/
 .verify-evidence/
 
+# The verification engine of agent-home, at the commit ci.yml pins
+.verify-engine/

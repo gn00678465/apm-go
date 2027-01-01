@@ -18,6 +18,15 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: dcc5eaf0a6cb2cf86377784bf59b8f640e9e6802
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
+
       - name: Run G1 gate (tools/check.sh --race)
         run: sh tools/check.sh --race --out .verify-evidence/ci/gates
 

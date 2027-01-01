@@ -1,0 +1,54 @@
+# apm-go 和 Go Preset 不同的檢查設定。語法見 agent-home 的 .apm/skills/superagent/references/verify-yaml.md。
+preset: go
+fast_loop:
+  - 'out=$(git ls-files -z "*.go" | xargs -0 gofmt -l) && echo "$out" && [ -z "$out" ]'
+  - 'go vet ./...'
+  - 'GOTOOLCHAIN=go$(sed -n "s/^go //p" go.mod) go run honnef.co/go/tools/cmd/staticcheck@$(sed -n "s/^STATICCHECK_VERSION=//p" tools/check.sh) -checks "$(sed -n "s/^checks *= *\[\(.*\)\].*/\1/p" staticcheck.conf | tr -d " \"")" ./...'
+  - 'go build ./...'
+contract_e2e:
+  # apm-go 曾經刪除或覆寫不是自己寫的內容，見 verification/replay.json
+  - run: 'go test -count=1 -run "Hook|MCP|Property|Any|User" ./internal/deploy'
+    paths:
+      - 'internal/deploy/**'
+  - run: 'go test -count=1 ./internal/rootfs ./internal/pack/bundle'
+    paths:
+      - 'internal/rootfs/**'
+      - 'internal/pack/bundle/**'
+  - run: 'go test -count=1 -run "^(TestRegistryPath_Uninstall|TestMCPUserServer|TestPackDeletes|TestPackKeeps|TestUninstallKeeps)" ./cmd/apm-go'
+    paths:
+      - 'cmd/apm-go/install*.go'
+      - 'cmd/apm-go/uninstall*.go'
+      - 'cmd/apm-go/update*.go'
+      - 'cmd/apm-go/pack*.go'
+      - 'cmd/apm-go/registry*.go'
+      - 'cmd/apm-go/mcp*.go'
+  # 少見的換行字元曾經讓每個讀 apm.yml 的指令當掉
+  - run: 'go test -count=1 ./internal/yamlcore ./internal/manifest ./internal/lockfile'
+    paths:
+      - 'internal/yamlcore/**'
+      - 'internal/manifest/**'
+      - 'internal/lockfile/**'
+robust:
+  - 'go test -count=1 -run Property ./...'
+protected_tests:
+  - 'cmd/apm-go/testdata/contract/**'
+  - 'cmd/apm-go/contract_*_test.go'
+  - 'cmd/apm-go/*_e2e_test.go'
+  - 'tools/realexec.sh'
+  - 'spec/conformance/**'
+  - 'internal/rootfs/rel_property_test.go'
+  - 'internal/rootfs/rootwriter_test.go'
+  - 'internal/archive/*_test.go'
+high_risk_paths:
+  - 'internal/credsec/**'
+  - 'internal/gitops/sanitize.go'
+  - 'internal/gitops/secure_env.go'
+  - 'internal/registry/auth.go'
+  - 'internal/manifest/source_credentials.go'
+ci_jobs:
+  - 'g1-gate'
+  - 'windows-tests'
+contract_extra: 'verification/contract-extra.md'
+probe_extra: 'verification/probe-extra.md'
+tamper_test_files:
+  - 'tools/realexec.sh'

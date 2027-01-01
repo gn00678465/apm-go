@@ -1,0 +1,8 @@
+# 這些檔案決定之後的改動怎麼被檢查，所以改了要由人核准。
+/.github/CODEOWNERS @gn00678465
+/.github/workflows/ @gn00678465
+/VERIFY.yaml @gn00678465
+/verification/ @gn00678465
+/REVIEW.md @gn00678465
+/tools/check.sh @gn00678465
+/tools/engine.sh @gn00678465

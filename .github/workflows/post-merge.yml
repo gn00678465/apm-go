@@ -1,0 +1,152 @@
+name: Post-merge
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/post-merge.yml
+      - tools/realexec.sh
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  issues:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build apm-go and run it in a temporary HOME
+        shell: bash
+        run: |
+          bin="$PWD/bin/apm-go$(go env GOEXE)"
+          for attempt in 1 2; do
+            if { go build -o "$bin" ./cmd/apm-go && REALEXEC_ART="$PWD/smoke-$attempt" REALEXEC_BIN="$bin" sh tools/realexec.sh; } > "smoke-$attempt.log" 2>&1; then
+              tail -1 "smoke-$attempt.log"
+              exit 0
+            fi
+            cat "smoke-$attempt.log"
+          done
+          echo "both attempts failed" > smoke-failed-twice
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke-*
+          retention-days: 30
+
+  smoke-failed:
+    needs: smoke
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: read
+    concurrency: post-merge-${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: dcc5eaf0a6cb2cf86377784bf59b8f640e9e6802
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
+      - name: Get the logs of the run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: smoke-*
+          path: ${{ runner.temp }}/smoke
+      - name: Record the incident and prepare the revert
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! find "$RUNNER_TEMP/smoke" -name smoke-failed-twice | grep .; then
+            echo "No system ran the program and failed twice, so nothing is recorded. Look at the failed job and run it again."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge anomaly --sha "$GITHUB_SHA" --reason "the run of the real program failed" \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --workflow post-merge.yml
+
+  ci-failed:
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    concurrency: post-merge-${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: dcc5eaf0a6cb2cf86377784bf59b8f640e9e6802
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
+      - name: Run the failed jobs once more, then decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge watch --run-id "$RUN_ID"
+
+  incident-closed:
+    if: github.event_name == 'issues' && startsWith(github.event.issue.title, '[Incident]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: dcc5eaf0a6cb2cf86377784bf59b8f640e9e6802
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
+      - name: An incident needs a test and a class before it closes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge incident-closed

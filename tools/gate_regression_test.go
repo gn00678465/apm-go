@@ -2,14 +2,18 @@ package tools_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func requireSH(t *testing.T) string {
@@ -149,6 +153,16 @@ exit 0
 	writeTextFile(t, filepath.Join(repo, "README.md"), "readme\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "install.sh"), "#!/bin/sh\n", 0o755)
 	writeTextFile(t, filepath.Join(repo, "REVIEW.md"), "review\n", 0o644)
+	engineSH, err := os.ReadFile(filepath.Join(root, "tools", "engine.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTextFile(t, filepath.Join(repo, "tools", "engine.sh"), string(engineSH), 0o755)
+	writeTextFile(t, filepath.Join(repo, ".gitignore"), ".verify-engine/\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "VERIFY.yaml"), "preset: go\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "verification", "replay.json"), "{}\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, ".github", "CODEOWNERS"), "* @owner\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n\tt.Error(2)\n}\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "spec", "conformance", "a.md"), "spec\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "internal", "rootfs", "a.go"), "package rootfs\n", 0o644)
 	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean.go"), "package archive\n", 0o644)
@@ -161,7 +175,9 @@ exit 0
 		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "scripts", "check.py"), "pass\n", 0o644)
 		writeTextFile(t, filepath.Join(skills, "verify-deploy-ownership", "model", "DeployOwnership.tla"), "model\n", 0o644)
 	}
-	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "ci.yml"), "name: ci\n", 0o644)
+	engine := filepath.Join(repo, ".verify-engine")
+	runGit(t, root, env, "init", "-q", engine)
+	pinEngine(t, repo, commitEngine(t, engine, env, engineSays("risk_tier: low", "probe: not required")))
 	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "mutation.yml"), "name: mut\n", 0o644)
 
 	runGit(t, repo, env, "init", "-q", "-b", initBranch)
@@ -171,6 +187,73 @@ exit 0
 		runGit(t, repo, env, "checkout", "-q", "-b", "feat")
 	}
 	return repo, fakeBin, cache, env
+}
+
+const enginePath = ".apm/skills/superagent/scripts/verify_engine.py"
+
+func engineSays(lines ...string) string {
+	return fmt.Sprintf("import sys\nsys.stdout.reconfigure(newline='\\n')\nprint(%q)\nsys.exit(%q.count('fix: ') > 0)\n", strings.Join(lines, "\n"), strings.Join(lines, "\n"))
+}
+
+func commitEngine(t *testing.T, dir string, env []string, script string) string {
+	t.Helper()
+	writeTextFile(t, filepath.Join(dir, filepath.FromSlash(enginePath)), script, 0o644)
+	runGit(t, dir, env, "add", "-A")
+	runGit(t, dir, env, "commit", "-q", "-m", "engine")
+	return headOf(t, dir)
+}
+
+func headOf(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func pinEngine(t *testing.T, repo, commit string) {
+	t.Helper()
+	step := "name: ci\n      - uses: actions/checkout@v4\n        with:\n          repository: gn00678465/agent-home\n          ref: " + commit + "  # main\n          path: .verify-engine\n"
+	writeTextFile(t, filepath.Join(repo, ".github", "workflows", "ci.yml"), step, 0o644)
+}
+
+func useRealEngine(t *testing.T, repo string, env []string) {
+	t.Helper()
+	root := repoRoot(t)
+	source := filepath.Join(root, ".verify-engine")
+	if _, err := os.Stat(filepath.Join(source, ".git")); err != nil {
+		t.Skip("the verification engine is not here; `sh tools/engine.sh register` gets it")
+	}
+	engine := filepath.Join(repo, ".verify-engine")
+	if err := os.RemoveAll(engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(engine, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	pinEngine(t, repo, headOf(t, source))
+	for _, name := range []string{"VERIFY.yaml", "verification/contract-extra.md", "verification/probe-extra.md", "verification/replay.json"} {
+		text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "verification/replay.json" {
+			var register map[string]any
+			if err := json.Unmarshal(text, &register); err != nil {
+				t.Fatal(err)
+			}
+			register["cases"] = []any{}
+			if text, err = json.Marshal(register); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeTextFile(t, filepath.Join(repo, filepath.FromSlash(name)), string(text), 0o644)
+		writeOneFilePerPattern(t, repo, text)
+	}
+	runGit(t, repo, env, "add", "-A")
+	runGit(t, repo, env, "commit", "-q", "-m", "settings")
+	runGit(t, repo, env, "branch", "-f", "main")
 }
 
 const fakeToolNotUsed = 97
@@ -265,7 +348,7 @@ exit 0
 		writeTextFile(t, filepath.Join(fakeBin, "git"), "#!/bin/sh\n"+record+"exec '"+filepath.ToSlash(realGit)+"' \"$@\"\n", 0o755)
 		_, out, _ := runCheckSH(t, shPath, repo, env)
 		got := "\n" + readFileOrEmpty(calls)
-		for _, want := range []string{"git ls-files -z *.go", "git diff --no-renames --name-only -z", "gofmt -l", "go vet ./...", "go test -count=1", "go run golang.org/x/vuln/cmd/govulncheck@", "staticcheck -checks"} {
+		for _, want := range []string{"git ls-files -z *.go", "git diff --no-renames --name-only -z", "gofmt -l", "go vet ./...", "go run ./tools/newcomments main", "go test -count=1", "go run golang.org/x/vuln/cmd/govulncheck@", "staticcheck -checks"} {
 			if !strings.Contains(got, "\n"+want) {
 				t.Errorf("%s: check.sh did not call the fake %q; calls:%s\noutput:\n%s", shPath, want, got, out)
 			}
@@ -299,10 +382,6 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 	shPath := requireSH(t)
 
 	repoRen, _, _, envRen := setupFakeCheckRepo(t, "main", "")
-	if err := os.MkdirAll(filepath.Join(repoRen, "internal", "other"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, repoRen, envRen, "mv", "internal/rootfs/a.go", "internal/other/a.go")
 	runGit(t, repoRen, envRen, "mv", "staticcheck.conf", "other.conf")
 	writeTextFile(t, filepath.Join(repoRen, "staticcheck.conf"), "checks = [\"all\"]\n", 0o644)
 	runGit(t, repoRen, envRen, "commit", "-q", "-m", "rename")
@@ -311,9 +390,6 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 		t.Fatalf("unexpected failure in rename test (rc=%d):\n%s", rc, out)
 	}
 	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	if !strings.Contains(triage, "risk_tier: T2") || !strings.Contains(triage, "internal/rootfs/a.go") {
-		t.Fatalf("rename did not preserve T2 old path:\n%s", triage)
-	}
 	if !strings.Contains(triage, "rule_files_require_human_decision:") || !strings.Contains(triage, "staticcheck.conf") {
 		t.Fatalf("rename did not flag staticcheck.conf:\n%s", triage)
 	}
@@ -336,7 +412,7 @@ func TestCheckSH_TriageRenameUntrackedAndR01Isolation(t *testing.T) {
 	}
 }
 
-func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
+func TestCheckSH_EachRuleFileAloneIsForAPersonToDecide(t *testing.T) {
 	parallelOnWindows(t)
 	shPath := requireSH(t)
 	sensitive := []string{
@@ -360,6 +436,10 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 		"tools/realexec.sh",
 		".github/workflows/ci.yml",
 		".github/workflows/mutation.yml",
+		".github/CODEOWNERS",
+		"tools/engine.sh",
+		"VERIFY.yaml",
+		"verification/replay.json",
 	}
 
 	const groups = 4
@@ -374,7 +454,11 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 				if err != nil {
 					t.Fatalf("read %s: %v", rel, err)
 				}
-				if err := os.WriteFile(full, append(orig, []byte("\n# touch\n")...), 0o644); err != nil {
+				touch := "\n# touch\n"
+				if filepath.Ext(rel) == ".json" {
+					touch = "\n"
+				}
+				if err := os.WriteFile(full, append(orig, []byte(touch)...), 0o644); err != nil {
 					t.Fatalf("write %s: %v", rel, err)
 				}
 				_, _, outDir := runCheckSH(t, shPath, repo, env)
@@ -382,14 +466,199 @@ func TestCheckSH_SensitiveFilesAtLeastT1(t *testing.T) {
 				if err := os.WriteFile(full, orig, 0o644); err != nil {
 					t.Fatalf("restore %s: %v", rel, err)
 				}
-				if !strings.Contains(triage, "risk_tier: T1") {
-					t.Fatalf("sensitive file %s alone got triage:\n%s", rel, triage)
+				if got := triageLine(triage, "risk_tier"); got != "risk_tier: low" {
+					t.Fatalf("%s alone got %q, not the tier the engine gave:\n%s", rel, got, triage)
 				}
 				if rel != "install.sh" && !strings.Contains(triage, "rule_files_require_human_decision: "+rel+"\n") {
 					t.Fatalf("rule-governing file %s is not flagged for a human decision:\n%s", rel, triage)
 				}
 			}
 		})
+	}
+}
+
+func writeOneFilePerPattern(t *testing.T, repo string, settingsFile []byte) {
+	t.Helper()
+	var settings any
+	if err := yaml.Unmarshal(settingsFile, &settings); err != nil {
+		return
+	}
+	var visit func(key string, value any)
+	visit = func(key string, value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			for k, inner := range v {
+				visit(k, inner)
+			}
+		case []any:
+			for _, inner := range v {
+				visit(key, inner)
+			}
+		case string:
+			switch key {
+			case "paths", "always", "protected_tests", "high_risk_paths":
+			default:
+				return
+			}
+			rel := strings.NewReplacer("**/", "", "**", "keep.txt", "*", "x").Replace(v)
+			full := filepath.Join(repo, filepath.FromSlash(rel))
+			if _, err := os.Stat(full); err != nil {
+				writeTextFile(t, full, "", 0o644)
+			}
+		}
+	}
+	visit("", settings)
+}
+
+func TestCheckSH_SettingsThatMatchNothingFailTheGate(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	useRealEngine(t, repo, env)
+	runGit(t, repo, env, "mv", "internal/credsec", "internal/secrets")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if want := "fix: VERIFY.yaml names internal/credsec/**"; !strings.Contains(triage, want) {
+		t.Errorf("triage lacks %q:\n%s", want, triage)
+	}
+	if rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=high") {
+		t.Errorf("a moved package: rc=%d\n%s", rc, out)
+	}
+}
+
+func TestCheckSH_ShowsWhatTheEngineSays(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	script := filepath.Join(repo, ".verify-engine", filepath.FromSlash(enginePath))
+	writeTextFile(t, script, engineSays("risk_tier: high", "fix: put the test back", "warn: a path is odd", "probe: required"), 0o644)
+	rc, out, _ := runCheckSH(t, shPath, repo, env)
+	for _, want := range []string{"FAIL  triage: risk_tier=high (rc=1;", "      fix: put the test back\n", "note  a path is odd\n"} {
+		if rc != 1 || !strings.Contains(out, want) {
+			t.Errorf("rc=%d, output lacks %q:\n%s", rc, want, out)
+		}
+	}
+	writeTextFile(t, script, "raise SystemExit(2)\n", 0o644)
+	if rc, out, _ = runCheckSH(t, shPath, repo, env); rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=unknown (rc=2;") {
+		t.Errorf("an engine that fails: rc=%d\n%s", rc, out)
+	}
+}
+
+func TestEngineSH_RunsThePinnedCommit(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	remote := filepath.Join(t.TempDir(), "agent-home")
+	runGit(t, repo, env, "init", "-q", remote)
+	runGit(t, remote, env, "config", "uploadpack.allowAnySHA1InWant", "true")
+	first := commitEngine(t, remote, env, "import sys\nprint('first', *sys.argv[1:])\n")
+	second := commitEngine(t, remote, env, "print('second')\n")
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	writeTextFile(t, config, "[url \""+filepath.ToSlash(remote)+"\"]\n\tinsteadOf = https://github.com/gn00678465/agent-home.git\n", 0o644)
+	env = append(env, "GIT_CONFIG_GLOBAL="+config)
+	if err := os.RemoveAll(filepath.Join(repo, ".verify-engine")); err != nil {
+		t.Fatal(err)
+	}
+	run := func(pin string) (string, error) {
+		pinEngine(t, repo, pin)
+		cmd := exec.Command(shPath, "tools/engine.sh", "classify", "--base", "main")
+		cmd.Dir, cmd.Env = repo, env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, c := range []struct{ pin, want string }{{first, "first classify --base main"}, {second, "second"}, {first, "first classify --base main"}} {
+		if out, err := run(c.pin); err != nil || !strings.Contains(out, c.want) {
+			t.Fatalf("pin %s: %v, want %q:\n%s", c.pin, err, c.want, out)
+		}
+	}
+	if err := os.Rename(remote, remote+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(first); err != nil || strings.Contains(out, "getting") {
+		t.Errorf("the commit that is here already needs the network: %v\n%s", err, out)
+	}
+	for _, pin := range []string{strings.Repeat("a", 40), "main"} {
+		if out, err := run(pin); err == nil || !strings.Contains(out, "error: ") {
+			t.Errorf("pin %q: %v\n%s", pin, err, out)
+		}
+	}
+}
+
+func TestPostMerge_OnlyTwoFailuresOfTheProgramMakeAnIncident(t *testing.T) {
+	shPath := requireSH(t)
+	text, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "post-merge.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct{ Run string }
+		}
+	}
+	if err := yaml.Unmarshal(text, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	script := func(job string) string {
+		for _, step := range workflow.Jobs[job].Steps {
+			if step.Run != "" {
+				return step.Run
+			}
+		}
+		t.Fatalf("post-merge.yml has no script in %s", job)
+		return ""
+	}
+	for _, c := range []struct {
+		name                string
+		failBuild, failRun  int
+		wantExit, wantTwice bool
+	}{
+		{"all is well", 0, 0, false, false},
+		{"one build fails", 1, 0, false, false},
+		{"one run fails", 0, 1, false, false},
+		{"a build and then a run fail", 1, 2, true, true},
+		{"both builds fail", 2, 0, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			temp := t.TempDir()
+			dir := filepath.Join(temp, "smoke", "smoke-linux")
+			writeTextFile(t, filepath.Join(dir, "tools", "realexec.sh"), fmt.Sprintf("echo x >> runs\n[ $(wc -l < runs) -gt %d ]\n", c.failRun-c.failBuild), 0o755)
+			fakes := fmt.Sprintf("go() { [ \"$1\" = build ] || return 0; echo x >> builds; [ $(wc -l < builds) -gt %d ]; }\n", c.failBuild)
+			run := func(where, script string) (string, error) {
+				cmd := exec.Command(shPath, "-e", "-c", script)
+				cmd.Dir, cmd.Env = where, append(os.Environ(), "RUNNER_TEMP="+filepath.ToSlash(temp))
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}
+			out, err := run(dir, fakes+script("smoke"))
+			if (err != nil) != c.wantExit {
+				t.Errorf("the smoke step: %v\n%s", err, out)
+			}
+			told, err := run(temp, "git() { :; }\npython3() { echo an incident; }\n"+script("smoke-failed"))
+			if err != nil || strings.Contains(told, "an incident") != c.wantTwice {
+				t.Errorf("smoke-failed: %v, want an incident: %v\n%s", err, c.wantTwice, told)
+			}
+		})
+	}
+}
+
+func TestWorkflows_PinOneEngine(t *testing.T) {
+	pin := regexp.MustCompile(`repository: gn00678465/agent-home\r?\n\s+ref: (\S+)`)
+	commits := map[string]int{}
+	for name, jobs := range map[string]int{"ci.yml": 1, "post-merge.yml": 3} {
+		text, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := pin.FindAllStringSubmatch(string(text), -1)
+		if len(found) != jobs {
+			t.Errorf("%s gets the engine %d times, want %d", name, len(found), jobs)
+		}
+		for _, m := range found {
+			commits[m[1]]++
+		}
+	}
+	if len(commits) != 1 {
+		t.Errorf("the workflows pin different commits of agent-home: %v", commits)
 	}
 }
 
@@ -487,7 +756,7 @@ func TestCheckSH_TriageFlagsRuleFileAloneWhateverItsName(t *testing.T) {
 		changeFrom(t, repo, env, source, rel, "changed\n")
 		_, out, outDir := runCheckSH(t, shPath, repo, env)
 		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-		if triageLine(triage, "risk_tier") != "risk_tier: T1" {
+		if triageLine(triage, "risk_tier") != "risk_tier: low" {
 			t.Errorf("%s %s alone got triage:\n%s", source, rel, triage)
 			continue
 		}
@@ -582,9 +851,95 @@ func TestCheckSH_ReliabilityItemsReadFilesWhateverTheirName(t *testing.T) {
 	changeFrom(t, repo, env, "staged", lock, "package lockfile\n")
 	_, _, outDir = runCheckSH(t, shPath, repo, env)
 	triage = readFileOrEmpty(filepath.Join(outDir, "triage.log"))
-	for _, line := range []string{"risk_tier: T2", "t2_paths: '" + lock + "'", "reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
+	for _, line := range []string{"reliability_hit: R-02 (" + lock + ")", "reliability_hit: R-03 (" + lock + ")"} {
 		if !strings.Contains(triage, line+"\n") {
 			t.Errorf("triage lacks %q:\n%s", line, triage)
+		}
+	}
+}
+
+func TestCheckSH_OnlyARemovedNameIsHighRisk(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	command := "package main\n\nfunc f() {\n\tcmd.Flags().BoolVar(&all, \"all\", false, \"every one\")\n\tcheck(1)\n}\n"
+	links := "package deploy\n\nfunc Link(a string) error {\n\treturn try(a, 1)\n}\n"
+	files := map[string]string{"cmd/apm-go/list.go": command, "internal/deploy/link.go": links}
+	for rel, text := range files {
+		writeTextFile(t, filepath.Join(repo, filepath.FromSlash(rel)), text, 0o644)
+	}
+	useRealEngine(t, repo, env)
+	for _, c := range []struct{ rel, old, new, reason string }{
+		{"cmd/apm-go/list.go", "check(1)", "check(2)", ""},
+		{"cmd/apm-go/list.go", "\"every one\"", "\"each one\"", ""},
+		{"cmd/apm-go/list.go", "\"all\", false", "\"every\", false", "removed_lines: cmd/apm-go/list.go no longer has all"},
+		{"internal/deploy/link.go", "(a, 1)", "(a, 2)", ""},
+		{"internal/deploy/link.go", "Link(a string)", "Link(a, b string)", ""},
+		{"internal/deploy/link.go", "Link(a string)", "Join(a string)", "removed_lines: internal/deploy/link.go no longer has Link"},
+	} {
+		full := filepath.Join(repo, filepath.FromSlash(c.rel))
+		writeTextFile(t, full, strings.Replace(files[c.rel], c.old, c.new, 1), 0o644)
+		_, _, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		writeTextFile(t, full, files[c.rel], 0o644)
+		tier := "risk_tier: low"
+		if c.reason != "" {
+			tier = "risk_tier: high"
+		}
+		if triageLine(triage, "risk_tier") != tier || c.reason != "" && !strings.Contains(triage, "risk_reason: "+c.reason) {
+			t.Errorf("%s with %q got triage:\n%s", c.rel, c.new, triage)
+		}
+	}
+}
+
+func TestCheckSH_AWeakenedTestFailsTheGateUntilACommitSaysWhy(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	useRealEngine(t, repo, env)
+	weaker := "package archive\n\nfunc TestClean(t *testing.T) {\n\tt.Error(1)\n}\n"
+	writeTextFile(t, filepath.Join(repo, "internal", "archive", "clean_test.go"), weaker, 0o644)
+	writeTextFile(t, filepath.Join(repo, "VERIFY.yaml"), "preset: go\nprotected_tests: []\n", 0o644)
+	runGit(t, repo, env, "commit", "-q", "-a", "-m", "weaken")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=high") || !strings.Contains(triage, "tamper: removed_assertion internal/archive/clean_test.go") {
+		t.Fatalf("a removed assertion: rc=%d, triage:\n%s\noutput:\n%s", rc, triage, out)
+	}
+	if !strings.Contains(triage, "rules: origin/main:") && !strings.Contains(triage, "rules: main:") {
+		t.Errorf("the rules do not come from the base branch:\n%s", triage)
+	}
+
+	runGit(t, repo, env, "commit", "-q", "--allow-empty", "-m", "why\n\nTest-Change-Reason: internal/archive/clean_test.go -- the second case is gone")
+	rc, out, _ = runCheckSH(t, shPath, repo, env)
+	if rc != 0 || !strings.Contains(out, "ok    triage: risk_tier=high, probe required") {
+		t.Fatalf("with a reason: rc=%d\n%s", rc, out)
+	}
+}
+
+func TestCheckSH_ARepeatedMistakeFailsTheGateUntilATestIsNamed(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	useRealEngine(t, repo, env)
+
+	writeTextFile(t, filepath.Join(repo, "cmd", "apm-go", "tidy.go"), "package main\n\nfunc tidy(dir string) error { return os.RemoveAll(dir) }\n", 0o644)
+	writeTextFile(t, filepath.Join(repo, "cmd", "apm-go", "tidy_test.go"), "package main\n\nfunc TestTidyKeepsTheUsersFiles(t *testing.T) {\n\tt.Error(1)\n}\n", 0o644)
+	runGit(t, repo, env, "add", "-A")
+	runGit(t, repo, env, "commit", "-q", "-m", "tidy")
+	rc, out, outDir := runCheckSH(t, shPath, repo, env)
+	triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+	if rc != 1 || !strings.Contains(out, "FAIL  triage: risk_tier=low") || !strings.Contains(triage, "recurring: deletes-what-it-did-not-write") || !strings.Contains(triage, "answer: MISSING") {
+		t.Fatalf("a new delete: rc=%d, triage:\n%s\noutput:\n%s", rc, triage, out)
+	}
+
+	for trailer, want := range map[string]string{
+		"TestTidyKeepsTheUsersFiles":  "ok    triage: risk_tier=low, probe not required",
+		"it removes its own work dir": "ok    triage: risk_tier=low, probe required",
+	} {
+		runGit(t, repo, env, "commit", "-q", "--amend", "-m", "tidy\n\nRecurrence-Check: deletes-what-it-did-not-write -- "+trailer)
+		if rc, out, _ = runCheckSH(t, shPath, repo, env); rc != 0 || !strings.Contains(out, want) {
+			t.Errorf("answered with %q: rc=%d, want %q\n%s", trailer, rc, want, out)
 		}
 	}
 }
@@ -625,9 +980,19 @@ for f in "$@"; do
   if grep -q BAD "$f"; then printf '%s\n' "$f"; fi
 done
 `, 0o755)
-	names := []string{"a.go", "internal/archive/clean.go", "internal/rootfs/a.go", "中文.go", "two words.go", "[a].go"}
-	for _, name := range names[3:] {
+	for _, name := range []string{"中文.go", "two words.go", "[a].go"} {
 		changeFrom(t, repo, env, "committed", name, "package fake\n")
+	}
+	var names []string
+	err := filepath.WalkDir(repo, func(full string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(full) == ".go" {
+			rel, relErr := filepath.Rel(repo, full)
+			names, err = append(names, filepath.ToSlash(rel)), relErr
+		}
+		return err
+	})
+	if err != nil || len(names) < 7 {
+		t.Fatalf("%d .go files: %v", len(names), err)
 	}
 	_, out, outDir := runCheckSH(t, shPath, repo, env)
 	if !strings.Contains(out, "ok    gofmt\n") {
