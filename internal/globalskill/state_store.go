@@ -340,7 +340,7 @@ func (st State) validate() error {
 		if err := checkText(field+".update_status", sk.UpdateStatus, new(UpdateStatus)); err != nil {
 			return err
 		}
-		if err := checkDigests(field, sk.ActiveRev, sk.ContentHash); err != nil {
+		if err := checkDigests(field, sk.ActiveRev, sk.ContentHash, sk.RollbackFrom); err != nil {
 			return err
 		}
 		seen := map[projector.Digest]bool{}

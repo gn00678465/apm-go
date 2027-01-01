@@ -71,6 +71,8 @@ A real bug or a model error? Read the shortened history step by step in the term
 - When only `reference model` lines fail, compare the step with the rules in `oracles_model_test.go` (`model.apply`, `reconcile`, `remove`, `project`, `gc`). If the code does what the specification asks and the model predicts something else, the model is wrong: fix the model, and say so in the PR. If the model follows the specification, the code is wrong.
 - Never weaken a check, lower the history count or change the seed to get a pass.
 
+Two rules of the model cover a command that stopped halfway. While a rollback is unfinished, a `rollback` with no `--rev` stays at the revision the first run went to; an `uninstall` of a skill that `config.yaml` no longer has finishes the removal while its record, its objects or a link to them are left.
+
 The model is independent of the code on purpose. It does not import or call the reconciler, the services or the projector. It reads the disk through its own observers (`observe`, `fingerprint`, `observedLinkKind` in `oracles_test.go` and `oracles_linkkind_*_test.go`) and the ledger as plain JSON. Keep it that way when you change it.
 
 ## What it covers and what it does not

@@ -147,7 +147,8 @@ func (r Reconciler) Apply(cfg Config, st State, scope Scope, force bool) (State,
 			return st, rep, err
 		}
 	}
-	if pruneSkills(&st, cfg, scope) && r.Commit != nil {
+	settled := settleRollbacks(r.Paths, &st, desired, scope)
+	if (pruneSkills(&st, cfg, scope) || settled) && r.Commit != nil {
 		return st, rep, r.Commit(st)
 	}
 	return st, rep, nil

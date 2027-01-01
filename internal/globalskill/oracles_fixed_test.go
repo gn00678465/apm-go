@@ -100,6 +100,36 @@ func fixedHistories() map[string]oHistory {
 				oOp{Kind: opEmptyPending, Then: then, Skill: "s0", Target: ag, Targets: on})
 		}
 	}
+	rollback := oOp{Kind: opRollback, Skill: "s0"}
+	explicit := oOp{Kind: opRollback, Skill: "s0", Explicit: true}
+	fix := oOp{Kind: opDoctor, Fix: true}
+	uninstall := oOp{Kind: opUninstall, Skill: "s0"}
+	upgrade := oOp{Kind: opUpgrade, Skill: "s0"}
+	busy, free := oOp{Kind: opTargetFail, Target: "codex", On: true}, oOp{Kind: opTargetFail, Target: "codex"}
+	everywhere := []oOp{{Kind: opInstall, Skill: "s0", Targets: oTargets}, upstream(2), upgrade, upstream(3), upgrade}
+	for name, ops := range map[string][]oOp{
+		"rollback, run again":                                            {busy, rollback, free, rollback, rollback},
+		"rollback, run again while it still fails":                       {busy, rollback, rollback, free, rollback},
+		"rollback, then doctor --fix":                                    {busy, rollback, free, fix, rollback},
+		"explicit rollback, then doctor --fix":                           {busy, explicit, free, fix},
+		"explicit rollback, then one with no revision":                   {busy, explicit, free, rollback},
+		"rollback, then the target disabled and one more rollback":       {busy, rollback, free, {Kind: opDisable, Skill: "s0", Targets: []string{"codex"}}, rollback},
+		"rollback, then an upgrade and one more rollback":                {busy, rollback, free, upstream(4), upgrade, rollback},
+		"rollback, then an upgrade that fails too and one more rollback": {busy, rollback, upstream(4), upgrade, free, rollback},
+		"upgrade, then a rollback":                                       {upstream(4), busy, upgrade, free, rollback, rollback},
+		"upgrade, then doctor --fix":                                     {upstream(4), busy, upgrade, free, fix},
+		"uninstall, run again":                                           {busy, uninstall, free, uninstall, uninstall},
+		"uninstall, run again while it still fails, then doctor":         {busy, uninstall, uninstall, free, fix, uninstall},
+	} {
+		for _, copy := range []bool{false, true} {
+			var start []oOp
+			mode := "symlink"
+			if copy {
+				start, mode = []oOp{copies}, "copy"
+			}
+			out[mode+": a target fails during "+name] = append(append(start, everywhere...), ops...)
+		}
+	}
 	all := map[string]oHistory{}
 	for name, ops := range out {
 		all[name] = oHistory{ops: ops}

@@ -202,6 +202,7 @@ type SkillState struct {
 	RemoteRevision    string           `json:"remote_revision"`
 	ActiveRev         projector.Digest `json:"active_rev,omitempty"`
 	ContentHash       projector.Digest `json:"content_hash,omitempty"`
+	RollbackFrom      projector.Digest `json:"rollback_from,omitempty"`
 	Status            SkillStatus      `json:"status"`
 	UpdateStatus      UpdateStatus     `json:"update_status"`
 	LastCheckedAt     time.Time        `json:"last_checked_at,omitzero"`
