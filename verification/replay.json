@@ -69,6 +69,9 @@
     },
     "crashes-on-input": {
       "mistake": "an input makes the program panic instead of printing an error"
+    },
+    "blames-a-merge-that-is-fine": {
+      "mistake": "one failure that can pass on a second try is treated as proof that the merge broke main"
     }
   },
   "cases": [
@@ -461,6 +464,22 @@
         {
           "path": "cmd/apm-go/global_rerun_test.go",
           "name": "TestGlobalRerun_TheStoreIsReadBeforeAnythingIsRemoved"
+        }
+      ]
+    },
+    {
+      "id": "one-failed-build-opens-an-incident",
+      "pull_request": 262,
+      "class": "blames-a-merge-that-is-fine",
+      "found": "review",
+      "status": "fixed",
+      "problem": "after a merge, one failed build on one system opens an incident and a revert pull request",
+      "broken_commit": "9b7c6108f79eeb2620515840a8c0fe5bbccbad85",
+      "fixed_commit": "1b317023d254c3f94a9749e10e79c7b758a1177e",
+      "tests": [
+        {
+          "path": "tools/gate_regression_test.go",
+          "name": "TestPostMerge_OnlyTwoFailuresOfTheProgramMakeAnIncident"
         }
       ]
     },
