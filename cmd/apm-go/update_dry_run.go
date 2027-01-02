@@ -264,6 +264,9 @@ func (r *updateDryRun) trial(result *resolver.ResolutionResult, newLock, prevLoc
 		if err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}
+		for _, diag := range deployed.CaseConflicts {
+			ux.Warn(os.Stderr, "%s", diag.Warning)
+		}
 		if err := refuseLinkedPaths(deployed); err != nil {
 			return nil, fmt.Errorf("deploy: %w", err)
 		}

@@ -88,7 +88,7 @@ func TestSkillDirectoryIsManaged(t *testing.T) {
 		{".agents/skills/sk/SKILL.md", true, false},
 		{".claude/SKILLS/sk/SKILL.md", true, folds},
 		{".claude/skills/SK/SKILL.md", true, folds},
-		{".claude/skills/SK/SKILL.md", false, false},
+		{".claude/skills/SK/SKILL.md", false, folds},
 	}
 	for _, tt := range tests {
 		m := &Managed{Paths: map[string]bool{tt.record: true}, Bundle: map[string]bool{}, Root: root}

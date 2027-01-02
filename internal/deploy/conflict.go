@@ -1,6 +1,13 @@
 package deploy
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
 
 type conflictKey struct {
 	Name string
@@ -67,4 +74,98 @@ func resolvePrimitivesBy(primitives []Primitive, keyOf func(Primitive) conflictK
 		result = append(result, winners[key])
 	}
 	return result, diags
+}
+
+type CaseConflict struct {
+	DepKey  string
+	Warning string
+}
+
+func keepFirstSpelling(root string, targets []string, ordered []Primitive, byTarget map[string][]Primitive) []CaseConflict {
+	type claim struct {
+		file string
+		prim Primitive
+	}
+	owners := map[string]claim{}
+	var diags []CaseConflict
+	eligible := map[primitiveID][]string{}
+	for _, target := range targets {
+		for _, p := range byTarget[target] {
+			eligible[idOf(p)] = append(eligible[idOf(p)], target)
+		}
+	}
+	for _, p := range ordered {
+		if p.Type == TypeMCP || p.Type == TypeHooks {
+			continue
+		}
+		for _, target := range eligible[idOf(p)] {
+			adapter := Adapters[target]
+			if adapter == nil || !adapterSupports(adapter, p.Type) {
+				continue
+			}
+			var file string
+			switch {
+			case p.Type == TypeSkills:
+				file = path.Join(adapter.(skillRooter).skillRoot(p), p.Name)
+			case p.Type == TypeInstructions:
+				switch target {
+				case "claude":
+					file = claudeRulePath(p)
+				case "antigravity":
+					file = antigravityRulePath(p)
+				case "copilot":
+					file = copilotInstructionPath(p)
+				}
+			default:
+				if a, ok := adapter.(filePlacer); ok {
+					file = a.filePath(p)
+				}
+			}
+			if file == "" {
+				continue
+			}
+			key := strings.ToUpper(file)
+			first, ok := owners[key]
+			if !ok {
+				owners[key] = claim{file, p}
+				continue
+			}
+			if first.file == file || !sameDestination(root, first.file, file) {
+				continue
+			}
+			byTarget[target] = slices.DeleteFunc(byTarget[target], func(w Primitive) bool { return idOf(w) == idOf(p) })
+			warning := CaseConflict{p.DepKey, fmt.Sprintf("keeping %s from %s because %s from %s differs only in case", filepath.Base(first.prim.origin()), first.prim.Source, filepath.Base(p.origin()), p.Source)}
+			if !slices.Contains(diags, warning) {
+				diags = append(diags, warning)
+			}
+		}
+	}
+	return diags
+}
+
+func sameDestination(root, a, b string) bool {
+	if SameFile(root, a, b) {
+		return true
+	}
+	dir := filepath.Join(root, filepath.FromSlash(path.Dir(a)))
+	for {
+		entries, err := os.ReadDir(dir)
+		if err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				other := strings.ToUpper(name)
+				if other == name {
+					other = strings.ToLower(name)
+				}
+				if other != name {
+					return SameFile(dir, name, other)
+				}
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }

@@ -264,6 +264,29 @@ type AtomicFile struct {
 	done   bool
 }
 
+func (rw *RootWriter) WriteReplacement(rel string, data []byte, mode os.FileMode) error {
+	old, err := rw.root.OpenFile(filepath.FromSlash(rel), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	a, err := rw.createAtomic(rel, &mode)
+	if err != nil {
+		old.Close()
+		return err
+	}
+	defer a.Close()
+	if _, err = a.Write(data); err == nil {
+		err = preserveOwner(a.f, old)
+	}
+	if closeErr := old.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return a.Commit()
+}
+
 func (a *AtomicFile) fill(data []byte) (string, error) {
 	if _, err := a.f.Write(data); err != nil {
 		a.Close()

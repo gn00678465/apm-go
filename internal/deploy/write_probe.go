@@ -28,8 +28,19 @@ func CheckWritable(root, rel string) error {
 		}
 	default:
 		var f *os.File
+		if !info.IsDir() && info.Mode().Perm()&0o222 == 0 {
+			return &WriteError{rel, fs.ErrPermission}
+		}
 		if f, err = os.OpenFile(abs, os.O_WRONLY, 0); err == nil {
 			err = f.Close()
+		}
+		if err == nil && rel != "apm.lock.yaml" {
+			if abs, err = archive.RealPath(abs); err == nil {
+				err = probeReplace(abs)
+			}
+			if err == nil {
+				err = probeCreate(filepath.Dir(abs), false)
+			}
 		}
 	}
 	if err != nil {

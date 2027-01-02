@@ -1726,15 +1726,7 @@ func reconcileStaleSkillDeployments(existingLock, newLock *lockfile.Lockfile, pr
 	// since taken ownership of is never deleted out from under its new
 	// owner. The local bucket itself is never a PRUNING candidate (--skill
 	// doesn't apply to it), but it must still count as a claim.
-	claimedAnywhere := make(map[string]bool)
-	for _, d := range newLock.Dependencies {
-		for _, f := range d.DeployedFiles {
-			claimedAnywhere[normalizeDeployPath(f)] = true
-		}
-	}
-	for _, f := range newLock.LocalDeployedFiles {
-		claimedAnywhere[normalizeDeployPath(f)] = true
-	}
+	claimedAnywhere := claimedPaths(newLock)
 
 	var diags []string
 	for _, old := range existingLock.Dependencies {
@@ -1763,7 +1755,7 @@ func reconcileStaleSkillDeployments(existingLock, newLock *lockfile.Lockfile, pr
 				// narrowing; never a deletion candidate.
 				continue
 			}
-			if claimedAnywhere[normalizeDeployPath(f)] {
+			if claimedFile(projectDir, claimedAnywhere, f, &diags) {
 				continue // some OTHER dependency has since taken this path over
 			}
 			stale = append(stale, f)
@@ -2187,6 +2179,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		for _, sd := range skippedDeps {
 			skipped[sd.Key] = true
 		}
+		if run == nil {
+			for _, conflict := range deployResult.CaseConflicts {
+				skipped[conflict.DepKey] = true
+			}
+		}
 
 		// Print deploy summary per dep: dependencies in resolver order
 		// (result.Deps; at one depth, the order apm.yml declares them), then
@@ -2200,11 +2197,11 @@ func deployAndFinalize(m *manifest.Manifest, targetFlag string, effectiveSubsets
 		if run == nil {
 			for _, dep := range result.Deps {
 				if dr, ok := deployResult.PerDep[dep.Key]; ok {
-					ux.Tree(os.Stdout, deployedFilesTree(dep.Key+depVersionLabel(dep), dr.Files))
+					ux.Tree(os.Stdout, updateFilesTree(dep.Key+depVersionLabel(dep), dr.Files, deployResult.Adopted))
 				}
 			}
 			if dr, ok := deployResult.PerDep[""]; ok {
-				ux.Tree(os.Stdout, deployedFilesTree("<project root> (local)", dr.Files))
+				ux.Tree(os.Stdout, updateFilesTree("<project root> (local)", dr.Files, deployResult.Adopted))
 			}
 			// Warn about resolved dependencies that deployed zero files to
 			// any target -- otherwise the summary reads as success even when
@@ -2582,11 +2579,16 @@ func updateGitignoreForApmModulesWithWrite(write func(io.Writer, string) (int, e
 // once) and the comma-separated set of target roots they landed in -- e.g.
 // "22 skill(s) -> .agents/skills/, .claude/skills/".
 func deployedFilesTree(label string, files []string) ux.TreeNode {
+	return updateFilesTree(label, files, nil)
+}
+
+func updateFilesTree(label string, files []string, adopted map[string]bool) ux.TreeNode {
 	type group struct {
-		kind      string
-		names     map[string]bool
-		roots     map[string]bool
-		rootOrder []string
+		kind           string
+		names          map[string]bool
+		roots          map[string]bool
+		rootOrder      []string
+		adopted, files int
 	}
 	order := make([]string, 0)
 	groups := map[string]*group{}
@@ -2611,6 +2613,10 @@ func deployedFilesTree(label string, files []string) ux.TreeNode {
 			name = deployedPrimitiveName(f, root)
 		}
 		g.names[name] = true
+		g.files++
+		if adopted[f] && (kind == "command" || strings.HasPrefix(f, ".codex/agents/")) {
+			g.adopted++
+		}
 	}
 	children := make([]ux.TreeNode, 0, len(order))
 	for _, kind := range order {
@@ -2618,9 +2624,13 @@ func deployedFilesTree(label string, files []string) ux.TreeNode {
 		roots := append([]string(nil), g.rootOrder...)
 		sort.Strings(roots)
 		count := len(g.names)
-		children = append(children, ux.TreeNode{
-			Text: fmt.Sprintf("%d %s -> %s", count, pluralWord(count, g.kind, g.kind+"s"), strings.Join(roots, ", ")),
-		})
+		text := fmt.Sprintf("%d %s", count, pluralWord(count, g.kind, g.kind+"s"))
+		if g.adopted == g.files {
+			text = fmt.Sprintf("%d %s adopted", g.adopted, pluralWord(g.adopted, g.kind, g.kind+"s"))
+		} else if g.adopted > 0 {
+			text += fmt.Sprintf(" (%d %s adopted)", g.adopted, pluralWord(g.adopted, "file", "files"))
+		}
+		children = append(children, ux.TreeNode{Text: text + " -> " + strings.Join(roots, ", ")})
 	}
 	return ux.TreeNode{Text: label, Children: children}
 }

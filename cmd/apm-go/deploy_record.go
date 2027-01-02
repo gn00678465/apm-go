@@ -114,14 +114,14 @@ func mergeOldRecords(newLock, prevLock, existingLock *lockfile.Lockfile, orphans
 	merge := func(bucket string, oldFiles []string, oldHashes map[string]string, newFiles []string, newHashes map[string]string) ([]string, map[string]string) {
 		if failedBuckets[bucket] {
 			return mergeDeployedFilesIf(oldFiles, oldHashes, newFiles, newHashes,
-				func(string) bool { return true })
+				func(f string) bool { return !claimedFile(root, claimed, f, nil) })
 		}
 		var userPaths, rest []string
 		for _, f := range oldFiles {
 			switch {
 			case refused[normalizeDeployPath(f)]:
 				userPaths = append(userPaths, f)
-			case claimed[normalizeDeployPath(f)]:
+			case claimedFile(root, claimed, f, nil):
 			default:
 				rest = append(rest, f)
 			}

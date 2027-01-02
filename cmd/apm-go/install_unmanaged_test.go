@@ -278,9 +278,6 @@ func slicesWithout(list []string, drop string) []string {
 	return out
 }
 
-// Files that are what the Oracle compares are adopted and recorded, but a
-// command: the Oracle compares it with the prompt's source, which it
-// converts, so the command is a skipped file (run1-or/same).
 func TestInstallUnmanaged_SameAdopted(t *testing.T) {
 	files := map[string]string{}
 	unmanagedPackage("claude, copilot", files)
@@ -297,14 +294,13 @@ func TestInstallUnmanaged_SameAdopted(t *testing.T) {
 			"   + ./m (local)\n" +
 			"  |-- 1 prompts adopted -> .github/prompts/\n" +
 			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+			"  |-- 1 commands adopted -> .claude/commands/\n" +
 			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
 			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
-			"   ! 1 file skipped -- local files exist, not managed by APM\n" +
-			"    Use 'apm-go install --force' to overwrite\n" +
 			" + Installed 1 APM dependency in <t>s.\n"},
 	})
 	assertLockPaths(t, "install", ".agents/skills/sk", ".agents/skills/sk/SKILL.md",
-		".claude/agents/ag.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+		".claude/agents/ag.md", ".claude/commands/pr.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
 		".github/agents/ag.agent.md", ".github/instructions/ru.instructions.md", ".github/prompts/pr.prompt.md")
 }
 
