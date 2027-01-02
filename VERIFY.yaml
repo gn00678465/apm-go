@@ -39,6 +39,12 @@ protected_tests:
   - 'internal/rootfs/rel_property_test.go'
   - 'internal/rootfs/rootwriter_test.go'
   - 'internal/archive/*_test.go'
+  # 檢查工具本身：改了它，檢查就可能變寬
+  - '**/skills/verify-*/scripts/**'
+  - 'tools/check.sh'
+  - 'tools/engine.sh'
+  - 'tools/newcomments/**'
+  - 'staticcheck.conf'
 high_risk_paths:
   - 'internal/credsec/**'
   - 'internal/gitops/sanitize.go'
