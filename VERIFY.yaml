@@ -7,7 +7,7 @@ fast_loop:
   - 'go build ./...'
 contract_e2e:
   # apm-go 曾經刪除或覆寫不是自己寫的內容，見 verification/replay.json
-  - run: 'go test -count=1 -run "Hook|MCP|Property|Any|User" ./internal/deploy'
+  - run: 'go test -count=1 -run "User|Keep|Kept|Stay|Exact|Preserves|Remove|Survives|PlaceFile" ./internal/deploy'
     paths:
       - 'internal/deploy/**'
   - run: 'go test -count=1 ./internal/rootfs ./internal/pack/bundle'
