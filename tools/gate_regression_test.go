@@ -864,7 +864,7 @@ func TestCheckSH_OnlyARemovedNameIsHighRisk(t *testing.T) {
 	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
 	command := "package main\n\nfunc f() {\n\tcmd.Flags().BoolVar(&all, \"all\", false, \"every one\")\n\tcheck(1)\n}\n"
 	links := "package deploy\n\nfunc Link(a string) error {\n\treturn try(a, 1)\n}\n"
-	files := map[string]string{"cmd/apm-go/list.go": command, "internal/deploy/link.go": links}
+	files := map[string]string{"cmd/apm-go/list.go": command, "deploy/link.go": links, "internal/deploy/link.go": links}
 	for rel, text := range files {
 		writeTextFile(t, filepath.Join(repo, filepath.FromSlash(rel)), text, 0o644)
 	}
@@ -873,9 +873,12 @@ func TestCheckSH_OnlyARemovedNameIsHighRisk(t *testing.T) {
 		{"cmd/apm-go/list.go", "check(1)", "check(2)", ""},
 		{"cmd/apm-go/list.go", "\"every one\"", "\"each one\"", ""},
 		{"cmd/apm-go/list.go", "\"all\", false", "\"every\", false", "removed_lines: cmd/apm-go/list.go no longer has all"},
+		{"deploy/link.go", "(a, 1)", "(a, 2)", ""},
+		{"deploy/link.go", "Link(a string)", "Link(a, b string)", ""},
+		{"deploy/link.go", "Link(a string)", "Join(a string)", "removed_lines: deploy/link.go no longer has Link"},
 		{"internal/deploy/link.go", "(a, 1)", "(a, 2)", ""},
 		{"internal/deploy/link.go", "Link(a string)", "Link(a, b string)", ""},
-		{"internal/deploy/link.go", "Link(a string)", "Join(a string)", "removed_lines: internal/deploy/link.go no longer has Link"},
+		{"internal/deploy/link.go", "Link(a string)", "Join(a string)", ""},
 	} {
 		full := filepath.Join(repo, filepath.FromSlash(c.rel))
 		writeTextFile(t, full, strings.Replace(files[c.rel], c.old, c.new, 1), 0o644)

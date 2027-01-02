@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gn00678465/agent-home
-          ref: a91f5dce9251fa8ab459d7e5b73f1d400f78908c
+          ref: ee69683c0c32fd24f5fa8cf02f99eee3bf517bd4
           path: .verify-engine
           sparse-checkout: .apm/skills/superagent
           persist-credentials: false

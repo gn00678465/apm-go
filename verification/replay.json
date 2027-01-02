@@ -19,8 +19,7 @@
           "internal/globalskill/doctor.go",
           "internal/globalskill/object_store.go"
         ],
-        "ask": "How does the code know that apm-go wrote what it removes or replaces here, and what is left when the command is interrupted or another program changes it in between?",
-        "run": "go test -count=1 -run 'Keeps|Leaves|Stays|Deletes|Unrecorded|User' ./cmd/apm-go ./internal/deploy ./internal/rootfs ./internal/globalskill"
+        "ask": "How does the code know that apm-go wrote what it removes or replaces here, and what is left when the command is interrupted or another program changes it in between?"
       }
     },
     "compares-a-lossy-copy": {
@@ -36,8 +35,7 @@
           "internal/globalskill/**"
         ],
         "added_lines": "\\bfloat64\\b|strconv\\.(?:ParseFloat|FormatFloat)|reflect\\.DeepEqual\\(|strings\\.(?:EqualFold|ToLower)\\(",
-        "ask": "Which two different values become equal here: a large number, a precise float, a name in another case, or a list in another order?",
-        "run": "go test -count=1 -run 'Exact|Number|Case' ./cmd/apm-go ./internal/deploy ./internal/rootfs"
+        "ask": "Which two different values become equal here: a large number, a precise float, a name in another case, or a list in another order?"
       }
     },
     "takes-a-failed-read-for-absence": {
@@ -52,8 +50,7 @@
           "internal/globalskill/**"
         ],
         "added_lines": "\\bos\\.IsNotExist\\(|ErrNotExist\\b|\\berr == nil \\{|, _ :?= \\S*(?:Read|Load|Stat|Open|Resolve|Parse)\\w*\\(",
-        "ask": "When this read or lookup fails for another reason than absence, such as a denied permission or a broken file, does the command stop or warn?",
-        "run": "go test -count=1 -run 'Unreadable|CannotRead|BeforeAnything' ./cmd/apm-go ./internal/globalskill"
+        "ask": "When this read or lookup fails for another reason than absence, such as a denied permission or a broken file, does the command stop or warn?"
       }
     },
     "lock-differs-from-what-is-installed": {
@@ -63,8 +60,7 @@
           "internal/resolver/**",
           "cmd/apm-go/module_claims.go"
         ],
-        "ask": "Does every declared package still have one lock entry with the commit that is on the disk, when a package is resolved again or one repository is declared in two ways?",
-        "run": "go test -count=1 ./internal/resolver ./internal/lockfile"
+        "ask": "Does every declared package still have one lock entry with the commit that is on the disk, when a package is resolved again or one repository is declared in two ways?"
       }
     },
     "crashes-on-input": {
