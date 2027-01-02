@@ -33,7 +33,7 @@ Placement(k, b) ==
      \/ b.project.bundled \in Bundles
      \/ Broken = "placeFile always writes"
   THEN "write"
-  ELSE IF k = "verbatim" /\ b.project.disk = b.project.package
+  ELSE IF b.project.disk = b.project.package
        THEN "adopt"
        ELSE "skip"
 
