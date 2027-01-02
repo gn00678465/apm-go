@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/apm-go/apm/internal/gitops"
 	"github.com/apm-go/apm/internal/marketplace/authoring"
 	"github.com/apm-go/apm/internal/marketplace/tagpattern"
 	"github.com/apm-go/apm/internal/semver"
@@ -400,6 +401,9 @@ func resolveVersionRange(entry authoring.PackageEntry, pattern string, includePr
 // internal/marketplace/authoring/refcheck.go's tests), and an OWNER/REPO or
 // HOST/OWNER/REPO shorthand expands against the appropriate host.
 func resolveCloneURL(source string) string {
+	if remote := gitops.AzureCloneURL(source); remote != "" {
+		return remote
+	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
 		return source
 	}

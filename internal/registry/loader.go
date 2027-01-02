@@ -45,6 +45,7 @@ type Loader struct {
 
 	Place func(dir string, write func(into string) error) error
 
+	versions    map[[3]string][]VersionEntry
 	resolutions map[string]Resolution
 	downloaded  map[string]bool
 }
@@ -66,23 +67,14 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 		return l.Next.LoadPackage(ref, resolvedRef)
 	}
 
-	name := ref.RegistryName
-	if name == "" {
-		name = l.DefaultRegistry
+	name, reg, err := l.source(ref)
+	if err != nil {
+		return nil, err
 	}
-	if name == "" {
-		return nil, fmt.Errorf("registry dependency %q has no registry and no default registry is configured", ref.RepoURL)
-	}
-	reg, ok := l.Registries[name]
-	if !ok {
-		return nil, fmt.Errorf("registry %q is not configured in registries:", name)
-	}
-
 	owner, repo, err := splitOwnerRepo(ref.RepoURL)
 	if err != nil {
 		return nil, err
 	}
-
 	key := ref.ModuleDir()
 	// sc-002 defense in depth: RepoURL/VirtualPath are only charset-validated
 	// at manifest-parse time and do not reject ".." segments, so a plain
@@ -115,9 +107,9 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 		return nil, err
 	}
 
-	versions, err := client.ListVersions(owner, repo)
+	versions, err := l.list(client, name, owner, repo)
 	if err != nil {
-		return nil, remediateAuth(err, name)
+		return nil, err
 	}
 	if want == "" {
 		return nil, fmt.Errorf("registry dependency %q requires a version selector", ref.RepoURL)
@@ -182,6 +174,61 @@ func (l *Loader) LoadPackage(ref *manifest.DependencyReference, resolvedRef stri
 	})
 
 	return parseSubManifest(destDir)
+}
+
+func (l *Loader) source(ref *manifest.DependencyReference) (string, manifest.Registry, error) {
+	name := ref.RegistryName
+	if name == "" {
+		name = l.DefaultRegistry
+	}
+	if name == "" {
+		return "", manifest.Registry{}, fmt.Errorf("registry dependency %q has no registry and no default registry is configured", ref.RepoURL)
+	}
+	reg, ok := l.Registries[name]
+	if !ok {
+		return "", manifest.Registry{}, fmt.Errorf("registry %q is not configured in registries:", name)
+	}
+	return name, reg, nil
+}
+
+func (l *Loader) list(client *Client, name, owner, repo string) ([]VersionEntry, error) {
+	key := [3]string{name, owner, repo}
+	if versions, ok := l.versions[key]; ok {
+		return versions, nil
+	}
+	versions, err := client.ListVersions(owner, repo)
+	if err != nil {
+		return nil, remediateAuth(err, name)
+	}
+	if l.versions == nil {
+		l.versions = make(map[[3]string][]VersionEntry)
+	}
+	l.versions[key] = versions
+	return versions, nil
+}
+
+func (l *Loader) RegistryVersions(ref *manifest.DependencyReference) (string, []string, error) {
+	name, reg, err := l.source(ref)
+	if err != nil {
+		return "", nil, err
+	}
+	owner, repo, err := splitOwnerRepo(ref.RepoURL)
+	if err != nil {
+		return "", nil, err
+	}
+	client, err := NewClient(reg.URL, ResolveCredential(name), aliasMap(reg), reg.Insecure)
+	if err != nil {
+		return "", nil, err
+	}
+	entries, err := l.list(client, name, owner, repo)
+	if err != nil {
+		return "", nil, err
+	}
+	versions := make([]string, len(entries))
+	for i, v := range entries {
+		versions[i] = v.Version
+	}
+	return name, versions, nil
 }
 
 type RepublishedError struct {

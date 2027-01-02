@@ -139,6 +139,12 @@ func Resolve(
 		// Resolve pin — check lock replay first (req-rs-004)
 		var currentPin string
 		switch kind {
+		case KindRegistry:
+			var err error
+			currentPin, err = cfg.registryPin(entry.ref, declared, queue, lock)
+			if err != nil {
+				return nil, err
+			}
 		case KindGitSemver:
 			if pin, ok := lockedTag(depRefs[key], declared, lock); ok {
 				pins[key] = pin
@@ -338,6 +344,8 @@ func Resolve(
 		}
 
 		switch dep.Kind {
+		case KindRegistry:
+			dep.ResolvedRef = processed[key]
 		case KindGitSemver:
 			if pin, ok := pins[key]; ok {
 				dep.ResolvedTag = pin.Name

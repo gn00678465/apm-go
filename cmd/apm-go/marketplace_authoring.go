@@ -364,6 +364,9 @@ func resolvingLabel(source string) (host, label string) {
 		return "default host", source
 	}
 	if h, repoPath := authoring.SplitHostFromSource(source); h != "" {
+		if remote := gitops.AzureCloneURL(source); remote != "" {
+			return h, remote
+		}
 		return h, "https://" + h + "/" + repoPath + ".git"
 	}
 	return "default host", source

@@ -1038,7 +1038,7 @@ func runInstall(deps *installDeps, frozen, noProvenance bool, targetFlag string,
 		if source, ok := regLoader.Next.(interface{ SubdirCommit(string) string }); ok {
 			fetched.subdirCommit = source.SubdirCommit
 		}
-		resolverCfg := marketplaces.config()
+		resolverCfg := marketplaces.config(regLoader)
 		resolverCfg.LoadedCommit = loadedCommit(regLoader, "apm_modules")
 		result, err = resolver.Resolve(m, existingLock, deps.tags, fetched, resolverCfg)
 		printHeldLines(heldLines)

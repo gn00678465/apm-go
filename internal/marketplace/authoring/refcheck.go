@@ -199,6 +199,9 @@ func newListRefsCmd(ctx context.Context, cloneURL string) *exec.Cmd {
 // and "relative local source escaping cwd via forward-slash traversal is
 // rejected" subtests.
 func resolveCloneURL(source string) (string, error) {
+	if remote := gitops.AzureCloneURL(source); remote != "" {
+		return remote, nil
+	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
 		return source, nil
 	}
