@@ -10,7 +10,6 @@ import (
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
 	"github.com/apm-go/apm/internal/resolver"
-	"github.com/apm-go/apm/internal/semver"
 	"github.com/apm-go/apm/internal/ux"
 )
 
@@ -80,11 +79,7 @@ func lockedRefChanged(dep *manifest.DependencyReference, entry *lockfile.LockedD
 		return true
 	}
 	if dep.Source == "registry" {
-		if !semver.IsSemverRange(dep.Reference) {
-			return dep.Reference != entry.Version
-		}
-		ok, err := semver.Satisfies(entry.Version, dep.Reference)
-		return entry.Version == "" || err != nil || !ok
+		return !resolver.RegistryMatches(entry.Version, dep.Reference)
 	}
 	if (dep.Scheme == "http") != entry.IsInsecure {
 		return true

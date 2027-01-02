@@ -47,7 +47,17 @@ func (r *RealTagLister) listTags(cloneURL string, insecureHTTP bool) ([]semver.T
 	return parseTagsOutput(string(out)), nil
 }
 
+func AzureCloneURL(source string) string {
+	if ref, err := manifest.ParseDepString(source); err == nil && manifest.IsAzureDevOpsHost(ref.Host) {
+		return ref.CloneURL("")
+	}
+	return ""
+}
+
 func (r *RealTagLister) resolveCloneURL(repoURL string) string {
+	if remote := AzureCloneURL(repoURL); remote != "" {
+		return remote
+	}
 	if strings.Contains(repoURL, "://") || strings.HasPrefix(repoURL, "git@") {
 		return repoURL
 	}
@@ -58,7 +68,7 @@ func (r *RealTagLister) resolveCloneURL(repoURL string) string {
 	if host == "" {
 		host = "github.com"
 	}
-	return "https://" + host + "/" + repoURL + ".git"
+	return (&manifest.DependencyReference{RepoURL: repoURL}).CloneURL(host)
 }
 
 func parseTagsOutput(output string) []semver.TagInfo {

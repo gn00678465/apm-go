@@ -3,6 +3,7 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -789,6 +790,9 @@ func parseSSHURL(s string) (*DependencyReference, error) {
 	path, alias := splitPathAlias(rawPath)
 	path = strings.TrimLeft(path, "/")
 	path = strings.TrimSuffix(path, ".git")
+	if IsAzureDevOpsHost(host) || strings.EqualFold(host, "ssh.dev.azure.com") && strings.HasPrefix(path, "v3/") {
+		return azureSSHReference(host, port, path, ref, alias)
+	}
 	segs := strings.Split(path, "/")
 	if len(segs) < 2 {
 		return nil, fmt.Errorf("dependency %q: ssh url-form requires host/owner/repo", s)
@@ -838,6 +842,19 @@ func parseSSHURL(s string) (*DependencyReference, error) {
 	return d, nil
 }
 
+func azureSSHReference(host string, port int, path, ref, alias string) (*DependencyReference, error) {
+	if strings.EqualFold(host, "ssh.dev.azure.com") {
+		host = "dev.azure.com"
+		path = strings.TrimPrefix(path, "v3/")
+	}
+	d, err := parseHTTPURL("https://" + host + "/" + path)
+	if err != nil {
+		return nil, err
+	}
+	d.Scheme, d.Port, d.Reference, d.Alias = "ssh", port, ref, alias
+	return d, nil
+}
+
 func parseSCPURL(s string) (*DependencyReference, error) {
 	// scpLikeRe (SCP_LIKE_RE) captures ANY valid SSH user, not just "git" --
 	// ticket 11 eval attempt 4's reproducer 1. The caller (ParseDepString)
@@ -856,6 +873,9 @@ func parseSCPURL(s string) (*DependencyReference, error) {
 	ref, path := splitRef(path)
 	path, alias := splitPathAlias(path)
 	repoURL := strings.TrimSpace(strings.TrimSuffix(path, ".git"))
+	if IsAzureDevOpsHost(host) || strings.EqualFold(host, "ssh.dev.azure.com") && strings.HasPrefix(repoURL, "v3/") {
+		return azureSSHReference(host, 0, repoURL, ref, alias)
+	}
 	parts := strings.Split(repoURL, "/")
 	if first := parts[0]; allDigits(first) {
 		portCandidate, convErr := strconv.Atoi(first)
@@ -1580,16 +1600,20 @@ func (d *DependencyReference) ToCanonical(defaultHost string) string {
 	}
 
 	var sb strings.Builder
-	if d.Host != "" && !strings.EqualFold(d.Host, defaultHost) {
-		sb.WriteString(d.Host)
-		if d.Port > 0 {
-			sb.WriteString(":" + strconv.Itoa(d.Port))
+	if IsAzureDevOpsHost(d.Host) {
+		sb.WriteString(d.CloneURL(defaultHost))
+	} else {
+		if d.Host != "" && !strings.EqualFold(d.Host, defaultHost) {
+			sb.WriteString(d.Host)
+			if d.Port > 0 {
+				sb.WriteString(":" + strconv.Itoa(d.Port))
+			}
+			sb.WriteByte('/')
 		}
+		sb.WriteString(d.Owner)
 		sb.WriteByte('/')
+		sb.WriteString(strings.TrimSuffix(d.Repo, ".git"))
 	}
-	sb.WriteString(d.Owner)
-	sb.WriteByte('/')
-	sb.WriteString(strings.TrimSuffix(d.Repo, ".git"))
 	if d.VirtualPath != "" {
 		sb.WriteByte('/')
 		sb.WriteString(d.VirtualPath)
@@ -1613,6 +1637,20 @@ func (d *DependencyReference) CloneURL(defaultHost string) string {
 	if host == "" {
 		host = defaultHost
 	}
+	suffix := ".git"
+	if IsAzureDevOpsHost(host) {
+		if parts := strings.Split(path, "/"); len(parts) == 3 {
+			suffix = ""
+			org, project, repo := parts[0], url.PathEscape(parts[1]), parts[2]
+			if d.Scheme == "ssh" || d.Scheme == "git" {
+				return "git@ssh.dev.azure.com:v3/" + org + "/" + project + "/" + repo
+			}
+			path = project + "/_git/" + repo
+			if !isVisualStudioLegacyHost(host) {
+				path = org + "/" + path
+			}
+		}
+	}
 	user := d.SSHUser
 	if user == "" {
 		user = "git"
@@ -1625,11 +1663,11 @@ func (d *DependencyReference) CloneURL(defaultHost string) string {
 	}
 	switch d.Scheme {
 	case "http":
-		return "http://" + host + "/" + path + ".git"
+		return "http://" + host + "/" + path + suffix
 	case "ssh":
 		return "ssh://" + user + "@" + host + "/" + path + ".git"
 	}
-	return "https://" + host + "/" + path + ".git"
+	return "https://" + host + "/" + path + suffix
 }
 
 // IdentityKey returns the identity used to compare a dependency reference
