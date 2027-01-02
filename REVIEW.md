@@ -23,7 +23,7 @@
 | 等級 | 什麼情況 | 關卡 |
 |---|---|---|
 | `low` | 下面都沒有 | G0 → G1 → 人類審查 |
-| `high` | 改到處理憑證的檔案（`high_risk_paths`）；移除公開函式、旗標或子命令；既有測試被改弱；受保護的測試被改；G0 標 `high` | G0 → G1 → G2 → 人類審查 |
+| `high` | 改到處理憑證的檔案（`high_risk_paths`）；移除公開函式、旗標或子命令；既有測試被改弱；改了既有測試的期望值、TLA+ 模型或受保護的檔案，而且 G0 沒有事先列出；G0 標 `high` | G0 → G1 → G2 → 人類審查 |
 
 只改內部邏輯並補測試的修正是 `low`，改在哪個目錄都一樣。
 
@@ -52,7 +52,7 @@
     - `.apm/skills/verify-apm-go/scripts/verify.sh`（來源）及 `.agents/skills/verify-apm-go/scripts/verify.sh`、`.claude/skills/verify-apm-go/scripts/verify.sh`（部署副本）
     - `.apm/skills/verify-globalskill/scripts/mutants.py`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
     - `.apm/skills/verify-deploy-ownership/scripts/check.py`、`.apm/skills/verify-deploy-ownership/model/**`（來源）及 `.agents/skills/`、`.claude/skills/` 下同一路徑的部署副本
-- **既有測試不能悄悄改弱。** 刪掉斷言、加上跳過或停用檢查的標記、改動受保護的測試，`classify` 都會標出來：退回修正，並把這個改動升為 `high`，之後不再降回。確實需要改時，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>` 才通過。
+- **既有測試不能悄悄改弱。** 刪掉斷言、加上跳過或停用檢查的標記、改掉期望值、改動受保護的測試，`classify` 都會標出來：退回修正，並把這個改動升為 `high`，之後不再降回。開工前在 G0 列出的期望值改動不升級，見「會改變期望值的既有測試」。確實需要改時，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>` 才通過。
 - **G1 與 G2 不重複。** 指令查得到的都歸 G1，G2 只找測試沒蓋到的問題。
 - **誰寫功能，誰寫檢查。** 實作者寫這個功能的測試。需要實機驗證 CLI 行為時，用 `verify-apm-go` skill 在沙盒留下證據。
 
@@ -78,7 +78,7 @@ G2 只有三種問題會擋：
 
 ## G0：開工前的驗收條件
 
-寫程式之前，填好驗收條件：輸入和輸出、檢查指令、風險等級、受保護的測試、反覆發生的錯誤，再加上 [`verification/contract-extra.md`](verification/contract-extra.md) 的依據、Limits 和 Promoted rules。用 `superagent` 開工時，範本會自動帶入。自己填時，複製 `.verify-engine/.apm/skills/superagent/references/PROOF_CONTRACT.template.md`，再把 `contract-extra.md` 接在後面。缺任何一段就不能開工：
+寫程式之前，填好驗收條件：輸入和輸出、檢查指令、風險等級、受保護的測試、會改變期望值的既有測試、反覆發生的錯誤，再加上 [`verification/contract-extra.md`](verification/contract-extra.md) 的依據、Limits 和 Promoted rules。用 `superagent` 開工時，範本會自動帶入。自己填時，複製 `.verify-engine/.apm/skills/superagent/references/PROOF_CONTRACT.template.md`，再把 `contract-extra.md` 接在後面。缺任何一段就不能開工：
 
 ```sh
 sh tools/engine.sh contract --contract <檔案>
@@ -88,6 +88,31 @@ sh tools/engine.sh contract --contract <檔案>
 
 - 落在 Limits 裡的情況，檢查者不算問題。認為某條 Limit 不合理時交給人決定。
 - Limits 不得排除「什麼會擋合併」的三種問題，也不得排除權威文件已經寫明的行為。要改那條行為，先改那份文件。
+
+### 會改變期望值的既有測試
+
+新行為會讓既有測試的期望值跟著改時，開工前先搜尋斷言舊行為的測試，逐條寫進驗收條件的 `expected-test-changes`。沒有就留空：
+
+````markdown
+```expected-test-changes
+cmd/apm-go/install_bundle_test.go: TestBundleInstall_CleansRetiredInstructionFiles -- 保留的檔案改成一行總數，不再逐一列出
+.apm/skills/verify-deploy-ownership/model/DeployOwnership.tla -- 加上「內容相同就接管」的規則
+```
+````
+
+一行一條，寫成 `<路徑>: <測試名稱> -- <改成什麼，為什麼>`。模型和受保護的檔案只寫路徑；skill 有三份副本時，三個路徑都要列。
+
+| 改動 | 列出後 |
+|---|---|
+| 改掉既有測試的期望值 | 不升為 `high` |
+| 改 TLA+ 模型 | 不升為 `high` |
+| 在受保護的檔案加內容，原本的每一行都還在 | 不升為 `high`。只多了新測試時不用列 |
+| 測試和它測的函式一起刪掉 | 不升為 `high` |
+| 函式還在卻刪掉測試、拿掉斷言、加上跳過、改掉受保護檔案原本的內容 | 仍是 `high` |
+
+- 列出的改動照樣會顯示，commit 也要寫 `Test-Change-Reason:`。
+- 沒列出的是 `high`。開工後不能補列。
+- CI 看不到驗收條件，`triage` 印出的風險可能比較高。要不要做 G2，以帶 `--contract` 的 `prove` 或 `classify` 為準。
 
 `AGENTS.md` 的 Promoted rules 由實作者逐條勾選並附證據，人類合併前看。它們要看實際做法才能判斷，沒有指令能代替。「No code comments」有指令能查，由 G1 的 `comments` 擋。
 
@@ -101,7 +126,7 @@ sh tools/engine.sh prove --contract <檔案>
 
 第一次執行時會從 GitHub 取得引擎，放在 `.verify-engine/`（不進版控）。需要 Python 3.10 以上。
 
-它依序檢查驗收條件、既有測試有沒有改弱、這次有沒有碰到反覆發生的錯誤、格式和靜態檢查，再跑驗收條件裡的指令，和 `VERIFY.yaml` 依改到的路徑加上的測試（`contract_e2e`）。自動判定為 `high` 時，再加跑性質測試（`robust`）。新登記的問題會重播：測試在修正後要通過，拿掉修正要失敗。失敗時印出原因，改好再跑。每次都在 `.verify-evidence/proof/<分支>/` 留下一份證明檔。**最後一次要在 commit 之後跑**，證明檔才對得上 PR head。
+它先檢查驗收條件、既有測試有沒有改弱，和這次有沒有碰到反覆發生的錯誤。接著同時跑格式和靜態檢查、驗收條件裡的指令，和 `VERIFY.yaml` 依改到的路徑加上的測試（`contract_e2e`），所以這些指令不能共用暫存檔或連接埠。超過 2 分鐘時印出 `slow:` 和最慢的指令。自動判定為 `high` 時，再加跑性質測試（`robust`）。新登記的問題會重播：測試在修正後要通過，拿掉修正要失敗。失敗時印出原因，改好再跑。每次都在 `.verify-evidence/proof/<分支>/` 留下一份證明檔。**最後一次要在 commit 之後跑**，證明檔才對得上 PR head。
 
 ### 每個 PR 都跑
 
@@ -186,7 +211,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 
 ## G2：跨模型檢查（高風險才做）
 
-`classify` 印出 `probe: required` 才做，也可以用 `--probe` 手動指定。`low` 一律不做。
+`classify --contract <檔案>` 印出 `probe: required` 才做，也可以用 `--probe` 手動指定。`low` 一律不做。
 
 - **時機**：G1 全部通過、CI 全綠之後，合併之前。這是最後一步。
 - **檢查者**：全新的獨立 session，模型和實作者不同，看不到實作者的對話紀錄。
@@ -196,7 +221,7 @@ PR 改變下列套件裡解析、序列化、驗證或路徑限制的行為時�
 | 結果 | 接著做什麼 |
 |---|---|
 | 沒有擋合併的問題 | 交給人類審查 |
-| 有 | 先確認附上的測試在 PR head 上真的失敗，重現不了就改記成建議。確認後退回修正，補上這個測試，登記到 `verification/replay.json`（見「讓同樣的錯誤不再發生」），依 Promoted 4 一起修掉同一前提的其他路徑，重跑 G1，再交給人類決定 |
+| 有 | 先確認附上的測試在 PR head 上真的失敗，重現不了就改記成建議。確認後退回修正，補上這個測試，登記這個問題（見「讓同樣的錯誤不再發生」），依 Promoted 4 一起修掉同一前提的其他路徑，重跑 G1，再交給人類決定 |
 
 交給人類之前，跑 `sh tools/engine.sh classify --since <檢查時的 commit>`。修正沒有動到測試，或沒有登記問題時，它不通過。
 
@@ -248,19 +273,19 @@ Agent 的核准不算人類核准。高風險改動在人類核准後又有新 c
 
 ## 讓同樣的錯誤不再發生
 
-這是整套流程的重點。**合併後才發現的問題**，和 **G2 擋下的問題**，都登記在 `verification/replay.json`。合併後發現的先開 `[Incident]` issue，`main` 壞掉時程式會自己開。
+這是整套流程的重點。**合併後才發現的問題**，和 **G2 擋下的問題**，都要登記：類型和規則寫在 `verification/replay.json`，每個新問題各寫一個檔案 `verification/cases/<id>.json`。`replay.json` 裡原有的條目不用搬。合併後發現的先開 `[Incident]` issue，`main` 壞掉時程式會自己開。
 
 | 步驟 | 做什麼 | 沒做會怎樣 |
 |---|---|---|
-| 1. 登記 | 在 `cases` 加一條：哪個 PR 造成（查不到寫 `unknown`）、怎麼發現、什麼類型。還沒修的寫 `"status": "open"` | 帶有 `fix:` commit 的 PR，`classify` 不通過。問題沒進過 `main` 時，在 commit 寫 `Escaped: none -- <原因>` |
-| 2. 補測試 | 寫一條會失敗的測試，再修。把測試填進同一條 | `classify` 不通過。`prove` 拿掉修正重跑，測試仍通過也算不通過 |
+| 1. 登記 | 新增 `verification/cases/<id>.json`，檔名就是 `id`，欄位和 `replay.json` 的 `cases` 相同：哪個 PR 造成（查不到寫 `unknown`）、怎麼發現、什麼類型。還沒修的寫 `"status": "open"` | 帶有 `fix:` commit 的 PR，`classify` 不通過。問題沒進過 `main` 時，在 commit 寫 `Escaped: none -- <原因>` |
+| 2. 補測試 | 寫一條會失敗的測試，再修。把測試填進同一個檔案 | `classify` 不通過。`prove` 拿掉修正重跑，測試仍通過也算不通過 |
 | 3. 擋下同類 | 同一類有第二條時，在 `classes` 替它寫 `rule`，之後的驗收條件會自動帶入它的問題 | `classify` 不通過。同一個 PR 的不同輪也算第二條 |
 | 4. 關閉 issue | 修正合併後才關 | 登記簿沒有對應的條目、測試和類型時，issue 會自動重開 |
 
-`rule` 有四個欄位：看哪些路徑（`paths`）、新增了什麼樣的程式碼（`added_lines`，可省略）、要回答的問題（`ask`）、要加跑的測試（`run`）。之後的改動碰到它時：
+`rule` 寫三件事：看哪些路徑（`paths`）、新增了什麼樣的程式碼（`added_lines`，可省略）、要回答的問題（`ask`）。之後的改動碰到它時：
 
 - 開工前，驗收條件要先回答這個問題。
-- 改完後，commit 要寫 `Recurrence-Check: <類型> -- <測試名稱>`，`prove` 會跑這條測試。真的碰不到時改寫原因，這時一定要做 G2。
+- 改完後，commit 要寫 `Recurrence-Check: <類型> -- <測試名稱>`，`prove` 會跑這條測試，和這一類已登記的測試。真的碰不到時改寫原因，這時一定要做 G2。
 - 已登記的條目和 `rule` 不能無聲刪掉，規則和改弱測試相同。
 
 ```sh

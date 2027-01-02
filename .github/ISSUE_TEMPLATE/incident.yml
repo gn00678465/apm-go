@@ -36,4 +36,4 @@ body:
     id: kind
     attributes:
       label: Kind of mistake
-      description: A name from "classes" in verification/replay.json, or a new one. The issue opens again when it is closed before replay.json on main has a case with this issue number, a class and a test.
+      description: A name from "classes" in verification/replay.json, or a new one. The issue opens again when it is closed before replay.json or verification/cases/ on main has a case with this issue number, a class and a test.
