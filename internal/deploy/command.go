@@ -344,7 +344,7 @@ func deployPromptCommand(p Primitive, deployDir, destPath, target string) ([]str
 	}
 	// The Oracle converts a prompt only once it writes it, so a command it
 	// adopts or skips has nothing to tell (command_integrator.py:581-590).
-	switch placeFile(p, destPath) {
+	switch placeComparedFile(p, destPath, command) {
 	case placeSkip:
 		return nil, nil, nil
 	case placeAdopt:

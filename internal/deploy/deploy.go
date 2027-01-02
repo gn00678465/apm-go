@@ -75,7 +75,8 @@ type DeployResult struct {
 	// Conflicts holds the entries of Diags that name a primitive another
 	// one of the same name shadowed. install reports Shadowed in their
 	// place, as the Oracle's count of skipped files.
-	Conflicts []string
+	Conflicts     []string
+	CaseConflicts []CaseConflict
 	// MCPFailure is the registry failure (mcpregistry.IsFailure) of the
 	// first registry-backed server, in declaration order, that the registry
 	// refused or did not answer. Run then writes no MCP config file, as the
@@ -592,6 +593,11 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 		}
 	}
 
+	caseRoot := deployDir
+	if managed != nil {
+		caseRoot = managed.Root
+	}
+	caseDiags := keepFirstSpelling(caseRoot, targets, ordered, winnersByTarget)
 	if err := checkInstructions(targets, ordered, winnersByTarget, deployDir); err != nil {
 		return nil, err
 	}
@@ -601,6 +607,9 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	allDiags = append(allDiags, sourceDiags...)
 	allDiags = append(allDiags, mcpDiags...)
 	allDiags = append(allDiags, conflictDiags...)
+	for _, c := range caseDiags {
+		allDiags = append(allDiags, c.Warning)
+	}
 	allDiags = append(allDiags, skillSubsetDiags...)
 	result := &DeployResult{
 		PerDep:        make(map[string]*DepDeployResult),
@@ -921,6 +930,7 @@ func Run(targets []string, projectDir string, m *manifest.Manifest, resolved *re
 	}
 
 	result.Conflicts = conflictDiags
+	result.CaseConflicts = caseDiags
 	result.Adopted = activeDeployMode.adopted
 	if g := activeDeployMode.unmanaged; g != nil {
 		result.Unmanaged = g.skipped

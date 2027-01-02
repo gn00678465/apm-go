@@ -185,8 +185,20 @@ func planUninstallHandover(lock *lockfile.Lockfile, m *manifest.Manifest, remova
 			h.hashes[p] = hash
 		}
 	}
+	trialName := func(p string) string {
+		if _, ok := deployedBy[p]; !ok {
+			for q := range deployedBy {
+				if deploy.SameFile(".", p, q) {
+					return q
+				}
+			}
+		}
+		return p
+	}
 	handOver := func(p string) {
+		p = trialName(p)
 		if dir := deploy.SkillDirOf(p); dir != "" {
+			dir = trialName(dir)
 			key, ok := deployedBy[dir]
 			if !ok {
 				return
@@ -523,9 +535,10 @@ func (h *uninstallHandover) notHandedOver(removed []string) []string {
 	if h == nil || len(h.owner) == 0 {
 		return removed
 	}
+	aliases := newNames(h.root, removed, slices.Collect(maps.Keys(h.owner)))
 	out := removed[:0:0]
 	for _, f := range removed {
-		if _, ok := h.owner[f]; !ok {
+		if _, ok := h.owner[f]; !ok && aliases[f] == "" {
 			out = append(out, f)
 		}
 	}

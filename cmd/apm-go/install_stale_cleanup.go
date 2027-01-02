@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -23,17 +24,18 @@ func cleanStaleDeployedFiles(existingLock, newLock *lockfile.Lockfile, failed, r
 
 	var results []staleCleanup
 	clean := func(label string, bucket deploy.DeployBucket, oldFiles []string, oldHashes map[string]string) {
-		var stale []string
+		var stale, warnings []string
 		for _, f := range oldFiles {
-			if claimed[normalizeDeployPath(f)] || deploy.IsMCPConfigPath(f) || !staleTargetPath(targets, declared, bucket, f) || rejected[normalizeDeployPath(f)] {
+			if claimedFile(deployRoot, claimed, f, &warnings) || deploy.IsMCPConfigPath(f) || !staleTargetPath(targets, declared, bucket, f) || rejected[normalizeDeployPath(f)] {
 				continue
 			}
 			stale = append(stale, f)
 		}
-		if len(stale) == 0 {
+		if len(stale) == 0 && len(warnings) == 0 {
 			return
 		}
 		removed, _, diags := deploy.RemoveDeployedFiles(deployRoot, stale, oldHashes)
+		diags = append(diags, warnings...)
 		if len(removed) > 0 || len(diags) > 0 {
 			sort.Strings(removed)
 			results = append(results, staleCleanup{label: label, removed: removed, diags: diags})
@@ -74,6 +76,26 @@ func rejectedSet(byBucket map[string][]string) map[string]bool {
 		}
 	}
 	return set
+}
+
+func claimedFile(root string, claimed map[string]bool, file string, diags *[]string) bool {
+	name := normalizeDeployPath(file)
+	if claimed[name] {
+		return true
+	}
+	for other := range claimed {
+		same, err := deploy.CompareFiles(root, name, other)
+		if err != nil {
+			if diags != nil {
+				*diags = append(*diags, fmt.Sprintf("keeping %s: %v", file, err))
+			}
+			return diags != nil
+		}
+		if same {
+			return true
+		}
+	}
+	return false
 }
 
 // claimedPaths is every path newLock records for this run, normalized.
@@ -154,7 +176,7 @@ func cleanOrphanedDeployedFiles(orphans []lockfile.LockedDep, newLock *lockfile.
 				refused = append(refused, f)
 				continue
 			}
-			if claimed[normalizeDeployPath(f)] || deploy.IsMCPConfigPath(f) || !staleTargetPath(allTargets, nil, deploy.DependencyBucket, f) {
+			if claimedFile(deployRoot, claimed, f, &out.diags) || deploy.IsMCPConfigPath(f) || !staleTargetPath(allTargets, nil, deploy.DependencyBucket, f) {
 				continue
 			}
 			candidates = append(candidates, f)

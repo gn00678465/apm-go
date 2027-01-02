@@ -66,7 +66,7 @@ func (g *unmanagedGuard) recorded(rel string) bool {
 	if g.managed.Paths[rel] {
 		return true
 	}
-	for p := range g.managed.Bundle {
+	for p := range g.managed.Paths {
 		if SameFile(g.managed.Root, p, rel) {
 			return true
 		}
@@ -75,7 +75,7 @@ func (g *unmanagedGuard) recorded(rel string) bool {
 }
 
 func (g *unmanagedGuard) managedDir(dir string) bool {
-	if g.managed.Paths[dir] {
+	if g.recorded(dir) {
 		return true
 	}
 	depth := strings.Count(dir, "/") + 1
@@ -84,7 +84,7 @@ func (g *unmanagedGuard) managedDir(dir string) bool {
 			return true
 		}
 		segs := strings.Split(p, "/")
-		if g.managed.Bundle[p] && len(segs) > depth && SameFile(g.managed.Root, strings.Join(segs[:depth], "/"), dir) {
+		if len(segs) > depth && SameFile(g.managed.Root, strings.Join(segs[:depth], "/"), dir) {
 			return true
 		}
 	}
@@ -194,10 +194,18 @@ func placeFile(p Primitive, destPath string) placement {
 			// The deploy reports it.
 			return placeWrite
 		}
-		want = comparedContent(p, destPath, src)
+		if p.Type == TypeCommands {
+			want = copiedBytes(p, destPath, src)
+		} else {
+			want = comparedContent(p, destPath, src)
+		}
 	}
-	d := g.file(p.DepKey, destPath, want)
-	if d == placeAdopt && copiedAsText(p.Type) {
+	return placeComparedFile(p, destPath, want)
+}
+
+func placeComparedFile(p Primitive, destPath string, want []byte) placement {
+	d := activeDeployMode.unmanaged.file(p.DepKey, destPath, want)
+	if d == placeAdopt {
 		activeDeployMode.adopted[destPath] = true
 	}
 	return d

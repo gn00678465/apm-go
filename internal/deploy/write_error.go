@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/apm-go/apm/internal/archive"
+	"github.com/apm-go/apm/internal/rootfs"
 )
 
 type WriteError struct {
@@ -98,6 +99,14 @@ func inTheWay(root, rel string) string {
 }
 
 func writeDeployed(root, rel string, data []byte, mode fs.FileMode) error {
+	return writeDeployment(root, rel, data, mode, false)
+}
+
+func writeDeployedMode(root, rel string, data []byte, mode fs.FileMode) error {
+	return writeDeployment(root, rel, data, mode, true)
+}
+
+func writeDeployment(root, rel string, data []byte, mode fs.FileMode, sourceMode bool) error {
 	if err := BeforeWrite(); err != nil {
 		return err
 	}
@@ -105,28 +114,50 @@ func writeDeployed(root, rel string, data []byte, mode fs.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return writeFailed(root, rel, err)
 	}
-	_, statErr := os.Lstat(abs)
-	err := os.WriteFile(abs, data, mode)
+	err := replaceDeployed(abs, data, mode, sourceMode)
 	if err == nil {
 		return nil
 	}
-	if errors.Is(statErr, fs.ErrNotExist) {
-		os.Remove(abs)
-	} else if there, readErr := os.ReadFile(abs); readErr == nil && bytes.Equal(there, data) {
+	if there, readErr := os.ReadFile(abs); readErr == nil && bytes.Equal(there, data) {
+		if sourceMode {
+			if err := os.Chmod(abs, mode); err != nil {
+				return writeFailed(root, rel, err)
+			}
+		}
 		return nil
 	}
 	return writeFailed(root, rel, err)
 }
 
-func writeDeployedMode(root, rel string, data []byte, mode fs.FileMode) error {
-	if err := writeDeployed(root, rel, data, mode); err != nil {
+func replaceDeployed(abs string, data []byte, mode fs.FileMode, sourceMode bool) error {
+	info, err := os.Lstat(abs)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		abs, err = archive.RealPath(abs)
+		if err != nil {
+			return err
+		}
+		info, err = os.Stat(abs)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	abs := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.Chmod(abs, mode); err != nil {
-		if info, statErr := os.Stat(abs); statErr != nil || info.Mode().Perm() != mode.Perm() {
-			return &WriteError{rel, err}
-		}
+	rw, err := rootfs.OpenRootWriter(filepath.Dir(abs))
+	if err != nil {
+		return err
 	}
-	return nil
+	defer rw.Close()
+	name := filepath.Base(abs)
+	if info == nil {
+		if sourceMode {
+			return rw.WriteFileAtomicMode(name, data, mode)
+		}
+		return rw.WriteFileAtomic(name, data)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
+		return fs.ErrPermission
+	}
+	if !sourceMode {
+		mode = info.Mode().Perm()
+	}
+	return rw.WriteReplacement(name, data, mode)
 }

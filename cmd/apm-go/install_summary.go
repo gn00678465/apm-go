@@ -157,14 +157,6 @@ type blockFiles struct {
 	unmanaged []string
 }
 
-// printSummaryLines prints the lines of one package of the install summary
-// as the Oracle aggregates them (install/services.py:440-689): one line per
-// kind in dispatch order, the files of every target added together, a file
-// the deploy found adopted, the directories in target order, and the label
-// of instructions the last target's. A command is integrated on every run, and so is each skill
-// below .apm/skills/; a package whose root is a skill prints its skill
-// alone, integrated only when its directory was new. It returns the number
-// of integrated files.
 func printSummaryLines(b blockFiles, before map[string]string, verbose bool) int {
 	type perTarget struct {
 		integrated, adopted int
@@ -206,11 +198,6 @@ func printSummaryLines(b blockFiles, before map[string]string, verbose bool) int
 		}
 		adopted, checked := b.found[f]
 		if !checked && summaryKindOf(f) == "files" {
-			// antigravity's plugin.json, which the Oracle does not deploy:
-			// adopted when the deploy did not change it. A command, a codex
-			// agent and a hook are integrated on every run, as the Oracle
-			// converts or merges them (integration/agent_integrator.py:
-			// 259-283, install/services.py:534-537).
 			h, recorded := before[f]
 			adopted = recorded && h == b.hashes[f]
 		}

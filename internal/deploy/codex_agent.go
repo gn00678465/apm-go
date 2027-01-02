@@ -149,7 +149,7 @@ func deployCodexAgentTOML(p Primitive, projectDir string) ([]string, error) {
 	if err := CheckDeployWrite(projectDir, destPath); err != nil {
 		return nil, err
 	}
-	switch placeFile(p, destPath) {
+	switch placeComparedFile(p, destPath, data) {
 	case placeSkip:
 		return nil, nil
 	case placeAdopt:

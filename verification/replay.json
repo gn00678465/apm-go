@@ -537,6 +537,62 @@
           "name": "TestAzureDevOpsURLProperty"
         }
       ]
+    },
+    {
+      "id": "converted-file-retry",
+      "pull_request": "unknown",
+      "class": "compares-a-lossy-copy",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "A retry after a failed lock write skips an identical converted command or codex agent because it compares the source.",
+      "tests": [
+        {
+          "path": "cmd/apm-go/deploy_same_file_test.go",
+          "name": "TestSameContentAdopted"
+        }
+      ]
+    },
+    {
+      "id": "case-only-rename",
+      "pull_request": "unknown",
+      "class": "deletes-what-it-did-not-write",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "Stale cleanup removes the new deployment through its previous spelling.",
+      "tests": [
+        {
+          "path": "cmd/apm-go/deploy_same_file_test.go",
+          "name": "TestCaseOnlyRename"
+        }
+      ]
+    },
+    {
+      "id": "interrupted-deployment",
+      "pull_request": "unknown",
+      "class": "lock-differs-from-what-is-installed",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "A killed frozen install leaves part of a file at the locked path and the next frozen install fails.",
+      "tests": [
+        {
+          "path": "internal/deploy/partial_write_test.go",
+          "name": "TestPartialWrite"
+        }
+      ]
+    },
+    {
+      "id": "two-case-spellings",
+      "pull_request": "unknown",
+      "class": "lock-differs-from-what-is-installed",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "Two case variants of one destination can put two owners in the lock and overwrite the first file.",
+      "tests": [
+        {
+          "path": "cmd/apm-go/deploy_same_file_test.go",
+          "name": "TestCaseCollision"
+        }
+      ]
     }
   ]
 }
