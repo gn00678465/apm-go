@@ -511,6 +511,34 @@
       "tests": []
     },
     {
+      "id": "registry-version-range",
+      "pull_request": "unknown",
+      "class": "lock-differs-from-what-is-installed",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "The loader looked up a registry range as a literal version and could not pin the archive shared by direct and transitive requirements.",
+      "tests": [
+        {
+          "path": "cmd/apm-go/registry_range_test.go",
+          "name": "TestRegistryRangeIntersection"
+        }
+      ]
+    },
+    {
+      "id": "azure-devops-clone-url",
+      "pull_request": "unknown",
+      "class": "compares-a-lossy-copy",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "Rebuilding an Azure DevOps clone URL from the lock identity lost the _git route and added a .git suffix.",
+      "tests": [
+        {
+          "path": "internal/manifest/azure_property_test.go",
+          "name": "TestAzureDevOpsURLProperty"
+        }
+      ]
+    },
+    {
       "id": "converted-file-retry",
       "pull_request": "unknown",
       "class": "compares-a-lossy-copy",

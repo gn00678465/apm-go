@@ -9,6 +9,7 @@ import (
 	"github.com/apm-go/apm/internal/deploy"
 	"github.com/apm-go/apm/internal/lockfile"
 	"github.com/apm-go/apm/internal/manifest"
+	"github.com/apm-go/apm/internal/registry"
 	"github.com/apm-go/apm/internal/resolver"
 )
 
@@ -40,9 +41,10 @@ func (c moduleClaim) label() string {
 }
 
 type moduleClaims struct {
-	fold      bool
-	uninstall bool
-	entries   []moduleClaim
+	defaultRegistry string
+	fold            bool
+	uninstall       bool
+	entries         []moduleClaim
 }
 
 func (c *moduleClaims) detectFold() {
@@ -56,6 +58,7 @@ func (c *moduleClaims) detectFold() {
 }
 
 func (c *moduleClaims) roots(m *manifest.Manifest) error {
+	c.defaultRegistry = m.DefaultRegistry
 	c.entries = nil
 	c.detectFold()
 	for _, ref := range allDirectDeps(m) {
@@ -90,6 +93,9 @@ func (c *moduleClaims) locked(lock *lockfile.Lockfile) error {
 }
 
 func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin string) error {
+	if ref.Source == "registry" && ref.RegistryName == "" {
+		ref.RegistryName = c.defaultRegistry
+	}
 	dir := deploy.DepRefDir(ref)
 	if dir == "" || ref.Source == "marketplace" {
 		return nil
@@ -133,8 +139,12 @@ func (c *moduleClaims) add(ref *manifest.DependencyReference, parent, plugin str
 	return nil
 }
 
-func (r *marketplaceResolver) config() resolver.ResolverConfig {
-	return resolver.ResolverConfig{MarketplaceResolve: r.resolve, CheckDependency: func(dep *manifest.DependencyReference, parent string) error {
-		return r.claims.add(dep, parent, "")
-	}}
+func (r *marketplaceResolver) config(loader *registry.Loader) resolver.ResolverConfig {
+	return resolver.ResolverConfig{
+		RegistryVersions:   loader.RegistryVersions,
+		MarketplaceResolve: r.resolve,
+		CheckDependency: func(dep *manifest.DependencyReference, parent string) error {
+			return r.claims.add(dep, parent, "")
+		},
+	}
 }

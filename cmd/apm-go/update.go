@@ -296,7 +296,7 @@ func runUpdate(deps *installDeps, frozen, noFrozen bool, pkg string, dryRun bool
 	if pinner, ok := regLoader.Next.(interface{ PinCheckout(string, gitops.Pin) }); ok {
 		loader.pin = pinner.PinCheckout
 	}
-	resolverCfg := marketplaces.config()
+	resolverCfg := marketplaces.config(regLoader)
 	resolverCfg.LoadedCommit = loadedCommit(regLoader, "apm_modules")
 	var result *resolver.ResolutionResult
 	if pkg == "" {

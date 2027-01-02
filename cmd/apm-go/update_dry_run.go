@@ -132,7 +132,7 @@ func (r *updateDryRun) preview(deps *installDeps, marketplaces *marketplaceResol
 		loader.pin = copies.pinCheckout
 	}
 
-	resolverCfg := marketplaces.config()
+	resolverCfg := marketplaces.config(regLoader)
 	resolverCfg.LoadedCommit = loadedCommit(regLoader, r.modulesDir)
 	var result *resolver.ResolutionResult
 	if r.pkg == "" {

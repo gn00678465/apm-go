@@ -63,3 +63,20 @@ func TestRealTagListerResolveCloneURLForRef_PreservesArtifactoryRoute(t *testing
 		t.Errorf("resolveCloneURLForRef() = %q, want %q", got, want)
 	}
 }
+
+func TestAzureDevOpsURL(t *testing.T) {
+	for _, remote := range []string{"https://dev.azure.com/acme/proj/_git/in", "https://acme.visualstudio.com:8443/proj/_git/in", "https://dev.azure.com/acme/my%20project/_git/in"} {
+		for _, spec := range []string{"main", "v1.0.0", "^1.0.0"} {
+			d, err := manifest.ParseDepString(remote + "#" + spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tags := &RealTagLister{}
+			for _, got := range []string{tags.resolveCloneURLForRef(d), tags.resolveCloneURL(remote), (&RealPackageLoader{}).CloneURL(d)} {
+				if got != remote {
+					t.Fatalf("%s: got %s, want %s", spec, got, remote)
+				}
+			}
+		}
+	}
+}
